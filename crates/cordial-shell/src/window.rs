@@ -336,66 +336,14 @@ pub fn build(
     let (initial_width, initial_height) = initial_size(&initial_window);
     let host = HostWindow::new(&cordial_shell::host_window::title(), initial_width, initial_height, &toasts);
 
-    // The primary menu, rightmost. **Settings is in this menu, not a gear
-    // button beside it**: the GNOME HIG makes Preferences a primary-menu item,
-    // and a first run does not need the header bar, since the first-run screen
-    // has its own Download button.
-    let primary_menu = gtk::gio::Menu::new();
-    // The bare trailing `::` is not a typo and not a bare action name: this
-    // action takes a string, and everything after `::` is its target, so an
-    // empty one means "open on whatever page libadwaita shows first". Naming
-    // the action without a target at all logs "can't be activated due to
-    // parameter type mismatch" and does nothing, which is what the header-bar
-    // button this replaced had to be wired around.
-    primary_menu.append(Some("_Settings"), Some("win.settings::"));
-    // The one report screen. The About dialog and the launcher's X11 notice
-    // open the same thing; see `report.rs`.
-    primary_menu.append(Some("_Report a Problem"), Some(crate::x11_notice::REPORT_ACTION));
-    primary_menu.append(Some("_About Cordial"), Some("win.about"));
-    let menu_button = gtk::MenuButton::builder()
-        .child(&crate::landing::glyph(crate::landing::Glyph::Menu))
-        .css_classes(["flat"])
-        .tooltip_text("Main Menu")
-        .menu_model(&primary_menu)
-        .primary(true)
-        .build();
-    host.header().pack_end(&menu_button);
+    host.header().pack_end(&primary_menu_button());
     // The profile, at the start of the header bar, opposite the menu: the
     // context the window is acting in, rather than an action on it.
     host.header().pack_start(&profile_button);
     // The page says the version. The window's real title keeps the commit too,
     // for the task switcher and for a bug report.
     host.header().set_show_title(false);
-    // The layouts chosen in Settings go up under the header bar, which has no colour
-    // of its own. A banner would then be under it as well, so not while one is there.
-    // The page also hears here of a waiting link, which changes what its Play does.
-    host.header().add_css_class("launcher-bar");
-    let under_the_bar: Rc<dyn Fn()> = {
-        let (toolbar, page, banners) = (host.toolbar().clone(), page.clone(), [x11_notice, join.banner().clone()]);
-        Rc::new(move || {
-            let under = page.goes_under_the_bar() && !banners.iter().any(|banner| banner.is_revealed());
-            toolbar.set_extend_content_to_top_edge(under);
-            page.set_top(if under { toolbar.top_bar_height() } else { 0 });
-            page.set_link_waiting(banners[1].is_revealed());
-        })
-    };
-    under_the_bar();
-    let refresh_profile_row: Rc<dyn Fn()> = {
-        let (refresh, under_the_bar) = (refresh_profile_row, under_the_bar.clone());
-        Rc::new(move || {
-            refresh();
-            under_the_bar();
-        })
-    };
-    {
-        let under_the_bar = under_the_bar.clone();
-        join.banner().connect_revealed_notify(move |_| under_the_bar());
-    }
-    // Said in the middle of placing the page, which cannot be placed anew just then.
-    host.toolbar().connect_top_bar_height_notify(move |_| {
-        let under_the_bar = under_the_bar.clone();
-        glib::idle_add_local_once(move || under_the_bar());
-    });
+    let refresh_profile_row = follow_header_bar(&host, &page, x11_notice, join.banner().clone(), refresh_profile_row);
 
     let window = host.window().clone().downcast::<adw::Window>().expect("the launcher draws its own bar");
     // `HostWindow` is deliberately application-less — the runtime has no
@@ -435,45 +383,9 @@ pub fn build(
     // remembered anywhere: `offer_newest` is only true on the run that did the
     // copy, and the migration cannot do it twice.
     if offer_newest {
-        let window = window.clone();
-        let update_button = update_button.clone();
-        glib::idle_add_local_once(move || {
-            let dialog = adw::AlertDialog::builder()
-                .heading("Cordial now keeps its own copy of Roblox")
-                .body(
-                    "Cordial copied the Roblox build Sober had. From now on it changes when you \
-                     update it here, not when Sober does. Roblox refuses builds that are too \
-                     old, so check now whether there is a newer one.",
-                )
-                .build();
-            dialog.add_response("later", "Not Now");
-            dialog.add_response("check", "Check for Updates");
-            dialog.set_response_appearance("check", adw::ResponseAppearance::Suggested);
-            dialog.set_default_response(Some("check"));
-            dialog.set_close_response("later");
-            dialog.connect_response(None, move |_, response| {
-                if response == "check" {
-                    update_button.emit_clicked();
-                }
-            });
-            dialog.present(Some(&window));
-        });
+        offer_newest_build(&window, &update_button);
     }
 
-    // An action rather than only a button handler: a launch refused for a busy
-    // profile also offers Settings. `AdwWindow` has no action map, hence the
-    // explicit group. The string is the page to open on, empty for the first,
-    // and is what `open_on_start` uses.
-    let fullscreen_accel = config.borrow().fullscreen_accel.trim().to_string();
-    // Likewise: everything below that saves window state needs the `Rc`
-    // itself, not merely a value read out of it once, and `config` stops being
-    // usable the moment `settings_action`'s closure below takes it.
-    let config_for_window_state = config.clone();
-    // And again for `win.launch`, below. Same reason.
-    let config_for_launch = config.clone();
-
-    let settings_action = gtk::gio::SimpleAction::new("settings", Some(glib::VariantTy::STRING));
-    let window_for_settings = window.clone();
     let browser_shell = Shell {
         window: window.clone(),
         join: join.clone(),
@@ -481,6 +393,195 @@ pub fn build(
         config_path: config_path.clone(),
         refresh_profiles: refresh_profile_row.clone(),
     };
+
+    let settings_action = settings_action(&window, &config, &config_path, refresh_profile_row);
+    let profile_action = profile_action(profile_button);
+    let fullscreen_action = fullscreen_action(&window);
+    let (launch_action, home_action, launch_vr_action) = launch_actions(&window, &toasts, &config, &join, &lifecycle);
+    let join_action = join_action(&window, &toasts, &join);
+    let report_action = report_action(&window, &config);
+    let about_action = about_action(&window, &config);
+
+    let closed_action = gtk::gio::SimpleAction::new("game-closed", None);
+    {
+        let page = page.clone();
+        closed_action.connect_activate(move |_, _| page.look_again());
+    }
+
+    let actions = gtk::gio::SimpleActionGroup::new();
+    actions.add_action(&closed_action);
+    actions.add_action(&about_action);
+    actions.add_action(&report_action);
+    actions.add_action(&launch_action);
+    actions.add_action(&join_action);
+    actions.add_action(&home_action);
+    actions.add_action(&launch_vr_action);
+    actions.add_action(&settings_action);
+    actions.add_action(&profile_action);
+    actions.add_action(&fullscreen_action);
+    window.insert_action_group("win", Some(&actions));
+
+    // Start playing without a press, for `just dev --play` and
+    // `cordial --play` (ADR-058). It goes through the `win.launch` action, so
+    // that what a program starts is what the button starts. The delay lets the
+    // window be presented first, or a dialog from the launch would have nothing
+    // behind it. Under `--play` the window is never presented (`cli::playing`)
+    // and a failure leaves through the exit status.
+    if std::env::var_os("CORDIAL_AUTOSTART").is_some() || crate::cli::playing() {
+        let window = window.clone();
+        glib::timeout_add_local_once(Duration::from_millis(400), move || {
+            WidgetExt::activate_action(&window, "win.launch", None).ok();
+        });
+    }
+    bind_accels(&window, config.borrow().fullscreen_accel.trim());
+    remember_window_state(&window, &config, &join, &lifecycle);
+
+    // Focus starts on the thing the window is for, so that a keyboard launches
+    // with Return and nothing else. Left alone it lands on the profile button,
+    // which is the first focusable widget and the one control here that is not
+    // the point. GTK only *draws* a focus ring once a key has been pressed, so
+    // this costs nothing visually on a window nobody types into.
+    // Spelled out because `GtkWindowExt` and `RootExt` both offer `set_focus`
+    // and neither is more obviously meant than the other.
+    GtkWindowExt::set_focus(&window, Some(page.first_focus()));
+    page.attach_keys(&window);
+
+    // Construct without mapping: browser joins only need the picker on fallback.
+    // GTK remembers these state requests until an explicit presentation.
+    // Before fullscreen, so that a window saved as both comes back as both and
+    // leaving fullscreen drops it to maximised rather than to its floating
+    // size -- which is what a user who maximised it and then fullscreened it
+    // is expecting to get back.
+    if initial_window.maximised {
+        window.maximize();
+    }
+    if initial_window.fullscreen {
+        window.fullscreen();
+    }
+    open_on_start(&window, &update_button, &page);
+
+    // This is the shell's own launcher window, not the engine's -- the two
+    // are the same *definition* per ADR-011 but separate processes with
+    // separate `HostWindow`s, and the one hosting the engine's subsurface is
+    // built by `cordial-run`, out of reach from here. Watching this one is
+    // what proves `refresh_watch` observes a real display correctly; the
+    // callback is empty because there is nothing on this side of the process
+    // boundary to tell -- see `refresh_watch.rs` for where the JNI wiring
+    // belongs instead.
+    refresh_watch::watch(&window, |_outputs| {});
+
+    browser_shell
+}
+
+fn primary_menu_button() -> gtk::MenuButton {
+    // The primary menu, rightmost. **Settings is in this menu, not a gear
+    // button beside it**: the GNOME HIG makes Preferences a primary-menu item,
+    // and a first run does not need the header bar, since the first-run screen
+    // has its own Download button.
+    let primary_menu = gtk::gio::Menu::new();
+    // The bare trailing `::` is not a typo and not a bare action name: this
+    // action takes a string, and everything after `::` is its target, so an
+    // empty one means "open on whatever page libadwaita shows first". Naming
+    // the action without a target at all logs "can't be activated due to
+    // parameter type mismatch" and does nothing, which is what the header-bar
+    // button this replaced had to be wired around.
+    primary_menu.append(Some("_Settings"), Some("win.settings::"));
+    // The one report screen. The About dialog and the launcher's X11 notice
+    // open the same thing; see `report.rs`.
+    primary_menu.append(Some("_Report a Problem"), Some(crate::x11_notice::REPORT_ACTION));
+    primary_menu.append(Some("_About Cordial"), Some("win.about"));
+    gtk::MenuButton::builder()
+        .child(&crate::landing::glyph(crate::landing::Glyph::Menu))
+        .css_classes(["flat"])
+        .tooltip_text("Main Menu")
+        .menu_model(&primary_menu)
+        .primary(true)
+        .build()
+}
+
+/// Put the page under the header bar when its layout asks for that, and keep it
+/// there as banners and the bar come and go. Returns `refresh_profile_row` with
+/// the same re-check added to it.
+fn follow_header_bar(
+    host: &HostWindow,
+    page: &crate::landing::Page,
+    x11_notice: adw::Banner,
+    join_banner: adw::Banner,
+    refresh_profile_row: Rc<dyn Fn()>,
+) -> Rc<dyn Fn()> {
+    // The layouts chosen in Settings go up under the header bar, which has no colour
+    // of its own. A banner would then be under it as well, so not while one is there.
+    // The page also hears here of a waiting link, which changes what its Play does.
+    host.header().add_css_class("launcher-bar");
+    let under_the_bar: Rc<dyn Fn()> = {
+        let (toolbar, page, banners) = (host.toolbar().clone(), page.clone(), [x11_notice, join_banner.clone()]);
+        Rc::new(move || {
+            let under = page.goes_under_the_bar() && !banners.iter().any(|banner| banner.is_revealed());
+            toolbar.set_extend_content_to_top_edge(under);
+            page.set_top(if under { toolbar.top_bar_height() } else { 0 });
+            page.set_link_waiting(banners[1].is_revealed());
+        })
+    };
+    under_the_bar();
+    let refresh_profile_row: Rc<dyn Fn()> = {
+        let (refresh, under_the_bar) = (refresh_profile_row, under_the_bar.clone());
+        Rc::new(move || {
+            refresh();
+            under_the_bar();
+        })
+    };
+    {
+        let under_the_bar = under_the_bar.clone();
+        join_banner.connect_revealed_notify(move |_| under_the_bar());
+    }
+    // Said in the middle of placing the page, which cannot be placed anew just then.
+    host.toolbar().connect_top_bar_height_notify(move |_| {
+        let under_the_bar = under_the_bar.clone();
+        glib::idle_add_local_once(move || under_the_bar());
+    });
+    refresh_profile_row
+}
+
+/// Ask once whether to fetch the newest build; the caller says when.
+fn offer_newest_build(window: &adw::Window, update_button: &gtk::Button) {
+    let window = window.clone();
+    let update_button = update_button.clone();
+    glib::idle_add_local_once(move || {
+        let dialog = adw::AlertDialog::builder()
+            .heading("Cordial now keeps its own copy of Roblox")
+            .body(
+                "Cordial copied the Roblox build Sober had. From now on it changes when you \
+                     update it here, not when Sober does. Roblox refuses builds that are too \
+                     old, so check now whether there is a newer one.",
+            )
+            .build();
+        dialog.add_response("later", "Not Now");
+        dialog.add_response("check", "Check for Updates");
+        dialog.set_response_appearance("check", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("check"));
+        dialog.set_close_response("later");
+        dialog.connect_response(None, move |_, response| {
+            if response == "check" {
+                update_button.emit_clicked();
+            }
+        });
+        dialog.present(Some(&window));
+    });
+}
+
+fn settings_action(
+    window: &adw::Window,
+    config: &Rc<RefCell<ShellConfig>>,
+    config_path: &Rc<PathBuf>,
+    refresh_profile_row: Rc<dyn Fn()>,
+) -> gtk::gio::SimpleAction {
+    // An action rather than only a button handler: a launch refused for a busy
+    // profile also offers Settings. `AdwWindow` has no action map, hence the
+    // explicit group. The string is the page to open on, empty for the first,
+    // and is what `open_on_start` uses.
+    let settings_action = gtk::gio::SimpleAction::new("settings", Some(glib::VariantTy::STRING));
+    let window_for_settings = window.clone();
+    let (config, config_path) = (config.clone(), config_path.clone());
     settings_action.connect_activate(move |_, page| {
         let settings = settings::build_preferences_window(&window_for_settings, config.clone(), config_path.clone());
         if let Some(name) = page.and_then(|p| p.str()).filter(|n| !n.is_empty()) {
@@ -507,6 +608,10 @@ pub fn build(
         // narrow screen instead of a floating box too wide to fit.
         settings.present(Some(&window_for_settings));
     });
+    settings_action
+}
+
+fn profile_action(profile_button: gtk::MenuButton) -> gtk::gio::SimpleAction {
     // The same arrangement for the profile button: a launch refused because the
     // profile is busy has to be able to reach the control that chooses another
     // one. It is in this window's header bar, so the action only has to open
@@ -523,13 +628,15 @@ pub fn build(
     // Deferred to an idle callback because the usual caller is that dialog's
     // response handler, and the dialog is still tearing down when it fires; a
     // popover asked to open underneath a closing modal does not.
-    let profile_button_for_action = profile_button.clone();
     profile_action.connect_activate(move |_, _| {
-        let button = profile_button_for_action.clone();
+        let button = profile_button.clone();
         button.grab_focus();
         glib::idle_add_local_once(move || button.popup());
     });
+    profile_action
+}
 
+fn fullscreen_action(window: &adw::Window) -> gtk::gio::SimpleAction {
     // Fullscreen, on F11, because until now there was no way for a user to ask
     // for it at all. `HostWindow::set_fullscreen` has existed throughout and its
     // only callers were `looper.rs`'s CORDIAL_SCRIPT timeline and the probes
@@ -552,7 +659,17 @@ pub fn build(
             window_for_fullscreen.unfullscreen();
         }
     });
+    fullscreen_action
+}
 
+/// Play, Home and "Play in VR": the three actions that start a game.
+fn launch_actions(
+    window: &adw::Window,
+    toasts: &adw::ToastOverlay,
+    config: &Rc<RefCell<ShellConfig>>,
+    join: &PendingJoin,
+    lifecycle: &LaunchLifecycle,
+) -> (gtk::gio::SimpleAction, gtk::gio::SimpleAction, gtk::gio::SimpleAction) {
     // Pressing Play, as an action.
     //
     // The photograph seam again, one step further than Settings: a crash page
@@ -566,7 +683,7 @@ pub fn build(
     {
         let window = window.clone();
         let toasts = toasts.clone();
-        let config = config_for_launch.clone();
+        let config = config.clone();
         let join = join.clone();
         let lifecycle = lifecycle.clone();
         launch_action.connect_activate(move |_, _| {
@@ -588,7 +705,7 @@ pub fn build(
     {
         let window = window.clone();
         let toasts = toasts.clone();
-        let config = config_for_launch.clone();
+        let config = config.clone();
         let join = join.clone();
         let lifecycle = lifecycle.clone();
         home_action.connect_activate(move |_, _| {
@@ -598,6 +715,24 @@ pub fn build(
         });
     }
 
+    // "Play in VR", as an action: the same call Settings → VR's button makes,
+    // reachable by name, so the page does not hold the window's internals and
+    // there is still one launch path.
+    let launch_vr_action = gtk::gio::SimpleAction::new("launch-vr", None);
+    {
+        let window = window.clone();
+        let toasts = toasts.clone();
+        let config = config.clone();
+        let join = join.clone();
+        let lifecycle = lifecycle.clone();
+        launch_vr_action.connect_activate(move |_, _| {
+            activate_roblox(&window.clone().upcast(), &toasts, &config, &join, &lifecycle, Mode::Vr);
+        });
+    }
+    (launch_action, home_action, launch_vr_action)
+}
+
+fn join_action(window: &adw::Window, toasts: &adw::ToastOverlay, join: &PendingJoin) -> gtk::gio::SimpleAction {
     // Join what was pasted into the launcher's bar.
     //
     // **Parsed by `deep_link::from_pasted`, queued as a pending join, and
@@ -638,22 +773,10 @@ pub fn build(
             }
         });
     }
+    join_action
+}
 
-    // "Play in VR", as an action: the same call Settings → VR's button makes,
-    // reachable by name, so the page does not hold the window's internals and
-    // there is still one launch path.
-    let launch_vr_action = gtk::gio::SimpleAction::new("launch-vr", None);
-    {
-        let window = window.clone();
-        let toasts = toasts.clone();
-        let config = config_for_launch.clone();
-        let join = join.clone();
-        let lifecycle = lifecycle.clone();
-        launch_vr_action.connect_activate(move |_, _| {
-            activate_roblox(&window.clone().upcast(), &toasts, &config, &join, &lifecycle, Mode::Vr);
-        });
-    }
-
+fn report_action(window: &adw::Window, config: &Rc<RefCell<ShellConfig>>) -> gtk::gio::SimpleAction {
     // **The report screen, and the only place the diagnostics block lives.**
     //
     // The primary menu, the launcher's X11 notice and the About dialog's issue
@@ -667,10 +790,13 @@ pub fn build(
     let report_action = gtk::gio::SimpleAction::new("report", None);
     {
         let window = window.clone();
-        let config = config_for_launch.clone();
+        let config = config.clone();
         report_action.connect_activate(move |_, _| crate::report::present(&window, &config));
     }
+    report_action
+}
 
+fn about_action(window: &adw::Window, config: &Rc<RefCell<ShellConfig>>) -> gtk::gio::SimpleAction {
     // About: what this is, who made it, and where to get help. It no longer
     // carries the diagnostics block itself -- `debug_info` is what filled the
     // Troubleshooting page, and that page duplicated the report screen. The
@@ -679,7 +805,7 @@ pub fn build(
     let about_action = gtk::gio::SimpleAction::new("about", None);
     {
         let window = window.clone();
-        let config = config_for_launch.clone();
+        let config = config.clone();
         about_action.connect_activate(move |_, _| {
             let dialog = adw::AboutDialog::builder()
                 .application_name(cordial_shell::branding::current().name())
@@ -720,57 +846,36 @@ pub fn build(
             dialog.present(Some(&window));
         });
     }
+    about_action
+}
 
-    let closed_action = gtk::gio::SimpleAction::new("game-closed", None);
-    {
-        let page = page.clone();
-        closed_action.connect_activate(move |_, _| page.look_again());
-    }
-
-    let actions = gtk::gio::SimpleActionGroup::new();
-    actions.add_action(&closed_action);
-    actions.add_action(&about_action);
-    actions.add_action(&report_action);
-    actions.add_action(&launch_action);
-    actions.add_action(&join_action);
-    actions.add_action(&home_action);
-    actions.add_action(&launch_vr_action);
-    actions.add_action(&settings_action);
-    actions.add_action(&profile_action);
-    actions.add_action(&fullscreen_action);
-    window.insert_action_group("win", Some(&actions));
-
-    // Start playing without a press, for `just dev --play` and
-    // `cordial --play` (ADR-058). It goes through the `win.launch` action, so
-    // that what a program starts is what the button starts. The delay lets the
-    // window be presented first, or a dialog from the launch would have nothing
-    // behind it. Under `--play` the window is never presented (`cli::playing`)
-    // and a failure leaves through the exit status.
-    if std::env::var_os("CORDIAL_AUTOSTART").is_some() || crate::cli::playing() {
-        let window = window.clone();
-        glib::timeout_add_local_once(Duration::from_millis(400), move || {
-            WidgetExt::activate_action(&window, "win.launch", None).ok();
-        });
-    }
+fn bind_accels(window: &adw::Window, fullscreen_accel: &str) {
     // Whatever the user configured, defaulting to F11 but not insisting on it —
     // see `ShellConfig::fullscreen_accel` for why a hardcoded F11 is unreachable
     // on some laptops. An empty string leaves the action registered and
     // unbound, which is the right state for somebody who would rather bind
     // GNOME's own `toggle-fullscreen` and have it work for every window.
-    if let Some(app) = window.application() {
-        use gtk::prelude::GtkApplicationExt;
-        // Ctrl+comma is the platform's Preferences shortcut, and the menu item
-        // displays it once it is bound here. The same spelling as the menu
-        // entry, empty target and all, because an accelerator is matched
-        // against the whole detailed name.
-        app.set_accels_for_action("win.settings::", &["<Control>comma"]);
-        let accel = fullscreen_accel.clone();
-        if accel.is_empty() {
-            app.set_accels_for_action("win.fullscreen", &[]);
-        } else {
-            app.set_accels_for_action("win.fullscreen", &[accel.as_str()]);
-        }
+    let Some(app) = window.application() else { return };
+    use gtk::prelude::GtkApplicationExt;
+    // Ctrl+comma is the platform's Preferences shortcut, and the menu item
+    // displays it once it is bound here. The same spelling as the menu
+    // entry, empty target and all, because an accelerator is matched
+    // against the whole detailed name.
+    app.set_accels_for_action("win.settings::", &["<Control>comma"]);
+    if fullscreen_accel.is_empty() {
+        app.set_accels_for_action("win.fullscreen", &[]);
+    } else {
+        app.set_accels_for_action("win.fullscreen", &[fullscreen_accel]);
     }
+}
+
+/// Save the window's geometry as it changes, and decide what closing it means.
+fn remember_window_state(
+    window: &adw::Window,
+    config: &Rc<RefCell<ShellConfig>>,
+    join: &PendingJoin,
+    lifecycle: &LaunchLifecycle,
+) {
     // Save the fullscreen state the moment it changes, against whichever
     // profile is selected *at that moment* -- read fresh from `config` in
     // every handler below rather than captured once, so that switching the
@@ -780,11 +885,11 @@ pub fn build(
     // safe for this window specifically -- it does not carry over to the
     // engine's own window without re-deriving it.
     {
-        let config = config_for_window_state.clone();
+        let config = config.clone();
         window.connect_fullscreened_notify(move |w| persist_fullscreen(&config, w));
     }
     {
-        let config = config_for_window_state.clone();
+        let config = config.clone();
         window.connect_maximized_notify(move |w| persist_maximised(&config, w));
     }
 
@@ -797,7 +902,7 @@ pub fn build(
     // so only the settled size after resizing stops is ever written.
     let pending_size_save: Rc<Cell<Option<glib::SourceId>>> = Rc::new(Cell::new(None));
     let schedule_size_save: Rc<dyn Fn()> = {
-        let config = config_for_window_state.clone();
+        let config = config.clone();
         let window = window.clone();
         let pending = pending_size_save.clone();
         Rc::new(move || {
@@ -827,7 +932,7 @@ pub fn build(
     // fire. `Propagation::Proceed` because this only writes a file -- it must
     // never be what stands between the user and the window actually closing.
     {
-        let config = config_for_window_state.clone();
+        let config = config.clone();
         let pending = pending_size_save.clone();
         let join = join.clone();
         let lifecycle = lifecycle.clone();
@@ -851,42 +956,6 @@ pub fn build(
             glib::Propagation::Proceed
         });
     }
-
-    // Focus starts on the thing the window is for, so that a keyboard launches
-    // with Return and nothing else. Left alone it lands on the profile button,
-    // which is the first focusable widget and the one control here that is not
-    // the point. GTK only *draws* a focus ring once a key has been pressed, so
-    // this costs nothing visually on a window nobody types into.
-    // Spelled out because `GtkWindowExt` and `RootExt` both offer `set_focus`
-    // and neither is more obviously meant than the other.
-    GtkWindowExt::set_focus(&window, Some(page.first_focus()));
-    page.attach_keys(&window);
-
-    // Construct without mapping: browser joins only need the picker on fallback.
-    // GTK remembers these state requests until an explicit presentation.
-    // Before fullscreen, so that a window saved as both comes back as both and
-    // leaving fullscreen drops it to maximised rather than to its floating
-    // size -- which is what a user who maximised it and then fullscreened it
-    // is expecting to get back.
-    if initial_window.maximised {
-        window.maximize();
-    }
-    if initial_window.fullscreen {
-        window.fullscreen();
-    }
-    open_on_start(&window, &update_button, &page);
-
-    // This is the shell's own launcher window, not the engine's -- the two
-    // are the same *definition* per ADR-011 but separate processes with
-    // separate `HostWindow`s, and the one hosting the engine's subsurface is
-    // built by `cordial-run`, out of reach from here. Watching this one is
-    // what proves `refresh_watch` observes a real display correctly; the
-    // callback is empty because there is nothing on this side of the process
-    // boundary to tell -- see `refresh_watch.rs` for where the JNI wiring
-    // belongs instead.
-    refresh_watch::watch(&window, |_outputs| {});
-
-    browser_shell
 }
 
 /// The address the About dialog's issue row carries, which `connect_activate_link`
