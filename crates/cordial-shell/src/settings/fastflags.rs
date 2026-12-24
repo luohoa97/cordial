@@ -127,6 +127,19 @@ pub(super) fn build_fastflags_page(
         .build();
     let existing = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| "{}\n".to_string());
     view.buffer().set_text(&existing);
+    view.buffer().set_modified(false);
+    // General's Frame rate row writes this file too, so Apply on a box filled
+    // before it did would undo the choice. Unsaved typing is kept instead.
+    if let Some(path) = path.clone() {
+        view.connect_map(move |view| {
+            if !view.buffer().is_modified() {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    view.buffer().set_text(&text);
+                    view.buffer().set_modified(false);
+                }
+            }
+        });
+    }
 
     // A framed scroller and nothing else in the card. The path used to sit in
     // an `AdwActionRow` above the text inside the same card, which read as a
@@ -313,6 +326,7 @@ pub(super) fn build_fastflags_page(
                             if let Ok(pretty) = serde_json::to_string_pretty(&values) {
                                 buffer.set_text(&format!("{pretty}\n"));
                             }
+                            buffer.set_modified(false);
                             dialog.add_toast(adw::Toast::new(&format!(
                                 "Saved {} flag{}. Applies at the next launch.",
                                 values.len(),
@@ -376,6 +390,7 @@ fn import_flags_file(
     if let Ok(pretty) = serde_json::to_string_pretty(&flags) {
         buffer.set_text(&format!("{pretty}\n"));
     }
+    buffer.set_modified(false);
     let summary = format!("{} Applies at the next launch.", fd::summary(&imported, added, changed));
     if imported.skipped.is_empty() && imported.unrecognised.is_empty() {
         dialog.add_toast(adw::Toast::new(&summary));
