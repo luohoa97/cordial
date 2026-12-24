@@ -805,7 +805,7 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         in_own_group(&mut command);
     }
 
-    let join = join_url.map(|u| format!(" --join-url {u}")).unwrap_or_default();
+    let join = join_url.map(crate::deep_link::quotable).unwrap_or_default();
     let command_line = format!(
         "{}{} --app {} --profile-dir {}{join}",
         extras.prefix(),
@@ -1337,9 +1337,9 @@ fn ensure_vkbasalt_config(path: &Path) -> std::io::Result<()> {
 ///
 /// It carries `--join-url` when there was one, because a launch that fails only
 /// with a link on it is exactly the launch somebody needs to be able to repeat
-/// in a terminal.
+/// in a terminal. Without its private parts: see [`crate::deep_link::quotable`].
 fn describe(loader: &Path, lib_dir: &Path, apk: &Path, run: &str, join_url: Option<&str>, vr: bool) -> String {
-    let join = join_url.map(|u| format!(" --join-url {u}")).unwrap_or_default();
+    let join = join_url.map(crate::deep_link::quotable).unwrap_or_default();
     let mode = if vr { "--guest-arm64 --app-bridge" } else { "--game-activity" };
     format!(
         "{} --lib-dir {} --apk {} --host-libc {mode} --run {run}{join}",
@@ -1646,10 +1646,11 @@ mod tests {
             Path::new("/lib/x86_64"),
             Path::new("/base.apk"),
             "0",
-            Some("roblox-player://placeId=1818"),
+            Some("roblox://experiences/start?placeId=1818&linkCode=S3CRET"),
             false,
         );
-        assert!(line.contains("--join-url roblox-player://placeId=1818"), "{line}");
+        assert!(line.contains("--join-url 'roblox://experiences/start?placeId=1818'"), "{line}");
+        assert!(!line.contains("S3CRET"), "{line}");
     }
 
     #[test]

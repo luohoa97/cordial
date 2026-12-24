@@ -267,9 +267,68 @@ pub fn summarise(url: &str) -> String {
     }
 }
 
+/// The link as the quoted command line may show it: the place it joins, rebuilt
+/// from the number, and nothing else out of it.
+///
+/// The crash page shows that command and "Copy details" copies it, so a private
+/// server's code, or a launch ticket nobody consumed, went wherever the crash
+/// was pasted. Only what is known to be public is kept, because Roblox can add
+/// a parameter at any time. The note is on a line of its own so that the
+/// command above it can still be pasted into a terminal.
+pub fn quotable(url: &str) -> String {
+    let plain = percent_encoding::percent_decode_str(url).decode_utf8_lossy();
+    // Every form the place comes in: a query, a browser's encoded
+    // `placelauncherurl`, and `roblox-player://placeId=1818/launchmode:play`.
+    let place = plain
+        .split(['?', '&', '+', '/', ':', '#'])
+        .filter_map(|part| part.split_once('='))
+        .find(|(key, _)| key.eq_ignore_ascii_case("placeId"))
+        .and_then(|(_, value)| parse_place(value).ok());
+    let Some(place) = place else {
+        return "\n(The link it was started with is left out, because it can be private.)".into();
+    };
+    let shown = format!("roblox://experiences/start?placeId={place}");
+    // Quoted, because `?` is a pattern to a shell.
+    let note = if shown == url { "" } else { "\n(The rest of the link is left out, because it can be private.)" };
+    format!(" --join-url '{shown}'{note}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quoted_link_keeps_the_place_and_nothing_private() {
+        for (url, place) in [
+            ("roblox://experiences/start?placeId=1818&linkCode=S3CRET", Some("1818")),
+            ("roblox://experiences/start?accessCode=S3CRET&placeId=1818", Some("1818")),
+            ("roblox-player://placeId=1818/launchmode:play+gameinfo:S3CRET", Some("1818")),
+            (
+                "roblox-player:1+launchmode:play+gameinfo:S3CRET+placelauncherurl:https%3A%2F%2Fx%2FPlaceLauncher.ashx\
+                 %3Frequest%3DRequestPrivateGame%26placeId%3D1818%26accessCode%3DS3CRET%26linkCode%3DS3CRET",
+                Some("1818"),
+            ),
+            ("roblox://navigation/share_links?code=S3CRET&type=Server", None),
+            ("roblox://experiences/start?placeId=S3CRET", None),
+        ] {
+            let shown = quotable(url);
+            assert!(!shown.contains("S3CRET"), "{shown}");
+            assert!(shown.contains("left out"), "it must say so: {shown}");
+            match place {
+                // Alone on its line, so that the command can be pasted.
+                Some(p) => assert!(
+                    shown.starts_with(&format!(" --join-url 'roblox://experiences/start?placeId={p}'\n")),
+                    "{shown}"
+                ),
+                None => assert!(!shown.contains("--join-url"), "{shown}"),
+            }
+        }
+        // A link with nothing private in it is quoted whole, with no note.
+        assert_eq!(
+            quotable("roblox://experiences/start?placeId=1818"),
+            " --join-url 'roblox://experiences/start?placeId=1818'"
+        );
+    }
 
     #[test]
     fn the_banner_cannot_show_any_part_of_the_auth_ticket() {
