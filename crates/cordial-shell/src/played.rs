@@ -253,36 +253,9 @@ impl Shelf {
         &self.last().list
     }
 
-    fn others(&self) -> &Others {
+    /// The widgets of the chosen layout, for the page to place.
+    pub fn others(&self) -> &Others {
         self.imp().others.get().expect("set before new() returns")
-    }
-
-    /// The games as the chosen layout has them, what is said about the one Play is
-    /// for, and that one's picture.
-    pub fn list(&self) -> &gtk::Box {
-        &self.others().view
-    }
-
-    pub fn about(&self) -> &gtk::Box {
-        &self.others().about
-    }
-
-    pub fn about_name(&self) -> &gtk::Label {
-        self.others().name()
-    }
-
-    /// How much higher that would be for the game with the most to say.
-    pub fn about_lacks(&self, room: i32) -> i32 {
-        self.others().about_lacks(room)
-    }
-
-    /// Where the page can add a line of its own to that.
-    pub fn note(&self) -> &gtk::Box {
-        &self.others().note
-    }
-
-    pub fn cover(&self) -> &gtk::Overlay {
-        &self.others().cover
     }
 
     /// `then` is called when somebody chooses a game in the sidebar.
@@ -305,7 +278,7 @@ impl Shelf {
         let games = imp.cards.borrow().len();
         let (choose, join) = (self.downgrade(), self.downgrade());
         // Its widgets are made anew, and the one with the focus goes with the old.
-        let focused = has_focus_inside(self.list());
+        let focused = has_focus_inside(&self.others().view);
         self.others().build(
             imp.layout.get(),
             games,
@@ -324,7 +297,7 @@ impl Shelf {
         self.show_now();
         self.show_pictures();
         if focused {
-            self.list().child_focus(gtk::DirectionType::TabForward);
+            self.others().view.child_focus(gtk::DirectionType::TabForward);
         }
     }
 
@@ -628,7 +601,7 @@ impl Shelf {
     /// The bar is open over them, so they must not be clicked, focused or read.
     pub fn put_away(&self, away: bool) {
         // The sidebar stays beside the bar, and choosing a game there closes it.
-        let list = Some(self.list().upcast_ref::<gtk::Widget>());
+        let list = Some(self.others().view.upcast_ref::<gtk::Widget>());
         let list = list.filter(|_| !away || self.imp().layout.get() != LauncherLayout::Sidebar);
         for widget in [self.upcast_ref(), self.row().upcast_ref()].into_iter().chain(list) {
             widget.set_can_target(!away);
@@ -765,7 +738,7 @@ mod tests {
             let shelf = Shelf::new();
             shelf.set_layout(layout);
             shelf.show(&games([1, 2, 3]), dir.path());
-            let view = shelf.list();
+            let view = &shelf.others().view;
             let window = gtk::Window::builder().child(view).build();
             window.present();
             while !view.is_mapped() || view.width() == 0 {

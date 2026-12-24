@@ -80,7 +80,8 @@ pub struct Others {
     /// The chosen game: its name and the lines around it, and its picture.
     pub about: gtk::Box,
     over: gtk::Label,
-    name: gtk::Label,
+    /// Also what a screen reader hears of the game on Play.
+    pub name: gtk::Label,
     creator: gtk::Label,
     lines: gtk::Label,
     /// For a line of the page's own, where the page shows it nowhere else.
@@ -161,11 +162,6 @@ impl Others {
             cover,
             art,
         }
-    }
-
-    /// The name of the chosen game, for a screen reader on Play.
-    pub fn name(&self) -> &gtk::Label {
-        &self.name
     }
 
     /// Make the widgets for so many games. `choose` is for one that is only selected,

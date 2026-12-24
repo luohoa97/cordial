@@ -537,7 +537,7 @@ mod imp {
                         snapshot.push_opacity(if stays { 1.0 } else { 1.0 - self.t.get() });
                         self.draw_logo(snapshot);
                         snapshot.pop();
-                    } else if child == *p.played.cover() {
+                    } else if child == p.played.others().cover {
                         self.draw_ground(snapshot, p);
                     }
                 }
@@ -619,8 +619,8 @@ mod imp {
             }
             for (child, at) in [
                 (p.panel.upcast_ref::<gtk::Widget>(), at.panel),
-                (p.played.cover().upcast_ref(), at.cover),
-                (p.played.about().upcast_ref(), at.about),
+                (p.played.others().cover.upcast_ref(), at.cover),
+                (p.played.others().about.upcast_ref(), at.about),
                 (p.figure.upcast_ref(), at.figure),
                 // Roblox's picture is a square with the feet a little higher up.
                 (p.stand_in.upcast_ref(), at.figure.map(|(x, y, w, h)| (x - (h - w) / 2.0, y, h, h))),
@@ -637,7 +637,7 @@ mod imp {
             let (shelf, row) = (p.played.upcast_ref::<gtk::Widget>(), p.played.row().upcast_ref::<gtk::Widget>());
             // Asked before they are hidden: GTK only takes the focus away in the next
             // frame, and then gives it to the first button of the window.
-            let list = p.played.list().upcast_ref::<gtk::Widget>();
+            let list = p.played.others().view.upcast_ref::<gtk::Widget>();
             let home = p.home.upcast_ref::<gtk::Widget>();
             let come_and_go = [(shelf, at.shelf), (row, at.row), (list, at.games), (home, at.home)];
             let lost = come_and_go
@@ -705,17 +705,17 @@ mod imp {
             if which == LauncherLayout::Shelf {
                 return wants;
             }
-            let list = games(p.played.list().upcast_ref());
+            let list = games(p.played.others().view.upcast_ref());
             Wants {
                 home: across(p.home.upcast_ref()),
                 about: match others::about_room(which, width, height) {
                     0.0 => 0.0,
                     room => {
                         let lacks = match which {
-                            LauncherLayout::Sidebar => p.played.about_lacks(room.floor() as i32),
+                            LauncherLayout::Sidebar => p.played.others().about_lacks(room.floor() as i32),
                             _ => 0,
                         };
-                        down(p.played.about().upcast_ref(), room) + f64::from(lacks)
+                        down(p.played.others().about.upcast_ref(), room) + f64::from(lacks)
                     }
                 },
                 tiles: list,
@@ -880,7 +880,7 @@ impl Page {
         for property in ["label", "visible"] {
             note.bind_property(property, &note_again, property).sync_create().build();
         }
-        played.note().append(&note_again);
+        played.others().note.append(&note_again);
         // In this order, so Play is drawn over the field it slides into.
         character.set_parent(&page);
         rider.set_parent(&page);
@@ -897,13 +897,13 @@ impl Page {
             }
         });
         panel.set_parent(&page);
-        played.cover().set_parent(&page);
+        played.others().cover.set_parent(&page);
         stand_in.set_parent(&page);
         figure.set_parent(&page);
         title.set_parent(&page);
         text.set_parent(&page);
-        played.about().set_parent(&page);
-        played.list().set_parent(&page);
+        played.others().about.set_parent(&page);
+        played.others().view.set_parent(&page);
         home.set_parent(&page);
         played.set_parent(&page);
         played.row().set_parent(&page);
@@ -1065,7 +1065,7 @@ impl Page {
         p.scene.set_visible(on_card);
         p.who.set_visible(on_card);
         // Which game Play is for is only written beside it.
-        let name = p.played.about_name().upcast_ref::<gtk::Accessible>();
+        let name = p.played.others().name.upcast_ref::<gtk::Accessible>();
         if self.plays_a_game() {
             p.go.update_relation(&[gtk::accessible::Relation::DescribedBy(&[name])]);
         } else {
