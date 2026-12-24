@@ -169,3 +169,17 @@ fn a_damaged_build_is_downloaded_again_unless_a_client_runs_it() {
     assert!(installed_app(&root, UPLOAD).is_some(), "a download that did not happen takes nothing away");
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_build_started_during_its_repair_download_stays_listed() {
+    let root = tmp("repair-started");
+    fake_kept(&root, UPLOAD);
+    let zip = root.join("p.zip");
+    zip_with(&zip, &[("RobloxPlayer.app/Contents/MacOS/RobloxPlayer", b"bad")]);
+    let held = hold_in_use(&installed_app(&root, UPLOAD).unwrap()).unwrap();
+    let refused = install_archive(&root, UPLOAD, &zip, &Trust::ROBLOX).unwrap_err();
+    assert!(refused.to_string().contains("running in a client"), "{refused}");
+    assert_eq!(kept(&root), [UPLOAD]);
+    drop(held);
+    let _ = std::fs::remove_dir_all(root);
+}

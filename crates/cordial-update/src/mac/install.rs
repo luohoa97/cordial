@@ -157,13 +157,15 @@ pub(crate) fn install_archive(
     trust: &Trust<'_>,
 ) -> Result<Installed, InstallError> {
     let dest = build_dir(root, upload)?;
+    // First, because the way out below takes the marker away, and a build that a
+    // client started on during the download has to stay listed.
+    let _unused = if dest.exists() { Some(claim_unused(&dest)?) } else { None };
     let staging = root.join(format!(".staging-{upload}"));
     let _ = std::fs::remove_dir_all(&staging);
     let result = (|| {
         let unpacked = extract::extract_app(zip, &staging).map_err(InstallError::Unpack)?;
         let report = verify_app(&unpacked, trust)?;
         if dest.exists() {
-            let _unused = claim_unused(&dest)?;
             std::fs::remove_dir_all(&dest)?;
         }
         std::fs::create_dir_all(&dest)?;
