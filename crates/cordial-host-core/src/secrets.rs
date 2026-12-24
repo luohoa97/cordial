@@ -6,9 +6,9 @@
 //! [ADR-012](../../../docs/adr/ADR-012-profiles-and-instances.md) has why.
 //!
 //! A stored session is never a prerequisite: every failure ends with a working
-//! client, at worst signed out. Nothing here asks the service to unlock anything, since a
-//! locked collection (the ordinary case with auto-login) must not become a
-//! password dialog.
+//! client, at worst signed out. Nothing here asks the service to unlock
+//! anything, since a locked collection (the ordinary case with auto-login) must
+//! not become a password dialog.
 //!
 //! **Nothing in this module prints a secret at any verbosity**: report a length,
 //! never a body. The body is an ordinary `String`, not scrubbed on drop.

@@ -228,8 +228,7 @@ fn load_from(store: Store, dir: &Path) -> Vec<(String, Jar)> {
     out
 }
 
-/// Write the store. See [`crate::secrets`] for where it ends up; it is the only
-/// code that writes a session to disk.
+/// Write the store. See [`crate::secrets`] for where it ends up.
 pub fn save(dir: &Path, records: &[(String, Jar)]) -> std::io::Result<()> {
     save_to(secrets::active(), dir, records)
 }
