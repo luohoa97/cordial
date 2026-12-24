@@ -1,12 +1,7 @@
 use super::*;
 
-/// `onWindowFocusChangedNative(hasFocus)`. `start` already drives the
-/// `true` case inline at bring-up; this is for the `false` case Android
-/// sends immediately before `onPauseNative` when a run ends.
-/// `GameActivity.onTextInputEventNative` — the whole field contents.
-///
-/// Android text fields receive state, not keystrokes, which is why keys
-/// alone left the login form's boxes empty.
+/// `GameActivity.onTextInputEventNative`: the whole field contents. Android text
+/// fields receive state, not keystrokes, so keys alone leave boxes empty.
 pub fn text_input(handle: i64, text: &str, sel_start: i32, sel_end: i32) -> Result<(), String> {
     let t = CString::new(text).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
@@ -56,38 +51,16 @@ pub fn textbox_property_generation() -> u32 {
     unsafe { cordial_textbox_property_generation() as u32 }
 }
 
-/// The spec for the editor that has to be drawn over the focused text box,
-/// as the engine handed it to `showKeyboard`.
+/// The spec for the editor drawn over the focused text box, as the engine handed
+/// it to `showKeyboard`.
 ///
-/// Layout must match `CordialTextBoxInfo` in `native/android_classes.cpp`
-/// field-for-field — this is a `#[repr(C)]` mirror, not a coincidence.
-///
-/// The fourteen values are `NativeTextBoxInfo`'s constructor arguments,
-/// `(FFFFFZIIIIIIZZ)`. Slots that have been identified by watching real
-/// boxes on the Login screen carry a name; the rest keep their slot number,
-/// because the APK's declarations give the class's field list sorted by
-/// name and never say which order the constructor takes them in. The long
-/// comment on `CordialTextBoxInfo` in `native/android_classes.cpp` has the
-/// captured numbers and the argument from each of them; read it before
-/// renaming anything here.
-///
-/// Do not assume a numbered slot means what the field list's reading order
-/// would suggest. That guess put `textColor` at slot 7 and it is at slot 8.
-///
-/// **`x_alignment`/`y_alignment` (slots 6/7) are confirmed, not
-/// `INFERRED`, as of 2026-08-30** -- corroborated rather than guessed, by
-/// mocktail's `NativeTextBoxInfo` constructor
-/// (`~/Projects/mocktail/src/jnivm/jnivm.cc:4016-4024`, Apache-2.0), which
-/// declares the same six ints in the order `xAlignment, yAlignment,
-/// textColor, font, textInputType, returnKeyType`. That order is a fact
-/// about Roblox's platform API and is taken as one; the values this
-/// struct actually carries were captured from Cordial's own boxes and are
-/// not mocktail's. See the long comment on `CordialTextBoxInfo` in
-/// `native/android_classes.cpp` for the rest of the reasoning, and for
-/// what these names are evidence of: two positional readings of the same
-/// constructor agreeing, not a reflection of the real Java class.
-///
-/// Every slot but the fifteenth carries a name as of 2026-09-04.
+/// A `#[repr(C)]` mirror of `CordialTextBoxInfo` in `native/android_classes.cpp`,
+/// so the layout must match field for field. The values are the fifteen arguments
+/// of `NativeTextBoxInfo`'s constructor, `(FFFFFZIIIIIIZZZ)`. The dex lists the
+/// class's fields by name and never gives the constructor's order, so the slot
+/// names rest on captures of real boxes and on the order in mocktail's
+/// constructor (Apache-2.0, `src/jnivm/jnivm.cc`). Read the comment on
+/// `CordialTextBoxInfo` before renaming anything.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RawTextBoxInfo {
@@ -98,35 +71,17 @@ pub struct RawTextBoxInfo {
     /// vertically stacked login fields.
     pub y: f32,
     pub width: f32,
-    /// `INFERRED`. Observed 22 against a `font_size` of 16, and a 22px line
-    /// box holding 16pt text is a text field where the reverse is not
-    /// anything. Slots 3 and 4 are the two floats no observation has yet
-    /// told apart.
+    /// `INFERRED`: observed 22 against a `font_size` of 16, and only that way
+    /// round makes a text field. Nothing else tells slots 3 and 4 apart.
     pub height: f32,
     /// `INFERRED`; see [`RawTextBoxInfo::height`].
     pub font_size: f32,
-    /// Roblox's `TextBox.MultiLine`. Slot 5, settled 2026-09-04 by
-    /// mocktail's constructor placing `textWrapped` at slot 13 -- which
-    /// leaves 5 as the only candidate this project's own captures could
-    /// not rule out. See `CordialTextBoxInfo` for both halves.
+    /// Roblox's `TextBox.MultiLine`. Slot 5 comes from mocktail's constructor
+    /// order; Cordial's own captures could not place it.
     pub multiline: i32,
-    /// Roblox's `Enum.TextXAlignment`: `Left` = 0, `Right` = 1,
-    /// `Center` = 2. Confirmed as slot 6 by mocktail's constructor field
-    /// order; see this struct's own doc comment.
-    ///
-    /// **The ordinal-to-name mapping was wrong here until 2026-09-26.**
-    /// This comment used to read `Left = 0, Center = 1, Right = 2` --
-    /// alphabetical order, not Roblox's -- and nothing in this project had
-    /// ever caught it: every real box captured so far reports `0`
-    /// (`create.roblox.com/docs/reference/engine/enums/TextXAlignment`
-    /// and `robloxapi.github.io/ref/enum/TextXAlignment.html`, checked
-    /// against each other, both give `Left=0, Right=1, Center=2` -- the
-    /// enum was reindexed at some point in Roblox's history, swapping
-    /// `Right` and `Center`, and this struct's comment had the pre-reindex
-    /// order). Fixed alongside `gtk_xalign` in
-    /// `crates/cordial-window/src/host_window.rs`, which is where the wrong
-    /// ordinal actually reached a pixel: it drew `Right`-styled boxes
-    /// centred and `Center`-styled boxes flush right.
+    /// Roblox's `Enum.TextXAlignment`, slot 6: `Left` = 0, `Right` = 1,
+    /// `Center` = 2. Not alphabetical order, and `gtk_xalign` in
+    /// `cordial-window` depends on it.
     pub x_alignment: i32,
     /// Roblox's `Enum.TextYAlignment`: `Top` = 0, `Center` = 1,
     /// `Bottom` = 2. Confirmed as slot 7 alongside `x_alignment`.
@@ -144,43 +99,28 @@ pub struct RawTextBoxInfo {
     /// Which action key the box asks for -- the two login boxes differed
     /// here, Next against Done. Slot 11.
     pub return_key_type: i32,
-    /// Observed 1 on two single-line login fields, so this is *not*
-    /// `multiline` — that is slot 5 or slot 13. Settling which wants a box
-    /// that genuinely differs, such as an in-experience chat entry.
-    /// Slot 12. Both login boxes reported 1.
+    /// Slot 12. Both single-line login boxes report 1, so this is not
+    /// `multiline`, which is slot 5.
     pub manual_focus_release: i32,
-    /// Slot 13, which is what settles [`RawTextBoxInfo::multiline`].
+    /// Roblox's `TextBox.TextWrapped`, slot 13, also from mocktail's order.
     pub text_wrapped: i32,
-    /// The fifteenth constructor slot. The dex signature is
-    /// `(FFFFFZIIIIIIZZZ)` -- three trailing booleans, not two -- and
-    /// omitting this one made the whole hook fail to match. Unnamed
-    /// because nothing has established what it means, only that it exists.
+    /// The fifteenth slot, a third trailing boolean of unknown meaning. Leaving
+    /// it out makes the whole hook fail to match.
     pub z14: i32,
 }
 
-/// `NativeGLInterface.nativeGetTextBoxInfo()` — the focused box's geometry
-/// asked for now, rather than remembered from `showKeyboard`.
-///
-/// **Not a replacement for [`focused_textbox_info`], a second opinion when
-/// that one is unusable.** The engine volunteers a spec at focus time and
-/// sometimes volunteers it too early: Roblox's search modal is focused with
-/// `w=0 h=0` and this call returns real geometry for the same box about a
-/// second later. It is also null for the whole of the sign-in page, so
-/// `Ok(None)` is an ordinary answer and not a failure.
-///
-/// `native` is `Java_com_roblox_engine_jni_NativeGLInterface_nativeGetTextBoxInfo`,
-/// resolved by the loader. Calling this costs a JNI call and a Java object,
-/// so the caller owns the decision about how often — see `sync_text_overlay`.
+/// `NativeGLInterface.nativeGetTextBoxInfo()`: the focused box's geometry asked
+/// for now. A second opinion for when [`focused_textbox_info`] is unusable, not a
+/// replacement: the search modal is focused with `w=0 h=0` and this returns real
+/// geometry about a second later. `Ok(None)` is normal, as on the whole sign-in
+/// page. It costs a JNI call and a Java object, so the caller decides how often
+/// (see `sync_text_overlay`).
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn textbox_info_now(native: *mut c_void) -> Result<Option<RawTextBoxInfo>, String> {
     let mut info = RawTextBoxInfo::default();
     let mut err = vec![0u8; 512];
@@ -196,6 +136,9 @@ pub unsafe fn textbox_info_now(native: *mut c_void) -> Result<Option<RawTextBoxI
     }
 }
 
+/// The focused box's spec, or `None` when nothing is focused or the engine gave
+/// no `NativeTextBoxInfo` for it. Do not treat `None` as a zeroed box: an editor
+/// at the origin reads as a layout bug and hides that the value never arrived.
 pub fn focused_textbox_info() -> Option<RawTextBoxInfo> {
     let mut info = RawTextBoxInfo::default();
     // SAFETY: `info` is a live, fully initialised mirror of the C++ struct
@@ -252,14 +195,9 @@ pub fn engine_text() -> (String, u32) {
     }
 }
 
-/// Deliver `text` exactly as `onLuaTextBoxChangedCallback` does -- for
-/// devctl's `enginetext` verb.
-///
-/// **Test-only, and the engine never calls this.** A real engine-side
-/// clear (a chat box emptied by sending) needs a signed-in session to
-/// produce; this is the same entry point the callback uses, so the pump
-/// side can be exercised without one. Anything measured through it is
-/// synthetic and must be reported as such.
+/// Deliver `text` as `onLuaTextBoxChangedCallback` does, for devctl's
+/// `enginetext` verb. Test-only: the engine never calls this, so report anything
+/// measured through it as synthetic.
 pub fn test_engine_text(text: &str) {
     let text = CString::new(text.replace('\0', "")).unwrap_or_default();
     // SAFETY: `text` outlives the call, which copies it.
@@ -271,13 +209,9 @@ pub fn test_engine_text(text: &str) {
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn update_keyboard_size(
     native: *mut c_void,
     visible: bool,
@@ -312,13 +246,9 @@ pub unsafe fn update_keyboard_size(
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn sync_textbox(native: *mut c_void, text: &str, cursor: i32) -> Result<(), String> {
     let t = CString::new(text).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
@@ -332,19 +262,16 @@ pub unsafe fn sync_textbox(native: *mut c_void, text: &str, cursor: i32) -> Resu
     }
 }
 
-/// `NativeGLInterface.nativeReturnPressedFromOnScreenKeyboard` -- Enter on
-/// a single-line box, after the final text has been synced. Takes the
+/// `NativeGLInterface.nativeReturnPressedFromOnScreenKeyboard`: Enter on a
+/// single-line box, after the final text has been synced. Takes the
 /// `showKeyboard` handle, like `nativePassText`.
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` from the
-/// process's own `JavaVM`. `which` is handed to the engine unchecked, so
-/// it must be a handle `showKeyboard` issued, never
-/// [`SYNTHETIC_TEXTBOX_HANDLE`].
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it. `which` reaches the engine unchecked, so it must
+/// be a handle `showKeyboard` issued, never [`SYNTHETIC_TEXTBOX_HANDLE`].
 pub unsafe fn return_pressed(native: *mut c_void, which: i64) -> Result<(), String> {
     let mut err = vec![0u8; 512];
     // SAFETY: `err` outlives the call.
@@ -363,13 +290,9 @@ pub unsafe fn return_pressed(native: *mut c_void, which: i64) -> Result<(), Stri
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn pass_text(native: *mut c_void, which: i64, text: &str, flag: bool, cursor: i32) -> Result<(), String> {
     let t = CString::new(text).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
@@ -400,11 +323,9 @@ pub fn ime_state_generation() -> u32 {
     unsafe { cordial_ime_state_generation() }
 }
 
-/// The text `InputConnection.setState` last reported, i.e. what the engine
-/// itself currently believes the focused field contains — the "real"
-/// contents `android::input`'s reseed should prefer over `showKeyboard`'s
-/// one-shot byte array once a `setState` has actually been observed for
-/// the current focus.
+/// The focused field's contents as the engine last reported them through
+/// `InputConnection.setState`. Prefer it over `showKeyboard`'s one-shot bytes
+/// once a `setState` has been seen for the current focus.
 pub fn ime_state_text() -> String {
     let mut buf = vec![0u8; 4096];
     // SAFETY: `buf` is writable for its full length and outlives the call.
@@ -415,11 +336,8 @@ pub fn ime_state_text() -> String {
     String::from_utf8_lossy(&buf[..n as usize]).into_owned()
 }
 
-/// The selection `InputConnection.setState` last reported, as a
-/// `(start, end)` char-offset pair. Roblox's own text boxes are
-/// single-caret in practice, so `android::input` collapses this to
-/// `end` for its own caret; the pair is returned as-is in case a future
-/// caller needs a real selection range.
+/// The selection `InputConnection.setState` last reported, as `(start, end)` char
+/// offsets. Roblox's boxes are single-caret, so `android::input` uses `end`.
 pub fn ime_state_selection() -> (i32, i32) {
     let mut start: c_int = 0;
     let mut end: c_int = 0;
@@ -434,22 +352,10 @@ pub fn ime_state_selection() -> (i32, i32) {
 /// number it never made.
 pub const SYNTHETIC_TEXTBOX_HANDLE: i64 = 0x0063_6f72_6469_616c; // "cordial" in hex
 
-/// Synthesise a focused `NativeTextBoxInfo` exactly as the engine's own
-/// `showKeyboard`/`<init>` hook would -- for devctl's `fakefocus` verb,
-/// added alongside the multi-line `gtk::TextView` overlay so its GTK side
-/// can be exercised without a running game.
-///
-/// **Test-only, and the engine never calls this.**
-/// `native/android_classes.cpp` built `cordial_textbox_test_focus` for
-/// this module's own `textbox_info_arrives_slot_for_slot` test below, to
-/// prove the fifteen-slot layout survives the FFI boundary intact. This is
-/// the same round trip, made reachable from outside the crate so devctl
-/// can drive `WaylandWindow::sync_text_overlay`'s real placement and
-/// styling code with a `multiline=1` box on demand. A reading taken
-/// through it establishes that the GTK side does what the spec says --
-/// it establishes nothing about what shape of spec a real multi-line
-/// Roblox `TextBox` sends, which no capture in this project has yet held.
-/// Say so plainly wherever a reading taken this way is reported.
+/// Synthesise a focused `NativeTextBoxInfo` as the engine's `showKeyboard` hook
+/// would, for devctl's `fakefocus` verb. Test-only: a reading taken through it
+/// shows what the GTK side does with that spec, not what a real multi-line box
+/// sends, which has not been captured. Say so when reporting one.
 pub fn test_focus_textbox(handle: i64, text: &str, info: RawTextBoxInfo) {
     let text = CString::new(text.replace('\0', "")).unwrap_or_default();
     // SAFETY: `text` outlives the call, which only reads it, same as

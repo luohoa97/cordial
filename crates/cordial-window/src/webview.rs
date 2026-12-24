@@ -1,46 +1,22 @@
-//! The in-experience web window, as a dialog attached to the client.
+//! The in-experience web window, as a dialog attached to the client. Roblox keeps
+//! a browser inside itself (account settings, buying Robux, sign-in and more), and
+//! without it those buttons do nothing.
 //!
-//! Roblox keeps a browser inside itself (account settings, buying Robux, sign-in
-//! and more). Without it those buttons do nothing at all.
+//! Informed by mocktail's implementation, Copyright 2026 komaruworld, Apache-2.0;
+//! see `NOTICE` and `third_party/mocktail-webview/`. The security rules are theirs
+//! and live in [`crate::webview_policy`]; the window is Cordial's own. Apache-2.0
+//! section 4(b): a derived work, saying so.
 //!
-//! Informed by mocktail's implementation, Copyright 2026 komaruworld,
-//! Apache-2.0 — see `NOTICE` and `third_party/mocktail-webview/`. The security
-//! rules are theirs and live in [`crate::webview_policy`]; this file is Cordial's
-//! own window and does not share their structure. Apache-2.0 section 4(b): a
-//! derived work, saying so.
+//! An `AdwDialog` draws inside the parent's surface, and the engine's canvas is a
+//! subsurface *above* it (ADR-011), so the canvas must be lowered while a dialog
+//! from [`open`] is up (`webview_dialog_opened`/`closed` in `cordial-runtime`'s
+//! `android/wayland/placement.rs`). Why in-process and a dialog:
+//! `docs/analysis/webview-surface.md` section 5.
 //!
-//! ## Why a dialog
-//!
-//! The engine exports `getHideHeaderKey`, `getShowDomainAsTitleKey` and
-//! `getBackButtonVisibleKey`, which is chrome for an in-app overlay, not a
-//! browser window. An `AdwDialog` is attached to the client window.
-//!
-//! It draws inside the parent's surface, which the engine's canvas is a
-//! subsurface *above* (ADR-011), so the canvas has to be lowered while a dialog
-//! from [`open`] is up or the dialog is invisible. That is
-//! `WaylandWindow::webview_dialog_opened`/`webview_dialog_closed` in
-//! `cordial-runtime`'s `android/wayland/placement.rs`.
-//!
-//! ## Why in-process
-//!
-//! mocktail's web view is a separate process because its engine process has no
-//! GTK. Cordial's already has (ADR-011), so the view is a widget, a separate
-//! process could not present an attached dialog, and page isolation comes from
-//! WebKit's own web and network processes and sandbox.
-//! `docs/analysis/webview-surface.md` section 5 is the fuller version. It would
-//! be reconsidered if WebKit crashes were measured taking Cordial down.
-//!
-//! ## Security
-//!
-//! **Every bridge message is origin-checked.** This window is where a user signs
-//! in and pays. Every navigation goes through
-//! [`crate::webview_policy::evaluate`], and every bridge message is checked
-//! again against the page's *current* address (see [`open`]), since a page can
-//! navigate itself away after loading privileged, as mocktail's
-//! `IsPrivilegedBridgeAllowed` does.
-//!
-//! **A popup is not exempt**: [`install_popup_handling`] gives `window.open()`
-//! windows the same registration, policy and origin check.
+//! **Every bridge message is origin-checked**, since this is where a user signs in
+//! and pays: each navigation passes [`crate::webview_policy::evaluate`], and each
+//! message is checked against the page's *current* address. Popups get the same
+//! registration and checks ([`install_popup_handling`]).
 
 use adw::prelude::*;
 use gtk4::prelude::*;
@@ -50,30 +26,20 @@ use webkit6::prelude::*;
 
 use crate::{webview_captcha, webview_policy};
 
-/// The two message-handler names mocktail's bridge registers, kept identical
-/// here so a page written against either app's bridge finds the same handler
-/// name present (whether it gets an answer is the origin check, not this).
-/// Named in `third_party/mocktail-webview/webview_helper_policy.h`, itself
-/// citing `kExecuteRobloxHandler`/`kRobloxWkHybridHandler`.
+/// The two message-handler names mocktail's bridge registers
+/// (`third_party/mocktail-webview/webview_helper_policy.h`), so a page written for
+/// either app finds them. Whether it gets an answer is the origin check.
 const BRIDGE_EXECUTE_ROBLOX: &str = "executeRoblox";
 const BRIDGE_ROBLOX_WK_HYBRID: &str = "RobloxWKHybrid";
 
-/// A third handler name, ours alone -- never claimed to be part of Roblox's
-/// own contract. Registered and wired only when [`bridge_probe_enabled`], so
-/// [`bridge_shim`]'s probe instrumentation has somewhere to report what the
-/// page actually touches.
+/// Cordial's own third handler, not part of Roblox's contract. Registered only
+/// under [`bridge_probe_enabled`], for the shim's probe to report through.
 const BRIDGE_PROBE: &str = "cordialBridgeProbe";
 
-/// `CORDIAL_WEBVIEW_BRIDGE_PROBE=1`: instrument the page's own JS to see what it
-/// reaches for. Reports through [`BRIDGE_PROBE`] (console-to-stdout printed
-/// nothing on this build):
-///
-/// 1. `window.onerror`/`unhandledrejection`, so a thrown handler is visible.
-/// 2. A `Proxy` on `window.webkit.messageHandlers` naming every property the page
-///    asks for, including ones that come back `undefined`.
-/// 3. The same on `window.__globalRobloxAndroidBridge__`.
-///
-/// Off by default: it reports the page's own property accesses.
+/// `CORDIAL_WEBVIEW_BRIDGE_PROBE=1`: report through [`BRIDGE_PROBE`] what the
+/// page's JS reaches for: thrown errors, and property reads, including missing
+/// ones, on `window.webkit.messageHandlers` and
+/// `window.__globalRobloxAndroidBridge__`. Off by default.
 fn bridge_probe_enabled() -> bool {
     std::env::var_os("CORDIAL_WEBVIEW_BRIDGE_PROBE").is_some()
 }
@@ -88,62 +54,35 @@ const HYBRID_LAUNCH_LOG: &str = "cordialHybridLaunchLog";
 /// default is now the behaviour, not the diagnostic.
 const HYBRID_LAUNCH_DISABLE_VAR: &str = "CORDIAL_WEBVIEW_DISABLE_HYBRID_LAUNCH";
 
-/// Intercept `Roblox.Hybrid.Game.launchGame(payload, callback)`, on unless
-/// [`HYBRID_LAUNCH_DISABLE_VAR`] is set (issues #40 and #34: the Servers list's
-/// Join did nothing).
-///
-/// `Roblox.Hybrid` is the *page's own* object, so nothing native received the
-/// call. [`bridge_shim`] wraps `launchGame` once the page defines it: the
-/// original still runs, and the payload is also posted through `executeRoblox`,
-/// where `cordial_runtime::webview::forward_bridge_message` hands it to
-/// `deeplink::publish_hybrid_game_launch` rather than to
-/// `signalJavascriptCallback`, whose JSON-RPC shape it does not match. If
-/// `Roblox.Hybrid.Game` never appears nothing is wrapped and
-/// [`HYBRID_LAUNCH_LOG`] says so.
-///
-/// Measured joining the exact `instanceId` on public games; private servers are
-/// untested. `docs/analysis/app-bridge.md` section 9.
+/// Intercept `Roblox.Hybrid.Game.launchGame`, on unless
+/// [`HYBRID_LAUNCH_DISABLE_VAR`] is set (#40, #34: the Servers list's Join did
+/// nothing). `Roblox.Hybrid` is the *page's own* object, so [`bridge_shim`] wraps
+/// it: the original still runs, and the payload is also posted through
+/// `executeRoblox` and on to `deeplink::publish_hybrid_game_launch`. Private
+/// servers are untested. See `docs/analysis/app-bridge.md` section 9.
 fn hybrid_launch_enabled() -> bool {
     std::env::var_os(HYBRID_LAUNCH_DISABLE_VAR).is_none()
 }
 
-/// Where a bridge message goes once it has passed
-/// [`webview_policy::bridge_message_acceptable`] against the page's *current*
-/// address.
-///
-/// A callback because `cordial-runtime` depends on this crate, not the reverse.
-/// `bin/load/`'s `install_webview_presenter` installs a sink that forwards to
-/// `cordial_runtime::webview::forward_bridge_message`.
+/// Where a bridge message goes once it passes
+/// [`webview_policy::bridge_message_acceptable`] for the page's *current* address.
+/// A callback because `cordial-runtime` depends on this crate; `bin/load/`'s
+/// `install_webview_presenter` installs it.
 type BridgeSink = dyn Fn(&str) + Send + Sync;
 static BRIDGE_SINK: std::sync::OnceLock<std::sync::Arc<BridgeSink>> = std::sync::OnceLock::new();
 
 thread_local! {
-    /// The dialog most recently presented by [`open`], so a close that did not
-    /// originate from the user's own click on it -- the engine asking on
-    /// `close-window`, or `cordial_runtime::webview` deciding a join has actually
-    /// started -- has something to call `.close()` on. `None` once that dialog's
-    /// own `closed` signal has fired, by whichever path.
-    ///
-    /// Thread-local because GTK objects are `Rc`-refcounted, not atomically, and
-    /// so belong to the GTK main thread. [`open`] and [`close_current`] both run
-    /// there; a call from any other thread would find nothing open.
+    /// The dialog [`open`] last presented, so a close the user did not make (the
+    /// engine's `close-window`, or a join starting) can close it. Thread-local: GTK
+    /// objects belong to the GTK main thread, where [`open`] and [`close_current`]
+    /// run.
     static CURRENT_DIALOG: std::cell::RefCell<Option<adw::Dialog>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Close the currently-open web window, the same way a user dismissing it
-/// would, so everything already wired to `AdwDialog`'s own `closed` signal --
-/// `bin/load/`'s canvas-raise and its `report_window_closed` call to the engine
-/// -- still runs. Callers do not need a second, parallel "tell the engine it
-/// closed" step; that is the entire point of going through the same signal
-/// rather than reaching for a lower-level teardown.
-///
-/// Must be called from the GTK main thread, same as [`open`] itself --
-/// callers re-enter it via `glib::MainContext::default().invoke` first.
-///
-/// Returns `false`, and says why, both when there was nothing open to close
-/// and when `AdwDialog::close` itself declined the request -- either is worth
-/// seeing rather than folding into a single silent no-op, the discipline this
-/// whole module holds itself to for every other refusal.
+/// Close the open web window as a user would, so `closed` still runs
+/// `bin/load/`'s canvas raise and `report_window_closed`. GTK main thread only
+/// (re-enter via `glib::MainContext::default().invoke`). Returns `false`, and logs
+/// why, when nothing was open or the dialog declined.
 pub fn close_current() -> bool {
     let dialog = CURRENT_DIALOG.with_borrow(Option::clone);
     match dialog {
@@ -179,14 +118,8 @@ impl BridgeHandler {
     }
 }
 
-/// A one-word JS type name for `value`, for the rejection log below -- never
-/// the value itself, which may be whatever the page and the engine are
-/// mid-conversation about. `object` covers the case a page posted an object
-/// with no `command` string property, which reads identically to an
-/// `is_object()` failure in the log unless something distinguishes them; this
-/// does not distinguish that further because doing so would mean walking the
-/// object's own properties, and this function's whole job is to say what
-/// arrived without looking at what it says.
+/// A one-word JS type name for the rejection log. Never the value, which may be
+/// whatever the page and the engine are mid-conversation about.
 fn describe_value_shape(value: &webkit6::javascriptcore::Value) -> &'static str {
     if value.is_undefined() {
         "undefined"
@@ -210,11 +143,9 @@ fn describe_value_shape(value: &webkit6::javascriptcore::Value) -> &'static str 
 }
 
 fn forward_script_message(view: &webkit6::WebView, value: &webkit6::javascriptcore::Value, handler: BridgeHandler) {
-    // Match mocktail's two distinct handler contracts. executeRoblox posts an
-    // object whose complete JSON representation is the command; RobloxWKHybrid
-    // posts an envelope and the native receives only its string `command`.
-    // Treating both signals as the former was subtle: both handlers existed,
-    // the callback ran, and the engine still received the wrong bytes for Join.
+    // Two handler contracts, as in mocktail: `executeRoblox`'s command is the
+    // object's whole JSON, `RobloxWKHybrid`'s is the envelope's string
+    // `command`. The wrong one sends the engine the wrong bytes.
     let command = match handler {
         BridgeHandler::ExecuteRoblox if value.is_object() => value.to_json(0).map(|s| s.to_string()),
         BridgeHandler::RobloxWkHybrid if value.is_object() => value
@@ -224,14 +155,8 @@ fn forward_script_message(view: &webkit6::WebView, value: &webkit6::javascriptco
             .and_then(|bytes| std::str::from_utf8(bytes.as_ref()).ok().map(str::to_owned)),
         _ => None,
     };
-    // Named by handler and shaped by JS type, rather than a bare "malformed":
-    // this is the one place that distinguishes "a message arrived on this
-    // handler but was not the shape expected" from the silence a page
-    // opening a *second* window produces instead (see
-    // `install_popup_handling`'s doc) -- two failure modes that otherwise
-    // both read as "pressing the button did nothing". The type name is
-    // logged, never the value -- a JS type says nothing about what the page
-    // and the engine were mid-conversation about.
+    // Log the handler and the JS type, never the value. This tells a malformed
+    // message apart from the silence of an unanswered popup.
     let Some(command) = command.filter(|command| !command.is_empty()) else {
         tracing::warn!(
             target: "webview",
@@ -248,11 +173,9 @@ fn forward_script_message(view: &webkit6::WebView, value: &webkit6::javascriptco
         tracing::warn!(target: "webview", "rejected a bridge message (host {}): {reason}", verdict.host);
         return;
     }
-    // Named, not quoted: the module and function the page called, and the
-    // feature for a sign-in check, so a report says what the page asked of the
-    // app even without `bridge` tracing. A sign-in that stalls after the
-    // window opened was indistinguishable from one where the page never spoke
-    // (#83), and the difference is the whole diagnosis.
+    // Named, not quoted, so a report says what the page asked for even without
+    // `bridge` tracing; a stalled sign-in otherwise looks like a silent page
+    // (#83).
     let described = webview_policy::describe_command(&command).unwrap_or_else(|| "(not a hybrid command)".into());
     tracing::debug!(target: "webview", "bridge command {described} ({} bytes, via {})", command.len(), handler.name());
     report(|r| bump(&mut r.bridge, described));
@@ -269,18 +192,13 @@ fn forward_script_message(view: &webkit6::WebView, value: &webkit6::javascriptco
     acknowledge_captcha_event(view, &command);
 }
 
-/// Answer a security-check page's `CaptchaShown`/`CaptchaSuccess` command, and
-/// close the window once the user has passed.
+/// Answer a security-check page's `CaptchaShown`/`CaptchaSuccess` and close the
+/// window once the user has passed (see [`webview_captcha`]). The page waits for
+/// its `callbackID` to be answered in the page itself, or stays on "Verification
+/// complete" for ever (#83).
 ///
-/// Forwarding to the engine is not enough on its own: the page waits for its
-/// `callbackID` to be answered in the page itself, and a window that never
-/// answers is left on "Verification complete" for ever (#83). See
-/// [`webview_captcha`] for the command shape and where it comes from. Any
-/// other command is left alone.
-///
-/// **The page answering `true` is what closes the window**, not merely a
-/// `CaptchaSuccess` having arrived, so a page with no bridge to answer is not
-/// closed on a guess.
+/// **The page answering `true` is what closes the window**, not a `CaptchaSuccess`
+/// arriving.
 fn acknowledge_captcha_event(view: &webkit6::WebView, command: &str) {
     let Some(event) = webview_captcha::parse_captcha_event(command) else {
         return;
@@ -303,22 +221,16 @@ fn acknowledge_captcha_event(view: &webkit6::WebView, command: &str) {
     });
 }
 
-/// Install the sink [`open`]'s bridge handler forwards an approved message
-/// to. Only the first call takes effect — see `cordial_runtime::webview::
-/// set_presenter`'s doc for why two installations racing is a bug worth
-/// seeing rather than one that resolves itself silently.
+/// Install the sink [`open`] forwards approved messages to. Only the first call
+/// takes effect (see `cordial_runtime::webview::set_presenter`).
 pub fn set_bridge_sink(f: impl Fn(&str) + Send + Sync + 'static) {
     if BRIDGE_SINK.set(std::sync::Arc::new(f)).is_err() {
         tracing::warn!(target: "webview", "set_bridge_sink called twice; keeping the first sink installed");
     }
 }
 
-/// How the engine asked for the window to look.
-///
-/// Field names deliberately match the protocol's own keys — `hideHeader`,
-/// `showDomainAsTitle` — because the engine's `getHideHeaderKey()` and friends
-/// are what fill them, and a rename here would make the correspondence something
-/// a reader has to work out.
+/// How the engine asked for the window to look. Field names match the protocol's
+/// own keys (`hideHeader`, `showDomainAsTitle`).
 #[derive(Debug, Clone, Default)]
 pub struct WindowRequest {
     pub url: String,
@@ -326,39 +238,23 @@ pub struct WindowRequest {
     pub hide_header: bool,
     pub show_domain_as_title: bool,
     pub back_button_visible: bool,
-    /// A validated `.ROBLOSECURITY` value to seed this window's cookie jar
-    /// with before the first load, or `None` to open signed out.
-    ///
-    /// Deliberately not something this module fetches for itself. The runtime
-    /// owns the live cookie jar; the shared secret backend only knows its saved
-    /// form. `cordial_runtime::webview::extract_roblosecurity` does
-    /// the validation (RFC 6265 `cookie-octet`, a length bound) that has to
-    /// happen before a value reaches a `Set-Cookie` header; this field only
-    /// carries the already-checked result.
+    /// A validated `.ROBLOSECURITY` to seed the cookie jar with before the first load,
+    /// or `None` to open signed out. The runtime owns the live jar and validates the
+    /// value (`cordial_runtime::webview::extract_roblosecurity`) before it can reach a
+    /// `Set-Cookie` header.
     pub roblox_session_cookie: Option<String>,
     /// `dark`, `light` or `system`, for the site's own `RBXThemeOverride`
     /// cookie. The site otherwise keeps its theme in local storage, which this
     /// window starts without, so every page opened light whatever Roblox used.
     pub theme: Option<&'static str>,
-    /// The `User-Agent` this window should send, or `None` for WebKitGTK's default.
-    ///
-    /// With the default, roblox.com serves the desktop site with its own navigation
-    /// bar above the page the engine asked for. The string is the one
-    /// `cordial_runtime::webview::user_agent` hands out from
-    /// `native/init_params.cpp`, not a second copy.
+    /// The `User-Agent`, or `None` for WebKitGTK's default, under which roblox.com
+    /// serves the desktop site. From `cordial_runtime::webview::user_agent`.
     pub user_agent: Option<String>,
 }
 
-/// Open a web window for `request`, attached to `parent`.
-///
-/// Returns the dialog so a later `closeWindow` or `mutateWindow` can find it
-/// again; the protocol has both and neither can be served by a window that was
-/// opened and forgotten.
-///
-/// A request whose URL the policy refuses opens nothing and says why. Refusing
-/// loudly matters more here than elsewhere: silence is the failure mode this
-/// whole module exists to end, and "the window did not open" must never again be
-/// indistinguishable from "nobody was listening".
+/// Open a web window for `request`, attached to `parent`. Returns the dialog for a
+/// later `closeWindow` or `mutateWindow`. A URL the policy refuses opens nothing
+/// and says so, so it cannot look as though nobody was listening.
 pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) -> Option<adw::Dialog> {
     let policy = webview_policy::evaluate(&request.url);
     if !policy.allowed {
@@ -372,16 +268,9 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
         return None;
     }
 
-    // Ephemeral, deliberately: a `NetworkSession` built without a data
-    // directory keeps its cookie jar in memory and writes nothing to disk.
-    // ADR-012 already made Cordial's session store the desktop secret
-    // service rather than a file; a `WebKitWebsiteDataManager`'s own cookie
-    // jar on top of that would be a second copy of the same secret, on disk,
-    // that this project spent a whole ADR getting *out* of a file. A fresh
-    // session per `open()` call also settles the per-profile requirement
-    // without any extra bookkeeping: Cordial runs one profile per process
-    // (ADR-012's lock), so there is never a second window in this process for
-    // one session to leak into.
+    // Ephemeral: cookies stay in memory. ADR-012 keeps the session in the
+    // desktop secret service, and WebKit's own jar on disk would be a second
+    // copy of it. One profile per process, so no other window can share it.
     let network_session = webkit6::NetworkSession::new_ephemeral();
     if let Some(cookie_value) = &request.roblox_session_cookie {
         if let Some(cookie_manager) = network_session.cookie_manager() {
@@ -410,12 +299,9 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
         });
     }
 
-    // Registered whatever `policy` said about the opening url: what matters is the
-    // address a message arrives from, which is checked at that point, so a page
-    // that navigates away loses the bridge (mocktail's `IsPrivilegedBridgeAllowed`).
-    //
-    // Through [`register_bridge`] because popups need the identical registration
-    // ([`install_popup_handling`]).
+    // Registered whatever `policy` said about the opening url: each message is
+    // checked against the address it arrives from. Shared with popups
+    // ([`register_bridge`]).
     let user_content = webkit6::UserContentManager::new();
     register_bridge(&user_content);
 
@@ -451,25 +337,15 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     install_nav_probe(&view);
     install_window_report(&view);
 
-    // **A page opening a second window needs all of the above too.**
-    // `window.open()` and `target="_blank"` fire WebKit's `create` signal,
-    // which builds nothing and logs nothing unanswered.
-    // [`install_popup_handling`] answers it.
-    // `Clone::clone(parent)`, not `parent.clone()` -- `parent` is already a
-    // reference, and `&T` is unconditionally `Clone` in its own right (a
-    // trivial pointer copy), so `.clone()` on it resolves to *that* impl
-    // before ever considering `T`'s. The explicit trait form pins `Self = T`
-    // from the argument type instead, giving the owned widget `upcast` needs.
+    // `window.open()` and `target="_blank"` build nothing unless `create` is
+    // answered. `Clone::clone(parent)`, because `parent.clone()` would copy
+    // the reference rather than the widget.
     install_popup_handling(&view, Clone::clone(parent).upcast(), request.user_agent.clone());
 
-    // Whether the page decided it is running inside an app. roblox.com reads
-    // that from the User-Agent, and the answer decides whether anything the page
-    // does reaches the engine at all (#83): `Roblox.Hybrid.Bridge.isNative` is
-    // `false` under the default desktop identity and `true` under the Android
-    // hybrid one. Asked of every window, a couple of seconds after it finishes
-    // loading because the page builds `Roblox.Hybrid` after its own scripts run,
-    // and reported as a fact either way. A boolean read in the page's own world,
-    // which is where `Roblox` lives; it carries no address and no account.
+    // roblox.com decides from the User-Agent whether it runs inside an app,
+    // and as a desktop site nothing it does reaches the engine (#83). Log
+    // `Roblox.Hybrid.Bridge.isNative` for every window, a couple of seconds
+    // after loading because the page builds `Roblox.Hybrid` late.
     view.connect_load_changed(|v, event| {
         if event != webkit6::LoadEvent::Finished {
             return;
@@ -489,31 +365,23 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
         });
     });
 
-    // Whether this WebKitGTK build has WebAuthn, asked of a live page once per
-    // process: without it a passkey account cannot finish sign-in, and the failure
-    // is a silent exception in minified JS
+    // Ask once per process whether this WebKitGTK has WebAuthn: without it a
+    // passkey account fails sign-in with a silent exception
     // (`docs/analysis/webview-surface.md` section 9).
     //
     // Do not polyfill `navigator.credentials.get`: the page would believe an
-    // authenticator had been asked and had refused.
+    // authenticator had refused.
     view.connect_load_changed(|v, event| {
         if event != webkit6::LoadEvent::Finished {
             return;
         }
         static PROBED: std::sync::Once = std::sync::Once::new();
         PROBED.call_once(|| {
-            // Two type names and a boolean, and deliberately nothing else. A
-            // bare `typeof` cannot carry a session cookie, a one-time ticket
-            // or an address, which matters because the page this runs on is
-            // usually the sign-in page.
+            // Types and a boolean only: this page is usually the sign-in page.
             const PROBE: &str = "[typeof PublicKeyCredential, typeof navigator.credentials, \
                 String(window.isSecureContext)].join(' ')";
-            // Run in a named script world rather than the page's own. A world
-            // sees the real IDL bindings but not properties the page defined,
-            // so `window.PublicKeyCredential = function () {}` in the page
-            // cannot talk this diagnostic into reporting a capability the
-            // build does not have. The distinction costs one argument and the
-            // page in question is a sign-in page.
+            // A named script world, so a page's own `window.PublicKeyCredential`
+            // cannot fake a capability the build lacks.
             const WORLD: &str = "cordial-capability-probe";
             v.evaluate_javascript(PROBE, Some(WORLD), None, gtk4::gio::Cancellable::NONE, |r| match r {
                 Ok(value) => {
@@ -533,17 +401,11 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
                 Err(e) => tracing::warn!(target: "webview", "could not ask the page about WebAuthn: {e}"),
             });
 
-            // **`CORDIAL_WEBVIEW_BRIDGE_TEST=1`: make the page call the bridge**, to see
-            // the JS-to-engine direction work without a signed-in click. The message takes
-            // the same handler, policy, sink and `signalJavascriptCallback`; a working
-            // chain prints `forwarded a bridge message`.
-            //
-            // It runs in the page's own world, where the bridge global is injected.
-            //
-            // `=hybrid` instead calls the page's own
-            // `Roblox.Hybrid.Navigation.navigateToFeature` three seconds after the load,
-            // which tests whether the page believes it is in an app (#83). The plain test
-            // passes under any User-Agent.
+            // `CORDIAL_WEBVIEW_BRIDGE_TEST=1`: make the page call the bridge, to
+            // check the JS-to-engine path without a signed-in click; success logs
+            // `forwarded a bridge message`. `=hybrid` instead calls the page's own
+            // `Roblox.Hybrid.Navigation.navigateToFeature`, which tests whether it
+            // believes it is in an app (#83); `=1` passes under any User-Agent.
             if let Some(mode) = std::env::var_os("CORDIAL_WEBVIEW_BRIDGE_TEST") {
                 const SELF_TEST: &str = r#"(() => {
   const bridge = window.__globalRobloxAndroidBridge__;
@@ -583,17 +445,13 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
                 }
             }
 
-            // **`CORDIAL_WEBVIEW_CLICK_PROBE=1`: script a `.click()` on the Servers list's
-            // Join control** (issue #40), to tell a touch-only handler from a page that
-            // never calls the bridge.
+            // `CORDIAL_WEBVIEW_CLICK_PROBE=1`: click the Servers list's Join (#40),
+            // to tell a touch-only handler from a page that never calls the bridge.
             //
-            // Keep the scoping: only a leaf reading exactly "Join" whose ancestors carry
-            // "of N people max". A looser match would click promotional or paid "Join"
-            // buttons. It only dispatches `click`.
-            //
-            // The rows load after `load-changed == Finished`, and this binding cannot await
-            // a Promise, so it retries from Rust: five attempts, 1.5 s apart, and a click
-            // once sent is not retried.
+            // **Keep the scoping**: only a leaf reading exactly "Join" under "of N
+            // people max", since a looser match would click promotional or paid
+            // "Join" buttons. The rows load late, so Rust retries five times, 1.5 s
+            // apart.
             if std::env::var_os("CORDIAL_WEBVIEW_CLICK_PROBE").is_some() {
                 const CLICK_PROBE: &str = r#"(() => {
   const candidates = Array.from(document.querySelectorAll("*")).filter((el) => {
@@ -611,12 +469,8 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
   }
   return `no server-row Join element found yet (${candidates.length} bare "Join" text node(s) on the page)`;
 })()"#;
-                // Retries are scheduled from *inside* the completion callback,
-                // once this attempt's result is known -- scheduling them
-                // right after firing `evaluate_javascript` (which is
-                // fire-and-forget) would race its own async result and could
-                // schedule a follow-up attempt that clicks Join a second time
-                // after the first attempt already succeeded.
+                // Retries are scheduled from inside the completion callback, or one
+                // could click Join again after a success.
                 fn tick(v: webkit6::WebView, attempts_left: u32) {
                     v.evaluate_javascript(CLICK_PROBE, None, None, gtk4::gio::Cancellable::NONE, {
                         let v = v.clone();
@@ -676,13 +530,8 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     view.load_uri(&request.url);
     dialog.present(Some(parent));
 
-    // Tracked for [`close_current`], and untracked again the moment this
-    // dialog's own `closed` signal fires -- by any path, not only that
-    // function's -- so a stale handle here never outlives the window it
-    // names. Guarded by identity, not just by clearing unconditionally: a
-    // second `open()` call that presented a newer dialog before this one
-    // got around to closing must not have its entry erased by the older
-    // dialog's own belated signal.
+    // For [`close_current`]. `closed` untracks it only if it is still this
+    // dialog, so an older one's late signal does not erase a newer one.
     CURRENT_DIALOG.set(Some(dialog.clone()));
     // The dialog is the signal's argument and never a capture: a handler that
     // holds its own object keeps the dialog, the view and the page's web
@@ -699,15 +548,10 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     Some(dialog)
 }
 
-/// Take the page out of a web window that has closed, and then run `after`.
-///
-/// On Fedora 44 (GTK 4.22, libadwaita 1.9) the inside of a dialog drawn in an
-/// `AdwWindow` outlives the dialog, even when all it holds is a label. The page
-/// and its web process went on living in there.
-///
-/// Not from `closed` itself, which comes before the closing animation: the page
-/// would go blank while it is still sliding away. And not from the unmap, where
-/// taking out what has the focus makes GTK keep the empty dialog.
+/// Take the page out of a closed web window, then run `after`. On Fedora 44 (GTK
+/// 4.22, libadwaita 1.9) a dialog's contents outlive it, web process included.
+/// Not from `closed`, which precedes the closing animation, nor from unmap, where
+/// removing the focused widget makes GTK keep the empty dialog.
 fn empty_once_closed(dialog: &adw::Dialog, after: impl Fn() + Clone + 'static) {
     dialog.connect_closed(move |closed| {
         let after = after.clone();
@@ -860,13 +704,9 @@ fn hybrid_launch_prelude() -> String {
     }
 }
 
-/// The probe adds a `post` helper and wraps `window.webkit.messageHandlers`
-/// itself, so it has to run before the plain lookup below, and both live in
-/// one script -- two separate `UserScript`s at the same injection point run
-/// in registration order, but keeping the read-then-wrap sequencing in one
-/// string is the only way to be sure the wrap happens first without relying
-/// on that ordering guarantee. See [`bridge_probe_enabled`]'s doc for why
-/// this exists and what it reports.
+/// The probe adds a `post` helper and wraps `window.webkit.messageHandlers`, so it
+/// must run before the plain lookup: one script, not two `UserScript`s, to make
+/// that certain. See [`bridge_probe_enabled`].
 fn probe_prelude() -> String {
     if bridge_probe_enabled() {
         format!(
@@ -1057,43 +897,21 @@ fn bridge_object() -> String {
     }
 }
 
-/// The script every view needs, so `window.__globalRobloxAndroidBridge__` is in
-/// a popup as it is in [`open`]'s window.
-///
-/// WebKitGTK only exposes
-/// `window.webkit.messageHandlers.executeRoblox.postMessage(...)`. The page
-/// instead calls
+/// The script every view needs, popups included. WebKitGTK exposes only
+/// `window.webkit.messageHandlers.executeRoblox.postMessage`, but the page calls
 ///
 /// ```text
 /// window.__globalRobloxAndroidBridge__.executeRoblox(jsonString)
 /// ```
 ///
-/// and without that global it concludes it is not in an app and follows an
-/// ordinary link. It is one function taking a string, not an object with
-/// methods. Adapted from mocktail
+/// and without that global concludes it is not in an app. Adapted from mocktail
 /// (`src/webview/webview_helper_policy.cc`, Apache-2.0).
 ///
-/// `writable: false, configurable: false` so a page cannot replace the bridge;
-/// a no-op when the handler is absent rather than a global that swallows calls.
-/// Policy is still checked on every message, as this runs in the page's world.
-///
-/// **Never log the payload.**
-///
-/// The `if (!handler) return;` is not a race: `user-content-manager` is
-/// construct-only, so handlers and scripts are registered before any document
-/// exists.
+/// Not writable or configurable, so a page cannot replace it, and not defined
+/// without the handler. Policy is still checked on every message, as this runs in
+/// the page's world. **Never log the payload.** The `if (!handler) return;` is not
+/// a race: `user-content-manager` is construct-only.
 fn bridge_shim() -> String {
-    // Assembled and injected **before** `probe_prelude` below. The two used
-    // to fight over `window.Roblox` when both were on -- `BRIDGE_PROBE` once
-    // installed its own `get`/`set` pair on the same property -- but that
-    // wrapping is gone (it found the `Roblox.Hybrid.Game.launchGame` contract
-    // this file now implements directly, and keeping two independent
-    // watchers on one page object after the contract was known was a trap
-    // for the next person to touch this file, not a diagnostic worth
-    // shipping). `probe_prelude` no longer touches `window.Roblox` at all,
-    // so the ordering here is no longer load-bearing between the two; kept
-    // as the injection order regardless, since there is no reason to change
-    // it now that it does not matter.
     let hybrid_launch_prelude = hybrid_launch_prelude();
     let probe_prelude = probe_prelude();
     let bridge_object = bridge_object();
@@ -1116,42 +934,26 @@ fn bridge_shim() -> String {
     )
 }
 
-/// `CORDIAL_WEBVIEW_CONSOLE_LOG=1` -- ask WebKitGTK to write the page's own
-/// `console.log`/`warn`/`error` to Cordial's stdout
-/// (`enable-write-console-messages-to-stdout`).
-///
-/// Diagnostic only, for issue #40: if the Join button's own handler throws --
-/// a missing global, a rejected promise -- the page's own console is the
-/// fastest way to see that, faster than guessing at the bridge shape from
-/// outside. Off by default because a page's console output is exactly the
-/// kind of thing that can carry whatever the user was doing, unfiltered.
+/// `CORDIAL_WEBVIEW_CONSOLE_LOG=1`: write the page's console to stdout, for a
+/// button handler that throws (#40). Off by default because it can carry whatever
+/// the user was doing.
 fn console_log_enabled() -> bool {
     std::env::var_os("CORDIAL_WEBVIEW_CONSOLE_LOG").is_some()
 }
 
-/// `CORDIAL_WEBVIEW_PRESS_PROBE=1` -- count press events reaching the page.
-///
-/// Diagnostic only, for issue #293: a press-and-hold security check that
-/// would not respond at all. The probe reports what each frame can see about
-/// its own input (pointer type, touch points, `PointerEvent` presence) and
-/// counts `pointerdown`/`mousedown`/`touchstart` and their releases, with
-/// the hold duration between them. Zero counts while a user is pressing
-/// means the input never reached the page; a `pointerdown` that arrives
-/// with no `touchstart` on a page that only binds touch events means the
-/// challenge, not the window, is refusing the hold. Either way the answer is
-/// a fact about the page, not a guess about it.
+/// `CORDIAL_WEBVIEW_PRESS_PROBE=1`: count the press events reaching the page, for
+/// a press-and-hold check that does not respond (#293). Zero counts means the
+/// input never arrived; a `pointerdown` with no `touchstart` points at a
+/// touch-only challenge.
 fn press_probe_enabled() -> bool {
     std::env::var_os("CORDIAL_WEBVIEW_PRESS_PROBE").is_some()
 }
 
 const PRESS_PROBE: &str = "cordialPressProbe";
 
-/// [`press_probe_enabled`]'s script, as a `UserScript` injected at document
-/// start into **every frame**, since a press-and-hold challenge is likely in a
-/// cross-origin iframe. Each report carries the frame's `location.href` and
-/// whether it is the top frame. It only reports, through [`PRESS_PROBE`], which
-/// [`register_bridge`] registers only while the switch is on. The hold is timed
-/// within the frame, so a short hold differs from one that never arrived.
+/// [`press_probe_enabled`]'s script, injected into **every frame** since the
+/// challenge is likely a cross-origin iframe. It reports through [`PRESS_PROBE`],
+/// registered only while the switch is on, and times holds within the frame.
 fn press_probe_script() -> String {
     r#"(() => {
   const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cordialPressProbe;
@@ -1205,11 +1007,8 @@ fn press_probe_script() -> String {
         .to_string()
 }
 
-/// Register the two bridge handler names and inject [`bridge_shim`] into
-/// `user_content`. Shared between [`open`]'s own top-level view and
-/// [`create_popup_view`], because a popup with no bridge handlers registered
-/// is a popup a Roblox sign-in or payment flow cannot talk to -- the same
-/// silent gap this whole module exists to end, one level down.
+/// Register the bridge handlers and inject [`bridge_shim`]. Shared with popups,
+/// which a sign-in or payment flow could not talk to without it.
 fn register_bridge(user_content: &webkit6::UserContentManager) {
     for handler in [BRIDGE_EXECUTE_ROBLOX, BRIDGE_ROBLOX_WK_HYBRID] {
         if !user_content.register_script_message_handler(handler, None) {
@@ -1232,20 +1031,14 @@ fn register_bridge(user_content: &webkit6::UserContentManager) {
         tracing::warn!(target: "webview", "could not register the {HYBRID_LAUNCH_LOG} handler");
     }
 
-    // **`TopFrame` is load-bearing.** It pairs with the origin check in
-    // `forward_script_message`; changing one without the other opens a hole.
+    // **`TopFrame` is load-bearing.** `script-message-received` does not say
+    // which frame sent a message, so policy is checked against `view.uri()`,
+    // the top document. With `AllFrames` a third-party iframe could post a
+    // command and be judged as roblox.com
+    // (`docs/analysis/webview-surface.md` section 11).
     //
-    // `script-message-received` does not say which frame sent a message, so the
-    // policy is evaluated against `view.uri()`, the top document's address. With
-    // `TopFrame` that is the sender's by construction. With `AllFrames` any nested
-    // frame, including a third party's, could post a command and be judged as
-    // roblox.com (`docs/analysis/webview-surface.md` section 11). A bridge inside
-    // an iframe would need per-frame origin attribution, which this API does not
-    // obviously offer.
-    //
-    // `CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES=1` is diagnostic only, for finding out
-    // whether something does live in a frame. It widens injection with **no**
-    // origin attribution, so never ship it on.
+    // `CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES=1` is diagnostic only: it widens
+    // injection with **no** origin attribution, so never ship it on.
     let frames = if std::env::var_os("CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES").is_some() {
         tracing::info!(
             target: "webview",
@@ -1263,10 +1056,8 @@ fn register_bridge(user_content: &webkit6::UserContentManager) {
         &[],
         &[],
     ));
-    // The press probe is a separate script, and deliberately `AllFrames`
-    // regardless of `frames` above: it only reports, and the frame it is
-    // blind to is the one the measurement is about. Diagnostic only, and
-    // only while `CORDIAL_WEBVIEW_PRESS_PROBE` is set.
+    // A separate script, always `AllFrames`: it only reports, and a frame it
+    // cannot see is the one being measured.
     if press_probe_enabled() {
         user_content.add_script(&webkit6::UserScript::new(
             &press_probe_script(),
@@ -1278,13 +1069,9 @@ fn register_bridge(user_content: &webkit6::UserContentManager) {
     }
 }
 
-/// Wire `script-message-received` on `user_content` to [`forward_script_message`]
-/// for both handler names, reporting bridge messages that arrive on `view`.
-/// Split out from [`register_bridge`] because this half needs `view` itself
-/// (to know which page a message came from), which does not exist yet when
-/// `register_bridge` has to run -- `user-content-manager` is a construct-only
-/// property, so the manager and its handlers must be finished before
-/// `WebView::builder().build()`, and this half can only run after it.
+/// Wire `script-message-received` to [`forward_script_message`]. Separate from
+/// [`register_bridge`] because it needs `view`, which can only be built after the
+/// construct-only manager is finished.
 fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webkit6::WebView) {
     // Weakly: the view owns this manager, so a strong reference back would mean
     // neither is ever freed.
@@ -1299,10 +1086,6 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
             }
         });
     }
-    // The probe's own channel. Printed directly and unconditionally once a
-    // message arrives -- [`bridge_probe_enabled`] is already the opt-in, the
-    // same way `CORDIAL_WEBVIEW_CONSOLE_LOG` is its own gate, so there is no
-    // second flag to check here.
     if bridge_probe_enabled() {
         user_content.connect_script_message_received(Some(BRIDGE_PROBE), move |_manager, value| {
             let text = value
@@ -1355,14 +1138,10 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
 
 // ---------------------------------------------------- what a report needs, always
 //
-// #293 took a round trip to learn the reporter's GPU, which variables changed
-// anything, and that the page had accepted the hold and then been refused.
-// None of that needed an opt-in. What follows runs for every window `open`
-// builds, prints no query string, cookie or page text, and touches nothing
-// inside the page: presses are counted from GTK's side, because the challenge
-// pages look for injected script (HUMAN's own documentation says so), and an
-// instrument that changes the verdict is not one. The in-page probe
-// ([`press_probe_enabled`]) stays opt-in for that reason.
+// Runs for every window `open` builds, prints no query string, cookie or
+// page text, and touches nothing inside the page (#293). Challenge pages
+// look for injected script, so presses are counted from GTK's side and the
+// in-page probe ([`press_probe_enabled`]) stays opt-in.
 
 /// One web window's account of itself, printed as one line when it closes.
 #[derive(Default)]
@@ -1478,10 +1257,9 @@ fn install_window_report(view: &webkit6::WebView) {
         );
     });
 
-    // Capture phase and always `Proceed`: it sees each press before WebKit
-    // does and never keeps one from it. This is what separates "the press
-    // never reached the window" from "WebKit had it and nothing visible
-    // happened", which in #293 took a second report to ask.
+    // Capture phase and always `Proceed`: it sees each press before WebKit and
+    // keeps none, telling "never reached the window" from "WebKit had it"
+    // (#293).
     let presses = gtk4::EventControllerLegacy::new();
     presses.set_propagation_phase(gtk4::PropagationPhase::Capture);
     presses.connect_event(|_, event| {
@@ -1516,10 +1294,8 @@ fn install_window_report(view: &webkit6::WebView) {
         }
     });
 
-    // Host and masked path, never the query: a sign-in address can carry a
-    // one-time ticket. An answer outside 2xx/3xx is printed as it happens,
-    // because "the page answered and the server refused it" (Sober #2413's
-    // 403 from `challenge/v1/continue`) is the line that ends a diagnosis.
+    // Host and masked path, never the query, which can hold a one-time ticket.
+    // An answer outside 2xx/3xx is printed as it happens.
     view.connect_resource_load_started(|_, resource, request| {
         let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
         let host = host_of(&uri);
@@ -1580,24 +1356,14 @@ fn finish_window_report() {
     );
 }
 
-/// Approve or refuse a navigation, or a request for a new window, against
-/// [`webview_policy::evaluate`]. On every view, [`open`]'s and each popup's, so
-/// a redirect or `window.open()` is judged as strictly as a first load.
-///
-/// `NewWindowAction` is checked here as well as in `create`
-/// ([`install_popup_handling`]), so a refused popup leaves a log line.
-/// `INFERRED`, from WebKit's documentation: an unanswered decision defaults to
-/// `use`.
+/// Approve or refuse a navigation or new-window request against
+/// [`webview_policy::evaluate`], on every view, popups included.
+/// `NewWindowAction` is checked here too so that a refused popup logs. `INFERRED`,
+/// from WebKit's documentation: an unanswered decision defaults to `use`.
 fn install_navigation_policy(view: &webkit6::WebView) {
     view.connect_decide_policy(|_, decision, kind| {
-        // `Response` decisions (whether to render a fetched response inline
-        // or hand it off, e.g. as a download) were never even logged before
-        // this branch -- the function fell straight through to `return
-        // false` below, which is why a join implemented as "navigate to a
-        // launcher URL and inspect what comes back" would have left no trace
-        // at all. Reported under [`nav_probe_enabled`] only; the decision
-        // itself (`false`, WebKitGTK's own documented default) is
-        // unchanged -- this is visibility, not a new policy.
+        // `Response` decisions are logged only under the nav probe: a join
+        // that reads a launcher URL's response would otherwise leave no trace.
         if nav_probe_enabled() && kind == webkit6::PolicyDecisionType::Response {
             if let Some(resp) = decision.downcast_ref::<webkit6::ResponsePolicyDecision>() {
                 let uri = resp.response().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
@@ -1625,15 +1391,8 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             .unwrap_or_default();
         let verdict = webview_policy::evaluate(&uri);
         if verdict.allowed {
-            // The refused branch below has always logged unconditionally --
-            // AGENTS.md's rule that a refusal must never look like silence.
-            // An *allowed* navigation had no equivalent, so a join that
-            // navigates somewhere Cordial's own policy happily accepts (its
-            // own `roblox.com` origin, say, via a URL this file never
-            // thought to name) would still look exactly like nothing
-            // happened. Gated because most navigations are unremarkable and
-            // logging all of them unconditionally would just be noise on
-            // every ordinary page load.
+            // Allowed navigations are logged only under the nav probe, being
+            // mostly noise; refusals below are always logged.
             if nav_probe_enabled() {
                 tracing::info!(
                     target: "webview",
@@ -1648,12 +1407,8 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             } else {
                 "navigation"
             };
-            // The path too: "scheme about host none" could not say whether a
-            // refused `about:` address was `srcdoc`, `blank#...` or something
-            // else, and that was the whole question when a sign-in check kept
-            // failing (see `webview_policy::evaluate`).
-            // `loggable_path` drops the query and fragment and masks
-            // identifiers, so this carries no ticket.
+            // The path too, which tells `about:srcdoc` from `about:blank#...`.
+            // `loggable_path` drops query and fragment.
             report(|r| r.blocked += 1);
             tracing::warn!(
                 target: "webview",
@@ -1682,14 +1437,8 @@ fn install_nav_probe(view: &webkit6::WebView) {
     if !nav_probe_enabled() {
         return;
     }
-    // Confirms the premise [`install_scheme_probe`] relies on: that *this*
-    // view answers to the same `WebContext` the scheme handlers are
-    // registered on, so "no scheme request arrived" means the page never
-    // tried one rather than that this file registered a handler on a
-    // context nothing here actually uses. Compared by pointer identity
-    // (`ToGlibPtr`) rather than trusting a language-level `==`, since
-    // nothing in this file had previously checked whether `WebContext`
-    // implements that meaningfully.
+    // Checks that this view uses the `WebContext` the scheme handlers are on,
+    // so "no scheme request" means the page never tried. Compared by pointer.
     match (view.web_context(), webkit6::WebContext::default()) {
         (Some(a), Some(b)) => {
             use glib::translate::ToGlibPtr;
@@ -1717,13 +1466,8 @@ fn install_nav_probe(view: &webkit6::WebView) {
             "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): load-changed {event:?} uri={uri}"
         );
     });
-    // One subresource can fire many of these (a redirect chain, a retried
-    // fetch), so each request gets its own `uri` captured into its own
-    // `finished`/`failed` closures rather than re-reading `resource.uri()`
-    // later -- WebKit reuses the same `WebResource` object across a
-    // redirect and updates its `uri` property in place, which would report
-    // the *final* address for a request that actually started somewhere
-    // this file needed to see.
+    // Capture `uri` per request: WebKit reuses the `WebResource` across a
+    // redirect and updates its `uri`, which would report only the final one.
     view.connect_resource_load_started(|_v, resource, request| {
         let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
         tracing::info!(
@@ -1793,18 +1537,11 @@ fn install_scheme_probe() {
     });
 }
 
-/// Answer WebKit's `create` signal, fired by `window.open()` or a
-/// `target="_blank"` link. Unanswered, the default builds nothing and logs
-/// nothing. A sign-in or payment popup needs the same bridge and policy as a
-/// top-level window.
-///
+/// Answer WebKit's `create` signal (`window.open()`, `target="_blank"`), which
+/// otherwise builds and logs nothing. A popup needs the same bridge and policy.
 /// Modelled on mocktail's `OnCreatePopup`/`CreateSurface`
-/// (`third_party/mocktail-webview/mocktail_webview_helper.cc`, Apache-2.0),
-/// which wires `create`, `ready-to-show` and `close` and reuses its own view
-/// construction, as [`create_popup_view`] does.
-///
-/// `chrome_parent` is what [`open`] presents its dialog against; libadwaita
-/// stacks further dialogs on it without transient-for bookkeeping.
+/// (`third_party/mocktail-webview/mocktail_webview_helper.cc`, Apache-2.0).
+/// `chrome_parent` is what [`open`] presents against.
 fn install_popup_handling(view: &webkit6::WebView, chrome_parent: gtk4::Widget, user_agent: Option<String>) {
     view.connect_create(move |parent_view, action| {
         let uri = action.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
@@ -1823,18 +1560,12 @@ fn install_popup_handling(view: &webkit6::WebView, chrome_parent: gtk4::Widget, 
     });
 }
 
-/// Build the view, dialog and bridge for one `window.open()` popup, and present
-/// it when WebKit says it is ready.
+/// Build the view, dialog and bridge for a popup, presented on `ready-to-show`
+/// since the view has not navigated or been sized yet (as mocktail does).
 ///
 /// `related_view`, not a fresh `NetworkSession`: a popup must share the parent's
-/// cookie jar to be usable for sign-in or payment. mocktail's `CreateSurface`
-/// does the same and asserts the session matches.
-///
-/// The user agent is set explicitly; nothing here has measured whether it would
-/// be inherited.
-///
-/// Not presented at once: the view has not navigated or been sized yet.
-/// `ready-to-show` is the signal, as in mocktail's `OnReadyToShow`.
+/// cookie jar for sign-in or payment. The user agent is set explicitly, since
+/// inheritance is unmeasured.
 fn create_popup_view(
     parent_view: &webkit6::WebView,
     chrome_parent: gtk4::Widget,
@@ -1843,24 +1574,15 @@ fn create_popup_view(
     let user_content = webkit6::UserContentManager::new();
     register_bridge(&user_content);
 
-    // No `.settings(&settings)` construct property here, unlike [`open`]'s own
-    // view -- mocktail's `CreateSurface` never passes one at construction
-    // either, for a related or an unrelated view; it applies its equivalent
-    // (`ConfigureWebView`) to `webkit_web_view_get_settings()` afterwards in
-    // both cases. Matched here rather than risk an untested interaction
-    // between `related-view` and a `settings` construct property this crate
-    // never had reason to try before.
+    // No `settings` construct property, unlike [`open`]: mocktail applies them
+    // afterwards for related views, and the combination is untried here.
     let view = webkit6::WebView::builder()
         .related_view(parent_view)
         .user_content_manager(&user_content)
         .hexpand(true)
         .vexpand(true)
         .build();
-    // Fully qualified, because `settings()` is ambiguous on a `WebView`: GTK's
-    // `WidgetExt` offers one returning `gtk::Settings` and WebKit's `WebViewExt`
-    // offers this one returning `Option<webkit6::Settings>`. Left bare it fails
-    // to compile with E0034, and the `Some(..)` pattern below only makes sense
-    // for the WebKit one.
+    // Fully qualified: GTK's `WidgetExt::settings` makes a bare call ambiguous.
     if let Some(settings) = webkit6::prelude::WebViewExt::settings(&view) {
         settings.set_enable_developer_extras(false);
         if let Some(ua) = &user_agent {
@@ -1886,10 +1608,10 @@ fn create_popup_view(
     dialog.set_content_width(900);
     dialog.set_content_height(700);
 
-    // WebKit keeps the reference its `create` signal returns in a plain pointer
-    // and never drops it (`webkitWebViewCreateNewPage`, 2.54), so the view, and
-    // the page in it, would outlive the window. Dropping it here instead would
-    // be one too many the day WebKit does.
+    // WebKit never drops the reference its `create` signal returns
+    // (`webkitWebViewCreateNewPage`, 2.54), so the view would outlive the
+    // window. Dropping it here instead would be one too many the day WebKit
+    // does.
     let kept = view.downgrade();
     empty_once_closed(&dialog, move || {
         if let Some(view) = kept.upgrade() {
@@ -1932,10 +1654,8 @@ fn create_popup_view(
 mod tests {
     use super::*;
 
-    /// The struct is filled from the engine's own keys, so a field quietly
-    /// changing meaning would be a real bug. This only pins the defaults, which
-    /// are the conservative ones: no chrome hidden, no domain forced, no back
-    /// button, which is what an empty request should produce.
+    // Pins the conservative defaults: no chrome hidden, no domain forced, no
+    // back button.
     #[test]
     fn a_default_request_hides_nothing_and_forces_nothing() {
         let r = WindowRequest::default();
@@ -1951,14 +1671,8 @@ mod tests {
         assert!(r.user_agent.is_none());
     }
 
-    /// `open()` itself needs a live GTK/Wayland display to construct a
-    /// `WebKitWebView` and is not exercised here for the same reason no test
-    /// in this file has ever called it: `cargo test` runs headless, with no
-    /// compositor for `gtk::init` to attach to. The two bridge handler names
-    /// are pinned on their own, because a typo here silently produces a page
-    /// that can call `window.webkit.messageHandlers.executeRoblox` and get
-    /// nothing back with no error anywhere -- the exact failure mode this
-    /// whole module exists to end.
+    /// `open()` needs a live display, so only the handler names are pinned: a typo
+    /// leaves a page posting to nothing, with no error.
     #[test]
     fn the_bridge_handler_names_match_mocktails() {
         assert_eq!(BRIDGE_EXECUTE_ROBLOX, "executeRoblox");
@@ -1974,9 +1688,7 @@ mod tests {
         assert_eq!(BridgeHandler::RobloxWkHybrid.name(), BRIDGE_ROBLOX_WK_HYBRID);
     }
 
-    /// Pure-function coverage for the one part of [`register_bridge`] that
-    /// does not need a live display: the shim text itself still installs the
-    /// global the page actually calls, under the handler name WebKitGTK's
+    /// The shim still installs the global the page calls, under the handler name
     /// `postMessage` is registered against.
     #[test]
     fn the_bridge_shim_installs_the_android_bridge_global() {

@@ -25,23 +25,14 @@ extern "C" {
     );
 }
 
-/// The fifteen values arriving in the slots they were sent to, with
-/// C++ naming the members on its side and Rust naming them again on
-/// this one. That is what makes the two layouts have to agree: a test
-/// that handed a Rust-built struct to `cordial_textbox_focused` and
-/// read it back passes with the mirror shifted by a field, because
-/// nothing between the two ever looks inside.
+/// The fifteen values arrive in the slots they were sent to. C++ names the
+/// members on its side and Rust again on this one, so a shifted mirror fails; a
+/// round trip of a Rust-built struct would pass with it shifted. Every value is
+/// distinct so a one-slot drift cannot go unseen. It says nothing about what a
+/// slot means.
 ///
-/// Every value is distinct so a drift of one slot cannot land on an
-/// equal number and go unseen.
-///
-/// This says nothing about which slot means what — that is the engine's
-/// to answer, not this crate's.
-///
-/// One test rather than several: the focused box is process-wide state,
-/// and the test harness runs tests on threads, so two of these would
-/// race each other into an intermittent failure of exactly the kind
-/// this repository has already spent time chasing.
+/// One test, not several: the focused box is process-wide state and tests run on
+/// threads.
 #[test]
 fn textbox_info_arrives_slot_for_slot() {
     let text = CString::new("hello").expect("no interior NUL");
@@ -77,10 +68,9 @@ fn textbox_info_arrives_slot_for_slot() {
     // over a box that no longer has focus.
     assert_eq!(focused_textbox_info(), None);
 
-    // A focus the engine supplied no spec for reports none rather than
-    // a zeroed box, and does not resurrect the previous box's numbers.
-    // Nothing has run `NativeTextBoxInfo.<init>` in this process, so
-    // the last-built fallback is empty too.
+    // A focus with no spec from the engine reports none, not a zeroed box or the
+    // previous box's numbers. Nothing here has run `NativeTextBoxInfo.<init>`,
+    // so the last-built fallback is empty too.
     // SAFETY: `text` outlives the call; a null spec is the documented
     // "the engine gave us nothing" case.
     unsafe { cordial_textbox_focused(7, text.as_ptr(), std::ptr::null()) };

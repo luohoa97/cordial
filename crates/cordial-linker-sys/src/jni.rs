@@ -42,18 +42,15 @@ pub fn local_refs() -> usize {
 
 /// Call Roblox's `JNI_OnLoad` with the process JavaVM.
 ///
-/// Any C++ exception is caught on the far side: letting one cross the FFI
-/// boundary gives a core dump and no explanation.
+/// A C++ exception is caught on the far side: one crossing the FFI boundary is
+/// an unexplained core dump.
 ///
 /// # Safety
 ///
-/// `f` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `f` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `f` must be the live `JNI_OnLoad` export of a `libroblox.so` that Cordial has
+/// `dlopen`'d and never `dlclose`s, resolved with [`crate::Library::symbol`] or
+/// the module-level dlsym equivalent. Nothing here can check that it is not a
+/// stale or wrong pointer.
 pub unsafe fn call_on_load(f: *mut c_void) -> Result<i32, String> {
     let mut err = vec![0u8; 512];
     // SAFETY: `f` is libroblox's JNI_OnLoad export; `err` is a live buffer of

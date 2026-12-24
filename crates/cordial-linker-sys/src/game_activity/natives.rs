@@ -1,21 +1,15 @@
 use super::*;
 
 /// A static native on a named class taking up to three `String` arguments.
-///
-/// `NativeSettingsInterface.nativeSetFilesDirectory` and friends are how the
-/// app tells the engine which directories it owns. Nothing here called them,
-/// so the engine resolved `appData`, `cache`, `http` and `sounds` against the
-/// working directory instead of absolute storage.
+/// `NativeSettingsInterface.nativeSetFilesDirectory` and friends tell the engine
+/// which directories it owns; without them it resolves `appData`, `cache` and
+/// the rest against the working directory.
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn call_static_strings(native: *mut c_void, class_name: &str, args: &[&str]) -> Result<(), String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
     let owned: Vec<CString> =
@@ -40,20 +34,14 @@ pub unsafe fn call_static_strings(native: *mut c_void, class_name: &str, args: &
     }
 }
 
-/// A static, zero-argument native returning `boolean`. Added purely to
-/// observe `NativeSettingsInterface.nativeIsLuaLoginEnabled()`'s own
-/// verdict for `docs/design/sign-in.md` — diagnostic-only, does not drive
-/// any UI or enter any credentials.
+/// A static, zero-argument native returning `boolean`, such as
+/// `NativeSettingsInterface.nativeIsLuaLoginEnabled()`.
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn call_static_bare_bool(native: *mut c_void, class_name: &str) -> Result<bool, String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
     let mut out: c_int = -1;
@@ -75,21 +63,15 @@ pub unsafe fn call_static_bare_bool(native: *mut c_void, class_name: &str) -> Re
     }
 }
 
-/// A static, zero-argument native returning `String`.
-///
-/// `JNILinkingProtocol`'s message and field names are read this way — see
-/// `native/deeplink.cpp`. Purely a read of a constant the engine already
-/// holds; nothing is passed in.
+/// A static, zero-argument native returning `String`, which is how
+/// `JNILinkingProtocol`'s message and field names are read
+/// (`native/deeplink.cpp`).
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn call_static_ret_string(native: *mut c_void, class_name: &str) -> Result<String, String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
     let mut out = vec![0u8; 512];
@@ -112,21 +94,15 @@ pub unsafe fn call_static_ret_string(native: *mut c_void, class_name: &str) -> R
     }
 }
 
-/// `maybeHandleColdStartProtocolLaunch(String) -> boolean`, on whichever of
-/// `JNIBaseUrlProtocol` / `JNIWebLoginProtocol` is named.
-///
-/// The returned boolean is the engine's own answer to "did I take this
-/// URL", and it is the only honest signal Cordial has about a deep link.
+/// `maybeHandleColdStartProtocolLaunch(String) -> boolean` on
+/// `JNIBaseUrlProtocol` or `JNIWebLoginProtocol`. The boolean is the only honest
+/// signal that the engine took a deep link.
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn cold_start_protocol_launch(native: *mut c_void, class_name: &str, url: &str) -> Result<bool, String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
     let u = CString::new(url).map_err(|e| e.to_string())?;
@@ -154,13 +130,9 @@ pub unsafe fn cold_start_protocol_launch(native: *mut c_void, class_name: &str, 
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn protocol_init(native: *mut c_void, class_name: &str) -> Result<(), String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
@@ -174,25 +146,15 @@ pub unsafe fn protocol_init(native: *mut c_void, class_name: &str) -> Result<(),
     }
 }
 
-/// A static native taking one `String` and returning one —
-/// `MessageBus.getLastRaw(String)`, which is how a publish is checked
-/// rather than assumed.
-/// A static native taking two `String`s and returning `String`.
-///
-/// `MessageBus.getMessageId(protocolName, methodId)` composes a bus id this
-/// way. Asking the engine to compose it is the point: a subscriber that
-/// spelled the id itself would be guessing at a constant the engine owns,
-/// and would find out by never receiving anything.
+/// A static native taking two `String`s and returning `String`:
+/// `MessageBus.getMessageId(protocolName, methodId)`. The engine composes the
+/// bus id, because a subscriber that spelled it wrong would just hear nothing.
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn call_static_two_strings_ret_string(
     native: *mut c_void,
     class_name: &str,
@@ -225,15 +187,14 @@ pub unsafe fn call_static_two_strings_ret_string(
     }
 }
 
+/// A static native taking one `String` and returning one, such as
+/// `MessageBus.getLastRaw(String)`, which checks that a publish landed.
+///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn call_static_string_ret_string(
     native: *mut c_void,
     class_name: &str,
@@ -268,13 +229,9 @@ pub unsafe fn call_static_string_ret_string(
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn call_static_bool_string(
     native: *mut c_void,
     class_name: &str,
@@ -302,20 +259,15 @@ pub unsafe fn call_static_bool_string(
     }
 }
 
-/// A static native taking one `android.app.Activity` --
-/// `NativeGLInterface.initMaquettesSDK(Activity)`. The Activity is a fresh
-/// instance of Cordial's own class, the same kind the app-bridge
-/// parameter objects carry as `vrContext`.
+/// A static native taking one `android.app.Activity`, such as
+/// `NativeGLInterface.initMaquettesSDK`. Cordial passes a fresh instance of its
+/// own class, the kind the app-bridge parameter objects carry as `vrContext`.
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn call_static_activity(native: *mut c_void, class_name: &str) -> Result<(), String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
@@ -332,13 +284,9 @@ pub unsafe fn call_static_activity(native: *mut c_void, class_name: &str) -> Res
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn call_bare(native: *mut c_void) -> Result<(), String> {
     let mut err = vec![0u8; 512];
     // SAFETY: as above.

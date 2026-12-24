@@ -2,15 +2,10 @@ use super::*;
 
 /// Install what `GameActivity.bootstrapTheApp()` runs.
 ///
-/// The engine calls that method from inside `initializeNativeCode` and reads
-/// its flags verdict on the next line, so this has to be installed before
-/// [`init`] rather than after it. Delivering the settings after
-/// `initializeNativeCode` returned is what Cordial did for months, and it is
-/// why the verdict was always `onFlagsFailed` no matter what the document
-/// contained: the engine had already asked and been told nothing.
-///
-/// Passing `None` restores the previous behaviour, which is the control for
-/// any measurement of this.
+/// Call it before [`initialize`]: the engine calls that method from inside
+/// `initializeNativeCode` and reads its flags verdict on the next line, so
+/// settings delivered afterwards always give `onFlagsFailed`. `None` removes
+/// it, which is the control for any measurement.
 pub fn set_bootstrap(f: Option<extern "C" fn()>) {
     // SAFETY: stores a function pointer the C++ side only ever reads.
     unsafe { cordial_set_bootstrap(f) }
@@ -37,13 +32,9 @@ pub fn start(handle: i64, width: i32, height: i32, format: i32) -> Result<(), St
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn activity_lifecycle(native: *mut c_void, activity: &str) -> Result<(), String> {
     let a = CString::new(activity).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
@@ -58,13 +49,9 @@ pub unsafe fn activity_lifecycle(native: *mut c_void, activity: &str) -> Result<
 
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn initialize(
     native: *mut c_void,
     internal_path: &str,
@@ -117,19 +104,11 @@ pub fn lifecycle(handle: i64, native_name: &str) -> Result<Option<()>, String> {
     }
 }
 
-/// Every native the engine has registered on `class_name`, and where each
-/// points, or an empty list when it has registered none.
-///
-/// **This answers a question that has been argued rather than looked up.**
-/// A native registered through `RegisterNatives` never appears in `nm -D`,
-/// so an exported-symbol table says nothing about whether the engine drives
-/// a class -- and `docs/analysis/handover.md` concluded for weeks that voice chat's
-/// downlink "cannot be written" from exactly that absence. Cordial has
-/// depended on the distinction since `terminateNativeCode` (see
-/// `native/game_activity.cpp`) without being able to see it.
-///
-/// The pointer is reported beside the name because "registered" and
-/// "registered to something real" are different claims.
+/// Every native the engine has registered on `class_name` and where each points,
+/// or empty when none. `RegisterNatives` entries never appear in `nm -D`, so the
+/// export table says nothing about whether the engine drives a class. The
+/// pointer is given because "registered" and "registered to something real" are
+/// different claims.
 pub fn registered_natives(class_name: &str) -> String {
     let Ok(c) = CString::new(class_name) else {
         return String::new();
@@ -158,6 +137,9 @@ pub fn surface_resized(handle: i64, format: i32, width: i32, height: i32) -> Res
     }
 }
 
+/// `onWindowFocusChangedNative(hasFocus)`. [`start`] already sends `true` at
+/// bring-up; this is for the `false` Android sends just before `onPauseNative`
+/// when a run ends.
 pub fn window_focus(handle: i64, focused: bool) -> Result<Option<()>, String> {
     let mut err = vec![0u8; 512];
     // SAFETY: `handle` came from `initialize`; `err` is a live buffer.
@@ -189,13 +171,9 @@ pub fn surface_redraw_needed(handle: i64) -> Result<Option<()>, String> {
     }
 }
 
-/// `GameActivity.setInputConnectionNative` — hands the engine the
-/// `InputConnection` it will later call `setState`/`setSoftKeyboardActive`/
-/// `restartInput` on. Meant to be driven once, early (see the call site in
-/// `bin/load/`), not per frame — a second call would construct and register a
-/// second `InputConnection` C++ side, but the engine keeps calling back on
-/// whichever one it saw first, so nothing after the first call would ever
-/// be reached anyway.
+/// `GameActivity.setInputConnectionNative`: hands the engine the
+/// `InputConnection` it later calls `setState` and friends on. Call it once,
+/// early: the engine keeps calling back on the first one it saw.
 pub fn set_input_connection(handle: i64) -> Result<Option<()>, String> {
     let mut err = vec![0u8; 512];
     // SAFETY: `err` outlives the call.

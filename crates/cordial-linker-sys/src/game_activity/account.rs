@@ -1,17 +1,12 @@
 use super::*;
 
-/// Hand the framework layer the identity its Java mirrors answer from.
+/// Hand the framework layer the signed-in identity that
+/// `NativeUserJavaInterface` and `StartAppParams` answer from. Takes no engine
+/// symbol, but must run before `nativeAppBridgeV2StartAppWithParams`, which
+/// copies four of these fields once and never asks again.
 ///
-/// `NativeUserJavaInterface` and `StartAppParams` both report who is signed
-/// in, and both used to report nobody. They live in `native/`, not in
-/// `libroblox.so`, so this call takes no engine symbol and has no ordering
-/// constraint against the engine — only against
-/// `nativeAppBridgeV2StartAppWithParams`, which copies four of these fields
-/// into the app-start parameters once and never asks again.
-///
-/// A username identifies a person. It crosses this boundary as bytes and is
-/// never printed on either side; see `crate::identity` in `cordial-runtime`
-/// for the rest of that reasoning.
+/// A username identifies a person: it is never printed on either side. See
+/// `identity` in `cordial-runtime`.
 pub fn identity_publish(
     user_id: i64,
     username: &str,
@@ -59,13 +54,9 @@ pub fn identity_set_sinks(on_login: unsafe extern "C" fn(*const c_char), on_logo
 
 /// A cookie jar on its way between the engine and the profile directory.
 ///
-/// A newtype rather than a `String` because the difference matters exactly
-/// once, in the diagnostic that gets added at three in the morning. The
-/// value is a live session: printing it to a log, a trace or a panic
-/// message hands somebody's account to whoever reads that log. `Debug`
-/// therefore reports the length and nothing else, so the careless thing to
-/// write is also the safe thing, and getting at the real bytes takes a
-/// deliberate call to [`Jar::expose`].
+/// The value is a live session, so anybody who reads it in a log owns the
+/// account. `Debug` reports only the length, and reading the bytes takes a
+/// deliberate [`Jar::expose`].
 pub struct Jar(String);
 
 impl Jar {
@@ -94,23 +85,18 @@ impl std::fmt::Debug for Jar {
     }
 }
 
-/// `JNICookieProtocol.updateOnSetCookieHandler` — hand the engine an object
-/// to call when a response carries `Set-Cookie`.
+/// `JNICookieProtocol.updateOnSetCookieHandler`: hand the engine an object to
+/// call when a response carries `Set-Cookie`.
 ///
-/// `sink` receives the *host* the cookies came from, never the cookies. See
-/// `native/cookies.cpp` for why that split is where it is: the host is
-/// extracted before anything else reads the URL, because the query string
-/// of a Roblox URL can carry a one-time authentication ticket.
+/// `sink` receives the *host* the cookies came from, never the cookies. The host
+/// is extracted before anything else reads the URL, because a Roblox query
+/// string can carry a one-time authentication ticket (`native/cookies.cpp`).
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn cookies_register_handler(
     native: *mut c_void,
     sink: unsafe extern "C" fn(*const c_char),
@@ -131,21 +117,15 @@ pub unsafe fn cookies_register_handler(
 
 /// `NativeSettingsInterface.nativeGetCookiesForDomain(String) -> String`.
 ///
-/// The buffer is large because the alternative is worse. A jar that does
-/// not fit is reported as an error naming its size rather than truncated:
-/// half a cookie still parses as a cookie, and the engine would accept it
-/// on the next launch and fail authentication for a reason with no visible
-/// relationship to a buffer.
+/// A jar that does not fit the buffer is an error, not truncated: half a cookie
+/// still parses, and the next launch would fail authentication with no visible
+/// cause.
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn cookies_for_domain(native: *mut c_void, class_name: &str, domain: &str) -> Result<Jar, String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
     let dom = CString::new(domain).map_err(|e| e.to_string())?;

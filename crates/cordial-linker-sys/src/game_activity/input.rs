@@ -2,12 +2,9 @@ use super::*;
 
 /// Deliver a synthesised mouse pointer event through `onTouchEventNative`.
 ///
-/// `action` is an Android `MotionEvent.ACTION_*` constant. Returns
-/// `Ok(Some(consumed))` on success; `Ok(None)` if `onTouchEventNative` has
-/// not been registered yet, which happens for every call that arrives
-/// before `initializeNativeCode` has finished — a normal race during
-/// startup, not a failure. `x`/`y` are window-relative pixels, matching the
-/// `dpiScale = 1.0` Cordial reports in `PlatformParams`.
+/// `action` is an Android `MotionEvent.ACTION_*`; `x`/`y` are window pixels.
+/// `Ok(Some(consumed))` on success, `Ok(None)` while the native is not yet
+/// registered, which is normal during startup.
 #[allow(clippy::too_many_arguments)]
 pub fn touch(
     handle: i64,
@@ -44,14 +41,10 @@ pub fn touch(
     }
 }
 
-/// One finger on the glass, as the C side receives it.
-///
-/// Mirrors `CordialTouchContact` in `native/game_activity.cpp`; the two
-/// definitions are the same three words in the same order and have to stay
-/// that way. `id` is Android's stable *pointer id*, not the position of
-/// this contact in the slice — the slice's order is the pointer *index*,
-/// and the two stop agreeing the moment a finger that is not the last one
-/// lifts.
+/// One finger on the glass. Mirrors `CordialTouchContact` in
+/// `native/game_activity.cpp`: same three words, same order. `id` is Android's
+/// stable pointer id, not the position in the slice (the pointer index), and the
+/// two diverge once a finger other than the last one lifts.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchContact {
@@ -60,14 +53,12 @@ pub struct TouchContact {
     pub y: f32,
 }
 
-/// Deliver a set of finger contacts through `onTouchEventNative`.
+/// Deliver finger contacts through `onTouchEventNative`.
 ///
 /// `contacts` is every contact still on the glass in pointer-index order,
-/// including the one being lifted on an up action — Android reports a
-/// departing pointer in the array of the event that says it left. `action`
-/// is already packed with the pointer index for `ACTION_POINTER_DOWN`/`_UP`;
-/// `android::input` owns that arithmetic. See `touch`'s doc comment for the
-/// `Ok(None)` convention.
+/// including one lifting in an up action, as Android does. `action` already has
+/// the pointer index packed for `ACTION_POINTER_DOWN`/`_UP`. `Ok(None)` as in
+/// [`touch`].
 pub fn touch_multi(
     handle: i64,
     action: i32,
@@ -184,13 +175,9 @@ pub fn key(
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn pass_key_event(
     native: *mut c_void,
     down: bool,
@@ -223,13 +210,9 @@ pub unsafe fn pass_key_event(
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn pass_mouse_move(native: *mut c_void, x: f32, y: f32, dx: f32, dy: f32) -> Result<(), String> {
     let mut err = vec![0u8; 512];
     // SAFETY: `native` is the exported JNI native; `err` outlives the call.
@@ -245,13 +228,9 @@ pub unsafe fn pass_mouse_move(native: *mut c_void, x: f32, y: f32, dx: f32, dy: 
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn pass_mouse_button(native: *mut c_void, x: f32, y: f32, down: bool, button: i32) -> Result<(), String> {
     let mut err = vec![0u8; 512];
     // SAFETY: as above.
@@ -273,19 +252,14 @@ pub unsafe fn pass_mouse_button(native: *mut c_void, x: f32, y: f32, down: bool,
     }
 }
 
-/// `NativeInputInterface.nativePassMouseWheel(F,F,F)` — the wheel's
-/// equivalent of [`pass_mouse_button`], and the call Cordial had never
-/// made. `delta` is in detents, positive away from the user.
+/// `NativeInputInterface.nativePassMouseWheel(F,F,F)`, the wheel's equivalent of
+/// [`pass_mouse_button`]. `delta` is in detents, positive away from the user.
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn pass_mouse_wheel(native: *mut c_void, x: f32, y: f32, delta: f32) -> Result<(), String> {
     let mut err = vec![0u8; 512];
     // SAFETY: as above.
@@ -297,23 +271,16 @@ pub unsafe fn pass_mouse_wheel(native: *mut c_void, x: f32, y: f32, delta: f32) 
     }
 }
 
-/// `NativeInputInterface.nativePassInput(I,F,F,I,I,I)` — one finger, one
-/// call.
-///
-/// The descriptor is read out of this build's dex; the three `action`
-/// values are `INFERRED` from mocktail. See `cordial_input_pass_input` in
-/// `native/game_activity.cpp` for both, and `android::input::TOUCH_*` for
-/// the constants themselves.
+/// `NativeInputInterface.nativePassInput(I,F,F,I,I,I)`: one finger, one call. The
+/// descriptor is from this build's dex; the three `action` values are
+/// `INFERRED` from mocktail (see `cordial_input_pass_input` in
+/// `native/game_activity.cpp`).
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn pass_input(
     native: *mut c_void,
     pointer_id: i32,
