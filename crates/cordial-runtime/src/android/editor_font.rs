@@ -1,46 +1,25 @@
 //! Draw the text editor in the font the engine asked for.
 //!
-//! The editor is a `gtk::Text` placed on top of a box the engine drew, so the
-//! string is re-rendered by a different text stack the moment it appears. The
-//! family has to match, and so does the size, which the engine gives in its own
-//! font's metrics (see [`parse_mappings`] on `fromRbxFontRatio`). This matters
-//! because the engine stops drawing the box's own text while it is focused, so
-//! during editing these glyphs are the visible text.
+//! The editor is a `gtk::Text` over a box the engine drew, and the engine stops
+//! drawing that box's own text while it is focused, so these glyphs are the
+//! visible text: family and size have to match. The font id is the `font` int of
+//! `NativeTextBoxInfo` (slot order taken from mocktail,
+//! `src/jnivm/jnivm.cc:4016-4024`, Apache-2.0), mapped to a file by
+//! `assets/android/fonts/font-mappings.json`.
 //!
 //! **Nothing here vendors a Roblox asset and nothing may**, the id table
-//! included, which is why there is no id-to-family literal below beyond
-//! [`SOURCE_SANS_FALLBACKS`]. Fonts and table are read from the APK the *user*
-//! supplied; extracted files land in the cache and are rewritten only when their
-//! size differs.
+//! included: fonts and table are read from the APK the *user* supplied, and the
+//! only id-to-file literals are [`SOURCE_SANS_FALLBACKS`].
 //!
-//! ## Where the font id comes from
+//! The shipped table does not cover every `Enum.Font`, so a fallback is
+//! mandatory, and slant is allowed only to ids that mean it ([`ITALIC_IDS`]).
+//! Family, weight and slant come from `FcFreeTypeQuery` on the extracted file,
+//! not from `content/fonts/families/*.json`, whose names and weights disagree
+//! with what Pango resolves (`docs/analysis/log-text-entry.md`).
 //!
-//! `NativeTextBoxInfo`, the styling spec handed to `showKeyboard`, has an `int`
-//! field `font`, and `assets/android/fonts/font-mappings.json` maps it to a file.
-//! It is constructor slot 9 (the six int arguments are `xAlignment, yAlignment,
-//! textColor, font, textInputType, returnKeyType`, a fact taken from mocktail,
-//! `src/jnivm/jnivm.cc:4016-4024`, Apache-2.0, and credited); [`font_slot`]
-//! defaults to it and `slot_value` reads positionally. Reading `TextBox.FontFace`
-//! from the DataModel is out of scope (ADR-001, ADR-003).
-//!
-//! ## Traps
-//!
-//! **The shipped table does not cover every `Enum.Font`**: ids 0, 3, 4 and 5 have
-//! no row, and 3 to 5 are `SourceSans` and its weights, so a fallback is
-//! mandatory. [`SOURCE_SANS_FALLBACKS`] answers those three, and the file is
-//! still checked against what the id means. **Slant is allowed only to ids that
-//! mean it** ([`ITALIC_IDS`]). Ids with no face of their own draw upright, weight
-//! 400.
-//!
-//! **Family, weight and slant come from `FcFreeTypeQuery` on the extracted file,
-//! not from `content/fonts/families/*.json`**, whose names and weights disagree
-//! with what Pango will resolve against (`docs/analysis/log-text-entry.md`).
-//!
-//! [`install`] registers one font at window creation; the rest are extracted and
-//! registered together on the first lookup, so a launch does not pay for it and a
-//! family is never handed to Pango before its file is in fontconfig.
-//! `FcConfigAppFontAddFile` is reached through `dlsym`, so fontconfig is not a
-//! build-time dependency of this crate.
+//! [`install`] registers one font at window creation; the rest are registered on
+//! first lookup, so a launch does not pay for them. fontconfig is reached through
+//! `dlsym`, so it is not a build-time dependency.
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
@@ -48,94 +27,60 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 /// What fontconfig calls Roblox's UI font, and therefore what Pango wants.
-/// Confirmed with `fc-query` against the shipped file rather than assumed from
-/// the filename: the file is `BuilderSans-Regular.otf`, the family is
-/// `Builder Sans`.
 pub const FAMILY: &str = "Builder Sans";
 
 const ASSET: &str = "content/fonts/BuilderSans-Regular.otf";
 const MAPPINGS: &str = "android/fonts/font-mappings.json";
 const FONT_ASSET_DIR: &str = "content/fonts/";
 
-/// The `Enum.Font` ids whose manifest row is genuinely a slanted face.
-///
-/// Roblox documents the numbering publicly
-/// (create.roblox.com/docs/reference/engine/enums/Font): `SourceSansItalic` is
-/// 6 and no other member is italic. An id outside this list that resolves to
-/// a slanted file is therefore a wrong answer -- a renumbered manifest, or a
-/// family match landing on the one italic file in a family -- and is refused
-/// rather than drawn, because "upright regular when unsure" is the failure a
-/// reader of the text can ignore and slanted text in a chat box is not.
+/// The `Enum.Font` ids whose manifest row is genuinely slanted: only
+/// `SourceSansItalic`, 6. Any other id resolving to a slanted file is a wrong
+/// answer (a renumbered manifest, or a bad family match) and is refused, since
+/// drawing upright when unsure is the harmless failure.
 const ITALIC_IDS: [i32; 1] = [6];
 
-/// Ids the APK's manifest has no row for, although each is a plain Source
-/// Sans Pro face the archive ships, as `(id, file, OpenType weight)`.
-///
-/// `SourceSans` (3), `SourceSansBold` (4) and `SourceSansLight` (5) are the
-/// engine's default family for an unstyled box and the manifest skips them.
-/// Left unanswered they drew in Builder Sans, which is a different typeface,
-/// while the neighbouring ids 6 and 16 drew in Source Sans Pro -- so a game
-/// that restyled one box from Source Sans to Source Sans Italic changed
-/// typeface as well as slant. The ids come from Roblox's public `Font` enum
-/// and the file names from the archive's own `content/fonts/` listing; the
-/// family, weight and slant are still read out of the staged file by
-/// fontconfig, and the weight here is only what the result is checked
-/// against. A file that reads as anything else is not used, and the id keeps
-/// drawing in the default face rather than in a face nobody checked.
+/// Ids the APK's manifest has no row for although each is a Source Sans Pro face
+/// the archive ships, as `(id, file, OpenType weight)`: `SourceSans` (3), Bold
+/// (4) and Light (5), the engine's default family for an unstyled box.
+/// Unanswered they drew in another typeface. The weight is only what the file as
+/// fontconfig reads it is checked against; a mismatch is not used.
 const SOURCE_SANS_FALLBACKS: [(i32, &str, i32); 3] =
     [(3, "SourceSansPro-Regular.ttf", 400), (4, "SourceSansPro-Bold.ttf", 700), (5, "SourceSansPro-Light.ttf", 300)];
 
-/// The id whose manifest row names the Source Sans family, borrowed for its
-/// size ratio by the ids in [`SOURCE_SANS_FALLBACKS`]. `INFERRED`: the
-/// manifest gives 6 and 16 different ratios, so the number is a closest guess
-/// from the unhinted-weight sibling and not a measurement of ids 3-5.
+/// The id whose size ratio the [`SOURCE_SANS_FALLBACKS`] ids borrow.
+/// `INFERRED`: the manifest gives 6 and 16 different ratios, so this is a guess
+/// for ids 3 to 5, not a measurement.
 const SOURCE_SANS_RATIO_ID: i32 = 6;
 
-/// A face the editor can ask Pango for: everything needed to name one shipped
-/// font file unambiguously.
-///
-/// Family alone is not enough and that is not a hypothetical. The 46 files the
-/// mapping references collapse to 38 fontconfig families -- four files are
-/// `Builder Sans`, four are `Montserrat`, two `Source Sans Pro`, two `Arimo` --
-/// so ids 46, 47, 48 and 49 all name the same family and differ only in weight.
-/// Setting family alone would draw Roblox's Medium, Bold and ExtraBold boxes in
-/// Regular.
+/// One shipped font file, as Pango can ask for it. Family alone is not enough:
+/// several files share one (ids 46 to 49 are all `Builder Sans`), so setting
+/// only the family would draw Medium and Bold boxes in Regular.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
     /// The family string as fontconfig reads it out of the file.
     pub family: String,
-    /// OpenType/CSS weight -- 400 regular, 700 bold. `FcWeightToOpenType`
-    /// converts fontconfig's own scale (80, 200, 210) into this one, because
-    /// Pango's `Weight` is in OpenType units and confusing the two would ask
-    /// for weight 80, which is Thin.
+    /// OpenType/CSS weight, 400 regular and 700 bold, which is what Pango's
+    /// `Weight` takes. fontconfig's own scale differs (80 is Regular there and
+    /// Thin here).
     pub weight: i32,
     pub italic: bool,
     /// The manifest's `fromRbxFontRatio` for this id, or `1.0` when nothing
-    /// closer to the truth is known -- see [`parse_mappings`] for what this
-    /// corrects and why it was not applied for a long time.
+    /// closer to the truth is known (see [`parse_mappings`]).
     pub from_rbx_font_ratio: f32,
 }
 
 impl Face {
     /// The face to draw with when nothing better is known: Roblox's UI font at
-    /// regular weight. Used before the table is built, when the archive cannot
-    /// be read, and for every id that has no row.
-    ///
-    /// `from_rbx_font_ratio` is `1.0` here deliberately: this face names no id,
-    /// so there is no row to read a ratio from, and inventing one would be a
-    /// second guess stacked on the first rather than a correction.
+    /// regular weight. The ratio is `1.0` because there is no id row to read one
+    /// from.
     fn default_face() -> Face {
         Face { family: FAMILY.to_owned(), weight: 400, italic: false, from_rbx_font_ratio: 1.0 }
     }
 }
 
-/// Register Roblox's UI font with the process, returning the family name for
-/// the editor to ask for.
-///
-/// `None` on any failure, and every caller must treat that as "use whatever
-/// Pango would have used". A missing font is a cosmetic mismatch; refusing to
-/// draw an editor over it would make typing invisible, which is the bug this
-/// whole path exists to fix.
+/// Register Roblox's UI font, returning the family name for the editor to ask
+/// for. On `None` the caller uses whatever Pango would: a mismatched font is
+/// cosmetic, but no editor would make typing invisible.
 pub fn install() -> Option<&'static str> {
     let path = stage(ASSET)?;
     if !register(&path) {
@@ -146,22 +91,14 @@ pub fn install() -> Option<&'static str> {
     Some(FAMILY)
 }
 
-/// Whether [`install`] actually got [`FAMILY`] into fontconfig.
-///
-/// Read by [`default_face`], which must not name a family Pango cannot resolve.
-/// Asking for an unregistered family draws *something* -- Pango substitutes
-/// silently -- so a face built on the constant when the constant was never
-/// registered is a value that looks resolved and is not, which is the same
-/// class of mistake as a stub returning success.
+/// Whether [`install`] actually got [`FAMILY`] into fontconfig. Read by
+/// [`registered_default`]: Pango substitutes silently for an unregistered
+/// family, so a face naming it would only look resolved.
 static DEFAULT_REGISTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The face for a font id the engine named, or `None` when the id has no row in
-/// the APK's own table.
-///
-/// A `None` is a real answer and not a failure to look: it means this build
-/// ships no file for that id, which is what a marketplace font looks like from
-/// here -- see the note on [`log_unresolved`]. The caller draws the default
-/// face and says which id it could not resolve, rather than drawing nothing.
+/// The face for a font id the engine named. `None` means this build ships no
+/// file for it, as for a marketplace font (see [`log_unresolved`]); the caller
+/// draws the default face.
 pub fn face_for_id(id: i32) -> Option<&'static Face> {
     let face = table().by_id.get(&id);
     if let Some(face) = face {
@@ -170,15 +107,9 @@ pub fn face_for_id(id: i32) -> Option<&'static Face> {
     face
 }
 
-/// Say once, per distinct id, which face an id was drawn in.
-///
-/// Not under `input::text` tracing, because the report this exists for could
-/// not be answered without it: text drawn slanted in one game's chat box
-/// needed the number the game asked for, and a person who plays on a desktop
-/// launcher is not going to start a terminal with a trace variable set. The
-/// client's output goes into the logs `Report a Problem` saves, so a line here
-/// reaches the issue without anybody being asked to do anything. It names the
-/// id and the face and carries nothing the player typed.
+/// Say once per id which face it was drawn in. Not behind `input::text` tracing:
+/// a bug report from the launcher has to carry the id without anybody setting a
+/// variable. Names the id and face, never anything typed.
 fn log_resolved(id: i32, face: &Face) {
     static SEEN: OnceLock<Mutex<HashSet<i32>>> = OnceLock::new();
     let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
@@ -194,50 +125,29 @@ fn describe_resolved(id: i32, face: &Face) -> String {
     format!("id {id} is drawn in {} weight {}{}", face.family, face.weight, if face.italic { " italic" } else { "" })
 }
 
-/// The face to use for an id that resolved to nothing, or `None` when there is
-/// no face this process can honestly claim.
-///
-/// Prefers the row the archive gives for the font the editor already draws with
-/// -- so if a future build renumbers or reweights Builder Sans, this follows.
-/// Falls back to the constant only when [`install`] actually registered it, and
-/// otherwise gives `None`, which puts the caller back on the process-wide
-/// family exactly as it behaved before per-box fonts existed.
+/// The face for an id that resolved to nothing. Prefers the archive's own row
+/// for [`FAMILY`], else the constant if [`install`] registered it, else `None`,
+/// which leaves the caller on the process-wide family.
 pub fn default_face() -> Option<&'static Face> {
     table().default.as_ref()
 }
 
-/// Every candidate slot, in the order the trace prints them.
-///
-/// Five, not six: slot 8 is `textColor`, pinned by a packed ARGB value nothing
-/// else in the class could be, and slots 0-4 are the floats. Slot 10 is on the
-/// list even though `wayland/textbox.rs` already reads it as `textInputType` for the
-/// password mask, because that reading is itself `INFERRED` from the same
-/// single login capture and this is the experiment that would disprove it.
+/// Every candidate slot, in the order the trace prints them. Slot 8 is
+/// `textColor` and 0 to 4 are floats. Slot 10 (`textInputType` in
+/// `RawTextBoxInfo`) stays listed so that reading can be tested.
 pub const CANDIDATE_SLOTS: [u8; 5] = [6, 7, 9, 10, 11];
 
 /// The slot `native/android_classes.cpp` guesses, and this module's default.
 ///
-/// **`INFERRED`, and weakly.** It rests on one capture of two Login-screen
-/// boxes in which slot 9 read 46 on both and never varied, and 46 is the id the
-/// shipped table gives for `BuilderSans-Regular.otf`, which is what the login
-/// screen visibly draws. That is consistent but it is not discriminating: slot
-/// 6 read 0 on both, `Enum.Font.Legacy` is 0, and a constant is consistent with
-/// any field that happens not to vary between two boxes on one screen.
+/// **`INFERRED`**: slot 9 read 46 (`BuilderSans-Regular.otf`) on two login-screen
+/// boxes, and mocktail's constructor order agrees (see `RawTextBoxInfo`).
 const DEFAULT_FONT_SLOT: u8 = 9;
 
 /// Which constructor slot to read the font id out of.
 ///
-/// `CORDIAL_TEXTBOX_FONT_SLOT=<6|7|9|10|11>` overrides it, and
-/// `CORDIAL_TEXTBOX_FONT_SLOT=none` turns per-box fonts off entirely so the
-/// editor draws the default family the way it did before this existed. The
-/// switch is here because the slot is genuinely unknown and settling it takes a
-/// person in a game that restyled a box: with it, a wrong default is one
-/// variable away from right and the control -- the same session with the
-/// feature off -- costs nothing. Without it, every attempt is a rebuild.
-///
-/// Rejected values fall back loudly rather than silently, on the same reasoning
-/// as `CORDIAL_WHEEL_SCALE`: a quietly ignored slot reads as "per-box fonts
-/// still do not work".
+/// `CORDIAL_TEXTBOX_FONT_SLOT=<6|7|9|10|11>` overrides it and `none` turns
+/// per-box fonts off, so the unknown slot can be settled in a game without a
+/// rebuild. A rejected value is logged, not quietly ignored.
 pub fn font_slot() -> Option<u8> {
     static SLOT: OnceLock<Option<u8>> = OnceLock::new();
     *SLOT.get_or_init(|| {
@@ -273,13 +183,9 @@ fn parse_font_slot(raw: Option<&str>) -> Result<Option<u8>, String> {
     }
 }
 
-/// The value of one constructor slot, by number.
-///
-/// Deliberately a match on the slot number rather than an index into the
-/// struct: `RawTextBoxInfo` mixes floats and ints, the float slots have no font
-/// id in them under any reading, and a numeric index would happily hand back
-/// slot 3 reinterpreted as an integer. Slots that cannot carry an id return
-/// `None` rather than a plausible number.
+/// The value of one constructor slot, by number. A match rather than an index,
+/// so that a slot that cannot carry an id returns `None` and not a float read as
+/// an integer.
 pub fn slot_value(info: &cordial_linker_sys::game_activity::RawTextBoxInfo, slot: u8) -> Option<i32> {
     match slot {
         6 => Some(info.x_alignment),
@@ -297,19 +203,10 @@ pub fn font_id(info: &cordial_linker_sys::game_activity::RawTextBoxInfo) -> Opti
     slot_value(info, font_slot()?)
 }
 
-/// Say once, per distinct id, that an id could not be resolved.
-///
-/// **Once, because this is called on every keystroke.** The editor is re-styled
-/// each time the overlay is rebuilt, so a per-call line would bury the log of a
-/// chat session in one repeated sentence.
-///
-/// And it is said at all because the alternative is the lie this project's
-/// rules are about. An unresolvable id is not noise: the shipped table stops at
-/// 51 and `Enum.Font.Unknown` is 100, which is the value a GUI object's legacy
-/// `Font` takes when its `FontFace` has no enum member -- a marketplace or
-/// custom font. Cordial cannot draw that one through this channel at all (the
-/// class declares no string field and a Java `int` cannot hold an asset id), so
-/// the number in this line is the whole of what a bug report has to go on.
+/// Say once per id that it could not be resolved. Once, because the editor is
+/// restyled on every keystroke. Said at all because a custom or marketplace font
+/// reads as `Enum.Font.Unknown` (100), and the number is all a bug report has to
+/// go on.
 pub fn log_unresolved(id: i32, drawn: Option<&Face>) {
     static SEEN: OnceLock<Mutex<HashSet<i32>>> = OnceLock::new();
     let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
@@ -353,14 +250,9 @@ fn registered_default() -> Option<Face> {
     DEFAULT_REGISTERED.load(std::sync::atomic::Ordering::Acquire).then(Face::default_face)
 }
 
-/// Build the id-to-face table once, on first use.
-///
-/// Everything that can go wrong here ends in a table that is empty or short
-/// rather than a failed launch, because none of it is worth refusing to draw an
-/// editor over. A font that would not register is *absent* from the table
-/// rather than present with a guessed family -- a row claiming a family Pango
-/// cannot resolve is a stub that lies, and the editor would silently draw
-/// something else while the log said it had found the right one.
+/// Build the id-to-face table once, on first use. Failures leave it short rather
+/// than failing the launch. A font that would not register is absent, never
+/// present under a guessed family.
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(build_table)
@@ -388,11 +280,9 @@ fn build_table() -> Table {
         }
     };
 
-    // Stage and register each distinct file once, and remember the failures as
-    // well as the successes. Two ids share a file in this build --
-    // `Arimo-Regular.ttf` is both 1 and 50 -- so without the `None` entries a
-    // file that would not register is retried per id and counted twice, and the
-    // summary line below then reports more unusable files than there are.
+    // Each file is staged and registered once, failures remembered too: ids
+    // share files (`Arimo-Regular.ttf` is 1 and 50), so a failure would
+    // otherwise be retried and counted twice.
     let mut faces: BTreeMap<String, Option<Face>> = BTreeMap::new();
     let load = |file: &str| -> Option<Face> {
         stage(&format!("{FONT_ASSET_DIR}{file}")).filter(|path| register(path)).and_then(|path| query_face(&path))
@@ -432,22 +322,14 @@ fn build_table() -> Table {
     Table { by_id, default }
 }
 
-/// Turn the manifest's rows and what fontconfig read out of each file into the
-/// id-to-face table.
-///
-/// A row whose file would not register is absent, not guessed. And a row that
-/// resolves to a slanted file for an id that is not one of [`ITALIC_IDS`] is
-/// dropped with a line saying so: `Face::italic` is read from the file, and a
-/// family with a single italic member is exactly where a wrong id-to-file
-/// pairing would draw slanted text with nothing in the log to explain it.
+/// Join the manifest's rows with what fontconfig read from each file. A row whose
+/// file would not register is absent, and a slanted file for an id outside
+/// [`ITALIC_IDS`] is dropped with a log line.
 fn rows_to_faces(entries: &[(i32, String, f32)], faces: &BTreeMap<String, Option<Face>>) -> BTreeMap<i32, Face> {
     let mut by_id = BTreeMap::new();
     for (id, file, ratio) in entries {
-        // The file cache is keyed on filename, because staging and registering
-        // is the expensive, per-*file* step and two ids can share a file. The
-        // ratio is a per-*id* row, so it is stamped onto this id's own copy
-        // rather than folded into the cache, which would silently give a
-        // second id the first one's number.
+        // Faces are cached per file but the ratio is per id, so it is stamped on
+        // this id's own copy.
         let Some(Some(face)) = faces.get(file) else { continue };
         if !admit(*id, face) {
             tracing::warn!(
@@ -469,13 +351,9 @@ fn admit(id: i32, face: &Face) -> bool {
     !face.italic || ITALIC_IDS.contains(&id)
 }
 
-/// Give ids 3, 4 and 5 their Source Sans Pro face, where the manifest has no
-/// row for them and the archive ships the file. See [`SOURCE_SANS_FALLBACKS`].
-///
-/// A row the archive does supply always wins, so a future build that adds
-/// these ids is followed rather than overridden. `load` stages, registers and
-/// reads one file, and is a parameter so the choice of face can be tested
-/// without fontconfig.
+/// Give ids 3, 4 and 5 their face from [`SOURCE_SANS_FALLBACKS`]. A row the
+/// archive supplies always wins. `load` is a parameter so the choice can be
+/// tested without fontconfig.
 fn add_missing_source_sans(by_id: &mut BTreeMap<i32, Face>, mut load: impl FnMut(&str) -> Option<Face>) {
     let ratio = by_id.get(&SOURCE_SANS_RATIO_ID).map_or(1.0, |f| f.from_rbx_font_ratio);
     for (id, file, weight) in SOURCE_SANS_FALLBACKS {
@@ -483,10 +361,8 @@ fn add_missing_source_sans(by_id: &mut BTreeMap<i32, Face>, mut load: impl FnMut
             continue;
         }
         let Some(mut face) = load(file) else { continue };
-        // Read from the file and then checked against the enum's meaning, in
-        // both directions: a file that reads as slanted or at another weight
-        // is not what this id names, and a wrong face drawn confidently is the
-        // stub that lies.
+        // Check the file against what the id means: a slanted or differently
+        // weighted face is not this id's.
         if face.italic || face.weight != weight {
             tracing::warn!(
                 target: "fonts",
@@ -501,22 +377,17 @@ fn add_missing_source_sans(by_id: &mut BTreeMap<i32, Face>, mut load: impl FnMut
     }
 }
 
-/// The face an id with no face of its own is drawn in: upright, regular
-/// weight, in the engine's UI family. Never a neighbour's face -- a family match
-/// may pick a file, but not for an id it was not asked about, which is how a
-/// slanted face could reach an upright request.
+/// The face an id with no face of its own is drawn in: upright, regular, in the
+/// UI family. Never a neighbour's face, which could be slanted.
 fn pick_default(by_id: &BTreeMap<i32, Face>) -> Option<Face> {
     by_id.values().find(|f| f.family == FAMILY && f.weight == 400 && !f.italic).cloned().or_else(registered_default)
 }
 
-/// Read `assets/android/fonts/font-mappings.json` into id-to-filename pairs.
+/// Read `font-mappings.json` into id, filename and `fromRbxFontRatio` rows.
+/// Parsed as a `serde_json::Value` because this crate has no `serde` derive.
 ///
-/// Parsed as a `serde_json::Value` because this crate does not carry `serde`'s
-/// derive feature and one manifest does not justify adding it.
-///
-/// **`fromRbxFontRatio` is applied**, by `host_window.rs` multiplying `font_size`
-/// by it. Without it the editor's text is visibly larger than the engine's
-/// (`docs/analysis/log-text-entry.md`).
+/// `host_window.rs` multiplies `font_size` by the ratio; without it the editor's
+/// text is visibly larger than the engine's (`docs/analysis/log-text-entry.md`).
 fn parse_mappings(bytes: &[u8]) -> Result<Vec<(i32, String, f32)>, String> {
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let array = value.as_array().ok_or("top level is not an array")?;
@@ -528,20 +399,14 @@ fn parse_mappings(bytes: &[u8]) -> Result<Vec<(i32, String, f32)>, String> {
         let Some(file) = entry.get("font").and_then(serde_json::Value::as_str) else {
             continue;
         };
-        // The manifest's `font` is a bare filename relative to
-        // `assets/content/fonts/`, and it is joined onto both an asset name and
-        // a cache path below. A row carrying a separator or a `..` would walk
-        // out of both, so it is dropped rather than sanitised -- this is a
-        // signed archive and a row that shape means the assumption has changed,
-        // which is worth noticing rather than papering over.
+        // `font` is a bare filename, joined onto both an asset name and a cache
+        // path below, so a row with a separator or `..` is dropped.
         if file.is_empty() || file.contains('/') || file.contains('\\') || file.contains("..") {
             continue;
         }
         let Ok(id) = i32::try_from(id) else { continue };
-        // A row missing the ratio, or carrying one that is not a plain
-        // number, still names a usable font -- the ratio only refines the
-        // size, and 1.0 is "draw it the size the engine said" exactly as
-        // every id behaved before this field existed.
+        // A row without a usable ratio still names a font; 1.0 draws it at the
+        // size the engine said.
         let ratio = entry.get("fromRbxFontRatio").and_then(serde_json::Value::as_f64).map(|r| r as f32).unwrap_or(1.0);
         out.push((id, file.to_owned(), ratio));
     }
@@ -559,10 +424,8 @@ fn stage(asset: &str) -> Option<PathBuf> {
     let name = asset.rsplit('/').next()?;
     let path = cache_dir()?.join(name);
     std::fs::create_dir_all(path.parent()?).ok()?;
-    // Size is a weak comparison and deliberately so: this is a versioned
-    // asset out of a signed APK, not something a user edits, and hashing
-    // every font on every launch to catch a same-size replacement is not worth
-    // the startup cost.
+    // Comparing size only is enough for a versioned asset from a signed APK, and
+    // hashing every font at launch is not worth the startup cost.
     let stale = std::fs::metadata(&path).map(|m| m.len() != bytes.len() as u64).unwrap_or(true);
     if stale {
         std::fs::write(&path, bytes).ok()?;
@@ -584,13 +447,9 @@ fn register(path: &std::path::Path) -> bool {
     unsafe { add(std::ptr::null_mut(), c_path.as_ptr()) != 0 }
 }
 
-/// What fontconfig reads out of a file: the family Pango will match on, the
-/// weight in OpenType units, and whether it is slanted.
-///
-/// Asking fontconfig rather than trusting the filename is the whole point.
-/// `HWYGOTH.ttf` is family `Highway Gothic` and `zekton_rg.ttf` is `Zekton`;
-/// neither could have been guessed, and `Comic Neue Angular` is a bold file the
-/// families manifest calls Regular.
+/// The family, weight and slant fontconfig reads out of a file. Filenames cannot
+/// be trusted: `HWYGOTH.ttf` is `Highway Gothic`, and the families manifest
+/// calls a bold `Comic Neue Angular` Regular.
 fn query_face(path: &std::path::Path) -> Option<Face> {
     let query = fc_sym::<fc::Query>("FcFreeTypeQuery")?;
     let get_string = fc_sym::<fc::GetString>("FcPatternGetString")?;
@@ -626,19 +485,12 @@ fn query_face(path: &std::path::Path) -> Option<Face> {
             None
         } else {
             Some(Face {
-                // fontconfig's own weight scale is not Pango's: Regular is 80
-                // there and 400 here, Bold 200 and 700. Handing Pango an 80
-                // would ask for Thin, which is a real face in several of these
-                // families and would draw.
+                // fontconfig's weight scale is not Pango's; see `Face::weight`.
                 weight: if ok_weight { to_opentype(weight) } else { 400 },
                 // FC_SLANT_ROMAN is 0; italic is 100 and oblique 110.
                 italic: slant != 0,
                 family,
-                // This is the per-*file* cache keyed on filename (`build_table`
-                // below), and the ratio is a per-*id* manifest row -- two ids
-                // can share a file. `1.0` here is overwritten with the real
-                // value for every id that names this file; it is never the
-                // number an id actually gets drawn with.
+                // Per file, and the ratio is per id: `build_table` overwrites it.
                 from_rbx_font_ratio: 1.0,
             })
         };
@@ -686,10 +538,8 @@ mod tests {
     use super::*;
     use cordial_linker_sys::game_activity::RawTextBoxInfo;
 
-    /// The shape the shipped manifest actually has, reduced to three rows.
-    /// Written by hand rather than copied: what is under test is the parser,
-    /// and a fixture lifted out of the APK would be exactly the vendored
-    /// Roblox material AGENTS.md forbids.
+    /// The shipped manifest's shape, written by hand: a fixture lifted from the
+    /// APK would be vendored Roblox material.
     const SAMPLE: &str = r#"[
         { "enum": 1, "font": "One-Regular.ttf", "fromRbxFontRatio": 0.895 },
         { "enum": 46, "font": "Two-Regular.otf", "fromRbxFontRatio": 0.5 },
@@ -709,11 +559,7 @@ mod tests {
         );
     }
 
-    /// A row with no `fromRbxFontRatio` at all -- most of the shipped table,
-    /// historically, before this field was read -- still names a usable font.
-    /// `1.0` is "draw it the size the engine said", which is every id's
-    /// behaviour before this field existed and must stay correct when the
-    /// manifest simply says nothing.
+    /// A row with no `fromRbxFontRatio` still names a usable font, at 1.0.
     #[test]
     fn a_missing_ratio_defaults_to_one() {
         let json = r#"[{ "enum": 1, "font": "NoRatio-Regular.ttf" }]"#;
@@ -828,19 +674,11 @@ mod tests {
         }
     }
 
-    /// **The FFI driven rather than asserted.** `register` and `query_face`
-    /// are hand-written signatures against fontconfig's headers reached by
-    /// `dlsym`, so a transposed argument is a segfault or a plausible-looking
-    /// wrong family, never a compile error.
-    ///
-    /// It cannot use a shipped Roblox font: those live in an APK this
-    /// repository does not have and must not have. Any font on the host does
-    /// the job, because what is under test is the call shape and not the file.
-    ///
-    /// The failure path is asserted unconditionally -- a missing file must give
-    /// a clean `false`/`None` and not a crash -- and the success path only
-    /// where there is a fontconfig and a font to feed it. That is a real gap on
-    /// a bare machine, and it says so rather than passing quietly.
+    /// Drives the FFI: `register` and `query_face` are hand-written signatures
+    /// reached by `dlsym`, so a wrong argument is a segfault or a wrong family,
+    /// never a compile error. Any host font will do, since the call shape is
+    /// under test. The failure path is always asserted; the success path only
+    /// where there is a fontconfig and a font to feed it.
     #[test]
     fn the_fontconfig_calls_are_the_shapes_fontconfig_declares() {
         let missing = std::path::Path::new("/nonexistent/definitely-not-a-font.ttf");
@@ -904,10 +742,8 @@ mod tests {
 
     // ------------------------------------------- which id draws which face
     //
-    // Faces here are written by hand, in the shape fontconfig reads them out of
-    // the shipped Source Sans Pro files (checked with `fc-scan` on the user's
-    // own APK: Regular 400 upright, Bold 700, Light 300, Italic 400 slanted,
-    // Semibold 600). What is under test is which id gets which of them.
+    // Faces are written by hand, in the shape fontconfig reads the shipped
+    // Source Sans Pro files.
 
     fn face(family: &str, weight: i32, italic: bool) -> Face {
         Face { family: family.to_owned(), weight, italic, from_rbx_font_ratio: 1.0 }

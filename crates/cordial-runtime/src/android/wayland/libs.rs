@@ -7,11 +7,8 @@ use crate::ffi_util::HostLibrary;
 
 // --------------------------------------------------------------- dlopen'd API
 
-/// `wl_proxy_marshal_flags`'s C signature is variadic — the fixed prefix is
-/// typed, and each call site supplies however many trailing arguments
-/// that message's signature actually needs. This is the same function
-/// `wayland-scanner`'s generated inline wrappers call; there is no separate
-/// "send a request" primitive underneath it.
+/// `wl_proxy_marshal_flags`, which is variadic: each call site supplies the
+/// trailing arguments the message's signature needs.
 type ProxyMarshalFlags = unsafe extern "C" fn(*mut c_void, u32, *const WlInterface, u32, u32, ...) -> *mut c_void;
 
 pub(super) struct WlClient {
@@ -26,21 +23,16 @@ pub(super) struct WlClient {
     pub(super) add_listener: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> c_int,
     /// For a device the seat has withdrawn; see `WaylandWindow::drop_seat_device`.
     pub(super) proxy_destroy: unsafe extern "C" fn(*mut c_void),
-    /// What a proxy's version *actually* is, rather than what the call site
-    /// that made it guessed. A child object inherits its parent's version, so
-    /// this is the only honest source for the number `wl_proxy_marshal_flags`
-    /// should be given when creating one — see the text-input section of the
-    /// `wayland` module doc for what a guess cost here.
+    /// A proxy's actual version. A child inherits its parent's, so read it here
+    /// rather than guess it when creating one.
     pub(super) get_version: unsafe extern "C" fn(*mut c_void) -> u32,
     /// For giving the canvas a `GdkSurface` to answer to; see
     /// `open::attach_touch_stand_in` for why a surface GDK did not create has to
     /// carry one.
     pub(super) set_user_data: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    /// Set once the connection is unusable. Non-zero means every later request
-    /// is discarded and every dispatch fails, so a run that reaches this is
-    /// over whatever it does next; `pump` reports it rather than letting the
-    /// process die with only GDK's `Error %d ... dispatching to Wayland
-    /// display` to go on, which names neither the object nor the reason.
+    /// Non-zero once the connection is unusable: later requests are discarded and
+    /// dispatch fails. `pump` reports it, since GDK's own message names neither
+    /// object nor reason.
     pub(super) get_error: unsafe extern "C" fn(*mut c_void) -> c_int,
     pub(super) get_protocol_error: unsafe extern "C" fn(*mut c_void, *mut *const WlInterface, *mut u32) -> u32,
 
@@ -81,11 +73,8 @@ pub(super) struct Xkb {
     pub(super) state_new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub(super) state_unref: unsafe extern "C" fn(*mut c_void),
     // Deliberately no `xkb_state_update_key`: `wl_keyboard.modifiers` already
-    // carries the compositor's own authoritative depressed/latched/locked
-    // mask for every key event, applied via `state_update_mask` below.
-    // Re-deriving it per keystroke with `state_update_key` would be redundant
-    // for ordinary keys and actively wrong for modifier keys themselves,
-    // double-applying a toggle the server already accounted for.
+    // carries the compositor's mask (applied by `state_update_mask`), and
+    // re-deriving it would apply a modifier's own toggle twice.
     pub(super) state_update_mask: unsafe extern "C" fn(*mut c_void, u32, u32, u32, u32, u32, u32) -> u32,
     pub(super) state_key_get_one_sym: unsafe extern "C" fn(*mut c_void, u32) -> u32,
     pub(super) state_key_get_utf8: unsafe extern "C" fn(*mut c_void, u32, *mut c_char, usize) -> c_int,
@@ -109,10 +98,8 @@ impl WlClient {
         unsafe {
             let lib = HostLibrary::open(c"libwayland-client.so.0")?;
             Ok(WlClient {
-                // Deliberately no `wl_display_connect`: the one connection in this
-                // process is GTK's, and opening a second would give the engine a
-                // surface whose buffers can never be attached to the window's. See
-                // the `wayland` module doc.
+                // No `wl_display_connect`: the process's one connection is GTK's
+                // (see the `wayland` module doc).
                 get_fd: lib.function(c"wl_display_get_fd")?,
                 flush: lib.function(c"wl_display_flush")?,
                 dispatch_pending: lib.function(c"wl_display_dispatch_pending")?,

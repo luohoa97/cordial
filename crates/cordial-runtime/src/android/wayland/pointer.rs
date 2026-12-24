@@ -9,9 +9,7 @@ use super::{current, WaylandWindow};
 
 // ------------------------------------------------------------------ pointer
 //
-// `wl_fixed_t` is a 24.8 fixed-point number; `/256.0` is the exact inverse of
-// how the compositor encoded it, per `wayland-util.h`'s own
-// `wl_fixed_to_double`.
+// `wl_fixed_t` is 24.8 fixed point.
 pub(super) fn fixed_to_f32(v: i32) -> f32 {
     v as f32 / 256.0
 }
@@ -36,13 +34,9 @@ fn parse_render_scale(value: &str) -> Option<RenderScale> {
 }
 
 /// `share` of the output's scale, held to what a canvas covering `monitor`
-/// (logical) can be drawn at.
-///
-/// By the monitor and not the window, because the density is settled once: a
-/// ceiling that moved with a resize would change the interface's size.
-///
-/// 8192 is a fixed ceiling, 200% of a 4K screen and half what desktop
-/// drivers allow. The driver's own limit is not known until the engine loads one.
+/// (logical) can be drawn at. By the monitor, because the density is settled once
+/// and must not move with a resize. 8192 px is 200% of a 4K screen, as the
+/// driver's limit is not known until the engine loads one.
 fn share_of_output(share: f32, output: f32, monitor: Option<(i32, i32)>) -> f32 {
     const LONGEST_SIDE_PX: f32 = 8192.0;
     let ceiling = monitor.map_or(f32::INFINITY, |(w, h)| LONGEST_SIDE_PX / w.max(h).max(1) as f32);
@@ -50,10 +44,9 @@ fn share_of_output(share: f32, output: f32, monitor: Option<(i32, i32)>) -> f32 
     (output * share).min(ceiling.max(output))
 }
 
-/// The scale the canvas is drawn at: `CORDIAL_RENDER_SCALE`, or the output's.
-///
-/// 1 without a viewport, because then nothing can tell the compositor that the buffer
-/// is not the surface's size. Asks GTK, so main thread only.
+/// The canvas scale: `CORDIAL_RENDER_SCALE`, or the output's. 1 without a
+/// viewport, which is what tells the compositor the buffer's size. Main thread
+/// only, as it asks GTK.
 pub(super) fn canvas_scale(host: &cordial_window::host_window::HostWindow, viewport: *mut c_void) -> f32 {
     static OVERRIDE: std::sync::OnceLock<Option<RenderScale>> = std::sync::OnceLock::new();
     if viewport.is_null() {
@@ -80,11 +73,8 @@ fn unpack_pointer_position(position: u64) -> (f32, f32) {
     (f32::from_bits((position >> 32) as u32), f32::from_bits(position as u32))
 }
 
-/// Linux `input-event-codes.h` `BTN_*` values, which is what
-/// `wl_pointer.button` reports — X11 numbers buttons 1/2/3 in click order,
-/// Wayland reports the evdev code directly. `window.rs`'s equivalent table
-/// has the fuller explanation of the primary/secondary/tertiary mismatch this
-/// mirrors.
+/// `wl_pointer.button` reports evdev `BTN_*` codes; see `window.rs`'s table for
+/// the primary/secondary/tertiary mismatch.
 fn linux_button_to_android(button: u32) -> Option<i32> {
     const BTN_LEFT: u32 = 0x110;
     const BTN_RIGHT: u32 = 0x111;
@@ -102,12 +92,9 @@ fn linux_button_to_android(button: u32) -> Option<i32> {
 }
 
 impl WaylandWindow {
-    /// Listen to the seat's pointer, unless there is one already.
-    ///
-    /// The cursor is hidden from `pointer_enter` and not here: there is no serial
-    /// to send yet, and it has to be repeated on every enter regardless. What
-    /// capturing the pointer needs is GDK's, and follows in
-    /// `bind_relative_pointer`.
+    /// Listen to the seat's pointer, unless there is one already. The cursor is
+    /// hidden in `pointer_enter`, which has the serial; capture is GDK's and
+    /// follows in `bind_relative_pointer`.
     pub(super) fn bind_pointer(&self) {
         if !self.pointer.load(Ordering::Relaxed).is_null() {
             return;
@@ -253,10 +240,8 @@ impl WaylandWindow {
         // decision and not a missing event here. Left alone.
         super::input::pass_mouse_button(x, y, press, android_button);
 
-        // Do not wait for the next pump to capture a camera drag. In up to 50 ms a fast
-        // pointer crosses the canvas edge, the `leave` clears `on_canvas`, and no drag
-        // wants a lock any more. Right now the button event proves pointer focus on the
-        // canvas, which is when the compositor can honour the request.
+        // Capture a camera drag now, not at the next pump: in 50 ms a fast pointer
+        // leaves the canvas, and only now is pointer focus on it proven.
         if android_button == super::input::BUTTON_SECONDARY {
             // Recorded on the press: once the button comes up, the engine's answer may
             // be the drag's own doing.
@@ -300,25 +285,17 @@ fn axis_to_notches(axis: u32, value: f32) -> Option<(f32, f32)> {
     }
 }
 
-/// How much `wl_pointer.axis` reports for one detent of a mouse wheel.
-///
-/// `INFERRED`: 10.0 is what mutter and Weston use as their axis step. The events that
-/// carry a count need a newer `wl_pointer` than Cordial binds, and raising that would
-/// also change what `wl_keyboard` sends. `CORDIAL_WHEEL_SCALE` corrects a compositor
-/// that disagrees.
+/// `wl_pointer.axis` units per wheel detent. `INFERRED`: mutter and Weston use
+/// 10.0. Counted events need a newer `wl_pointer`, which would also change the
+/// keyboard's version. `CORDIAL_WHEEL_SCALE` corrects a compositor that differs.
 const WHEEL_AXIS_STEP: f32 = 10.0;
 
-/// Whether a pointer event delivered on Cordial's own `wl_pointer` is the engine's to
-/// receive.
+/// Whether an event on Cordial's `wl_pointer` is the engine's.
 ///
-/// `on_canvas` alone is not enough. A confirmed lock on the toplevel moves pointer
-/// focus to the parent window, so it reads false for as long as shift lock or first
-/// person holds the cursor, and a handler gated on it drops relative motion, clicks and
-/// scrolling. A confirmed lock is proof of ownership: the cursor has nowhere else to
-/// be.
-///
-/// The clicks are confirmed on Hyprland 0.56.2, in a game. The scrolling is `INFERRED`
-/// from sharing the gate.
+/// `on_canvas` alone is not enough: a confirmed lock on the toplevel moves focus
+/// to the parent, and gating on it drops motion, clicks and scrolling in shift
+/// lock and first person. Clicks confirmed on Hyprland 0.56; scrolling
+/// `INFERRED`.
 pub(super) fn pointer_event_is_the_engines(on_canvas: bool, lock_active: bool) -> bool {
     on_canvas || lock_active
 }
@@ -332,17 +309,12 @@ fn route_pointer_button(owns_pointer: bool, held: i32, button: i32, press: bool)
     }
 }
 
-/// Whether a web-view dialog of Cordial's own is in front of the engine.
+/// Whether a web-view dialog is in front of the engine. It does not move the
+/// pointer, so `on_canvas` stays true and clicks would reach Roblox beneath it.
 ///
-/// Opening one changes what is on top without the pointer moving, so `on_canvas` stays
-/// true and every click would go on reaching Roblox underneath.
-///
-/// The text editor is not included: it is a widget on one TextBox, and this would stop
-/// every click in the game while somebody types. `sync_pointer_lock` consults both,
-/// through [`cordial_ui_in_front`].
-///
-/// `INFERRED`, not observed against a live verification dialog.
-/// `CORDIAL_LOG=input::mouse=trace` prints when it engages.
+/// The text editor is left out, or no click in the game would work while typing;
+/// `sync_pointer_lock` consults both ([`cordial_ui_in_front`]). `INFERRED`, not
+/// seen with a live verification dialog.
 pub(super) fn dialog_in_front(w: &WaylandWindow) -> bool {
     w.open_web_view_dialogs.load(Ordering::SeqCst) > 0
 }
@@ -371,11 +343,9 @@ unsafe extern "C" fn pointer_enter(
     // Arriving somewhere is not moving there: the distance from where the pointer last
     // left the canvas is not a movement the user made.
     super::input::MOUSE_MOTION.reset();
-    // Hide it: Roblox draws its own cursor into the canvas. This is the only place that
-    // can. A GTK widget cursor of `none` does nothing, because over the canvas the
-    // compositor gives pointer focus to this subsurface, which GDK knows nothing about.
-    // Where GTK does own the pointer (a dialog, the text editor) this never fires, so
-    // there is no `cordial_ui_in_front` check.
+    // Roblox draws its own cursor. This is the only place that can hide ours: the
+    // compositor gives pointer focus to this subsurface, which GDK knows nothing
+    // about, so a GTK `none` cursor does nothing.
     w.hide_pointer(pointer, serial);
     // Canvas-local already, so no offset for the header bar. They are logical and the
     // engine's surface is physical; see [`WaylandWindow::scale`].
@@ -383,10 +353,9 @@ unsafe extern "C" fn pointer_enter(
     w.dispatch_pointer_motion(fixed_to_f32(x) * scale, fixed_to_f32(y) * scale);
 }
 unsafe extern "C" fn pointer_leave(_data: *mut c_void, _pointer: *mut c_void, _serial: u32, _surface: *mut c_void) {
-    // A leave is not necessarily a lost gesture: the toplevel may be taking focus for a
-    // lock. Held buttons are reconciled after the event batch, once its other callbacks
-    // have supplied the new ownership state. `INFERRED` as the cause of intermittent
-    // shooting loss on Hyprland; the routing is unit-tested, not repeated in a game.
+    // A leave may only be the toplevel taking focus for a lock, so held buttons
+    // are reconciled after the event batch. `INFERRED` as the cause of lost shots
+    // on Hyprland.
     LOCK.set_on_canvas(false);
     super::input::MOUSE_MOTION.reset();
     if let Some(w) = current() {
@@ -507,14 +476,11 @@ pub(super) static POINTER_LISTENER: PointerListener = PointerListener {
     axis_relative_direction: pointer_axis_relative_direction,
 };
 
-/// The frame-watching pointer: a second `wl_seat` bound at version 5, and a pointer
-/// taken from it, whose only job is to receive `wl_pointer.frame`. Cordial's own
-/// pointer is version 1 because its seat is, and raising that seat would change what
-/// the keyboard and touch objects deliver. A frame with nothing in it is the only trace
-/// Hyprland leaves of a camera button coming up under a lock; see
-/// [`DragHold`](super::drag_hold::DragHold).
-///
-/// Every event other than `frame` counts as "something happened".
+/// The frame-watching pointer: a second `wl_seat` at version 5 whose pointer only
+/// receives `wl_pointer.frame`, since raising Cordial's own seat would change what
+/// keyboard and touch deliver. An empty frame is Hyprland's only trace of a camera
+/// button coming up under a lock ([`DragHold`](super::drag_hold::DragHold)).
+/// Every other event counts as "something happened".
 unsafe extern "C" fn watch_enter(_: *mut c_void, _: *mut c_void, _: u32, _: *mut c_void, _: i32, _: i32) {
     LOCK.count_event();
 }
@@ -575,11 +541,8 @@ pub(super) static WATCH_POINTER_LISTENER: PointerListener = PointerListener {
 };
 
 impl WaylandWindow {
-    /// Hide the host cursor for as long as the pointer is on the canvas. A null surface
-    /// draws no cursor, and it is scoped to the enter serial it is sent with, so this
-    /// can only be called from `pointer_enter`.
-    ///
-    /// `CORDIAL_SHOW_CURSOR=1` restores it, for debugging input.
+    /// Hide the host cursor while over the canvas. Scoped to the enter serial, so
+    /// only callable from `pointer_enter`. `CORDIAL_SHOW_CURSOR=1` keeps it.
     fn hide_pointer(&self, pointer: *mut c_void, serial: u32) {
         if pointer.is_null() || std::env::var_os("CORDIAL_SHOW_CURSOR").is_some() {
             return;
