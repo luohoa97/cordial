@@ -142,24 +142,26 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
         apply_runtime_support(&widget, runtime);
         if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
             if let Some(reason) = setting(&row.widget_name()).and_then(|s| s.rosemary_cannot) {
-                // The original subtitle is kept on the row so switching back
-                // restores it exactly.
-                const KEY: &str = "cordial-original-subtitle";
-                let original: String = unsafe {
-                    match row.data::<String>(KEY) {
-                        Some(p) => p.as_ref().clone(),
-                        None => {
-                            let now = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
-                            row.set_data(KEY, now.clone());
-                            now
-                        }
-                    }
-                };
+                // The row's own subtitle and sensitivity are kept on it while
+                // it is greyed, so switching back restores both. A row can be
+                // dead before this, such as MangoHud's without its layer.
+                const KEY: &str = "cordial-original-row";
                 if rosemary {
+                    let (original, _) = unsafe {
+                        match row.data::<(String, bool)>(KEY) {
+                            Some(p) => p.as_ref().clone(),
+                            None => {
+                                let subtitle = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
+                                let now = (subtitle, row.get_sensitive());
+                                row.set_data(KEY, now.clone());
+                                now
+                            }
+                        }
+                    };
                     row.set_sensitive(false);
                     row.set_subtitle(format!("{reason} {original}").trim());
-                } else {
-                    row.set_sensitive(true);
+                } else if let Some((original, sensitive)) = unsafe { row.steal_data::<(String, bool)>(KEY) } {
+                    row.set_sensitive(sensitive);
                     row.set_subtitle(&original);
                 }
             }
@@ -361,17 +363,23 @@ mod tests {
         for name in all.iter().map(|r| r.widget_name()).filter(|n| !n.starts_with("Adw")) {
             assert!(setting(&name).is_some(), "a row is named {name}, which is not a setting");
         }
+        // As on a PC without MangoHud's layer, whatever this one has.
+        let dead = all.iter().find(|r| r.widget_name() == "mangohud").unwrap();
+        dead.set_sensitive(false);
         for s in SETTINGS {
             let Some(reason) = s.rosemary_cannot else { continue };
             let row = all.iter().find(|r| r.widget_name() == s.key);
             let row = row.unwrap_or_else(|| panic!("{} has no row to grey out", s.key));
             let row = row.downcast_ref::<adw::ActionRow>().expect("only an ActionRow has a subtitle for the reason");
-            let before = row.subtitle();
+            // Not always sensitive: MangoHud's is not without its layer.
+            let before = (row.subtitle(), row.get_sensitive());
             apply_runtime_support(dialog.upcast_ref(), Some("rosemary"));
             assert!(!row.get_sensitive() && row.subtitle().unwrap().starts_with(reason), "{}", s.key);
             apply_runtime_support(dialog.upcast_ref(), None);
-            assert!(row.get_sensitive() && row.subtitle() == before, "{}", s.key);
+            assert_eq!((row.subtitle(), row.get_sensitive()), before, "{}", s.key);
         }
+
+        assert!(!dead.get_sensitive(), "switching runtimes brought a dead switch to life");
 
         // Already chosen when Settings opens: nothing here touches the runtime,
         // so the dialog has to grey the rows itself. In this test because GTK
