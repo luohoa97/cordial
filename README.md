@@ -85,7 +85,8 @@ Cordial is experimental but playable. Known problems in 0.37.2:
 - Roblox can still crash while starting. Please report it with your logs.
 - VR can show a double image ([#154](https://github.com/luohoa97/cordial/issues/154)).
 - The "press and hold" check at sign-in may not respond, mostly on NVIDIA. Use Quick Sign-in.
-- On Cordial (rosemary), the mouse is not held in place on sway and KDE, and MangoHud does not show ([#274](https://github.com/luohoa97/cordial/issues/274)).
+- Clicks can miss on Wayland screens not set to 100% scale.
+- On Cordial (rosemary), MangoHud does not show ([#274](https://github.com/luohoa97/cordial/issues/274)).
 
 The [status page](docs/status.md) has the full list. NVIDIA has only been tested by
 a few users ([what to know](docs/nvidia.md)).

@@ -75,7 +75,7 @@ the window is in the background), not in Cordial.
 
 > [!NOTE]
 > The prebuild is on the fork's `cordial` branch. The newest published
-> Rosemary release, 0.5.20, has only the earlier compute-variant step, so
+> Rosemary release, 0.5.31, has only the earlier compute-variant step, so
 > Cordial's managed copy does not get the prebuild until a release is cut.
 
 ## Updates

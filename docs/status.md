@@ -21,7 +21,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Loading `libroblox.so` natively | Works | The engine is extracted once and reused; only a new Roblox build re-extracts |
 | App shell | Works | Reaches `APP_READY (Landing)` |
 | Rendering | Works | Vulkan, or OpenGL ES where the compositor cannot show Vulkan ([ADR-061](adr/ADR-061-vulkan-is-withheld-where-the-compositor-has-no-dmabuf.md)); on Wayland and X11 |
-| High-resolution displays | Works | On a scaled Wayland desktop Roblox draws at your screen's full resolution, since 0.37.0. If games got slower, start Cordial with `CORDIAL_RENDER_SCALE=1` to go back |
+| High-resolution displays | Partly | Clicks can miss, see [What is broken](#what-is-broken). On a scaled Wayland desktop Roblox draws at your screen's full resolution, since 0.37.0. If games got slower, start Cordial with `CORDIAL_RENDER_SCALE=1` to go back |
 | Networking and HTTPS | Works | |
 | Loading into an experience | Works | World, avatar and UI render, signed in. Also from a game's Servers list and into a private server |
 | Search and join from the launcher | Works | By name, game link or place ID, and the last games you played ([Join a game from the launcher](join-box.md)) |
@@ -69,6 +69,9 @@ The bugs you are most likely to meet. The
 [0.37.2 notes](releases/v0.37.2.md#what-is-still-broken) start the full list, which
 continues in the older notes they link.
 
+- **Clicks miss on Wayland screens not set to 100% scale**, since 0.37.0, and
+  what you type can be drawn away from its text box. Starting Cordial with
+  `CORDIAL_RENDER_SCALE=1` should avoid it (`INFERRED`), with a blurrier picture.
 - **Roblox can crash while starting or when joining a game.** 0.37.1 removed one
   cause. Two reports, [#172](https://github.com/luohoa97/cordial/issues/172) and [#150](https://github.com/luohoa97/cordial/issues/150)
   (NVIDIA, from the Servers list), are from older versions and not confirmed
@@ -107,9 +110,10 @@ continues in the older notes they link.
 - **VR can show a double image**, one eye's picture higher than the other's, and a
   low frame rate ([#154](https://github.com/luohoa97/cordial/issues/154)). If you have it, play for a minute and add your
   log there.
-- **On Cordial (rosemary), the mouse is not held in place on sway and KDE**
-  ([#413](https://github.com/luohoa97/cordial/issues/413)), and **MangoHUD does not show** ([#274](https://github.com/luohoa97/cordial/issues/274)). The mouse fix
-  needs a new Rosemary release. Use Cordial (android) until then.
+- **On Cordial (rosemary), MangoHUD does not show**
+  ([#274](https://github.com/luohoa97/cordial/issues/274)). If the mouse is not held in place on sway or KDE, update
+  Rosemary to 0.5.31 on the Version page. That fix was only tried with a
+  simulated mouse ([#413](https://github.com/luohoa97/cordial/issues/413)).
 
 ## Not tested
 
