@@ -86,7 +86,9 @@ own file watcher restarts the process on a change. `cordial_plugins::reconcile::
 never returns an unpacked plugin, and the reconciler's own bookkeeping
 (`Shared::running`, populated only by `spawn_one`) is seeded only from what
 `start_all` actually started outside that path — so an unpacked plugin never
-appears on either side of the diff. Two supervisors independently deciding to
+appears on either side of the diff. (Until 2026-12-25 `spawn_one` recorded
+unpacked plugins there too, and the first tick stopped each one as no longer
+wanted.) Two supervisors independently deciding to
 restart the same process is not a sharper edge than one; it is a race, and
 the existing one (Deno's) is the one already proven for this case.
 
@@ -167,8 +169,10 @@ not run, the old version is not run in its place, and no later tick starts it.
   appearing; it lifts only when the plugin's files change again or the
   profile's grant for it changes, which is the user approving in Settings.
 - `Shared::updating` remembers that a plugin's files changed while it ran, and
-  every start of it until one succeeds, including the retry after a spawn
-  failure, goes through `intersect_for_restart`. A grant that changes but
+  every later start of it goes through `intersect_for_restart`, including the
+  retry after a spawn failure or a crash. It used to be forgotten at the first
+  start that succeeded, so an update could crash on purpose and come back with
+  the old grant. A grant that changes but
   still intersects to nothing (the user switched on something the new
   manifest does not ask for) is recorded again rather than started.
 - The plugin's health entry reads `Update needs approval: <permissions>`,
@@ -210,6 +214,18 @@ directory, `interpreter_present` said yes, the spawn said ENOENT, and that was
 reported as "Deno is not installed". The unconfined command now runs the path
 that was found.
 
+## A plugin that ends by itself is not started again every tick
+
+"Started" only means that the process exists. A plugin that ended was wanted and
+not running, so the next tick started it again, once a second for the whole
+session, with whatever it does first each time: a notification, a browser tab.
+
+What it ended with decides (`note_ended`). Exit status 0 means that it did what
+it was for, and it stays ended until its files or grant change, it is switched
+off and on, or the client restarts. Anything else is a crash and gets the
+doubling wait of a failed start, counting on from the crash before unless it ran
+for a minute in between. Settings shows a crash as the plugin's fault line.
+
 ## What is deliberately out of scope
 
 **Asset overlays and a plugin's own `flags.json` do not hot-swap.**
@@ -223,7 +239,9 @@ neither is process-lifecycle work: an overlay changing the *files* the asset
 resolver reaches for while a game is running is a different risk profile
 (ADR-010 already says an overlay is not vetted for gameplay effect) from a
 Deno process starting or stopping, and folding both into one ADR would have
-made the safety argument above harder to follow, not easier.
+made the safety argument above harder to follow, not easier. A plugin's process
+ending does not take its shipped `overlay/` away either, since that needs only
+the plugin to be switched on. Only a directory it registered itself goes.
 
 **`FFlag`/`FInt`/`FString` remain launch-only**, unaffected by any of this.
 `flags.write` already only takes effect at the next launch (ADR-005); nothing
