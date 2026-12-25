@@ -110,5 +110,12 @@ All with made-up accounts and local servers, on 0.37.3:
   stays up without the age group and country. The same run on an empty profile starts
   "as nobody signed in" and shows Roblox's Sign In page.
 
+- A page's own link, without a ticket, went from Chrome through `xdg-open` to a
+  launcher already running, and a real click there answered it.
+
 Not known: whether Roblox accepts the session in the client, whether it lasts, and
-whether Roblox asks for a check anyway. Only a real account can say.
+whether the client meets a check later. One try with a test account, on 2026-12-25,
+never got as far as Play: roblox.com showed its own "press and hold" check when signing
+in, in a new and automated Chrome profile. So the check is not only Cordial's, and
+this helps somebody who is already signed in in their browser more than somebody who
+is not.

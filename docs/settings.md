@@ -109,6 +109,6 @@ instead. If Roblox is open on the profile, close its window first.
 
 > [!NOTE]
 > New, and not yet confirmed with a real account. Roblox may still ask you to verify
-> yourself.
+> yourself, in the browser too.
 
 Why: [ADR-089](adr/ADR-089-sign-in-with-your-browser.md).
