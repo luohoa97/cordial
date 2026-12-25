@@ -432,6 +432,23 @@ mod tests {
         assert_eq!(got.flags["DFLogWebSocketTraceError"], "Warning,6");
     }
 
+    /// Roblox's own settings have several hundred of these, and the value is a list
+    /// whatever the prefix says.
+    #[test]
+    fn a_filtered_flag_keeps_its_list() {
+        let text = r#"{
+            "FFlagA_PlaceFilter": "True;1818;606849621",
+            "DFIntB_DataCenterFilter": "5;101",
+            "DFFlagC_UniverseFilter": "False;13058",
+            "FFlagD_IXP": "1;Layer.Name;flagbank"
+        }"#;
+        let got = import(text).unwrap();
+        assert!(got.skipped.is_empty(), "{:?}", got.skipped);
+        assert_eq!(got.flags, parse(text).unwrap());
+        // Only as a suffix.
+        assert!(check("FFlagPlaceFilter", "True;1818").is_err());
+    }
+
     /// Sober's config: only `fflags`, JSON bools and numbers allowed, and the
     /// placeholder a stock install carries is not a flag anybody set.
     #[test]
