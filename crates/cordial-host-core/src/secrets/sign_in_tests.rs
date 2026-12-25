@@ -83,6 +83,36 @@ fn only_a_profile_that_is_certainly_signed_out_is_one() {
     assert!(!signed_out_with(Store::File, false, dir, &no_keyring));
 }
 
+/// Signed in inside the macOS client, which Cordial's own store knows nothing of.
+#[test]
+fn a_profile_the_macos_client_has_used_is_never_certain() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    let empty = Fake::default();
+    let everywhere = || {
+        [
+            signed_out_with(Store::File, true, dir, &no_keyring),
+            signed_out_with(Store::Keyring, false, dir, &|a| empty.ask(a)),
+        ]
+    };
+    assert_eq!(everywhere(), [true, true]);
+    std::fs::create_dir_all(dir.join("rosemary/prefix")).unwrap();
+    assert_eq!(everywhere(), [false, false]);
+    std::fs::write(dir.join("cookies"), "").unwrap();
+    assert_eq!(everywhere(), [false, false], "a sign-out in the Android client says nothing about it");
+}
+
+/// No client started after the sign-in, and the keyring is locked the next time.
+#[test]
+fn a_login_in_a_locked_keyring_is_not_an_unused_profile() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    let fake = Fake::default();
+    assert!(signed_out_with(Store::File, false, dir, &no_keyring));
+    sign_in_with(Store::Keyring, false, dir, &login(), &|a| fake.ask(a)).unwrap();
+    assert!(!signed_out_with(Store::File, false, dir, &no_keyring));
+}
+
 #[test]
 fn a_new_login_keeps_the_device_and_drops_nothing_else() {
     let scratch = tempfile::tempdir().unwrap();

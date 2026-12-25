@@ -14,6 +14,8 @@ const DOMAIN: &str = ".roblox.com";
 const SESSION: &str = ".ROBLOSECURITY=";
 /// The most of a signed-out jar worth keeping, as the launcher's own bound is.
 const MAX_JAR: usize = 1024 * 1024;
+/// Empty. Only its being there is read, by [`unused`].
+const SIGNED_IN_HERE: &str = ".signed-in-here";
 
 /// A session and whose it is. No `Debug`: the session is the whole account.
 ///
@@ -39,6 +41,11 @@ pub fn signed_out(store: Store, dir: &Path) -> bool {
 
 /// `files_wanted` is whether files are the choice rather than the fallback.
 pub(super) fn signed_out_with(store: Store, files_wanted: bool, dir: &Path, ask: &dyn Fn(Ask) -> Answer) -> bool {
+    // The macOS client keeps its own login in here, which nothing below can see,
+    // and its next launch would put a saved one over it (`rosemary_login::seed`).
+    if dir.join("rosemary/prefix").exists() {
+        return false;
+    }
     let saved = match std::fs::read(dir.join(Kind::Cookies.name())) {
         // A sign-out's marker, whatever the keyring still holds.
         Ok(body) if body.is_empty() => return true,
@@ -95,6 +102,11 @@ pub(super) fn sign_in_with(
     // profile's.
     for kind in [Kind::Identity, Kind::Cookies] {
         settle_owed(dir, kind);
+    }
+    // A keyring login leaves nothing in the profile. If no client ever started
+    // there and the keyring were locked next time, it would pass for unused.
+    if store == Store::Keyring {
+        std::fs::write(dir.join(SIGNED_IN_HERE), "")?;
     }
     let kept = save_both(store, dir, login, ask);
     if kept.is_err() {

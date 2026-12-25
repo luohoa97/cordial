@@ -98,7 +98,7 @@ impl SignedOutBar {
             config,
         };
         let (weak, nobody, waiting) = (bar.banner.downgrade(), bar.nobody.clone(), bar.waiting.clone());
-        join.connect_revealed_notify(move |join| {
+        let link = move |join: &adw::Banner| {
             // Any link ends the wait: it is what the wait was for, or the user has
             // moved on to something else.
             if join.is_revealed() {
@@ -107,7 +107,11 @@ impl SignedOutBar {
             if let Some(banner) = weak.upgrade() {
                 show(&banner, join, nobody.get(), waiting.get());
             }
-        });
+        };
+        join.connect_revealed_notify(link.clone());
+        // An earlier link may still be waiting, and then the bar is up already and
+        // only its words change.
+        join.connect_title_notify(link);
         let (join, nobody, waiting) = (join.clone(), bar.nobody.clone(), bar.waiting.clone());
         bar.banner.connect_button_clicked(move |banner| {
             if waiting.replace(false) {

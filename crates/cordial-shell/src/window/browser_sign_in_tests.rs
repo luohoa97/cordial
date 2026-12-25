@@ -210,6 +210,14 @@ fn the_bar_says_to_press_play_until_a_link_comes() {
     shell.join.clear();
     assert!(!bar.banner().is_revealed());
 
+    // Also when an earlier link, declined, still had its bar up.
+    shell.join.queue(LINK.into());
+    shell.join.banner.set_title("Roblox link waiting");
+    bar.wait_for_play();
+    shell.join.queue(LINK.into());
+    shell.join.clear();
+    assert!(!bar.banner().is_revealed());
+
     // With nobody signed in, Cancel goes back to saying that.
     std::fs::write(root.path().join("last-used/cookies"), "").unwrap();
     bar.refresh();

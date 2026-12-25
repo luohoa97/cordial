@@ -71,6 +71,8 @@ returns nothing for "no sign-in" and for "could not look" alike.
   taken over the keyring's copy later (ADR-012), so a profile that has ever been used
   is not certain either and a new one is made. On a computer that never had a keyring
   that costs one extra profile, once.
+- Cordial (rosemary) keeps its own login inside the profile, where Cordial does not
+  look. So a profile it has been used on is never certain either.
 - The bar follows the same rule, so it never says that nobody is signed in when the
   keyring did not answer. Without a keyring it shows on an unused profile only. The
   menu item is there in every case.
