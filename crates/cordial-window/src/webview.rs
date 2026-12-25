@@ -545,6 +545,11 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
 
     empty_once_closed(&dialog, || ());
 
+    if policy.privileged_bridge_allowed && webview_captcha::is_check_path(&webview_policy::loggable_path(&request.url))
+    {
+        explain_a_missing_check(&view, &toolbar, request.roblox_session_cookie.is_some());
+    }
+
     view.load_uri(&request.url);
     present_with_size(&dialog, parent);
 
@@ -564,6 +569,40 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     });
 
     Some(dialog)
+}
+
+/// A check that leads to a page Roblox does not have cannot be finished, and
+/// Roblox's own error page offers only Back and Home, which both leave the
+/// person in a small browser instead of the login screen. Say what happened
+/// instead. The engine is told when the window closes, as for any check.
+fn explain_a_missing_check(view: &webkit6::WebView, toolbar: &adw::ToolbarView, signed_in: bool) {
+    let toolbar = toolbar.downgrade();
+    view.connect_load_changed(move |view, event| {
+        let status = || view.main_resource().and_then(|page| page.response()).map(|answer| answer.status_code());
+        if event != webkit6::LoadEvent::Committed || status() != Some(404) {
+            return;
+        }
+        tracing::warn!(target: "webview", "the security check led to a page that does not exist; saying so in its window");
+        let mut text = "Roblox's security check led to a page that does not exist (error 404), \
+                        so it cannot be finished here."
+            .to_string();
+        if !signed_in {
+            text += " You can close this window and try Quick Sign-in on the login screen, \
+                     with a device where you are already signed in.";
+        }
+        let page = adw::StatusPage::builder()
+            .icon_name("dialog-warning-symbolic")
+            .title("The Check Cannot Be Finished")
+            .description(text)
+            .build();
+        // Not from inside the view's own signal, which this ends the view of.
+        let toolbar = toolbar.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(toolbar) = toolbar.upgrade() {
+                toolbar.set_content(Some(&page));
+            }
+        });
+    });
 }
 
 /// Take the page out of a closed web window, then run `after`. On Fedora 44 (GTK

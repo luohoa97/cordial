@@ -49,6 +49,13 @@ fn bounded<'a>(object: &'a serde_json::Map<String, serde_json::Value>, key: &str
     (text.len() <= max && !text.bytes().any(|b| b < 0x20 || b == 0x7f)).then_some(text)
 }
 
+/// Whether a roblox.com path is one the engine opens for a security check. Both
+/// kinds have been seen to end on a 404 (`docs/analysis/webview-surface.md`
+/// section 15).
+pub fn is_check_path(path: &str) -> bool {
+    path.starts_with("/captcha/app/") || path.starts_with("/challenge/")
+}
+
 /// Recognise a captcha event in a bridge command. Anything else is `None`, left
 /// to the engine, and gets no reply from the host.
 pub fn parse_captcha_event(command: &str) -> Option<CaptchaEvent> {
@@ -94,6 +101,16 @@ pub fn callback_script(callback_id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_engines_check_pages_are_check_paths() {
+        for path in ["/captcha/app/login", "/captcha/app/signup", "/challenge/cdn/hybrid", "/challenge/hybrid"] {
+            assert!(is_check_path(path), "{path}");
+        }
+        for path in ["/", "/login", "/captcha", "/challenges", "/games/<id>/challenge/x"] {
+            assert!(!is_check_path(path), "{path}");
+        }
+    }
 
     fn command(feature: &str, callback: Option<&str>) -> String {
         let mut v = serde_json::json!({
