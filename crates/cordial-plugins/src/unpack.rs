@@ -5,7 +5,8 @@
 //! Every rule refuses by name rather than skipping the entry. Only regular files and directories
 //! are allowed: every symlink and hard link is refused even if it looks like it stays inside,
 //! because `a -> .` then `a/b` escapes in two entries and telling safe links apart means
-//! simulating the filesystem, and device nodes and FIFOs are refused too. A path has no `..`, is
+//! simulating the filesystem, and device nodes and FIFOs are refused too. A pax global header,
+//! which `git archive` writes, names no file and is passed over. A path has no `..`, is
 //! not absolute and lands inside the destination once normalised. Setuid and setgid are refused,
 //! not stripped, and files are written `0644` and directories `0755` whatever the archive asked,
 //! since Cordial executes nothing out of a plugin directory. Entry count and total uncompressed
@@ -330,6 +331,11 @@ pub fn extract_into(archive_bytes: &[u8], dest: &Path, limits: Limits) -> Result
         if kind.is_character_special() || kind.is_block_special() {
             return Err(Refusal::DeviceNode(shown));
         }
+        // Holds the commit id when `git archive` made the tar. The `tar` crate applies nothing
+        // from it to later entries, so passing it over changes none of the checks below.
+        if kind.is_pax_global_extensions() {
+            continue;
+        }
         if !kind.is_file() && !kind.is_dir() {
             return Err(Refusal::UnsupportedEntry(shown));
         }
@@ -341,7 +347,7 @@ pub fn extract_into(archive_bytes: &[u8], dest: &Path, limits: Limits) -> Result
 
         // `tar -C dir .`, which `plugins/README.md` gives for packaging, writes `./` first: the
         // archive's root, which is `dest`. Only a directory; a file with no path is malformed.
-        if kind.is_dir() && declared.components().all(|c| matches!(c, Component::CurDir)) {
+        if is_archive_root(kind, &declared) {
             continue;
         }
         let relative = safe_relative(&declared)?;
@@ -412,9 +418,15 @@ fn wrapper_dir(archive_bytes: &[u8], limits: Limits) -> Option<PathBuf> {
         if count > limits.max_entries {
             return None;
         }
+        let path = entry.path().ok()?;
+        // What the extraction passes over is not a top-level name.
+        let kind = entry.header().entry_type();
+        if kind.is_pax_global_extensions() || is_archive_root(kind, &path) {
+            continue;
+        }
         // Sanitised here too. A path this rejects is one the extraction is
         // about to refuse anyway, and it must not influence the prefix.
-        let relative = safe_relative(&entry.path().ok()?).ok()?;
+        let relative = safe_relative(&path).ok()?;
 
         if relative == Path::new("plugin.json") {
             return None; // Already a valid root. Nothing to strip.
@@ -440,6 +452,11 @@ fn strip_prefix(relative: &Path, prefix: Option<&Path>) -> Option<PathBuf> {
     let Some(prefix) = prefix else { return Some(relative.to_path_buf()) };
     let stripped = relative.strip_prefix(prefix).unwrap_or(relative);
     (!stripped.as_os_str().is_empty()).then(|| stripped.to_path_buf())
+}
+
+/// Whether an entry is the archive's own root, `./`, which both passes over it skip.
+fn is_archive_root(kind: tar::EntryType, path: &Path) -> bool {
+    kind.is_dir() && path.components().all(|c| matches!(c, Component::CurDir))
 }
 
 /// The relative path an entry may be written to, or why it may not.
@@ -875,6 +892,49 @@ mod tests {
         assert!(dir.join("plugin.json").is_file(), "the manifest lands at the root");
         assert!(dir.join("main.ts").is_file(), "and so does everything beside it");
         assert!(!dir.join("fps-flex").exists(), "the wrapper itself is gone");
+    }
+
+    /// The entry `git archive` writes ahead of a commit's files: the commit id, and no file.
+    fn append_global_header(b: &mut tar::Builder<Vec<u8>>) {
+        let comment = b"52 comment=0123456789012345678901234567890123456789\n";
+        let mut h = tar::Header::new_ustar();
+        h.set_size(comment.len() as u64);
+        h.set_mode(0o666);
+        h.set_entry_type(tar::EntryType::XGlobalHeader);
+        h.set_cksum();
+        b.append_data(&mut h, "pax_global_header", &comment[..]).unwrap();
+    }
+
+    #[test]
+    fn an_archive_made_by_git_archive_installs() {
+        // Bare, and with the `--prefix=demo/` that a tag tarball has.
+        for prefix in ["", "demo/"] {
+            let mut b = tar::Builder::new(Vec::new());
+            append_global_header(&mut b);
+            append_file(&mut b, &format!("{prefix}plugin.json"), MANIFEST.as_bytes(), 0o644);
+            append_file(&mut b, &format!("{prefix}main.ts"), b"export default {}", 0o644);
+            let archive = compress(b.into_inner().unwrap());
+
+            let root = scratch("git-archive");
+            let (_plugin, dir) = install_local(&archive, &root).unwrap_or_else(|e| panic!("prefix {prefix:?}: {e}"));
+            assert!(dir.join("main.ts").is_file(), "prefix {prefix:?}");
+            assert!(!dir.join("pax_global_header").exists(), "it is not one of the plugin's files");
+        }
+    }
+
+    #[test]
+    fn a_wrapper_directory_behind_a_root_entry_is_stripped() {
+        // `tar -C parent .` where `parent` holds only the plugin's folder.
+        let mut b = tar::Builder::new(Vec::new());
+        append_dir(&mut b, "./");
+        append_dir(&mut b, "./fps-flex/");
+        append_file(&mut b, "./fps-flex/plugin.json", MANIFEST.as_bytes(), 0o644);
+        append_file(&mut b, "./fps-flex/main.ts", b"export default {}", 0o644);
+        let archive = compress(b.into_inner().unwrap());
+
+        let root = scratch("wrapper-behind-root");
+        let (_plugin, dir) = install_local(&archive, &root).unwrap_or_else(|e| panic!("{e}"));
+        assert!(dir.join("main.ts").is_file());
     }
 
     #[test]
