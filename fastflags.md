@@ -28,6 +28,8 @@ FastFlags are Roblox's internal tuning switches. Cordial lets you override any o
 
 Values can be booleans, numbers or strings. Roblox stores them all as strings and Cordial converts. The format is Bloxstrap's, so a list from a video or a Discord message pastes in as it is.
 
+While the text is not valid JSON, or a value is something else such as `null` or a list, **Apply** is off and the message under the box names the line.
+
 
 </Step>
 <Step title="Start Roblox again">
@@ -193,7 +195,7 @@ cordial --import-flags --sober                    # finds Sober's own config
 cordial --import-flags list.json --profile NAME --replace
 ```
 
-Flags already set are kept unless the list sets them again. `--replace` starts from empty instead. Values are checked by prefix: `FFlag` takes `True` or `False`, `FInt` a whole number, and `FLog` anything, because a log channel takes either a number or a severity and Cordial cannot tell which one a channel wants.
+Flags already set are kept unless the list sets them again. `--replace` starts from empty instead. Values are checked by prefix: `FFlag` takes `True` or `False`, `FInt` a whole number, and `FLog` anything, because a log channel takes either a number or a severity and Cordial cannot tell which one a channel wants. A name that ends in `_PlaceFilter`, `_UniverseFilter`, `_DataCenterFilter` or `_IXP` also takes anything, because its value is a list such as `True;<place ID>`.
 
 An entry the check refuses is skipped and named, and the rest are imported. A name with no FastFlag prefix is imported and listed, so a typo shows. The Sober path outside the Flatpak (`~/.config/sober/config.json`) is `INFERRED`; only the Flatpak's has been seen.
 

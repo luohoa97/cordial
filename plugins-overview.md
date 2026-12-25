@@ -54,7 +54,7 @@ Discord status, it hands Cordial the text and Cordial sends it.
 
 | Plugin | What it does | On by default |
 |---|---|---|
-| **Discord presence** | Shows "Using Cordial", or the game's own status if the game provides one, in Discord | Yes, after you allow it |
+| **Discord presence** | Shows "Playing Cordial" and a timer in Discord, or [the game you are in](/rich-presence#what-your-status-shows) | Yes, after you allow it |
 | **Flag inspector** | Logs every FastFlag in effect and which file set it. Mostly an example to learn from | Yes, after you allow it |
 | **FPS Flex** | Picks how frames are presented and caps the frame rate (60 to 240). Applies at the next launch | No: an uncapped frame rate costs heat and battery |
 | **Hide the interface** | Unlocks Roblox's shortcuts for hiding the game's interface, for screenshots and videos | Yes, after you allow it |

@@ -1,5 +1,5 @@
 ---
-title: "ADR-073: Roblox's &quot;launch on login&quot; starts Cordial"
+title: "ADR-073: Roblox's \"launch on login\" starts Cordial"
 ---
 **Status:** accepted, 2026-12-19.
 **Related:** [ADR-066](/adr/ADR-066-cordial-rosemary-runtime), [ADR-070](/adr/ADR-070-a-session-wrapper-owns-the-game-not-the-launcher-window), [ADR-071](/adr/ADR-071-settings-apply-to-the-runtime-through-one-path)

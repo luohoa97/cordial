@@ -255,6 +255,9 @@ archive is building; refusing all of them means never having to be right about
 that. Device nodes and FIFOs are refused because a plugin has no use for one and
 creating one is how an unpacker becomes interesting.
 
+A pax global header is passed over, because it names no file: `git archive`
+writes one holding the commit id, ahead of everything else.
+
 **A path has no `..`, is not absolute, and still lands inside the destination
 once normalised.** The third is redundant given the first two and is kept
 anyway; it is the check that still holds if somebody later decides a `..` in the

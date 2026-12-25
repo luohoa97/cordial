@@ -49,7 +49,7 @@ Settings checks for the layer each time it opens, so a host package is picked up
 
 ## What it shows
 
-Cordial sets two variables on the client and nothing else:
+Unless you [change it](#change-what-it-shows), Cordial sets two variables on the client and nothing else:
 
 ```text
 MANGOHUD=1
@@ -60,7 +60,9 @@ That is the frame rate, the frame-time graph, and CPU and GPU load. Cordial sets
 
 ## Change what it shows
 
-Cordial has no setting for it. The `MANGOHUD_CONFIG` string is fixed in `crates/cordial-shell/src/launch.rs`, and because Cordial sets it unconditionally, a `MANGOHUD_CONFIG` exported in your own environment is replaced, not merged. Changing the overlay means changing `launch.rs` and rebuilding.
+Put your own `MANGOHUD_CONFIG` in **Settings → General → Launch command → Environment variables**, for example `MANGOHUD_CONFIG=gpu_temp,cpu_stats=0`, and leave the MangoHud switch on. It replaces Cordial's string ([Launch wrapper and environment variables](/launch-wrapper)). A `MANGOHUD_CONFIG` exported in your shell does not work: Cordial replaces it with its own.
+
+**INFERRED** from MangoHud's source, not run: the frame rate, the frame-time graph and CPU and GPU load stay on even if your string does not name them. Turn one off with `=0`, as `cpu_stats=0` does above.
 
 <Note>
 

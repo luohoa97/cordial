@@ -128,13 +128,17 @@ is skipped by `list_in`, and stays out of this entirely.
 **Garbage collection removes builds nothing uses, and says so.** Pure function
 `gc_plan(entries, pins, in_use, spare)` returns the versions to delete:
 everything that is not the newest, not pinned by any profile, not in use, and
-beyond the `spare` newest of the rest. It replaces `prune_in`'s count bound
+beyond the `spare` newest of the rest. The collection after a filing also keeps
+the build just filed, so an import older than the others can still be pinned; a
+later one may remove it. It replaces `prune_in`'s count bound
 `KEEP = 3` (which counted pinned builds against the bound and kept two
 unreferenced old builds). It runs after a filing and from the store view, never
 at launch with a window open. **Default `spare = 1`**: the build before the
 newest stays, because the reason the store exists (ADR-033) is that an
 update regresses and the user wants yesterday's build in two clicks; spare 0 is
 the literal "keep the newest only" and is an open question below.
+The newest launchable build is never collected either, so newer entries that
+cannot launch do not cost the one Latest runs.
 
 **Migration, first launch after the upgrade, once and by construction.** For
 the legacy state found on disk:
