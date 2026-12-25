@@ -96,6 +96,15 @@ pub fn evaluate(uri: &str) -> UriPolicy {
     }
 }
 
+/// Whether `uri`, refused by [`evaluate`], may still load in a frame inside a page.
+///
+/// A page builds these two itself, out of bytes it already has, and any browser
+/// shows them in a frame. As the page itself they stay refused: the window would
+/// show content with no host to name. A frame is given no bridge either way.
+pub fn allowed_in_a_frame(uri: &str) -> bool {
+    gtk4::glib::Uri::peek_scheme(uri).is_some_and(|scheme| ["blob", "data"].contains(&scheme.as_str()))
+}
+
 /// The largest bridge message accepted, in bytes (mocktail's figure). The page
 /// chooses the length, so without a cap it could make the client allocate until
 /// it dies.
@@ -318,6 +327,28 @@ mod tests {
     fn other_schemes_do_not_sneak_through() {
         for uri in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,<b>x"] {
             assert!(!evaluate(uri).allowed, "{uri}");
+        }
+    }
+
+    #[test]
+    fn only_what_a_page_builds_itself_is_let_into_a_frame() {
+        for uri in ["blob:https://www.roblox.com/0f8f", "data:text/html,<b>x", "DATA:text/html,x"] {
+            assert!(allowed_in_a_frame(uri), "{uri}");
+            let page = evaluate(uri);
+            assert!(!page.allowed && !page.privileged_bridge_allowed, "{uri}");
+        }
+        for uri in [
+            "http://www.roblox.com/",
+            "https://www.roblox.com:8443/",
+            "https://www.roblox.com@evil.example/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "about:config",
+            "roblox://placeId=1",
+            "",
+            "blob",
+        ] {
+            assert!(!allowed_in_a_frame(uri), "{uri}");
         }
     }
 
