@@ -39,4 +39,6 @@ The decision above left one launch describing two devices. Recorded signed out, 
 
 What was checked, signed out: roblox.com still calls the client an app on a desktop computer (`platform-identity.md` section 5), and on a game page the `launchGame` hook that Join depends on installs under both identities. The page chooses its in-app launch path when either the Store-app or the universal-app flag is set, and `roblox-app` has the second.
 
+One thing changes that nobody asked for. When the engine registers its device (`browser-tracker-api/device/initialize`), Roblox sets `RBXEventTrackerV2` and `GuestData` for every identity, and a third cookie, `RBXAppDeviceIdentifier`, only for `pc-windows-11` (two new profiles with it, one each of `roblox-app` and `android-tablet` without). What Roblox uses it for is unknown. A profile that already has one keeps it.
+
 **Not established.** Nobody has played a game under the new default for this change, so the frame rate, the in-game layout and what an experience reads as its platform (`getPlatformName` now answers `Android`) are unmeasured. That the contradiction is why HUMAN's "press and hold" check refuses people is `INFERRED` at most: mocktail also defaults to `pc-windows-11` beside an Android window, and no check has been attempted here without the contradiction.
