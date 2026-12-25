@@ -385,16 +385,16 @@ extern "C" void cordial_textbox_test_focus(long long handle, const char* text,
     cordial_textbox_focused(handle, text, &info);
 }
 
-/// Copy the focused box's current contents into `buf`. Returns the number of
-/// bytes written, not counting the NUL.
+/// Copy as much of the focused box's contents as fits into `buf`. Returns their
+/// full length in bytes, so a caller given less can ask again with room.
 extern "C" int cordial_textbox_text(char* buf, int n) {
     if (!buf || n <= 0) return 0;
     std::lock_guard<std::mutex> lock(g_textbox_mutex);
-    int len = static_cast<int>(g_textbox_text.size());
-    if (len > n - 1) len = n - 1;
+    const int full = static_cast<int>(g_textbox_text.size());
+    const int len = full > n - 1 ? n - 1 : full;
     memcpy(buf, g_textbox_text.data(), static_cast<size_t>(len));
     buf[len] = '\0';
-    return len;
+    return full;
 }
 
 namespace cordial {
