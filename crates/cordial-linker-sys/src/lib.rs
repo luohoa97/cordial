@@ -3041,13 +3041,25 @@ pub mod game_activity {
 
     /// The focused box's contents, as the engine reported them at focus time.
     pub fn textbox_text() -> String {
+        // SAFETY: `read_whole` passes a buffer writable for the length it gives.
+        read_whole(|buf, n| unsafe { cordial_textbox_text(buf, n) })
+    }
+
+    /// A string from a C++ side that copies what fits and returns the full
+    /// length. Never cut short: the editor sends what it was seeded with back to
+    /// the engine, so a short read deletes the rest of the player's text.
+    fn read_whole(mut read: impl FnMut(*mut c_char, c_int) -> c_int) -> String {
         let mut buf = vec![0u8; 4096];
-        // SAFETY: `buf` is writable for its full length and outlives the call.
-        let n = unsafe { cordial_textbox_text(buf.as_mut_ptr() as *mut c_char, buf.len() as c_int) };
-        if n <= 0 {
-            return String::new();
+        loop {
+            let full = read(buf.as_mut_ptr() as *mut c_char, buf.len() as c_int);
+            if full <= 0 {
+                return String::new();
+            }
+            if (full as usize) < buf.len() {
+                return String::from_utf8_lossy(&buf[..full as usize]).into_owned();
+            }
+            buf = vec![0u8; full as usize + 1];
         }
-        String::from_utf8_lossy(&buf[..n as usize]).into_owned()
     }
 
     /// Moves each time `onLuaTextBoxChangedCallback` delivers text. A third
@@ -3671,13 +3683,8 @@ pub mod game_activity {
     /// one-shot byte array once a `setState` has actually been observed for
     /// the current focus.
     pub fn ime_state_text() -> String {
-        let mut buf = vec![0u8; 4096];
-        // SAFETY: `buf` is writable for its full length and outlives the call.
-        let n = unsafe { cordial_ime_state_text(buf.as_mut_ptr() as *mut c_char, buf.len() as c_int) };
-        if n <= 0 {
-            return String::new();
-        }
-        String::from_utf8_lossy(&buf[..n as usize]).into_owned()
+        // SAFETY: `read_whole` passes a buffer writable for the length it gives.
+        read_whole(|buf, n| unsafe { cordial_ime_state_text(buf, n) })
     }
 
     /// The selection `InputConnection.setState` last reported, as a

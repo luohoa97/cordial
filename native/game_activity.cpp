@@ -565,11 +565,11 @@ extern "C" int cordial_ime_soft_keyboard_active() {
 extern "C" int cordial_ime_state_text(char* buf, int n) {
     if (!buf || n <= 0) return 0;
     std::lock_guard<std::mutex> lock(g_ime_mutex);
-    int len = static_cast<int>(g_ime_text.size());
-    if (len > n - 1) len = n - 1;
+    const int full = static_cast<int>(g_ime_text.size());
+    const int len = full > n - 1 ? n - 1 : full;
     memcpy(buf, g_ime_text.data(), static_cast<size_t>(len));
     buf[len] = '\0';
-    return len;
+    return full;
 }
 extern "C" void cordial_ime_state_selection(int* start, int* end) {
     std::lock_guard<std::mutex> lock(g_ime_mutex);
