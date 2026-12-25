@@ -652,6 +652,9 @@ pub(crate) fn update_store_from(
 
 /// What follows a build landing in the store: the old slot follows the newest
 /// entry, and what nothing needs is collected. Both best effort and both said.
+///
+/// `version` itself is kept through this collection however old it is: somebody
+/// just asked for it, and a profile can only be pinned to it once it is here.
 fn after_filing(store: &crate::install::Store, version: &str, slot: &Path) {
     // Only a slot that is absent or already a link is free to be pointed: a real
     // directory is somebody's engine (the override's, `just client`'s).
@@ -670,7 +673,9 @@ fn after_filing(store: &crate::install::Store, version: &str, slot: &Path) {
             }
         }
     }
-    let dropped = crate::store::gc_in(&store.root, &(store.protect)(), crate::store::SPARE);
+    let mut keep = (store.protect)();
+    keep.push(version.to_string());
+    let dropped = crate::store::gc_in(&store.root, &keep, crate::store::SPARE);
     if !dropped.is_empty() {
         tracing::info!(target: "update", "filed Roblox {version}; removed builds nothing uses: {}", dropped.join(", "));
     }
