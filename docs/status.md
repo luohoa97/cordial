@@ -5,7 +5,7 @@
 
 Experimental, but playable: sign in, load a game, move around. Install it
 expecting rough edges. This page is current as of
-[0.37.3](releases/v0.37.3.md) (2026-12-24); what each version changed is on the
+[0.37.3](releases/v0.37.3.md) (2026-12-25); what each version changed is on the
 [releases page](https://github.com/luohoa97/cordial/releases).
 
 This page is about Cordial (android), the default backend. Cordial (rosemary),
@@ -53,7 +53,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Web views (Marketplace, Profile, Communities) | Partly | They render in a signed-in WebKitGTK window and both observed bridge formats reach the engine. More pages need interactive coverage, and a page-specific bridge command can still use engine vocabulary Cordial has not seen |
 | Plugins | Partly | Host, broker and per-profile grants enforce every capability. Settings can grant or revoke one, and install or remove a plugin from a local `.tar.zst`. There is no in-app fetch from a remote index, so the marketplace half of the registry is unbuilt ([plugins](plugins.md)) |
 | Text entry coverage | Partly | The overlay needs testing across more field types and input methods |
-| Playing in VR | Partly | Users have played games in a headset. We have none, and one user sees a double image ([Playing in VR](vr.md#what-is-broken-or-untested)) |
+| Playing in VR | Partly | Users have played games in a headset. We have none ([Playing in VR](vr.md#what-is-broken-or-untested)) |
 
 ## Frame rate
 
@@ -105,9 +105,9 @@ continues in the older notes they link.
   too. Go by the button's position ([Controllers](controllers.md)). An AYN Odin 3
   also pressed its face buttons by itself ([#113](https://github.com/luohoa97/cordial/issues/113)); 0.35.4 should fix
   that, not confirmed yet.
-- **VR can show a double image**, one eye's picture higher than the other's, and a
-  low frame rate ([#154](https://github.com/luohoa97/cordial/issues/154)). If you have it, play for a minute and add your
-  log there.
+- **VR can have a low frame rate** ([Playing in VR](vr.md#what-is-broken-or-untested)). 0.37.3 turns on a fix for one
+  eye's picture being higher than the other's
+  ([#154](https://github.com/luohoa97/cordial/issues/154)). If you still see that, add your log there.
 - **On Cordial (rosemary), MangoHUD does not show**
   ([#274](https://github.com/luohoa97/cordial/issues/274)). If the mouse is not held in place on sway or KDE, update
   Rosemary to 0.5.31 on the Version page. That fix was only tried with a
