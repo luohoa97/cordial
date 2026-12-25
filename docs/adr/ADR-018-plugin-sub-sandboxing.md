@@ -63,10 +63,10 @@ rest on the new layer; the new layer catches a *failure* of the old one.
 
 **Correction, 2026-12-25: that was not true of imports.** Deno loads every
 module it can find by reading a plugin's source without a permission check,
-`--deny-read` included, and `import x from "../../profiles/default/cookies" with
-{ type: "text" }` handed the plugin that file. Measured on Deno 2.9.10 with a
-made-up login; `Deno.readTextFile` on the same path was refused. Under `bwrap`
-the file is not there to import. `sandbox::check_imports` now refuses to start a
+`--deny-read` included, so a plugin that imported a file outside its folder as
+text was handed that file. Measured on Deno 2.9.10 with a made-up login;
+`Deno.readTextFile` on the same path was refused. Under `bwrap` the file is not
+there to import. `sandbox::check_imports` now refuses to start a
 plugin whose imports leave its own folder, on every install, and Deno runs with
 `--no-remote --no-npm --no-config`. An address computed while the plugin runs is
 permission-checked by Deno, `data:` and `blob:` modules and workers included.
