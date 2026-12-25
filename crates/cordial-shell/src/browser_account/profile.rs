@@ -12,11 +12,9 @@ struct SavedIdentity {
     user_id: AccountId,
 }
 
-/// Exact saved values that established an automatic account match.
-///
-/// Deliberately carries opaque bytes rather than parsed credentials. The
-/// launcher compares them after acquiring the profile lock and never exposes,
-/// formats or logs them.
+/// The saved values that established an automatic account match, as opaque
+/// bytes so the launcher never parses or logs them. It compares them again once
+/// it holds the profile lock.
 pub(crate) struct ProfileMatch {
     name: String,
     store: Store,
@@ -93,10 +91,9 @@ pub(super) fn matching_profile_with(
         if authenticate(&session) != Some(query.account) {
             return None;
         }
-        // The client reads these values after routing. A periodic cookie flush
-        // or identity save during the HTTP check makes that future read a
-        // different session, so fail closed instead of launching from the stale
-        // decision.
+        // The client reads these values after routing. A cookie flush or
+        // identity save during the HTTP check would make that read a different
+        // session, so fail closed.
         (secrets::snapshot(SnapshotRequest {
             store: query.store,
             profile_dir: &profile_dir,

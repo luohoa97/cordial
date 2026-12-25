@@ -1,17 +1,12 @@
-//! Proves the settings broker against a separately spawned plugin process: the handshake
-//! carries what was on disk, a save lands in the profile, and a plugin asking for another
-//! plugin's document gets its own.
-//!
-//! The last is the one worth having: delete the id check, or add a `plugin` parameter to
-//! `settings.get`, and `neighbour`'s secret appears in what this plugin reports.
-//!
-//! The fixture and this file each name their own fields, so a mismatch between the halves fails
-//! rather than passing unexamined.
+//! The settings broker against a spawned plugin process: the handshake carries what was on disk,
+//! a save lands in the profile, and a plugin asking for another's document gets its own (drop the
+//! id check, or add a `plugin` parameter to `settings.get`, and `neighbour`'s secret appears).
 
+use cordial_plugins::broker::Broker;
 use cordial_plugins::capability::Capability;
-use cordial_plugins::host::{Plugin, Session};
+use cordial_plugins::host::{authorise, Plugin};
 use cordial_plugins::protocol::Response;
-use cordial_plugins::settings::Store;
+use cordial_plugins::settings::{self, Store};
 use std::path::PathBuf;
 
 #[test]
@@ -32,33 +27,30 @@ fn a_real_plugin_gets_its_own_settings_and_only_its_own() {
     store.write("settings-demo", &serde_json::json!({"panel": "presence", "opened": 1})).unwrap();
     store.write("neighbour", &serde_json::json!({"secret": "cookie"})).unwrap();
 
-    let mut session = Session::with_profile(&profile);
-    session.broker.grant("settings-demo", [Capability::SettingsRead, Capability::SettingsWrite, Capability::Log]);
+    let mut broker = Broker::new();
+    broker.grant("settings-demo", [Capability::SettingsRead, Capability::SettingsWrite, Capability::Log]);
 
     let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/settings.ts");
-    let proc = Plugin::spawn("settings-demo", &entry).expect("deno should start");
-    // Grants first, then adopt: the handshake is built from the grant, so
-    // adopting first would hand the plugin a handshake saying it holds nothing.
-    session.add_plugin(proc);
+    let mut plugin = Plugin::spawn("settings-demo", &entry).expect("deno should start");
+    // Grants first, then the handshake: it is built from the grant, so sending
+    // it first would hand the plugin a handshake saying it holds nothing.
+    plugin.push(&settings::init_push(Some(&store), &[], "settings-demo", &broker.granted("settings-demo"))).unwrap();
 
     let mut report = None;
-    while let Some(req) = session.plugin_mut("settings-demo").unwrap().next_request() {
+    while let Some(req) = plugin.next_request() {
         let Ok(req) = req else { break };
         if req.method == "log.write" {
-            // Session has no broker for log.write — out of that module's scope
-            // — so the test plays host for it, the way flag_inspector.rs does.
             report = Some(req.params["message"].as_str().unwrap_or_default().to_string());
-            session
-                .plugin_mut("settings-demo")
-                .unwrap()
-                .reply(&Response::Ok { id: req.id, result: serde_json::Value::Null })
-                .unwrap();
+            plugin.reply(&Response::Ok { id: req.id, result: serde_json::Value::Null }).unwrap();
             break;
         }
-        let res = session.handle("settings-demo", &req);
-        session.plugin_mut("settings-demo").unwrap().reply(&res).unwrap();
+        let res = match authorise(&mut broker, "settings-demo", &req) {
+            Ok(()) => settings::serve(Some(&store), "settings-demo", &req),
+            Err(refusal) => refusal,
+        };
+        plugin.reply(&res).unwrap();
     }
-    session.plugin_mut("settings-demo").unwrap().kill();
+    plugin.kill();
 
     let report = report.expect("the plugin should have reported what it saw");
     let report: serde_json::Value = serde_json::from_str(&report).unwrap_or_else(|e| panic!("{e}; got: {report}"));

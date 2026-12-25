@@ -1,15 +1,5 @@
-//! Running plugins alongside the Android client.
-//!
-//! The host itself moved to `cordial-plugin-host` (ADR-070) so a runtime with
-//! no AOSP linker, and the per-game session that supervises it, can run the
-//! same code. What is left here is the Android runtime's answers to the
-//! questions that crate asks through `HostEnv`: which profile, where flags
-//! resolve, where an asset overlay is registered, and where core events are
-//! mirrored to the launcher.
-//!
-//! The functions below keep the names and signatures every caller already uses
-//! and install the environment on first call, so no caller had to learn that an
-//! environment exists. Installing is idempotent and cheap after the first.
+//! Running plugins alongside the Android client: this runtime's `HostEnv` for
+//! `cordial-plugin-host` (ADR-070). The functions install it on first call.
 
 use cordial_plugin_host as host;
 use cordial_plugin_host::{FlagEntry, HostEnv};
@@ -112,10 +102,8 @@ pub fn root() -> PathBuf {
 mod tests {
     use super::*;
 
-    /// The two effects the extraction moved behind the seam and that nothing
-    /// else in this crate's tests reaches: an overlay registered through the
-    /// environment must be one the asset layer consults ahead of the APK, and
-    /// unregistering must stop it.
+    /// An overlay registered through the environment must be consulted ahead of
+    /// the APK, and unregistering must stop it.
     #[test]
     fn the_android_environment_registers_and_clears_asset_overlays() {
         let dir = std::env::temp_dir().join("cordial-plugin-host-android-env-overlay");

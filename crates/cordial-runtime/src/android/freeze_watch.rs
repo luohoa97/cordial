@@ -1,17 +1,12 @@
 //! Says when the client stops, what it was doing, and when it starts again.
 //!
-//! The health line, the "presented nothing" warning and the join watchdog all
-//! ran inside `looper::pump`, so a freeze of that thread silenced every line
-//! that could have described it: the log of a hard freeze simply ended. This
-//! watches from a thread of its own and writes a line when a stall begins and
-//! another when it is over.
+//! It watches from a thread of its own, because anything run inside
+//! `looper::pump` is silenced by the freeze it should describe. The main loop
+//! (input and window events) and the engine's presented frames are reported
+//! apart, because either can stop alone.
 //!
-//! Two things are watched and reported apart, because either can stop alone:
-//! the main loop, which delivers input and window events, and the frames the
-//! engine presents from its own thread.
-//!
-//! **It must never wait for the thread it is describing.** It reads atomics the
-//! pump publishes and files under `/proc`, and asks GTK and the display backend
+//! It must never wait for the thread it describes: it reads atomics the pump
+//! publishes and files under `/proc`, and asks GTK and the display backend
 //! nothing.
 
 use std::collections::BTreeMap;
@@ -27,11 +22,11 @@ const STEP: Duration = Duration::from_secs(1);
 /// idle throttle presents once a second, so it never gets near this.
 const STALL_SECS: u32 = 5;
 
-/// Nothing is reported this soon after the pump starts, when the loop is
-/// legitimately busy loading for tens of seconds. The same allowance as
-/// `input::trace::pump_gap_is_a_stall`. A stall that began earlier is reported once
-/// this has passed, if it is still going. The signed-in startup freeze (#92) is the
-/// launcher's to recognise and restart, and it does so well inside this.
+/// Nothing is reported this soon after the pump starts, while loading keeps the
+/// loop busy for tens of seconds (same allowance as
+/// `input::trace::pump_gap_is_a_stall`). A stall still going afterwards is
+/// reported then. The launcher handles the signed-in startup freeze (#92) well
+/// inside this.
 const STARTUP_SECS: u32 = 60;
 
 /// The most one sample may add to a stall. A stopped process (SIGSTOP, a

@@ -1,14 +1,9 @@
 //! The wire protocol between Cordial and a plugin.
 //!
-//! Newline-delimited JSON over the plugin's stdin and stdout. Chosen because it
-//! is debuggable by eye and by `cat`, works with any language, and needs no
-//! shared memory — which matters, because ADR-003 rules out plugins having
-//! memory access to Cordial and a shared-memory transport would be the first
-//! step back toward it.
+//! Newline-delimited JSON over stdin and stdout: debuggable by eye, usable from any language, and
+//! no shared memory, which would be the first step back to the memory access ADR-003 rules out.
 //!
-//! Every request names a capability. The broker checks it before the call is
-//! dispatched, so a plugin cannot reach an effect by naming a method it was not
-//! granted.
+//! Every method maps to a capability, which the broker checks before dispatch.
 
 use crate::capability::Capability;
 use serde::{Deserialize, Serialize};
@@ -50,25 +45,16 @@ impl Response {
     }
 }
 
-/// A message the host sends without being asked, because something happened
-/// on Cordial's own timeline rather than because the plugin made a call — a
-/// lifecycle event, or another plugin's published event arriving for a
-/// subscriber. Distinct from `Response` on the wire: a `Response` always
-/// carries `status` and answers a specific request `id`; a `Push` carries
-/// neither, so a plugin's dispatcher can tell "this is a reply I am waiting
-/// for" from "this arrived on its own" just by checking which shape a line
-/// deserialises as.
+/// A message the host sends unasked, such as a lifecycle or published event. A `Response` carries
+/// `status` and a request `id`; a `Push` carries neither, which is how a plugin tells them apart.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Push {
     pub event: String,
     pub payload: serde_json::Value,
 }
 
-/// Which capability a method requires, or `None` if the method is unknown.
-///
-/// A closed mapping rather than a convention like "flags.* needs flags": a
-/// typo in a method name must fail as unknown, not fall through to a capability
-/// check that happens to pass.
+/// Which capability a method requires, or `None` if unknown. A closed mapping, not a "flags.*"
+/// convention: a typo must fail as unknown, not fall through to a check that passes.
 pub fn required_capability(method: &str) -> Option<Capability> {
     Some(match method {
         "flags.list" => Capability::FlagsRead,
@@ -86,13 +72,9 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         "url.open" => Capability::UrlOpen,
         "assets.override" => Capability::AssetsOverride,
         "settings.get" => Capability::SettingsRead,
-        // The user's answers to the questions this plugin's own manifest
-        // asked. Under `SettingsRead` rather than a capability of its own:
-        // both are "read what Cordial keeps for you", the data is the
-        // plugin's own by construction, and a separate permission a user
-        // could deny would leave a plugin declaring questions it cannot hear
-        // the answers to. There is deliberately no `preferences.set` -- see
-        // ADR-020; Cordial is the only writer.
+        // Under `SettingsRead`: the answers are the plugin's own, and a separately deniable
+        // permission would leave it asking questions it cannot hear. There is deliberately no
+        // `preferences.set`; Cordial is the only writer (ADR-020).
         "preferences.get" => Capability::SettingsRead,
         "settings.set" => Capability::SettingsWrite,
         "events.declare" => Capability::EventsDeclare,
@@ -138,10 +120,7 @@ mod tests {
 
     #[test]
     fn each_brokered_effect_is_its_own_capability() {
-        // Presence, notifications and opening a URL all happen to be brokered
-        // over the same kind of host resource, which is exactly why they must
-        // not share a capability — a plugin granted "tell me when a server
-        // shuffles" would otherwise also be able to open pages in the browser.
+        // Brokered over similar host resources, which is why they must not share a capability.
         assert_eq!(required_capability("notify.send"), Some(Capability::NotifySend));
         assert_eq!(required_capability("url.open"), Some(Capability::UrlOpen));
         assert_ne!(required_capability("notify.send"), required_capability("url.open"));
@@ -150,20 +129,14 @@ mod tests {
 
     #[test]
     fn registering_an_asset_overlay_needs_its_own_capability() {
-        // Distinct from every other capability for the same reason
-        // notify.send and url.open are distinct from each other: a plugin
-        // granted something unrelated should not incidentally be able to
-        // shadow Roblox's own files.
+        // An unrelated grant must not let a plugin shadow Roblox's files.
         assert_eq!(required_capability("assets.override"), Some(Capability::AssetsOverride));
     }
 
     #[test]
     fn reading_a_plugins_own_settings_is_a_different_capability_from_rewriting_them() {
-        // The same split as flags.read against flags.write, and it has to be
-        // real at the method mapping and not only in the enum: a plugin
-        // granted settings.read that could reach settings.set would be able to
-        // discard configuration a user spent time on, from a grant that reads
-        // like permission to remember a window size.
+        // The read/write split has to hold at the method mapping too, or `settings.read` could
+        // discard configuration.
         assert_eq!(required_capability("settings.get"), Some(Capability::SettingsRead));
         assert_eq!(required_capability("settings.set"), Some(Capability::SettingsWrite));
         assert_ne!(required_capability("settings.get"), required_capability("settings.set"));

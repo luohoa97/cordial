@@ -10,11 +10,8 @@ use crate::deep_link;
 use crate::shell_config::ShellConfig;
 use cordial_shell::secrets::Store;
 
-/// A desktop join held until the browser account resolves or the user launches.
-///
-/// The banner is not decoration either. A link that vanished into a variable
-/// would be indistinguishable from a link that was dropped, and "it ignored my
-/// click" is the report that follows.
+/// A desktop join held until the browser account resolves or the user launches,
+/// with a banner so it does not look dropped.
 #[derive(Clone)]
 pub struct PendingJoin {
     url: Rc<RefCell<Option<Rc<String>>>>,
@@ -101,24 +98,15 @@ impl PendingJoin {
     }
 }
 
-/// What the banner says about a waiting link.
-///
-/// Pure, and separate from the widget, for the reason `busy_body` is: a string
-/// that can only be inspected by building a window and photographing it is a
-/// string that drifts. It also has one genuine hazard in it — `AdwBanner`'s
-/// title is Pango markup and this text came from a browser, so an unescaped `&`
-/// in a query string is enough to make GTK drop the label, and anything sharper
-/// is worse than that.
+/// What the banner says about a waiting link. `AdwBanner`'s title is Pango
+/// markup and this text came from a browser, so it is escaped.
 pub(super) fn banner_line(url: &str) -> String {
     let shown = glib::markup_escape_text(&deep_link::summarise(url));
     format!("Roblox link waiting: {shown} — press Play to join")
 }
 
-/// The running shell, for the handful of things that happen to it from outside.
-///
-/// `main.rs` holds one so that a second invocation carrying a link — which is
-/// what the desktop does when a browser opens `roblox-player://` while Cordial
-/// is up — reaches the window that already exists rather than starting another.
+/// The running shell, for what happens to it from outside, such as a second
+/// invocation's link reaching this window.
 pub struct Shell {
     pub(super) window: adw::Window,
     pub(super) join: PendingJoin,
@@ -199,10 +187,8 @@ impl Shell {
         }
     }
 
-    /// Hold a link for the next launch and show nothing: no banner anybody
-    /// sees, no window raised, no account lookup. For a game started from the
-    /// command line, where the profile was named and there is no picker to fall
-    /// back to (ADR-058).
+    /// Hold a link for the next launch and show nothing, for a game started
+    /// from the command line where the profile was named (ADR-058).
     pub fn queue_quietly(&self, url: String) {
         self.join.queue(url);
     }

@@ -1,17 +1,10 @@
-//! What the runtime said about the two eyes, kept so that `xrEndFrame`'s log
-//! line can say whether the engine submitted the same (issue 154: one eye's
-//! picture sits higher than the other's).
+//! What the runtime said about the two eyes, kept so `xrEndFrame`'s log line can
+//! say whether the engine submitted the same (issue 154).
 //!
-//! Nothing here changes a view unless `CORDIAL_XR_PARALLEL_VIEWS=1`. A Quest
-//! gives two parallel eyes with the same upward and downward angles; SteamVR
-//! may give eyes turned against each other, or angles that differ. An engine
-//! that takes the Quest's shape for granted draws the second kind wrongly,
-//! which no log of the submitted views can show, since it may submit exactly
-//! what it was given. With the switch both eyes get one orientation and the
-//! same vertical angles, wide enough to cover what the runtime asked for. An
-//! OpenXR application may submit a view other than the located one, so the
-//! runtime still places the picture correctly. If the double image goes away
-//! with it, that assumption is the cause.
+//! Views change only with `CORDIAL_XR_PARALLEL_VIEWS=1`, which gives both eyes
+//! one orientation and the same vertical angles, as a Quest does. SteamVR may
+//! not, and an engine assuming the Quest's shape draws that wrongly. If the
+//! double image goes away with the switch, that assumption is the cause.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -199,6 +192,9 @@ fn turn(q: [f32; 4], p: [f32; 3]) -> [f32; 3] {
 }
 
 #[cfg(test)]
+pub(super) use tests::odd_eyes;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -263,5 +259,3 @@ mod tests {
         assert!(parallel([View { pose: [0.0; 7], ..v[0] }; 2]).is_none(), "a zero orientation is left alone");
     }
 }
-#[cfg(test)]
-pub(super) use tests::odd_eyes;

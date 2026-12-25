@@ -1,17 +1,8 @@
 //! One line, at exit, about whether Roblox's own storage came up.
 //!
-//! **The engine's answer to this question is emitted into nothing.**
-//! `RbxStorage::init [INIT]` logs at Critical *before* the engine has opened
-//! its log file, so the line that would say whether storage initialised never
-//! reaches disk or the terminal. That is why storage looked broken here for
-//! something like fifty runs while it was working, and it is a fair share of
-//! why the logging is not trusted. Cordial can answer the same question
-//! cheaply from outside — the database is a file, and a file can be looked at
-//! — so it does.
-//!
-//! Deliberately not a health check and not a verdict. It reports what is
-//! there; whether ten rows is the right number for a given session is not
-//! something this can know.
+//! The engine logs `RbxStorage::init` before its log file is open, so that line
+//! reaches nobody; the database file is looked at instead. It reports what is
+//! there and gives no verdict.
 
 use std::path::Path;
 
@@ -21,10 +12,7 @@ pub enum Storage {
     /// No file. Either the engine never got as far as creating one, or it
     /// created it somewhere else.
     Missing,
-    /// The file is there but is not a SQLite database, or is truncated past
-    /// the point where its own header stops making sense. Reported rather
-    /// than swallowed: a zero-length `rbx-storage.db` is a different failure
-    /// from an absent one and the two used to look the same.
+    /// Not a SQLite database, or truncated: distinct from absent.
     Unreadable(&'static str),
     Present {
         bytes: u64,
@@ -33,24 +21,9 @@ pub enum Storage {
     },
 }
 
-/// Count the rows a SQLite file holds, by summing the cell count in the header
-/// of every table-leaf page.
-///
-/// **Why not open it with a SQLite library.** The whole cost of this is meant
-/// to be a `stat` and a read; pulling `rusqlite` in for one line at exit would
-/// add a C dependency and a build to every configuration of this workspace.
-/// The file format is stable and the part being read is the first five bytes
-/// of each page.
-///
-/// What it counts is every table's rows, including SQLite's own `sqlite_master`
-/// and `sqlite_stat1`, because separating them out means decoding
-/// `sqlite_master`'s records to find one root page and that is where a
-/// hand-written reader starts being able to be subtly wrong. Index leaves
-/// (`0x0A`) are not rows and are not counted.
-///
-/// Checked against `sqlite3` on a real `rbx-storage.db` from a 45-second run:
-/// `select count(*)` over the three tables gave 7 + 10 + 5 = 22, and this
-/// returned 22.
+/// Count the rows of a SQLite file by summing the cell counts of its table-leaf
+/// pages, to avoid a C dependency for one line at exit. Includes `sqlite_master`
+/// and `sqlite_stat1`; index leaves (`0x0A`) are not rows.
 fn scan(data: &[u8]) -> Storage {
     if data.len() < 100 || !data.starts_with(b"SQLite format 3\0") {
         return Storage::Unreadable("not a SQLite database");
@@ -120,10 +93,7 @@ pub fn report(files_dir: &Path) {
 mod tests {
     use super::*;
 
-    /// A two-page file built by hand rather than by SQLite, so the test needs
-    /// no database engine to run. Page 1 is a table leaf with three cells,
-    /// page 2 an index leaf with nine -- the index leaf is the point: it must
-    /// not be counted.
+    /// Built by hand. Page 2 is an index leaf, which must not be counted.
     fn synthetic() -> Vec<u8> {
         let mut d = vec![0u8; 8192];
         d[..16].copy_from_slice(b"SQLite format 3\0");

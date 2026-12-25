@@ -1,13 +1,9 @@
-//! Unpacking Roblox's macOS archive without letting it write outside the
-//! directory it is given.
+//! Unpacking Roblox's macOS archive without letting it write outside the directory it is given.
 //!
-//! The archive came over the network and its signature has not been checked yet
-//! when it is unpacked, so the entry names are treated as hostile: absolute
-//! paths, `..`, a symlink that points out of the tree and a name that passes
-//! through a symlink the archive already made are refused, not normalised. A
-//! `.app` may contain symlinks (framework versions), so they are created, but
-//! only when their target stays inside the bundle. Roblox's own Player archive
-//! had none when this was checked (2026-12-21, 2,978 files).
+//! It is unpacked before its signature is checked, so entry names are hostile: absolute paths,
+//! `..`, a symlink pointing out of the tree and a name passing through a symlink the archive made
+//! are refused, not normalised. A `.app` may hold symlinks (framework versions), so those staying
+//! inside are created.
 
 use std::fmt;
 use std::io;
@@ -71,13 +67,10 @@ fn link_stays_inside(link: &Path, target: &Path) -> bool {
 
 /// Whether any part of `rel` under `root` is already a symlink.
 ///
-/// [`link_stays_inside`] counts depth by name, and that is only true while
-/// every directory on the way is a real one. Once the archive has made a link
-/// (`A.app/d -> .`), a later name can walk through it (`A.app/d/esc -> ../..`
-/// lands at `A.app/esc`, one level shallower than it counted) and a file under
-/// that lands outside `into`. A real bundle stores its files under their real
-/// directories and its links as links, so nothing legitimate is written through
-/// one.
+/// [`link_stays_inside`] counts depth by name, which holds only while every directory on the way
+/// is real. After `A.app/d -> .`, the link `A.app/d/esc -> ../..` lands at `A.app/esc`, one level
+/// shallower than counted, and a file under it escapes `into`. A real bundle writes nothing
+/// through a link.
 fn through_symlink(root: &Path, rel: &Path) -> bool {
     let mut at = root.to_path_buf();
     rel.components().any(|c| {
@@ -134,6 +127,7 @@ pub fn extract_app(zip: &Path, into: &Path) -> Result<PathBuf, ExtractError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch;
     use std::io::Write;
 
     fn zip_of(entries: &[(&str, &[u8], u32)]) -> PathBuf {
@@ -156,12 +150,6 @@ mod tests {
         }
         w.finish().unwrap();
         path
-    }
-
-    fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("cordial-mac-x-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
     }
 
     #[test]
@@ -207,10 +195,8 @@ mod tests {
 
     #[test]
     fn a_file_cannot_be_written_through_a_symlink_the_archive_made() {
-        // Each link passes the lexical check on its own: `d` points at its own
-        // directory, so `A.app/d/esc -> ../..` counts as depth 2 minus 2. On
-        // disk `A.app/d` is `A.app`, the link lands at `A.app/esc`, and `../..`
-        // from there is the parent of the extraction root.
+        // Each link passes the lexical check alone. On disk `A.app/d` is `A.app`, so
+        // `A.app/d/esc` lands at `A.app/esc` and `../..` leaves the extraction root.
         let z = zip_of(&[
             ("A.app/d", b".", 0o120755),
             ("A.app/d/esc", b"../..", 0o120755),

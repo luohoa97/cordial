@@ -1,13 +1,10 @@
 //! Typed payloads for the version-1 verbs and events (spec section 5).
 //!
-//! Every payload is a plain struct with `serde` derives and **no**
-//! `deny_unknown_fields`: a receiver ignores fields it does not know, which is
-//! how a later minor adds some. What a receiver does refuse is a field of the
-//! wrong type, a bound broken, or a closed enumeration given a value outside it.
-//!
-//! The verb set is closed per spec version. There is nothing here that carries
-//! engine memory, code, a command, a descriptor or a generic "set raw" or
-//! "call", and exactly one message carries a path: [`AssetsOverlaySet`].
+//! No payload uses `deny_unknown_fields`, so a later minor can add fields. A
+//! wrong type, a broken bound or a value outside a closed enumeration is refused.
+//! The verb set is closed per spec version: nothing carries engine memory, code,
+//! a command, a descriptor or a generic "set raw" or "call", and only
+//! [`AssetsOverlaySet`] carries a path.
 
 use crate::error::Violation;
 use crate::frame::{Event, Reply, Request};
@@ -69,10 +66,9 @@ pub enum Gate {
     Capability(&'static str),
 }
 
-/// The gate for a known verb or event name, or `None` for a name this spec does
-/// not define. An unknown request is answered `unsupported` and an unknown
-/// event is ignored; a name the spec defines but whose capability was not
-/// negotiated is the same `unsupported`, and a launcher never sends one.
+/// The gate for a known verb or event name, or `None` for one this spec does not
+/// define. An unknown request, or one whose capability was not negotiated, is
+/// answered `unsupported`; an unknown event is ignored.
 pub fn gate(name: &str) -> Option<Gate> {
     use names::*;
     Some(match name {
@@ -317,10 +313,9 @@ pub struct EventsDropped {
     pub count: u64,
 }
 
-/// `game.presence`: the BloxstrapRPC presence as the game has built it up so
-/// far, folded from a stream of partial updates. Only fields the game set are
-/// present; an empty string is the game clearing one. The picture fields carry
-/// Cordial's own key for an image, never an asset id or a URL.
+/// `game.presence`: the BloxstrapRPC presence folded from partial updates. Only
+/// fields the game set are present, and an empty string is the game clearing
+/// one. Picture fields carry Cordial's own image key, never an asset id or URL.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct GamePresence {
     #[serde(default, skip_serializing_if = "Option::is_none")]

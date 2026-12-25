@@ -2,10 +2,9 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ending {
-    /// The window is closed before the dialog's first frames are drawn. An
-    /// `AdwAlertDialog` closes itself, and a response handler that closes it
-    /// again aborts the launcher here: libadwaita only ignores the second
-    /// close of a dialog that has been open.
+    /// Closed before the dialog's first frames are drawn. An `AdwAlertDialog`
+    /// closes itself and a handler closing it again then aborts: libadwaita
+    /// ignores a second close only of a dialog that has been open.
     CloseUndrawn,
     Close,
     Escape,

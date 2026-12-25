@@ -1,36 +1,25 @@
-//! The log archive a bug report attaches, and the redaction it rests on.
+//! The log archive a bug report attaches ([`export`]: terminal output, the
+//! engine's log, core-dump information and health lines, zipped from Report a
+//! Problem), and the redaction it rests on.
 //!
-//! [`export`] gathers the terminal output, the engine's log, core-dump
-//! information and health lines into one `.zip` from the Report a Problem
-//! screen.
-//!
-//! These files are not safe to attach as they stand: they can carry user ids,
-//! `[identity]` and `[cookies]` narration, a deep link's live auth ticket and
-//! whatever was typed into chat. So everything is scrubbed on the way out, over
-//! all sources together: [`Redactor::learn`] over every source and then
-//! [`Redactor::redact`], so that one user id becomes the same `<user-id-1>`
+//! These files can carry user ids, `[identity]` and `[cookies]` narration, a
+//! deep link's live auth ticket and typed chat, so everything is scrubbed on
+//! the way out: [`Redactor::learn`] over every source, then
+//! [`Redactor::redact`], so one user id becomes the same `<user-id-1>`
 //! everywhere.
 //!
-//! What is removed, in the order applied to each line:
+//! Removed, in this order per line: saved-session lines and chat channel text
+//! (`[FLog::...Chat...]`, and the same under `DFLog` and `SFLog`), replaced by a
+//! marker; ids and names already learned, the home directory (`~`),
+//! `/home/<name>` and profile names under `instances/`, often the account's; the
+//! value after any key naming a secret, a user id, a username or typed text
+//! (`text=`); every URL's query, fragment and `user:pass@`, since an
+//! authentication URL is identified by its query; and any `_|WARNING:` value,
+//! how Roblox starts a session cookie.
 //!
-//! - lines about the saved session (targets `cookies` and `identity`, or those
-//!   words in brackets) and the text of chat channels (`[FLog::...Chat...]`, and the same under
-//!   `DFLog` and `SFLog`) are replaced by a marker;
-//! - ids and names already learned, wherever they appear; the home directory
-//!   as `~`; `/home/<name>` as `/home/<user>`; profile names under
-//!   `instances/`, which are routinely the account's name;
-//! - the value after any key that names a secret (`.ROBLOSECURITY`, `cookie`,
-//!   `ticket`, `token`, `password`, `authorization`, `gameinfo`, ...), a user
-//!   id, a username or display name, or typed text (`text=`);
-//! - every URL's query string, fragment and `user:pass@`, because an
-//!   authentication URL is identified by its query;
-//! - any `_|WARNING:` value, which is how Roblox starts a session cookie.
-//!
-//! This is **pattern matching over text and it will miss a secret nobody has
-//! thought of**; the archive's README says so, and the screen tells the user it
-//! is redacted rather than that it is safe. The rules are over-eager on purpose.
-//!
-//! No core file is ever included: it contains the client's memory, session and
+//! It is pattern matching and will miss a secret nobody thought of, so the user
+//! is told it is redacted, not safe, and the rules are over-eager on purpose.
+//! No core file is ever included: it holds the client's memory, session and
 //! all.
 
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -52,11 +41,10 @@ const SESSION_LOGS: usize = 2;
 
 const SESSION_MARKER: &str = "    (a line about the saved session was left out)";
 
-/// Whether a line is about the saved session, and so never shown or kept.
-///
-/// By target, so that a new line in those modules is covered without anybody
-/// remembering to mark it. The bracketed markers are for what has no target:
-/// the arm64 guest path's prints and logs older than ADR-075.
+/// Whether a line is about the saved session, and so never shown or kept. By
+/// target, so that a new line in those modules is covered; the bracketed
+/// markers are for lines without one (the arm64 guest path, logs older than
+/// ADR-075).
 pub fn is_session_line(line: &str) -> bool {
     if line.contains("[cookies]") || line.contains("[identity]") {
         return true;
@@ -547,12 +535,9 @@ pub fn newest_engine_logs(dir: &Path) -> Vec<PathBuf> {
     all.into_iter().take(ENGINE_LOGS).map(|(_, p, _)| p).collect()
 }
 
-/// The macOS client's logs, out of the profile's Rosemary prefix.
-///
-/// The client writes to `/Users/<user>/Library/Logs/Roblox` and the prefix holds
-/// the guest's `/` as `root/`.
-/// A file that resolves anywhere but its own place (a symlink on the way) is
-/// left out, so the archive cannot be made to carry some other file.
+/// The macOS client's logs, from `Library/Logs/Roblox` in the profile's
+/// Rosemary prefix. A file that resolves outside its own place (a symlink on
+/// the way) is left out, so the archive cannot be made to carry another file.
 fn mac_logs(profile_dir: &Path) -> Vec<PathBuf> {
     let prefix = crate::rosemary_login::prefix_for(profile_dir);
     let (Ok(real), Some(home)) = (prefix.canonicalize(), crate::rosemary_login::prefix_home(&prefix)) else {

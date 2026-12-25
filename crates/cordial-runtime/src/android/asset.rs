@@ -1,17 +1,12 @@
-//! `AAssetManager`: Roblox's assets, read out of the APK.
+//! `AAssetManager`: Roblox's assets, read out of the APK (a zip, under
+//! `assets/`). The engine loads every shader, font and texture through it.
 //!
-//! This is the gate on rendering: the engine loads every shader, font and
-//! texture through it, so nothing appears on screen until it works.
-//!
-//! Roblox uses the whole-buffer half of the API (`AAsset_getBuffer` and
+//! Roblox uses the whole-buffer half of the API (`AAsset_getBuffer`,
 //! `AAsset_getLength`) rather than streaming `AAsset_read`, so an asset is just
-//! its decompressed bytes, held until closed. They live under `assets/` in the
-//! APK, a plain zip.
-//!
-//! Every lookup is checked against the overlay stack first (the `overlay` section
-//! below, [ADR-010](../../../../docs/adr/ADR-010-plugin-asset-overlays.md)):
-//! plugins and the user may provide files that resolve in place of the APK's
-//! own, without Cordial ever writing into the APK or anything extracted from it.
+//! its decompressed bytes. Every lookup consults the overlay stack first
+//! ([ADR-010](../../../../docs/adr/ADR-010-plugin-asset-overlays.md)): plugins
+//! and the user may provide files that resolve in place of the APK's, without
+//! Cordial writing into the APK or anything extracted from it.
 
 use crate::ffi_util::{borrow_request, drop_handle, handle_mut, handle_ref, into_handle, store_out, write_response};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -33,17 +28,13 @@ struct Asset {
     bytes: &'static [u8],
 }
 
-/// A reader over the APK that can be cloned cheaply and used from any thread
-/// at the same time as its clones.
+/// A reader over the APK that is cheap to clone and safe to use from any thread.
+/// `ZipArchive<R>` keeps the parsed central directory behind an `Arc`, so with
+/// `R: Clone` (which `File` is not) it is parsed once, not once per asset.
 ///
-/// It exists so that the zip's central directory is parsed once, not once per
-/// asset. `ZipArchive<R>` keeps the parsed directory behind an `Arc`, so cloning
-/// an archive is a refcount bump, provided `R` is `Clone`, which `File` is not.
-///
-/// **Positioned reads, not a shared seek offset.** Every read is a `pread` at this
-/// handle's own `pos`, so clones cannot move each other's cursor. `Seek` on a
-/// shared `File` would serve one asset the bytes of another, which the engine
-/// would render rather than report.
+/// **Positioned reads, not a shared seek offset.** Each read is a `pread` at this
+/// handle's own `pos`, so clones cannot move each other's cursor, which would
+/// serve one asset the bytes of another.
 #[derive(Clone)]
 struct ApkReader {
     file: Arc<File>,
@@ -69,10 +60,9 @@ impl Read for ApkReader {
 
 impl Seek for ApkReader {
     fn seek(&mut self, from: SeekFrom) -> std::io::Result<u64> {
-        // Saturating rather than wrapping, and an explicit error for a
-        // negative result: the zip reader seeks backwards from the end to find
-        // the end-of-central-directory record, so `End(-22)` and friends are
-        // the ordinary case here, not an edge one.
+        // The zip reader seeks backwards from the end to find the central
+        // directory, so `End(-22)` is ordinary and a negative result is an
+        // error rather than a wrap.
         let next = match from {
             SeekFrom::Start(n) => n as i64,
             SeekFrom::End(n) => self.len as i64 + n,
@@ -88,22 +78,15 @@ impl Seek for ApkReader {
 
 struct Manager {
     apk: PathBuf,
-    /// The archive with its central directory already parsed, cloned per read.
-    ///
-    /// Built lazily, so that a `set_apk` on a file that later becomes unreadable
-    /// still fails at the read rather than at startup. `None` means it could not be
-    /// opened or parsed, which the caller reports as a miss.
-    ///
-    /// **Deliberately not a `Mutex<ZipArchive<_>>`.** `by_name` needs `&mut`, so one
-    /// shared archive would mean holding a lock across the read and the inflate, and
-    /// serialising the twenty-odd threads the engine asks from.
+    /// The archive with its central directory parsed, cloned per read. Built
+    /// lazily, so an unreadable file fails at the read rather than at startup.
+    /// `None` is reported as a miss. Not a `Mutex<ZipArchive<_>>`: `by_name`
+    /// needs `&mut`, so the lock would be held across the inflate, serialising
+    /// the twenty-odd threads the engine asks from.
     archive: OnceLock<Option<zip::ZipArchive<ApkReader>>>,
-    /// Decompressed contents, keyed by path inside `assets/`.
-    ///
-    /// Roblox reopens the same assets repeatedly during startup, and zip
-    /// decompression is not free. Caching also means `AAsset_getBuffer` can hand
-    /// out a pointer that stays valid after the asset is closed, which the API
-    /// does not promise but callers routinely assume.
+    /// Decompressed contents, keyed by path inside `assets/`. The engine reopens
+    /// the same assets, and callers assume an `AAsset_getBuffer` pointer stays
+    /// valid after the close.
     cache: Mutex<HashMap<String, &'static [u8]>>,
 }
 
@@ -140,38 +123,21 @@ pub fn set_apk(path: &Path) -> Result<(), String> {
         .map_err(|_| "an APK is already set".to_string())
 }
 
-pub fn is_configured() -> bool {
-    MANAGER.get().is_some()
-}
-
-/// Read `assets/<name>` the same way the engine's own `AAssetManager_open`
-/// does, overlays and all.
-///
-/// Exposed for the parts of Cordial that need something out of the APK for
-/// themselves rather than on the engine's behalf -- the editor font is the
-/// first. Going through the same path means an asset overlay can replace it,
-/// which is the consistent answer even though nobody is likely to re-skin a
-/// font.
+/// Read `assets/<name>` as the engine's `AAssetManager_open` does, overlays and
+/// all, for Cordial's own needs such as the editor font.
 pub fn read_asset(name: &str) -> Option<&'static [u8]> {
     MANAGER.get()?.read(name)
 }
 
-/// `CORDIAL_LOG=assets=trace`. It used to accept bare `CORDIAL_TRACE` as well,
-/// which is not a verbosity switch: `CORDIAL_TRACE=1` wraps variadic functions
-/// with fixed-arity declarations and aborts the engine (AGENTS.md), so a line
-/// gated on it is not reachable without killing the client. The miss line
-/// below was once gated on that alone, so a miss — the empty-string signature
-/// docs/analysis/flag-init.md §34 was chasing — could never actually be
-/// observed.
+/// `CORDIAL_LOG=assets=trace`. Not gated on `CORDIAL_TRACE`, which aborts the
+/// engine (AGENTS.md), so anything behind it cannot be seen.
 fn trace_assets_enabled() -> bool {
     tracing::enabled!(target: "assets", tracing::Level::TRACE)
 }
 
 impl Manager {
-    /// Read `assets/<name>`, consulting the overlay stack before the APK, and
-    /// caching whichever bytes win. Every outcome — cache, overlay, APK, or
-    /// miss — is traced under `CORDIAL_LOG=assets=trace` so a miss is visible,
-    /// not just a hit.
+    /// Read `assets/<name>`, the overlay stack before the APK, caching whichever
+    /// wins. Misses are traced too.
     fn read(&self, name: &str) -> Option<&'static [u8]> {
         if let Some(bytes) = self.cache.lock().ok()?.get(name) {
             if trace_assets_enabled() {
@@ -184,19 +150,10 @@ impl Manager {
         }
 
         if let Some((source, path)) = resolve_overlay(name) {
-            // A file that resolved a moment ago and is gone now (removed
-            // mid-registration-change, races with `unregister_plugin_root`) is
-            // not a reason to fail a lookup that has a perfectly good
-            // fallback — fall through to the APK exactly as if the overlay
-            // had never had it.
+            // A file removed between indexing and now (it races
+            // `unregister_plugin_root`) falls through to the APK.
             if let Ok(bytes) = std::fs::read(&path) {
-                // This line was the only way to observe that an overlay had
-                // applied, and it was gated on a flag AGENTS.md tells people
-                // never to set: `CORDIAL_TRACE=1` wraps variadic functions with
-                // fixed-arity declarations and aborts the engine. So the one
-                // diagnostic for ADR-010 could not be reached without killing
-                // the client, which means nobody could confirm an overlay was
-                // working except by looking at the screen.
+                // The one way to see that an overlay applied (ADR-010).
                 if trace_assets_enabled() {
                     tracing::trace!(target: "assets", "hit (overlay): {name} from {}", source.describe());
                 }
@@ -229,10 +186,8 @@ impl Manager {
         }
         record(name, Served::Apk);
 
-        // Deliberately leaked. Asset lifetimes in this API are the caller's to
-        // manage and Roblox is not careful about them; an asset outliving its
-        // AAsset handle is far cheaper than a dangling buffer, and the total is
-        // bounded by what the APK contains.
+        // Deliberately leaked: the engine is careless about asset lifetimes, a
+        // dangling buffer costs far more, and the total is bounded by the APK.
         let leaked: &'static [u8] = Vec::leak(bytes);
         self.cache.lock().ok()?.insert(name.to_string(), leaked);
         Some(leaked)
@@ -241,29 +196,20 @@ impl Manager {
 
 // ---------------------------------------------------------------- the overlay
 //
-// A plugin, or the user directly, may provide a file that resolves in place of
-// the APK's own for the same name (ADR-010, and
-// [ADR-021](../../../../docs/adr/ADR-021-everything-is-a-plugin.md) for how, and
-// for why this is an interception rather than a mount and is not defeated by
-// `mmap`). The whole mechanism is a lookup ahead of the zip read: nothing is
-// ever copied into the APK or into `extract_to`'s output, so removing a root is
-// just no longer consulting it.
-//
-// An asset already served, from either source, stays cached for the rest of the
-// process, because Roblox holds a pointer that has to remain valid. `reload`
-// reports how many names it therefore could not affect.
+// A plugin or the user may provide a file that resolves in place of the APK's
+// for the same name (ADR-010, and
+// [ADR-021](../../../../docs/adr/ADR-021-everything-is-a-plugin.md) for why this
+// is an interception rather than a mount). Nothing is copied, so removing a root
+// is just no longer consulting it. An asset already served stays cached for the
+// process, because Roblox holds a pointer into it.
 
-/// Where an overlaid file came from. Mirrors [`crate::flags::Source`] — naming
-/// the origin is what makes "why did this asset change" answerable after the
-/// fact, and what lets removing one root put back exactly what it replaced and
-/// nothing else.
+/// Where an overlaid file came from, mirroring [`crate::flags::Source`], so "why
+/// did this asset change" has an answer.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OverlaySource {
-    /// A plugin's overlay root, named by the plugin's id.
-    ///
-    /// Ordered before `User` deliberately: the derived `Ord` is what sorts a
-    /// shadow report, and the user's layer belongs at the top of it because
-    /// the user's layer is the one that won.
+    /// A plugin's overlay root, named by the plugin's id. Ordered before `User`
+    /// on purpose: the derived `Ord` sorts a shadow report, with the winning
+    /// user layer on top.
     Plugin(String),
     /// The user's own overlay root — see [`user_root`].
     User,
@@ -296,25 +242,14 @@ static PLUGIN_OVERLAYS: Mutex<Vec<OverlayLayer>> = Mutex::new(Vec::new());
 pub struct Resolved {
     pub source: OverlaySource,
     pub path: PathBuf,
-    /// Every layer that also offered this name and lost, lowest priority
-    /// first. Empty in the ordinary case.
-    ///
-    /// Recorded at index-build time because it is free there and impossible
-    /// afterwards. "Why did this file not change" is otherwise
-    /// indistinguishable from "the overlay is broken", and it is the question
-    /// users ask most.
+    /// Every layer that also offered this name and lost, lowest priority first,
+    /// to answer "why did this file not change". Only knowable at index build.
     pub shadowed: Vec<OverlaySource>,
 }
 
-/// Every name any layer offers, merged in precedence order, built once.
-///
-/// **Why an index and not a walk per lookup.** Resolution used to canonicalise
-/// each root and stat the candidate on every single asset open, which is a
-/// stat storm on the hottest path in asset loading and gets worse with each
-/// overlay installed. Walking each root once instead turns a lookup into one
-/// hash probe, and a name absent from the map is absent from every overlay —
-/// so the negative answer costs the same probe and there is no separate
-/// negative cache to keep coherent with this one.
+/// Every name any layer offers, merged in precedence order, built once. An index
+/// rather than a walk per lookup avoids a stat storm on every asset open, and a
+/// miss costs one hash probe, so there is no negative cache to keep coherent.
 #[derive(Debug, Default)]
 pub struct Index {
     files: HashMap<String, Resolved>,
@@ -358,14 +293,10 @@ impl Index {
 /// holds the lock across a filesystem read.
 static INDEX: Mutex<Option<Arc<Index>>> = Mutex::new(None);
 
-/// The user's own overlay root: `$XDG_CONFIG_HOME/cordial/overlay`, falling
-/// back to `$HOME/.config/cordial/overlay`, overridable with `CORDIAL_OVERLAY`.
-/// Mirrors the APK's `assets/` layout exactly, the same shape Sober's
-/// `asset_overlay` uses.
-///
-/// Not required to exist. A missing directory contributes no names — see
-/// `walk_root`, which fails closed rather than needing a separate existence
-/// check here.
+/// The user's overlay root: `CORDIAL_OVERLAY`, else
+/// `$XDG_CONFIG_HOME/cordial/overlay`, else `$HOME/.config/cordial/overlay`. It
+/// mirrors the APK's `assets/` layout, as Sober's `asset_overlay` does, and need
+/// not exist.
 pub fn user_root() -> PathBuf {
     std::env::var_os("CORDIAL_OVERLAY").map(PathBuf::from).unwrap_or_else(|| {
         std::env::var_os("XDG_CONFIG_HOME")
@@ -376,12 +307,8 @@ pub fn user_root() -> PathBuf {
     })
 }
 
-/// Register (or re-register) a plugin's overlay root.
-///
-/// Re-registering an id already on the stack moves it to the end rather than
-/// leaving a stale entry in its old position, so "last registered wins" also
-/// covers a plugin that changes its own root mid-session rather than only
-/// covering the order plugins first started in.
+/// Register a plugin's overlay root. Re-registering an id moves it to the end of
+/// the stack, so "last registered wins" holds.
 pub fn register_plugin_root(id: &str, root: PathBuf) {
     let source = OverlaySource::Plugin(id.to_string());
     if let Ok(mut stack) = PLUGIN_OVERLAYS.lock() {
@@ -414,27 +341,19 @@ fn invalidate() {
 /// costs someone with no overlay one atomic load and no lock.
 static NO_OVERLAY: AtomicBool = AtomicBool::new(false);
 
-/// The layer stack in precedence order, **lowest first**: plugins in
-/// registration order, then the user, who therefore beats every plugin.
-///
-/// This mirrors the rule [`crate::flags::resolve`] already uses, for the
-/// reason recorded there — an explicit choice the user made must not be
-/// silently overridden by something they installed to do something else.
+/// The layer stack, **lowest first**: plugins in registration order, then the
+/// user, whose explicit choice beats anything installed (as in
+/// [`crate::flags::resolve`]).
 fn layers() -> Vec<OverlayLayer> {
     let mut layers = PLUGIN_OVERLAYS.lock().map(|s| s.clone()).unwrap_or_default();
     layers.push(OverlayLayer { source: OverlaySource::User, root: user_root() });
     layers
 }
 
-/// Every file under `root`, as names relative to it with `/` separators.
-///
-/// A symlink is followed only when it stays inside the root — the containment
-/// check that used to run per lookup, moved here so it runs once per file at
-/// build time instead. An entry that escapes is dropped from the index
-/// entirely, so no later code has to remember to re-check it, which is what
-/// let the per-lookup version go. A root that does not exist, or cannot be
-/// canonicalised, contributes nothing — which is what makes the common case of
-/// "no user overlay directory" free rather than an error.
+/// Every file under `root`, as names relative to it with `/` separators. A
+/// symlink counts only if it stays inside the root; one that escapes is left out
+/// of the index, so nothing later has to check again. A root that does not exist
+/// contributes nothing.
 fn walk_root(root: &Path) -> Vec<(String, PathBuf)> {
     let Ok(root) = root.canonicalize() else {
         return Vec::new();
@@ -450,12 +369,8 @@ fn walk_root(root: &Path) -> Vec<(String, PathBuf)> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            // Canonicalising every entry is what keeps a symlink from
-            // smuggling a file in from outside the root. Doing it here rather
-            // than at lookup time means the cost is paid once per file at
-            // build, not once per asset open — and an entry that escapes is
-            // dropped from the index entirely, so no later code has to
-            // remember to re-check it.
+            // The containment check: canonicalise so a symlink cannot bring in a
+            // file from outside the root.
             let Ok(real) = path.canonicalize() else {
                 continue;
             };
@@ -488,10 +403,8 @@ fn build_index(layers: &[OverlayLayer]) -> Index {
         for (name, path) in walk_root(&layer.root) {
             match files.get_mut(&name) {
                 Some(existing) => {
-                    // The incumbent loses to a later layer, and is remembered
-                    // rather than dropped: the losers are the whole content of
-                    // the shadow report, and they are impossible to recover
-                    // once the map holds only winners.
+                    // The loser is remembered for the shadow report, as the map
+                    // keeps only winners.
                     let beaten = std::mem::replace(&mut existing.source, layer.source.clone());
                     existing.shadowed.push(beaten);
                     existing.path = path;
@@ -507,10 +420,8 @@ fn build_index(layers: &[OverlayLayer]) -> Index {
 
 /// The current index, building it if the stack has changed since the last one.
 pub fn index() -> Arc<Index> {
-    // Built outside the lock is tempting and wrong here: two threads would
-    // each walk every root. Roots are walked at startup, before Roblox asks
-    // for anything, so holding the lock across the walk costs nothing that
-    // anybody waits on.
+    // Built under the lock, or two threads would each walk every root. Roots are
+    // walked at startup, so nobody waits.
     let mut held = INDEX.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(index) = held.as_ref() {
         return Arc::clone(index);
@@ -533,14 +444,10 @@ pub fn index() -> Arc<Index> {
     built
 }
 
-/// What a reload actually achieved, so the caller can report it honestly.
-///
-/// `already_cached` is the number of names the new index provides that this
-/// process has *already served* from somewhere. Those keep the bytes they were
-/// given, because the engine holds interior pointers into them that have to
-/// stay valid, so the reload applies to them at the next launch and not now.
-/// Reporting "reloaded" while the old texture is still on screen is exactly
-/// the stub-that-lies failure AGENTS.md forbids.
+/// What a reload achieved. `already_cached` counts names the new index provides
+/// that were already served: the engine holds pointers into those bytes, so they
+/// change only at the next launch. Saying "reloaded" without that would be a
+/// stub that lies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reload {
     pub files: usize,
@@ -549,10 +456,6 @@ pub struct Reload {
 }
 
 /// Rebuild the overlay index from the roots as they are on disk now.
-///
-/// Cheap by construction — this is a directory walk and an `Arc` swap, with
-/// nothing remounted and nothing copied, which is the property that makes hot
-/// reload worth having at all under interception.
 pub fn reload() -> Reload {
     invalidate();
     let index = index();
@@ -563,17 +466,10 @@ pub fn reload() -> Reload {
     Reload { files: index.len(), layers: index.layers.len(), already_cached }
 }
 
-/// A cheap fingerprint of every registered root: how many files, and the
-/// newest modification time across them.
-///
-/// **Polled rather than inotify'd, and that is the honest trade.** An inotify
-/// watch has to be re-armed per directory as subdirectories appear, and
-/// getting that wrong presents as a reload that silently stops working. A
-/// signature that costs one `stat` per file, taken twice a second while an
-/// author is editing, is small enough not to matter and simple enough to be
-/// obviously right. It misses a change that leaves both the count and the
-/// newest mtime alone — editing a file and restoring its timestamp — and the
-/// answer to that is the explicit reload, which is the default anyway.
+/// A cheap fingerprint of every root: file count and newest modification time.
+/// Polled rather than inotify'd, because watches must be re-armed per new
+/// subdirectory and getting that wrong stops reloads silently. It misses a change
+/// that keeps both numbers; the explicit reload covers that.
 fn roots_signature() -> (usize, std::time::SystemTime) {
     let mut count = 0usize;
     let mut newest = std::time::SystemTime::UNIX_EPOCH;
@@ -590,13 +486,8 @@ fn roots_signature() -> (usize, std::time::SystemTime) {
     (count, newest)
 }
 
-/// Start the overlay watcher, if `CORDIAL_OVERLAY_WATCH=1`. Returns whether
-/// one was started, so the caller can say so rather than assume.
-///
-/// The thread is deliberately not joined and not stopped: it holds no lock
-/// between polls, it does nothing at all when nothing changed, and a
-/// development instrument that needs a shutdown protocol is one more thing to
-/// get wrong in the path that matters.
+/// Start the overlay watcher if `CORDIAL_OVERLAY_WATCH=1`, returning whether one
+/// was started. It is never joined or stopped: it holds no lock between polls.
 pub fn start_watcher() -> bool {
     if !watch_enabled() {
         return false;
@@ -608,12 +499,8 @@ pub fn start_watcher() -> bool {
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(500));
                 if let Some(report) = watch_tick(&mut last) {
-                    // The caveat stated every time rather than once in the
-                    // docs, because it is the thing that will otherwise be
-                    // read as the reload having failed: the engine holds
-                    // pointers into bytes it has already been given, so a name
-                    // already served keeps what it was served until the next
-                    // launch.
+                    // Said on every reload, or names already served read as the
+                    // reload having failed.
                     tracing::debug!(
                         target: "assets",
                         "overlay: reloaded, {} file(s) across {} layer(s); {} already loaded \
@@ -626,12 +513,8 @@ pub fn start_watcher() -> bool {
         .is_ok()
 }
 
-/// One poll: reload if the roots changed since `last`, and report what
-/// happened.
-///
-/// Split out of the thread so the decision is testable without spawning
-/// anything or sleeping — the loop around it is a sleep and a log line, and
-/// this is the part that can be wrong.
+/// One poll: reload if the roots changed since `last`. Apart from the thread so
+/// it can be tested.
 fn watch_tick(last: &mut (usize, std::time::SystemTime)) -> Option<Reload> {
     let now = roots_signature();
     if now == *last {
@@ -641,15 +524,9 @@ fn watch_tick(last: &mut (usize, std::time::SystemTime)) -> Option<Reload> {
     Some(reload())
 }
 
-/// Whether to watch the overlay roots for changes. **Off unless
-/// `CORDIAL_OVERLAY_WATCH=1`.**
-///
-/// Watching a directory tree costs wakeups, and a texture pack nobody is
-/// editing must not cost a single one — this codebase has a standing rule
-/// about paying for nothing. Reload is an explicit call by default; the
-/// watcher is what an author turns on while iterating, and if it ever misses
-/// an event the fix is to press reload rather than to make the watcher
-/// load-bearing.
+/// Whether to watch the overlay roots. **Off unless
+/// `CORDIAL_OVERLAY_WATCH=1`**, so an overlay nobody is editing costs no
+/// wakeups; reload is otherwise an explicit call.
 pub fn watch_enabled() -> bool {
     std::env::var_os("CORDIAL_OVERLAY_WATCH").is_some_and(|v| v != "0")
 }
@@ -659,45 +536,29 @@ fn resolve_overlay(name: &str) -> Option<(OverlaySource, PathBuf)> {
     index().get(name).map(|r| (r.source.clone(), r.path.clone()))
 }
 
-/// Which layer currently serves `name` — `"user"`, `"plugin:<id>"`, or `None`
-/// meaning the APK itself. Diagnostic only; it reads the current index rather
-/// than remembering what was actually served, so it can disagree with an asset
-/// that was cached before the stack last changed. That is the same page the
-/// running process has been serving since, which is the question worth
-/// answering here.
+/// Which layer serves `name` now (`"user"`, `"plugin:<id>"`, or `None` for the
+/// APK). Diagnostic: an asset cached before the stack changed may differ.
 pub fn explain(name: &str) -> Option<String> {
     resolve_overlay(name).map(|(source, _)| source.describe())
 }
 
 // ------------------------------------------------------- the filesystem route
 //
-// The engine does not reach every asset through `AAssetManager`. It is also
-// handed `setAssetFolder <cache>/assets/content` and reads through libc
-// (ADR-021).
-//
-// The two routes share this one resolver and one index. They must, or an
-// overlay applies to a texture reached one way and not the other, which nobody
-// would guess from the symptom.
+// The engine also reads assets through libc, from `setAssetFolder`
+// <cache>/assets/content (ADR-021). Both routes share this resolver and index, or
+// an overlay applies to a texture reached one way and not the other.
 //
 // `libroblox.so` imports no `openat`, `fstatat`, `statx` or `open64`, so there is
 // no dirfd-relative bypass; re-check when the build moves
-// (`docs/analysis/undefined-symbols.tsv`).
-//
-// `fstat` needs no resolver: it takes the fd our `open` returned, so it already
-// reports the overlay file's size. A size-versus-bytes mismatch can only arise
-// through the *path-taking* calls (`stat`, `lstat`, `access`), which are in
-// `native/system_paths.cpp`'s table beside `open`. Hence the invariant: every
-// path-taking function in that table consults this resolver, or none of them do.
+// (`docs/analysis/undefined-symbols.tsv`). `fstat` takes the fd our `open`
+// returned, so it needs no resolver, but every path-taking function in
+// `native/system_paths.cpp`'s table (`open`, `stat`, `lstat`, `access`) must
+// consult it or none may, or sizes and bytes disagree.
 
-/// The extracted asset root the engine was given, if it was given one.
-///
-/// Set by the loader when it hands the engine `assetFolderPath`. Until it is
-/// set, `resolve_asset_path` redirects nothing at all — failing closed to the
-/// original path, which for this route is not a stylistic preference: the
-/// first thing the engine resolves by real path is `ssl/cacert.pem`, and a
-/// resolver that guesses wrong there produces a TLS failure three layers from
-/// anything mentioning certificates. This project has already paid for that
-/// once.
+/// The extracted asset root the engine was given. Until the loader sets it,
+/// `resolve_asset_path` redirects nothing, failing closed: the first real path
+/// the engine resolves is `ssl/cacert.pem`, and getting that wrong shows up as
+/// an unrelated-looking TLS failure.
 static ASSET_ROOT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Record the directory `assetFolderPath` points at — the extraction root,
@@ -712,11 +573,8 @@ pub fn set_asset_root(dir: &Path) {
     }
 }
 
-/// Whether these `open` flags mean the caller intends to write.
-///
-/// `O_WRONLY` is 1 and `O_RDWR` is 2 on every Linux ABI Cordial runs on, and
-/// the creating and truncating flags are checked beside them so an
-/// `O_RDONLY|O_CREAT` cannot slip past as a read.
+/// Whether these `open` flags mean the caller intends to write. Creating and
+/// truncating flags count too, so `O_RDONLY|O_CREAT` is not a read.
 pub fn is_write_intent(flags: i32) -> bool {
     const O_WRONLY: i32 = 0o1;
     const O_RDWR: i32 = 0o2;
@@ -727,17 +585,12 @@ pub fn is_write_intent(flags: i32) -> bool {
     access == O_WRONLY || access == O_RDWR || flags & (O_CREAT | O_TRUNC | O_APPEND) != 0
 }
 
-/// Where a real filesystem path under the extracted asset tree should actually
-/// be read from, or `None` to use the path unchanged.
+/// Where a path under the extracted asset tree should be read from, or `None` to
+/// use it unchanged.
 ///
-/// **Writes are never redirected.** A writable fd to a plugin's file would make
-/// an overlay a place the engine can scribble, which is neither non-destructive
-/// nor anything the plugin's author agreed to; refusing the open would break an
-/// engine write to a path that merely collides with an overlay name. So reads
-/// resolve to the overlay and writes go to the original.
-///
-/// Anything outside the asset root is left alone: the overlay must never become a
-/// general filesystem redirect (ADR-007).
+/// **Writes are never redirected**, so the engine can never scribble on a
+/// plugin's file. Nor is anything outside the asset root: the overlay must not
+/// become a general filesystem redirect (ADR-007).
 pub fn resolve_asset_path(path: &str, write: bool) -> Option<PathBuf> {
     // A trailing slash asks for a folder, which the index never holds, and `Path`
     // would drop it and answer with a file.
@@ -745,11 +598,9 @@ pub fn resolve_asset_path(path: &str, write: bool) -> Option<PathBuf> {
         return None;
     }
     let candidate = Path::new(path);
-    // Not canonicalised first: the file being looked for frequently does not
-    // exist yet under the extraction root, and `canonicalize` on a missing
-    // path fails. Lexical containment is enough because the name is then put
-    // through the index, which only ever holds names walked from inside a
-    // root — an escaping name simply misses.
+    // Lexical containment, since `canonicalize` fails on a file not yet
+    // extracted. It is enough because the name then goes through the index,
+    // which holds only names from inside a root.
     let rel = ASSET_ROOT.lock().ok()?.iter().find_map(|root| candidate.strip_prefix(root).ok())?;
     let name = rel.components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>().join("/");
     if name.is_empty() || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
@@ -761,13 +612,12 @@ pub fn resolve_asset_path(path: &str, write: bool) -> Option<PathBuf> {
     Some(file)
 }
 
-/// The C ABI `native/system_paths.cpp` calls from each of its path-taking
-/// functions. All of them, because a size call answering about the original while
-/// `open` answers with the overlay is the mismatch that truncates a texture.
+/// The C ABI that every path-taking function in `native/system_paths.cpp` calls,
+/// all of them so that sizes and contents agree.
 ///
-/// Writes `out` as a NUL-terminated path and returns 1 when the caller should
-/// use it, 0 when it should use the path it was given. A buffer too small
-/// returns 0 rather than a truncated path, which would name a different file.
+/// Writes `out` as a NUL-terminated path and returns 1 when the caller should use
+/// it, 0 to use the original. A buffer too small returns 0, never a truncated
+/// path.
 ///
 /// # Safety
 ///
@@ -810,16 +660,9 @@ fn redirect_bytes(name: &str, for_write: bool) -> Option<Vec<u8>> {
 
 // -------------------------------------------------------------- the recorder
 //
-// Every distinct name the engine asks for, with what answered it. One cold
-// launch plus one game join is the ground-truth list of what this build
-// actually reads, which is the missing half of the Windows-to-Android path
-// mapping and is the thing both orphan signals are computed against.
-//
-// Always on, and a set rather than a log, because that is what makes it free:
-// a name already seen costs one hash lookup and no allocation. The stderr
-// tracing under `CORDIAL_LOG=assets=trace` is unchanged and separate — it is a
-// stream, this is a summary, and only the summary can answer "what was never
-// asked for".
+// Every distinct name the engine asks for, with what answered it: the
+// ground-truth list both orphan signals are computed against. Always on, and a
+// set rather than a log, so a name already seen costs one hash lookup.
 
 /// What answered a request. Kept apart because a miss is a different fact from
 /// a hit and reporting them as one is how a broken overlay looks healthy.
@@ -853,12 +696,8 @@ pub fn requested() -> BTreeMap<String, Served> {
     REQUESTED.lock().ok().and_then(|h| h.clone()).unwrap_or_default()
 }
 
-/// Where the request trace is written: `$XDG_DATA_HOME/cordial/asset-trace.log`.
-///
-/// Under `XDG_DATA_HOME` rather than the cache, because it is a measurement
-/// somebody took and not something Cordial can regenerate — and because
-/// AGENTS.md's instruction to give a run its own data root then redirects it
-/// with everything else, which is what keeps two agents' traces apart.
+/// Where the request trace is written: `$XDG_DATA_HOME/cordial/asset-trace.log`,
+/// so a run with its own data root keeps its own trace.
 pub fn trace_path() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -888,18 +727,11 @@ pub fn write_trace(path: &Path) -> std::io::Result<usize> {
 
 // ---------------------------------------------------------------- the orphans
 //
-// Two signals that mean different things and must never be reported as one.
-//
-// *Stale* is an overlay file with no counterpart anywhere in the APK: the name
-// is wrong, or the build removed it, and it can never apply. (A mod shipping
-// `content/sounds/ouch.ogg` where this build reads `oof.ogg` says nothing.)
-//
-// *Unrequested* is an overlay file that does exist in the APK but that the
-// engine did not ask for in this session, perhaps only because the feature was
-// never opened.
-//
-// Stale is a defect. Unrequested is an observation. A single count of "orphans"
-// would merge a certainty with a maybe.
+// Two signals that must never be merged into one count. *Stale* is an overlay
+// file with no counterpart in the APK, so it can never apply: a defect (a mod
+// shipping `ouch.ogg` where this build reads `oof.ogg`). *Unrequested* exists in
+// the APK but was not asked for this session, perhaps because the feature was
+// never opened: only an observation.
 
 /// An overlay file that matches nothing in the APK's asset tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -908,11 +740,8 @@ pub struct Stale {
     pub source: OverlaySource,
 }
 
-/// Every name in the APK's `assets/` tree, relative to it — the set an overlay
-/// is diffed against.
-///
-/// Reads the zip's central directory only, so it costs a directory read rather
-/// than a decompression of ninety-odd megabytes.
+/// Every name in the APK's `assets/` tree, relative to it. Reads only the zip's
+/// central directory.
 pub fn apk_asset_names() -> Result<BTreeSet<String>, String> {
     let manager = MANAGER.get().ok_or("no APK is set")?;
     let zip = manager.archive().ok_or_else(|| format!("cannot read {}", manager.apk.display()))?;
@@ -924,20 +753,12 @@ pub fn apk_asset_names() -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
-/// The Roblox client version this APK is, as `2.734.917`, or `None`.
+/// The Roblox client version of this APK, as `2.734.917`, or `None`.
 ///
-/// **A scan, not a parser, and it says `None` rather than guessing.** Android's
-/// `AndroidManifest.xml` inside an APK is binary AXML, whose string pool is
-/// UTF-16; `versionName` is one of the strings in it. Writing an AXML parser to
-/// read one field would be a great deal of code to maintain against a format
-/// that has changed before, so this scans the pool for something shaped like a
-/// Roblox version and takes the first.
-///
-/// It exists because "7 files no longer match anything" is not a useful
-/// sentence without a version beside it — the same files were fine last month,
-/// and the user's next question is always "since when". A wrong version there
-/// would be worse than none, which is why an ambiguous scan returns `None` and
-/// the caller falls back to naming the file.
+/// A scan, not a parser: `versionName` sits in the UTF-16 string pool of the
+/// binary `AndroidManifest.xml`, and this takes something shaped like a Roblox
+/// version from it. An ambiguous scan returns `None`, because a wrong version in
+/// a stale-overlay report is worse than none.
 pub fn client_version() -> Option<String> {
     let manager = MANAGER.get()?;
     let mut zip = manager.archive()?;
@@ -956,10 +777,9 @@ pub fn client_version() -> Option<String> {
     ribbon.split('\n').find(|token| is_client_version(token)).map(str::to_string)
 }
 
-/// Whether a token looks like a Roblox client version: three dotted numeric
-/// parts with a three-digit middle, which is the shape every published Android
-/// build has had. Deliberately narrow — a looser pattern matches a library
-/// version out of the same string pool and reports it as the client's.
+/// Whether a token looks like a Roblox client version, three dotted numbers with
+/// a three-digit middle. Narrow so a library version in the same string pool does
+/// not match.
 fn is_client_version(token: &str) -> bool {
     let parts: Vec<&str> = token.split('.').collect();
     parts.len() == 3
@@ -980,12 +800,9 @@ pub fn stale(apk: &BTreeSet<String>) -> Vec<Stale> {
     out
 }
 
-/// Overlay files the engine never asked for in this session.
-///
-/// Weaker than [`stale`] on purpose, and its caveat has to travel with it
-/// wherever it is shown: a run that never joins an experience leaves almost
-/// everything unrequested. It is a strong signal after a real session and a
-/// misleading one after a smoke test.
+/// Overlay files the engine never asked for in this session. Weaker than
+/// [`stale`], and wherever it is shown that caveat must come with it: a run that
+/// never joins an experience leaves almost everything unrequested.
 pub fn unrequested() -> Vec<Stale> {
     let asked = requested();
     let index = index();
@@ -999,11 +816,8 @@ pub fn unrequested() -> Vec<Stale> {
     out
 }
 
-/// A one-line summary per plugin of what its overlay is not doing, in the
-/// words a user can act on.
-///
-/// Names the client build, because "no longer matches anything" is only
-/// meaningful against a version — the same file was fine last month.
+/// A one-line summary per plugin of stale overlay files, naming the client build
+/// because "no longer matches anything" means nothing without one.
 pub fn stale_report(apk: &BTreeSet<String>, build: &str) -> Vec<String> {
     let mut per_source: BTreeMap<String, usize> = BTreeMap::new();
     for orphan in stale(apk) {
@@ -1033,25 +847,18 @@ pub fn shadow_report() -> Vec<String> {
         .collect()
 }
 
-/// Extract `assets/` to a real directory and return its path.
+/// Extract `assets/` to a real directory and return its path. Needed because
+/// some of the engine wants a filesystem path: curl's `CURLOPT_CAINFO` for
+/// `ssl/cacert.pem`, without which TLS has no roots.
 ///
-/// Not everything in the engine reads assets through `AAssetManager`. curl's
-/// `CURLOPT_CAINFO` takes a **filesystem path**, so given the `.apk` as
-/// `assetFolderPath` it cannot open `ssl/cacert.pem`, TLS has no roots, and the
-/// client-settings fetch and flag set fail far from anything mentioning
-/// certificates.
+/// Skipped when the destination is stamped with this exact APK
+/// (`cordial_update::cache`). The stamp is written after the last file, so an
+/// interrupted extraction runs again. Each file is written to a temporary and
+/// renamed, because the engine `mmap`s some of them. The tree is overwritten
+/// rather than deleted first, so a failure leaves something.
 ///
-/// Extraction is skipped when the destination is **stamped with this exact APK**
-/// (`cordial_update::cache`, deliberately the one notion of "current"). The stamp
-/// is written after the last file and nowhere else, so an interrupted extraction
-/// is not current and runs again. Each file is written through a temporary and
-/// renamed into place, because the engine `mmap`s some of these.
-///
-/// The tree is overwritten in place rather than deleted first, as `install.rs`
-/// does: a failed extraction must not leave the user with nothing.
-///
-/// **Known gap:** a file present in the old APK and absent from the new one is not
-/// removed, and the filesystem route would still serve it.
+/// **Known gap:** a file in the old APK but not the new one is not removed, and
+/// the filesystem route would still serve it.
 pub fn extract_to(dir: &Path) -> Result<PathBuf, String> {
     let manager = MANAGER.get().ok_or("no APK is set")?;
     if cordial_update::cache::is_current(dir, &manager.apk) {
@@ -1061,13 +868,8 @@ pub fn extract_to(dir: &Path) -> Result<PathBuf, String> {
     extract_archive_to(dir, &manager.apk, zip)
 }
 
-/// The half of [`extract_to`] that does not need the process-wide `MANAGER`.
-///
-/// Split out for the reason `merge` is split from `apply_overrides` and
-/// `build_index` from `index`: `MANAGER` is a `OnceLock` set at most once per
-/// process, so a test that went through the public entry point could exercise
-/// exactly one APK per test binary. Generic over the reader so a test can hand
-/// it an archive built in memory.
+/// The half of [`extract_to`] that needs no `MANAGER`, which is set at most once
+/// per process, so tests can use an archive built in memory.
 fn extract_archive_to<R: Read + Seek>(dir: &Path, apk: &Path, mut zip: zip::ZipArchive<R>) -> Result<PathBuf, String> {
     // Said out loud, because until now this was silent either way and a user
     // whose first launch after an update took an extra second had nothing to
@@ -1112,14 +914,9 @@ fn extract_archive_to<R: Read + Seek>(dir: &Path, apk: &Path, mut zip: zip::ZipA
     Ok(dir.to_path_buf())
 }
 
-/// Write `bytes` to `out` through a temporary in the same directory.
-///
-/// Same-directory so the rename is within one filesystem and therefore atomic;
-/// a temporary in `/tmp` would be a copy across a mount on this host, which is
-/// not. The temporary carries the pid so two processes extracting into one
-/// cache cannot truncate each other's half-written file -- profiles are locked
-/// one instance at a time (ADR-012) but the *cache* is machine-wide and shared
-/// between them.
+/// Write `bytes` to `out` through a temporary in the same directory, so the
+/// rename is atomic. The temporary carries the pid, because the cache is shared
+/// between processes (profiles are locked, the cache is not).
 fn write_atomically(out: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = out.with_extension(format!("cordial-{}", std::process::id()));
     std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
@@ -1178,10 +975,8 @@ extern "C" fn asset_close(asset: *mut c_void) {
     unsafe { drop_handle::<Asset>(asset) };
 }
 
-/// Some callers want a file descriptor rather than a buffer — Android can give
-/// one because assets are stored uncompressed at a known offset in the APK.
-/// Cordial's are decompressed in memory, so this hands back a `memfd` holding
-/// the same bytes, which behaves the same for reading.
+/// Android gives a file descriptor because assets are stored uncompressed in the
+/// APK. Cordial's are decompressed in memory, so this returns a `memfd`.
 extern "C" fn asset_open_file_descriptor(asset: *mut c_void, out_start: *mut i64, out_length: *mut i64) -> c_int {
     // SAFETY: `asset` is null or came from asset_manager_open.
     let Some(a) = (unsafe { handle_ref::<Asset>(asset) }) else {
@@ -1198,12 +993,8 @@ extern "C" fn asset_open_file_descriptor(asset: *mut c_void, out_start: *mut i64
     fd.into_raw_fd()
 }
 
-/// A fresh `memfd` holding exactly `bytes`, positioned at the start.
-///
-/// A short `write` is retried by `write_all`; the first version made one call
-/// and returned -1 on a short count without closing the descriptor, which is a
-/// leak for every large asset that hit it. Dropping the `File` on any failure
-/// closes it.
+/// A fresh `memfd` holding exactly `bytes`, positioned at the start. The `File`
+/// closes it on any failure.
 fn memfd_with(bytes: &[u8]) -> Option<OwnedFd> {
     // SAFETY: a literal name and no flags.
     let raw = unsafe { libc::memfd_create(c"cordial-asset".as_ptr(), 0) };
@@ -1220,17 +1011,13 @@ fn memfd_with(bytes: &[u8]) -> Option<OwnedFd> {
 
 // ------------------------------------------------------------- directories
 //
-// The Quest build's OpenXR loader imports `AAssetManager_openDir` and its two
-// companions. The bionic linker binds every import when a library loads,
-// functions as much as data, and the loader is in `libroblox.so`'s
-// `DT_NEEDED`, so without these the engine did not load at all. The phone
-// build never imported them.
+// The Quest build's OpenXR loader, in `libroblox.so`'s `DT_NEEDED`, imports
+// `AAssetManager_openDir` and its companions, and the bionic linker binds every
+// import at load, so without these the engine does not load at all.
 
-/// An open `AAssetDir`: the file names directly inside one asset directory, and
-/// how far through them the caller has read.
-///
-/// `CString`s held here so that the pointer `AAssetDir_getNextFileName` returns
-/// stays valid until the next call or `close`, which is the NDK's promise.
+/// An open `AAssetDir`. It holds the `CString`s so that the pointer
+/// `AAssetDir_getNextFileName` returns stays valid until the next call or
+/// `close`, which the NDK promises.
 struct AssetDir {
     names: Vec<std::ffi::CString>,
     next: usize,
@@ -1250,19 +1037,10 @@ impl AssetDir {
     }
 }
 
-/// The file names directly inside `assets/<dir>/`, sorted.
-///
-/// Files only, and only one level: Android's `AAssetDir_getNextFileName` is
-/// documented to skip subdirectories, and a zip has no directory entries it
-/// can be relied on to carry anyway, so a subdirectory shows up here only as a
-/// name with a further `/` in it and is dropped. Sorted because Android's
-/// `AssetDir` is a sorted vector; nothing is known to depend on the order, but
-/// a listing that changed order between two APKs with the same contents would
-/// be one more thing to rule out.
-///
-/// `dir` is taken with or without surrounding slashes, and the empty string is
-/// the root of `assets/`. Overlays are not consulted: they replace files the APK
-/// already has and are not known to add any, so the APK's index is the listing.
+/// The file names directly inside `assets/<dir>/`, sorted as Android's
+/// `AssetDir` is. Subdirectories are skipped, as `AAssetDir_getNextFileName`
+/// does. `dir` may have surrounding slashes, and "" is the root. Overlays are not
+/// consulted: they replace files and are not known to add any.
 fn list_dir<'a>(entries: impl Iterator<Item = &'a str>, dir: &str) -> Vec<String> {
     let dir = dir.trim_matches('/');
     let prefix = if dir.is_empty() { "assets/".to_string() } else { format!("assets/{dir}/") };
@@ -1288,11 +1066,9 @@ extern "C" fn asset_manager_open_dir(_mgr: *mut c_void, dir_name: *const c_char)
     open_dir(manager, &dir.to_string_lossy()).map_or(std::ptr::null_mut(), into_handle)
 }
 
-/// NULL is the documented failure value, and an unreadable APK is a failure;
-/// an empty listing would claim the directory is merely empty. A directory the
-/// APK does not have is an empty listing rather than NULL, which is what
-/// Android's AssetManager gives for one too (INFERRED from its `openDir`
-/// merging whatever it finds across asset paths, not measured on a device).
+/// NULL is the failure value, so an unreadable APK returns `None`. A directory
+/// the APK lacks is an empty listing, as Android's AssetManager gives (INFERRED
+/// from its `openDir`, not measured on a device).
 fn open_dir(manager: &Manager, dir: &str) -> Option<AssetDir> {
     let zip = manager.archive()?;
     let names: Vec<std::ffi::CString> =
@@ -1335,11 +1111,8 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
     ]
 }
 
-/// Open an asset through the same entry points Roblox uses and report its size.
-///
-/// Exercising the C API rather than `Manager::read` is the point: it is the
-/// pointer handling either side of the FFI boundary that is worth proving, not
-/// the zip lookup.
+/// Open an asset through the C entry points Roblox uses and report its size,
+/// which exercises the pointer handling across the FFI boundary.
 pub fn probe(name: &str) -> Result<usize, String> {
     let c = std::ffi::CString::new(name).map_err(|e| e.to_string())?;
     let mgr = asset_manager_from_java(std::ptr::null_mut(), std::ptr::null_mut());
@@ -1371,10 +1144,8 @@ mod overlay_tests {
     use super::*;
     use std::ffi::CStr;
 
-    /// The global overlay stack, the built index and the request recorder are
-    /// all process-wide, and cargo runs this file's tests on several threads.
-    /// Every test that touches one of them takes this first; the ones that
-    /// only build an index from a local slice do not need it.
+    /// The overlay stack, index and recorder are process-wide, so every test
+    /// that touches one takes this first.
     static GLOBAL: Mutex<()> = Mutex::new(());
 
     /// Write `contents` at `dir/rel`, creating whatever directories are needed
@@ -1407,11 +1178,8 @@ mod overlay_tests {
 
     // ------------------------------------------------- extraction and the zip
 
-    /// A zip with `assets/<name>` entries, in memory.
-    ///
-    /// `Stored` rather than `Deflated` so the test does not depend on which
-    /// compression features the crate is built with -- the thing under test is
-    /// the extraction, not the codec.
+    /// A zip with `assets/<name>` entries, in memory, `Stored` so the test does
+    /// not depend on the crate's compression features.
     fn apk_with(entries: &[(&str, &[u8])]) -> Vec<u8> {
         use std::io::Write;
         let mut out = std::io::Cursor::new(Vec::new());
@@ -1687,11 +1455,8 @@ mod overlay_tests {
 
     #[test]
     fn a_clone_of_the_apk_reader_has_its_own_position() {
-        // The whole safety argument for sharing one parsed central directory
-        // is that clones do positioned reads and cannot move each other's
-        // cursor. If they could, two threads inflating different entries would
-        // serve each other's bytes -- an asset rendered as the wrong asset,
-        // with nothing reporting an error anywhere.
+        // Sharing one parsed central directory is only safe if clones cannot
+        // move each other's cursor.
         let dir = scratch("apk-reader");
         let path = fake_apk(&dir, "base.apk", b"0123456789");
         let mut a = ApkReader::open(&path).unwrap();
@@ -1786,11 +1551,8 @@ mod overlay_tests {
 
     #[test]
     fn an_interrupted_extraction_is_not_mistaken_for_a_finished_one() {
-        // A partial tree with the right filenames in it -- what an extraction
-        // killed part way leaves behind. Under the old per-file `exists()`
-        // check every one of these counted as done and the missing remainder
-        // was never noticed. The stamp is written last and only on success, so
-        // a tree without one is not current whatever is in it.
+        // A partial tree, as an extraction killed part way leaves. The stamp is
+        // written last, so it is not current whatever is in it.
         let dir = scratch("extract-partial");
         let out = dir.join("assets");
         let apk = fake_apk(&dir, "base.apk", b"apk-v1");
@@ -1850,11 +1612,8 @@ mod overlay_tests {
 
     #[test]
     fn the_user_root_beats_a_plugin_root() {
-        // The user always wins over anything they installed to do something
-        // else — the same rule flags.rs already enforces for FastFlags, and
-        // for the same reason: a plugin quietly overriding a choice the user
-        // made on purpose would make "the user's own overlay" a polite
-        // fiction rather than a real one.
+        // The user beats anything installed, the rule flags.rs has for
+        // FastFlags.
         let dir = scratch("user-beats-plugin");
         let plugin_dir = dir.join("plugin");
         let user_dir = dir.join("user");
@@ -1872,10 +1631,8 @@ mod overlay_tests {
 
     #[test]
     fn the_last_registered_plugin_wins() {
-        // Two plugins wanting the same asset is a real disagreement between
-        // them, and resolving it by directory-iteration order would make the
-        // outcome depend on something nobody chose. Registration order is at
-        // least a fact — deterministic, and one a user can be told.
+        // Two plugins wanting one asset are settled by registration order, not
+        // directory iteration order.
         let dir = scratch("last-plugin-wins");
         let a = dir.join("a");
         let b = dir.join("b");
@@ -1891,10 +1648,7 @@ mod overlay_tests {
 
     #[test]
     fn the_loser_of_a_collision_is_named_rather_than_dropped() {
-        // "Why did this file not change" is otherwise indistinguishable from
-        // "the overlay is broken", and it is the question users ask most. The
-        // losers only exist at merge time, so a map holding winners alone
-        // cannot answer it afterwards at any price.
+        // The losers only exist at merge time, so the index must record them.
         let dir = scratch("shadow");
         let a = dir.join("retro-ui");
         let b = dir.join("my-fonts");
@@ -1915,11 +1669,8 @@ mod overlay_tests {
 
     #[test]
     fn a_name_nothing_provides_is_absent_from_the_index() {
-        // Most assets are not overlaid. The common case has to behave as
-        // "nothing here, keep looking" rather than "nothing here, fail the
-        // lookup" — a miss in the map is exactly what lets Manager::read
-        // carry on to the zip, and it costs the same probe as a hit, which is
-        // why there is no separate negative cache.
+        // A miss must mean "keep looking", so that `Manager::read` goes on to
+        // the zip.
         let dir = scratch("miss");
         write(&dir, "content/textures/other.png", b"unrelated");
 
@@ -1930,11 +1681,8 @@ mod overlay_tests {
 
     #[test]
     fn a_symlink_leaving_the_root_never_enters_the_index() {
-        // A name with no ".." in it can still escape if a path component is a
-        // symlink. The containment check moved from per-lookup to per-file at
-        // build time, so this is the test that it did not get lost on the way:
-        // an escaping entry has to be absent from the map, not merely refused
-        // later by something that remembers to ask.
+        // A symlinked component escapes without any "..". The entry must be
+        // absent from the index, not refused later.
         let dir = scratch("symlink");
         let outside = std::env::temp_dir().join("cordial-overlay-test-symlink-target");
         std::fs::write(&outside, b"outside").unwrap();
@@ -1959,10 +1707,8 @@ mod overlay_tests {
 
     #[test]
     fn removing_a_root_restores_the_original_with_no_cleanup_step() {
-        // This is the whole point of an overlay that only ever reads:
-        // uninstalling a plugin is "stop consulting its directory", full
-        // stop. There is nothing on disk to undo, because the asset the
-        // overlay was standing in for was never touched.
+        // Removing a plugin is just ceasing to consult its directory: the asset
+        // underneath was never touched.
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         isolate("removal");
         let dir = scratch("removal-plugin");
@@ -1982,10 +1728,7 @@ mod overlay_tests {
 
     #[test]
     fn registering_a_root_invalidates_an_index_already_built() {
-        // The index is the thing that makes a lookup one probe, and a stale
-        // one is a plugin that installed and did nothing. Registration has to
-        // drop it, or hot reload and plugin startup both silently fail in the
-        // same way.
+        // Registration must drop the index, or an installed plugin does nothing.
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         isolate("invalidate");
         assert!(index().is_empty(), "isolated: nothing registered yet");
@@ -2000,10 +1743,7 @@ mod overlay_tests {
 
     #[test]
     fn a_reload_says_how_many_names_it_could_not_affect() {
-        // Reporting "reloaded" while the old texture is still on screen is the
-        // stub-that-lies failure AGENTS.md forbids. Nothing has been served
-        // here, so the honest answer is zero — and the field has to exist and
-        // be reported for the case where it is not.
+        // Nothing has been served, so `already_cached` is zero.
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         isolate("reload");
         let dir = scratch("reload-plugin");
@@ -2035,11 +1775,7 @@ mod overlay_tests {
 
     #[test]
     fn a_write_is_never_redirected_to_an_overlay() {
-        // Decided in ADR-021 rather than discovered from a corrupted cache.
-        // The overlay is read-only by definition: handing a writable fd to a
-        // plugin's file would make it somewhere the engine can scribble, which
-        // is neither non-destructive nor anything the plugin's author agreed
-        // to. Reads resolve to the overlay; writes go to the original.
+        // Reads resolve to the overlay, writes go to the original (ADR-021).
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         isolate("write");
         let root = scratch("write-assets");
@@ -2058,10 +1794,8 @@ mod overlay_tests {
 
     #[test]
     fn write_intent_is_read_off_the_open_flags() {
-        // O_RDONLY is 0, so a naive `flags != 0` test would call every
-        // O_CLOEXEC read a write. The creating and truncating flags are
-        // checked beside the access mode so an O_RDONLY|O_CREAT cannot slip
-        // past as a read.
+        // O_RDONLY is 0, so a naive `flags != 0` would call an O_CLOEXEC read a
+        // write.
         const O_RDONLY: i32 = 0;
         const O_WRONLY: i32 = 0o1;
         const O_RDWR: i32 = 0o2;
@@ -2076,11 +1810,8 @@ mod overlay_tests {
 
     #[test]
     fn a_path_outside_the_asset_root_is_left_alone() {
-        // The overlay must never become a general filesystem redirect — the
-        // same line ADR-007 draws between an effect and a channel. And the
-        // failure has to be closed: the first thing the engine resolves by
-        // real path is ssl/cacert.pem, and getting that wrong produces a TLS
-        // failure three layers from anything mentioning certificates.
+        // Fails closed outside the asset root (ADR-007), `ssl/cacert.pem`
+        // included.
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         isolate("outside");
         let root = scratch("outside-assets");
@@ -2104,10 +1835,7 @@ mod overlay_tests {
 
     #[test]
     fn the_recorder_keeps_which_layer_answered_each_name() {
-        // One cold launch plus one game join is the ground-truth list of what
-        // this build actually reads, and it is what both orphan signals are
-        // computed against. A set rather than a log, so a name already seen
-        // costs a lookup and no allocation.
+        // A set, so a repeated name is counted once.
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         isolate("recorder");
         record("content/textures/wood.png", Served::Overlay(OverlaySource::Plugin("retro-ui".into())));
@@ -2132,11 +1860,8 @@ mod overlay_tests {
 
     #[test]
     fn a_stale_overlay_file_is_the_one_that_matches_nothing_in_the_build() {
-        // The signal that catches the most famous Bloxstrap mod there is:
-        // it ships content/sounds/ouch.ogg and this build reads
-        // content/sounds/oof.ogg, so the mod is installed, enabled, correct
-        // in every other respect, and silently does nothing. Checked against
-        // the real archive on this host — the miss is real, not illustrative.
+        // The common case: a mod ships `content/sounds/ouch.ogg`, this build
+        // reads `oof.ogg`, and the mod silently does nothing.
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         isolate("stale");
         let overlay = scratch("stale-overlay");
@@ -2158,10 +1883,7 @@ mod overlay_tests {
 
     #[test]
     fn unrequested_is_a_different_claim_from_stale() {
-        // Stale means the file can never apply. Unrequested means it did not
-        // apply today, possibly only because the run was short. Merging them
-        // into one count reports a certainty and a maybe as the same fact,
-        // which is the thing this pair exists to keep apart.
+        // Stale can never apply; unrequested only did not apply this run.
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         isolate("unrequested");
         let overlay = scratch("unrequested-overlay");
@@ -2183,10 +1905,7 @@ mod overlay_tests {
 
     #[test]
     fn the_signature_notices_a_file_appearing() {
-        // What the watcher polls. If this cannot tell one state from another,
-        // `CORDIAL_OVERLAY_WATCH=1` is a switch that silently does nothing --
-        // which is exactly the stub-that-lies shape AGENTS.md forbids, moved
-        // into a thread where it is harder to notice.
+        // What the watcher polls: it must tell one state from another.
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         isolate("signature");
         let dir = scratch("signature-plugin");
@@ -2204,10 +1923,7 @@ mod overlay_tests {
 
     #[test]
     fn a_tick_reloads_only_when_something_changed() {
-        // The whole watcher, minus the sleep. A tick that reloaded every time
-        // would rebuild the index twice a second for a directory nobody is
-        // editing, which is the cost this codebase has a rule about; one that
-        // never reloaded would make the switch do nothing.
+        // A tick must reload on a change and only then.
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         isolate("tick");
         let dir = scratch("tick-plugin");
@@ -2234,10 +1950,8 @@ mod overlay_tests {
 
     #[test]
     fn a_version_shaped_token_is_told_from_a_library_version() {
-        // The scan runs over a string pool that also holds every AndroidX
-        // library's version, so a loose pattern reports one of those as the
-        // client's. "7 files no longer match anything in client 7.1.1" would
-        // be confidently wrong, which is worse than saying nothing.
+        // The string pool also holds AndroidX library versions, which must not
+        // be taken for the client's.
         assert!(is_client_version("2.734.917"));
         assert!(!is_client_version("7.1.1"), "a library version must not be mistaken for the client's");
         assert!(!is_client_version("1.2"));

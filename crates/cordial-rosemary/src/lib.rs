@@ -1,22 +1,13 @@
-//! Cordial (rosemary): the runtime that plays Roblox's macOS client through
-//! [Rosemary](https://github.com/microlift/rosemary) (ADR-066).
+//! Cordial (rosemary): plays Roblox's macOS client through
+//! [Rosemary](https://github.com/microlift/rosemary) (ADR-066). Rosemary is
+//! GPL-3.0-only, and is launched, never linked or copied (ADR-050). The launcher
+//! protocol server is `cordial-runtime-core`, shared with the Android runtime,
+//! and `cordial_update::rosemary` fetches and checks Rosemary (ADR-068).
 //!
-//! Rosemary is somebody else's program, GPL-3.0-only, and it is launched here,
-//! never linked or copied: this crate builds a command line and supervises the
-//! process, which is the arrangement ADR-050 allowed for "another runtime the
-//! user already has". Everything that talks to the launcher is
-//! `cordial-runtime-core`, the same server the Android runtime uses.
-//!
-//! Rosemary itself is fetched and checked by `cordial_update::rosemary`
-//! (ADR-068); this crate only finds it, preferring that copy to one on `PATH`.
-//!
-//! **What it does not do yet, and says so.** It does not download Roblox's
-//! macOS client, build a Rosemary prefix, or verify the client's code
-//! signature, so it is given an `.app` that is already there and refuses to
-//! start without one. Every setting is declared `unsupported`. Join and leave
-//! events come from the client's output (`events`), and no other event is
-//! published. A runtime that claimed
-//! otherwise would be the stub that lies (AGENTS.md).
+//! **Not done yet.** It does not download the macOS client, build a prefix or
+//! verify the client's signature, so it needs an `.app` already there. Every
+//! setting is declared `unsupported`, and only join and leave events are
+//! published.
 
 pub mod events;
 pub mod gamemode;
@@ -81,15 +72,9 @@ impl cordial_runtime_core::Backend for Rosemary {
     }
 }
 
-/// Where the Rosemary executable is, in this order: `CORDIAL_ROSEMARY` (and
-/// when that is set it is the only answer, so a typo is not papered over by a
-/// different Rosemary), then the copy Cordial manages (`managed`, see
-/// [`managed_appimage`]), then `rosemary` on `PATH`. `path` is the value of
-/// `PATH`, passed in so the lookup can be tested.
-///
-/// The managed copy outranks `PATH` because it is the one Cordial downloaded and
-/// checked (ADR-068); a Rosemary somebody installed themselves is still found
-/// when there is no managed one, which is what this lookup did before.
+/// Where the Rosemary executable is: `CORDIAL_ROSEMARY` (the only answer when
+/// set, so a typo is not papered over), then the copy Cordial manages and checked
+/// (ADR-068, `managed`), then `rosemary` on `PATH`, passed in for tests.
 pub fn find_rosemary(explicit: Option<&Path>, managed: Option<&Path>, path: Option<&OsString>) -> Option<PathBuf> {
     if let Some(p) = explicit.filter(|p| !p.as_os_str().is_empty()) {
         return p.is_file().then(|| p.to_path_buf());
@@ -100,13 +85,9 @@ pub fn find_rosemary(explicit: Option<&Path>, managed: Option<&Path>, path: Opti
     std::env::split_paths(path?).map(|d| d.join("rosemary")).find(|c| c.is_file())
 }
 
-/// Where Cordial keeps the Rosemary it downloaded: `<data>/cordial/rosemary`.
-///
-/// The same path `cordial_update::rosemary::root` computes. It is written out
-/// here as well because this binary links neither an HTTP client nor D-Bus, and
-/// pulling `cordial-update` in for a path would add both; a test below installs
-/// through the real code and finds the result through this, so the two cannot
-/// drift apart unnoticed.
+/// Where Cordial keeps the Rosemary it downloaded, `<data>/cordial/rosemary`.
+/// Repeated from `cordial_update::rosemary::root` to avoid linking that crate's
+/// HTTP and D-Bus; a test below keeps the two together.
 pub fn managed_root() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -145,12 +126,9 @@ pub fn is_appimage(path: &Path) -> bool {
         && matches!(head[10], 1 | 2)
 }
 
-/// Whether an AppImage can mount itself here. It needs the `/dev/fuse` device
-/// and `libfuse.so.2`, and a Flatpak sandbox has neither a usable `fusermount`
-/// nor the permission to mount. Conservative on purpose: any doubt answers no,
-/// because the alternative to a wrong "no" is a slower start and the
-/// alternative to a wrong "yes" is an AppImage that exits with a FUSE error
-/// that mentions nothing about Cordial. `exists` is passed in to test it.
+/// Whether an AppImage can mount itself here (`/dev/fuse` and `libfuse.so.2`; a
+/// Flatpak sandbox cannot mount). Any doubt answers no: a wrong no is only a
+/// slower start, a wrong yes an obscure FUSE error. `exists` is for tests.
 pub fn fuse_usable(exists: &dyn Fn(&Path) -> bool) -> bool {
     const LIBS: [&str; 8] = [
         "/usr/lib",
@@ -167,10 +145,9 @@ pub fn fuse_usable(exists: &dyn Fn(&Path) -> bool) -> bool {
         && LIBS.iter().any(|d| exists(&Path::new(d).join("libfuse.so.2")))
 }
 
-/// Extra environment for a Rosemary that is an AppImage: without FUSE it is
-/// told to unpack itself to a temporary directory and run from there
-/// (`APPIMAGE_EXTRACT_AND_RUN`), which costs a few seconds and the unpacked
-/// size in `$TMPDIR` on each start. A value the user already set wins.
+/// Extra environment for an AppImage Rosemary without FUSE:
+/// `APPIMAGE_EXTRACT_AND_RUN`, which unpacks into `$TMPDIR` on each start. A
+/// value the user set wins.
 pub fn appimage_environment(rosemary: &Path, exists: &dyn Fn(&Path) -> bool) -> Vec<(&'static str, OsString)> {
     if !is_appimage(rosemary) || std::env::var_os("APPIMAGE_EXTRACT_AND_RUN").is_some() || fuse_usable(exists) {
         return Vec::new();
@@ -181,12 +158,9 @@ pub fn appimage_environment(rosemary: &Path, exists: &dyn Fn(&Path) -> bool) -> 
 /// The directory an AppImage is unpacked into, beside the AppImage.
 pub const UNPACKED: &str = "squashfs-root";
 
-/// What to execute for `rosemary`. An AppImage that cannot mount itself (no
-/// FUSE: a Flatpak sandbox, a container) is unpacked once and its `AppRun`
-/// executed directly, so the runtime's mount path, which is what failed with
-/// "Cannot mount AppImage", is never reached and nothing is unpacked again on
-/// later starts. Anything else, or any failure to unpack, returns `rosemary`
-/// unchanged and [`appimage_environment`] remains the fallback.
+/// What to execute for `rosemary`. An AppImage that cannot mount is unpacked once
+/// and its `AppRun` run directly. Anything else, or a failed unpack, returns
+/// `rosemary`, with [`appimage_environment`] as the fallback.
 pub fn launch_target(rosemary: &Path, exists: &dyn Fn(&Path) -> bool) -> PathBuf {
     if !is_appimage(rosemary) || fuse_usable(exists) {
         return rosemary.to_path_buf();
@@ -230,39 +204,27 @@ fn unpack_once(appimage: &Path) -> std::io::Result<PathBuf> {
     result.map(|()| app_run)
 }
 
-/// The arguments for one run: `rosemary run <bundle> [<link>]`.
-///
-/// The link is appended after the bundle the way Roblox's own installer hands
-/// it to the Player, as its first argument. **INFERRED**: Rosemary's source was
-/// not readable from the machine this was written on, so that it forwards
-/// arguments past the bundle to the client is not confirmed, and neither is that
-/// the Player acts on one. `None` unless the launcher had a link to deliver.
+/// The arguments for one run: `rosemary run <bundle> [<link>]`, the link passed
+/// as Roblox's installer passes it to the Player. **INFERRED** that Rosemary
+/// forwards it and the Player acts on it.
 pub fn run_arguments(app: &Path, join_url: Option<&str>) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["run".into(), app.into()];
     args.extend(join_url.map(OsString::from));
     args
 }
 
-/// Whether `url` is something this runtime will hand to the client. The shell
-/// has already validated the link; this is the second wall, because the string
-/// lands in an argv and a value starting with `-` would be read as an option by
-/// whatever parses it. Only the two schemes Roblox registers are accepted, and
-/// no whitespace or control characters.
+/// Whether `url` may be handed to the client. A second wall after the shell's
+/// check, because it lands in an argv where a leading `-` would be an option:
+/// only Roblox's two schemes, and no whitespace or control characters.
 pub fn acceptable_join_url(url: &str) -> bool {
     (url.starts_with("roblox-player:") || url.starts_with("roblox://"))
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-/// The environment Rosemary is given: the prefix, and the instruction to fetch
-/// a missing Darwin base itself.
-///
-/// Left at its default, a prefix without a base opens Rosemary's own "Download
-/// the Darwin base system?" dialog on first Play, which looks like a fault in a
-/// launcher that already asked to play. `download` makes it fetch silently, once;
-/// the base is cached and shared. A user's own `ROSEMARY_PREFIX_SETUP` still wins
-/// (`fail` is the offline setting). Cordial showing its own progress and checking
-/// the hash is not built yet. Stud sets a dozen more variables for its own window
-/// and settings; none is assumed.
+/// The environment Rosemary is given: the prefix, and
+/// `ROSEMARY_PREFIX_SETUP=download`, or a prefix without a Darwin base opens a
+/// dialog on first Play. The user's own value wins (`fail` is offline). Cordial
+/// neither shows progress nor checks the hash yet.
 pub fn run_environment(prefix: &Path) -> Vec<(&'static str, OsString)> {
     let mut env = vec![("ROSEMARY_PREFIX", OsString::from(prefix))];
     if std::env::var_os("ROSEMARY_PREFIX_SETUP").is_none() {
@@ -284,15 +246,11 @@ pub fn run_environment(prefix: &Path) -> Vec<(&'static str, OsString)> {
 /// the GL drivers among them. The directory only exists inside a sandbox.
 pub const FLATPAK_LD_CONF: &str = "/run/flatpak/ld.so.conf.d";
 
-/// `LD_LIBRARY_PATH` for Rosemary in a Flatpak: what the user had, then every
-/// directory the `*.conf` files under `conf` name. `None` when there are none.
-///
-/// Rosemary's AppImage runs on its own glibc where the runtime's is older, and
-/// that loader reads no `ld.so.cache`. Its launcher reads `/etc/ld.so.conf`
-/// instead, but not Flatpak's `include .../runtime-*.conf`, so the GL
-/// extension was never searched: no Vulkan device, no EGL display, SIGABRT
-/// (#304). Read from the files rather than naming `GL/default`, because an
-/// NVIDIA driver is a different extension and aarch64 a different directory.
+/// `LD_LIBRARY_PATH` for Rosemary in a Flatpak: the user's, then every directory
+/// the `*.conf` files under `conf` name. Rosemary's AppImage runs on its own
+/// glibc, whose loader misses Flatpak's included `runtime-*.conf`, so the GL
+/// extension was not found and it aborted (#304). Read from the files, since the
+/// extension and directory vary by driver and architecture.
 pub fn flatpak_library_path(conf: &Path, user: Option<&OsStr>) -> Option<OsString> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(conf)
         .ok()?
@@ -319,14 +277,10 @@ pub fn flatpak_library_path(conf: &Path, user: Option<&OsStr>) -> Option<OsStrin
 }
 
 /// Processes of this user whose environment names `prefix` as their Rosemary
-/// prefix: the client, and the `rosemary server` it starts, which is not a
-/// child and outlives it. Found by the variable Cordial itself set, so another
-/// Rosemary on another prefix is left alone. This crate has no unsafe code
-/// (ADR-036), so a subreaper is not an option; `/proc` is.
-///
-/// The variable alone is not enough: a link opened from the game starts
-/// `xdg-open` with it, and a browser started that way would be killed with the
-/// game. So the process must also be running Rosemary.
+/// prefix and which are running Rosemary: the client and the `rosemary server`
+/// that outlives it. Both tests are needed, or a browser started by `xdg-open`
+/// from the game, which inherits the variable, would be killed too. Through
+/// `/proc`, since a subreaper needs unsafe code (ADR-036).
 pub fn stragglers(prefix: &Path) -> Vec<u32> {
     let want = format!("ROSEMARY_PREFIX={}", prefix.display());
     let me = std::process::id();

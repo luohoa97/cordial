@@ -1,10 +1,7 @@
-//! The sleigh over Frostbite's logo, with the player's own character in it.
-//!
-//! Players do not have Blender, so `tools/sleigh/render.sh` rendered it
-//! beforehand in two layers. The character goes between them and the front one
-//! hides its legs. It is drawn in 3D by a [`character::View`] of its own, or it is
-//! Roblox's picture of the player, which is taken from higher up and faces the
-//! viewer more than the sleigh does. The art is Cordial's own: nothing of
+//! The sleigh over Frostbite's logo, with the player's character in it.
+//! Rendered beforehand by `tools/sleigh/render.sh` in two layers, so the front
+//! one hides the character's legs; the character is a [`character::View`] in
+//! 3D, or Roblox's picture of the player. The art is Cordial's own: nothing of
 //! Roblox's is shipped.
 
 use std::path::Path;

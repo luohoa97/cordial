@@ -253,16 +253,11 @@ impl EditorCore {
         self.view_seeding.set(false);
     }
 
-    /// Style, seed and size the widget for `overlay` and give it keyboard
-    /// focus. Returns the rectangle it occupies in the overlay's own
-    /// coordinates, which is *not* always the box's: a `Top`- or
-    /// `Bottom`-aligned single-line box shrinks to one line (see
-    /// [`vertical_placement`]).
-    ///
-    /// The widget is left at this root's origin; the caller moves the window it
-    /// is in onto the returned rectangle. The text is written only when it
-    /// differs from what the widget holds -- a blind `set_text` every tick
-    /// would reset the selection and fight the caret.
+    /// Style, seed, size and focus the widget for `overlay`. Returns the rectangle
+    /// it occupies in the overlay's coordinates, which is not always the box's (see
+    /// [`vertical_placement`]); the caller moves the window onto it. The text is
+    /// written only when it differs, since a blind `set_text` every tick would reset
+    /// the selection and fight the caret.
     pub fn apply(&self, overlay: &TextOverlay<'_>) -> (i32, i32, i32, i32) {
         let (x, y) = (overlay.x.round() as i32, overlay.y.round() as i32);
         let (w, h) = (overlay.width.max(1.0).round() as i32, overlay.height.max(1.0).round() as i32);

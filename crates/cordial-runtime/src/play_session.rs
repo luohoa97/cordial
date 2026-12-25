@@ -1,9 +1,6 @@
-//! What this session adds to the profile's play history: how long each game ran,
-//! where its server was and how well it ran.
-//!
-//! The launcher shows it; nothing here appears in the game (ADR-083). Leaving is
-//! not always seen, because closing the window in a game ends the run without
-//! it. So this is also saved where the pump ends, and every minute until then.
+//! What this session adds to the profile's play history. The launcher shows it;
+//! nothing appears in the game (ADR-083). Closing the window in a game is not
+//! seen as leaving, so it is also saved where the pump ends and every minute.
 
 use std::path::PathBuf;
 use std::sync::{mpsc, Mutex, MutexGuard};

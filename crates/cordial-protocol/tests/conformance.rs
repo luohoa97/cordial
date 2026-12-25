@@ -1,9 +1,6 @@
-//! The conformance harness, run against a small reference runtime and a small
-//! reference launcher written here, and against deliberately broken ones.
-//!
-//! **The broken peers are the control.** A harness that passes everything proves
-//! nothing, so each case that guards a rule has a peer that breaks that rule and
-//! must be caught by it.
+//! The conformance harness against a small reference runtime and launcher, and
+//! against broken peers, which are the control: each rule has a peer that breaks
+//! it and must be caught.
 
 use cordial_protocol::conformance::{
     duplex_with_timeout, run_against_launcher, run_against_runtime, run_vectors, LauncherOpts, Link, Outcome, Report,
@@ -158,9 +155,9 @@ impl Runtime {
                                 (self.n.fetch_add(1, Ordering::SeqCst), self.n.fetch_add(1, Ordering::SeqCst))
                             };
                             // One write, numbered before it. Sent one at a time,
-                            // the next controller could say hello on seeing the
-                            // reply, and its `bye` could take a number before
-                            // these events and reach the wire after them.
+                            // the next controller could say hello on the reply,
+                            // and its `bye` take a number before these events yet
+                            // reach the wire after them.
                             let greeting: String = [
                                 Frame::Reply(msg::reply_ok(req.id, &answer)),
                                 Frame::Event(msg::event(

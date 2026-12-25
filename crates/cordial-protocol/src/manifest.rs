@@ -99,10 +99,9 @@ impl std::error::Error for ManifestError {}
 pub enum ExpandError {
     /// `{name}` is not one of [`PLACEHOLDERS`].
     Unknown(String),
-    /// The placeholder is known and the launcher has no value for it, such as
-    /// `{join_url}` when there is nothing to join. The launcher decides whether
-    /// that means "do not launch with this runtime" or "drop the argument"; the
-    /// codec does not guess, because a dangling `--join` would be worse.
+    /// The launcher has no value for this known placeholder (`{join_url}` with
+    /// nothing to join). It decides what to do, since the codec guessing could
+    /// leave a dangling `--join`.
     Unset(&'static str),
 }
 
@@ -242,12 +241,9 @@ fn is_word(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
 }
 
-/// Expand the placeholders in one argument, in a single left-to-right pass.
-///
-/// **Single pass, so a substituted value is never expanded again.** A join URL
-/// that happens to contain `{profile_dir}` arrives as that text. The result is
-/// one argument whatever the values hold: spaces and quotes in a path do not
-/// split it, because nothing here goes near a shell.
+/// Expand the placeholders in one argument, in a **single pass**, so a
+/// substituted value is never expanded again. The result stays one argument,
+/// as no shell is involved.
 pub fn expand(arg: &str, with: &Placeholders) -> Result<String, ExpandError> {
     let mut out = String::with_capacity(arg.len());
     let mut rest = arg;

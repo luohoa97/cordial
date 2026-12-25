@@ -1,27 +1,20 @@
-//! A build that is already on this machine, taken into the store on request.
+//! A build already on this machine, taken into the store on request.
 //!
-//! This module finds, and the caller decides. It is an *action*: the user asks for Sober's build to
-//! be copied in (first-run screen, Settings), the archives are verified against the pinned
-//! certificate exactly as a download is, filed in the store with `source=sober`, and Sober is then
-//! forgotten ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md): reading it in
-//! place made Cordial's builds change when Sober's did). Nothing here writes to, moves or deletes
-//! anything of Sober's.
+//! This module finds, and the caller decides: it runs only when the user asks (first-run screen,
+//! Settings), files the build with `source=sober` and then forgets Sober, because reading it in
+//! place made Cordial's builds change when Sober's did
+//! ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)). Nothing here writes
+//! to, moves or deletes anything of Sober's. It looks in both the Flatpak and native package
+//! directories.
 //!
-//! Being on the disk says nothing about provenance (the path is under `$HOME` and anything running
-//! as the user could have written it), so an import takes the same [`crate::apk_signature`] check
-//! as a download.
-//!
-//! It looks in Sober's package directory in both the Flatpak and native locations, which differ.
+//! A file under `$HOME` could have been written by anything running as the user, so an import
+//! takes the same [`crate::apk_signature`] check as a download.
 
 use super::Archives;
 use std::path::{Path, PathBuf};
 
-/// The engine, inside whichever archive carries it.
-///
-/// `crate::apk::LIBRARY_IN_APK` rather than a literal: this was hardcoded to
-/// `"lib/x86_64/libroblox.so"` until the aarch64 port, which meant this
-/// could never recognise a build on an aarch64 host even though `apk.rs`
-/// already had the right path for it.
+/// The engine, inside whichever archive carries it. Taken from `apk.rs` so it follows the host
+/// ABI.
 const ENGINE: &str = crate::apk::LIBRARY_IN_APK;
 
 /// A build found on disk, and what it is.
@@ -40,14 +33,9 @@ pub struct Found {
 fn sober_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        // Sober names this directory segment after the same Android ABI
-        // string `crate::apk::HOST_ABI` on x86_64: "x86_64". Not verified for
-        // aarch64 -- Sober is a project this codebase may observe running but
-        // not inspect (AGENTS.md) -- so this is INFERRED from the x86_64
-        // naming pattern rather than confirmed against a real Sober install on
-        // ARM. If Sober turns out to use a different segment there, this finds
-        // nothing and the first-run screen offers the download alone, which
-        // is a safe failure.
+        // INFERRED from x86_64: Sober names this segment after the Android ABI. Not verified for
+        // aarch64 (Sober may be observed running, not inspected). If wrong, nothing is found and
+        // the first-run screen offers only the download, which is safe.
         let package = format!("sober/packages/{}/com.roblox.client", crate::apk::HOST_ABI);
         // Sober as a Flatpak, which is how VinegarHQ distributes it and how
         // this machine has it.
@@ -85,10 +73,8 @@ pub fn from_dir(dir: &Path) -> Result<Found, String> {
 
 /// A build named by its `base.apk` (or a monolithic APK).
 ///
-/// A split build's engine is in the split beside `base.apk`, so a chosen
-/// `base.apk` that does not carry the engine is paired with the sibling
-/// [`crate::install::SPLIT_APK`] if there is one, and refused by name if there
-/// is not: the sentence somebody needs is which file is missing.
+/// A split build's engine is beside `base.apk` in [`crate::install::SPLIT_APK`]. If neither has
+/// it, the error names the missing file.
 pub fn from_file(apk: &Path) -> Result<Found, String> {
     if !apk.is_file() {
         return Err(format!("{} is not a file", apk.display()));
@@ -120,11 +106,7 @@ fn finish(dir: &Path, archives: Archives) -> Result<Found, String> {
     Ok(Found { dir: dir.to_path_buf(), archives, version, bytes })
 }
 
-/// The archives in `dir`, if it holds a usable pair.
-///
-/// A monolithic APK is accepted as both halves: what matters is that the assets
-/// and the engine are both reachable, and one file carrying both satisfies that
-/// as well as two do.
+/// The archives in `dir`, if it holds a usable pair. A monolithic APK counts as both halves.
 fn pair_in(dir: &Path) -> Option<Archives> {
     let base = dir.join("base.apk");
     let split = dir.join(crate::install::SPLIT_APK);
@@ -151,12 +133,8 @@ fn holds_engine(apk: &Path) -> bool {
     held
 }
 
-/// The engine's version, read out of the archive without extracting it.
-///
-/// [`crate::engine::scan`] takes anything readable, and a zip entry is
-/// readable, so the 116 MB library is streamed past the scanner rather than
-/// written to a temporary file first. That is the difference between this
-/// answering in a moment and it answering in a minute.
+/// The engine's version, read from the archive by streaming the 116 MB library through
+/// [`crate::engine::scan`], with no temporary file.
 fn version_in(archives: &Archives) -> Option<String> {
     let file = std::fs::File::open(&archives.split).ok()?;
     let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
@@ -167,14 +145,8 @@ fn version_in(archives: &Archives) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch;
     use std::io::Write;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-import-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("scratch");
-        dir
-    }
 
     fn zip_at(path: &Path, entries: &[(&str, &[u8])]) {
         let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
@@ -201,10 +173,8 @@ mod tests {
         assert!(from_dir(&dir).is_err());
     }
 
-    /// **A file named like an APK and containing nothing is refused**, because
-    /// the check opens it rather than reading its name. This is the shape of a
-    /// truncated download and of an HTML error page saved with the wrong
-    /// extension, and both have reached this project before.
+    /// Refused because the check opens the file rather than reading its name: a truncated download
+    /// or a saved HTML error page looks like this.
     #[test]
     fn a_file_with_the_right_name_and_no_engine_is_not_a_build() {
         let dir = scratch("fake");

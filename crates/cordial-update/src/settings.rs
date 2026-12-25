@@ -1,25 +1,17 @@
 //! One dropdown (**Auto update**: in the background, ask, or manual) and one toggle
 //! (**Download on metered connection**).
 //!
-//! There is one connection switch because there is one question: NetworkManager's `Metered`
-//! property is about who pays for the bytes, not the link layer. Separate Wi-Fi and metered
-//! switches governed the two answers to one bit, and with both off the settings could never
-//! download anything. Do not reintroduce a second switch.
+//! There is one connection switch because NetworkManager's `Metered` asks one question: who pays
+//! for the bytes. A second Wi-Fi switch governed the same bit, and with both off nothing could ever
+//! download. Do not reintroduce it.
 //!
-//! [`UpdateSettings::plan`] is total: every combination of the controls and every answer from
-//! NetworkManager maps to exactly one [`Plan`], and
-//! `every_setting_combination_has_exactly_one_plan` is the test that would have to be told what a
-//! new control meant.
+//! NetworkManager's two guesses count as metered, and an ordinary desktop may well answer with a
+//! guess, so the default settings hold a download there. Reading a guess as cheap spends a data
+//! allowance on 115 MB nobody asked for; the other mistake costs a button press.
 //!
-//! ## A guess counts as metered
-//!
-//! Two of NetworkManager's answers are guesses, and both are treated as metered. An ordinary
-//! desktop may well answer with a guess, so the default settings hold a download there. Reading a
-//! guess as cheap is how a data allowance pays for a 115 MB download nobody asked for; the cost of
-//! being wrong the other way is a button press.
-//!
-//! Nothing here is GTK. The shell binds an `AdwComboRow` to [`Automatic::index`], so the position
-//! in the model is the one thing that has to agree between the two files.
+//! [`UpdateSettings::plan`] maps every combination to exactly one [`Plan`]. Nothing here is GTK:
+//! the shell binds an `AdwComboRow` to [`Automatic::index`], so that position is all the two files
+//! must agree on.
 
 use crate::metered::Metered;
 use serde::{Deserialize, Serialize};
@@ -34,22 +26,14 @@ pub enum Automatic {
     /// and wait to be told. A dialog on launch rather than a badge: the point of
     /// asking is that somebody is asked.
     Ask,
-    /// No check of any kind without a button being pressed.
-    ///
-    /// **Manual, not "disabled".** It turns off every automatic behaviour and it
-    /// does not turn the feature off, because the header-bar button still checks
-    /// on demand — it becomes a refresh control. Turning off automatic checking
-    /// is a statement about background network use, not a refusal to ever know,
-    /// and "disabled" says the second thing.
+    /// No check of any kind without a button being pressed. Manual, not "disabled": the
+    /// header-bar button still checks on demand.
     Manual,
 }
 
 impl Default for Automatic {
-    /// Background, because a stale client is not a working client: Roblox
-    /// refuses old builds server-side, so this is not a convenience setting and
-    /// the default that leaves somebody broken on Roblox's schedule is the
-    /// wrong one. It is a safe default only because [`DownloadOn`] leaves the
-    /// metered switch off — the pair is the decision, not either half.
+    /// Background, because Roblox refuses old builds server-side. Safe as a default only because
+    /// [`DownloadOn`] leaves the metered switch off.
     fn default() -> Self {
         Automatic::Background
     }
@@ -82,40 +66,15 @@ impl Automatic {
     }
 }
 
-/// Which connections a download may use. **One switch, not two.**
-///
-/// *Download on Wi-Fi* used to sit beside this one, and its own description gave
-/// the game away: Cordial cannot see whether a link is wireless, so it asked
-/// NetworkManager the metered question and called the not-metered answer Wi-Fi.
-/// That made the pair two names for one bit — a switch labelled Wi-Fi that a
-/// wired desktop was also governed by, and which nobody has a reason to turn off
-/// while leaving the metered one on.
-///
-/// So the question is asked once, in the direction people actually have an
-/// opinion about: **may a download run when the connection is metered?** Off
-/// means downloads wait for an unmetered link, which is what somebody on a data
-/// allowance wants. On means the connection is not consulted at all.
+/// Which connections a download may use. Off means a metered link waits for an unmetered one; on
+/// means the connection is not consulted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct DownloadOn {
-    /// *Download on metered connection.* Off by default: reading a guess as
-    /// cheap is how somebody's data allowance pays for a 115 MB download they
-    /// never asked for, and the cost of being wrong the other way is a button
-    /// press.
+    /// *Download on metered connection.* Off by default, for the reason in the module
+    /// documentation.
     pub metered: bool,
 }
-
-/// The sentence shown where a download is being held back by the connection.
-///
-/// A constant rather than a formatted string, so every place that explains the
-/// switch is demonstrably the same words.
-///
-/// It was four lines and it is now one. The three that went explained *why* a
-/// guess counts as metered and what the switch does not govern — true, and
-/// reasoning, and now in [`DownloadOn::metered`]'s comment where reasoning
-/// belongs. What survives is the half that changes what somebody does: their
-/// download is waiting, and there is a button that ignores the wait.
-pub const NEVER_DOWNLOADS: &str = "Downloads wait for an unmetered connection. Pressing Update always works.";
 
 /// All three controls. Serialised into whatever document the shell keeps its own
 /// preferences in; nothing here reads or writes a file, because where Cordial's
@@ -128,20 +87,12 @@ pub struct UpdateSettings {
 }
 
 /// What should happen on launch, given the settings and the connection.
-///
-/// Total by construction: every combination of settings values maps to exactly
-/// one of these.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
     /// Check in the background and fetch whatever it finds.
     CheckAndDownload,
-    /// Check in the background, then wait to be asked.
-    ///
-    /// `why` is `Some` when the reason for waiting is the connection or the
-    /// switches rather than the mode, so the button can say which — "waiting
-    /// because you asked to be asked", "waiting because you are on a hotspot"
-    /// and "waiting because you turned both connections off" are three different
-    /// things to be looking at.
+    /// Check in the background, then wait to be asked. `why` is `Some` when the connection is the
+    /// reason rather than the mode, so the button can say which.
     CheckAndAsk { why: Option<String> },
     /// No request of any kind. The button offers a manual check.
     DoNotCheck,
@@ -159,17 +110,11 @@ impl UpdateSettings {
         }
     }
 
-    /// Whether the expensive half may run right now, or why not.
-    ///
-    /// The refusal is a sentence rather than a flag because it ends up in front
-    /// of somebody wondering why their update is sitting there, and "metered"
-    /// on its own invites "no it isn't" — [`Metered::describe`] says which of
-    /// NetworkManager's four answers it was.
+    /// Whether the download may run now, or a sentence saying why not: it reaches the user, and
+    /// [`Metered::describe`] says which of NetworkManager's answers it was.
     pub fn may_download(self, metered: Metered) -> Result<(), String> {
-        // An unmetered link is never in question: the only switch here is about
-        // spending a data allowance, and there is none to spend. This used to
-        // consult a second switch called Wi-Fi at this point, which is how a
-        // wired desktop with Wi-Fi turned off ended up refusing to download.
+        // The switch is only about spending a data allowance, so an unmetered link is never in
+        // question.
         if !metered.is_metered() {
             return Ok(());
         }
@@ -193,10 +138,7 @@ mod tests {
 
     #[test]
     fn manual_means_no_request_whatever_the_network_is() {
-        // Manual is about background network use, so a fast unmetered connection
-        // must not talk it out of the setting. What it does not mean is "never
-        // know": the header-bar button still checks on demand, which is the
-        // whole reason the option is not called Disabled.
+        // Manual is about background network use, so an unmetered connection must not override it.
         let s = UpdateSettings { automatic: Automatic::Manual, download_on: DownloadOn { metered: true } };
         assert_eq!(s.plan(Metered::No), Plan::DoNotCheck);
         assert_eq!(s.plan(Metered::Yes), Plan::DoNotCheck);
@@ -221,11 +163,7 @@ mod tests {
 
     #[test]
     fn off_means_wait_for_an_unmetered_link_rather_than_never() {
-        // There used to be a second switch here, and a test pinning the
-        // combination that downloaded nothing ever. Both are gone: with one
-        // switch, off holds a download on a metered link and releases it on an
-        // unmetered one, so there is no settings state that refuses forever and
-        // no warning row to announce one.
+        // No settings state refuses for ever: off holds a download on a metered link only.
         let s = UpdateSettings { automatic: Automatic::Background, download_on: DownloadOn { metered: false } };
         assert!(s.may_download(Metered::Yes).is_err());
         assert!(s.may_download(Metered::GuessYes).is_err());
@@ -234,16 +172,6 @@ mod tests {
         // The one answer that releases it, and the reason the switch is not
         // called Never.
         assert_eq!(s.may_download(Metered::No), Ok(()));
-
-        // One line, and both halves of it earn their place: the download is
-        // waiting rather than refused, and there is a button that ignores the
-        // wait. The reasoning that used to sit here is in `DownloadOn::metered`.
-        assert!(NEVER_DOWNLOADS.contains("unmetered"), "{NEVER_DOWNLOADS}");
-        assert!(NEVER_DOWNLOADS.len() < 120, "{NEVER_DOWNLOADS}");
-        // It does not overstate itself: an Update the user presses is not what
-        // this switch is about, and saying otherwise would be a second wrong
-        // sentence rather than a fix for the first.
-        assert!(NEVER_DOWNLOADS.contains("Pressing Update always works"), "{NEVER_DOWNLOADS}");
     }
 
     #[test]
@@ -261,12 +189,8 @@ mod tests {
 
     #[test]
     fn a_guess_is_metered_and_holds_the_download() {
-        // The consequence nobody expects: an ordinary desktop on a LAN answers
-        // guess-no, which is metered, so the default settings hold the download
-        // there. Deleting this is how "guesses are metered" quietly becomes
-        // "guesses go the way they lean". This is also why the Wi-Fi switch was
-        // a poor name for the other side of it -- that desktop is not on Wi-Fi
-        // and was governed by it anyway.
+        // An ordinary desktop on a LAN can answer guess-no, which is metered, so the defaults hold
+        // the download there. Without this, guesses could quietly go the way they lean.
         let s = UpdateSettings::default();
         assert!(s.may_download(Metered::GuessNo).is_err());
     }
@@ -279,10 +203,7 @@ mod tests {
 
     #[test]
     fn every_setting_combination_has_exactly_one_plan() {
-        // The property the old two-dropdown shape was chosen for, kept through
-        // the change to a dropdown and two switches, and then to a dropdown and
-        // one. If a control were ever added back, this is the test that would
-        // have to be told what the new combinations mean.
+        // A new control has to be given a meaning here for every combination.
         for automatic in [Automatic::Background, Automatic::Ask, Automatic::Manual] {
             for metered_switch in [true, false] {
                 for metered in [Metered::No, Metered::Yes, Metered::GuessNo, Metered::GuessYes, Metered::Unknown] {

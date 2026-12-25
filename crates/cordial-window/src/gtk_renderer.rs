@@ -26,11 +26,9 @@ use crate::vulkan_probe::{self, Device, Failure, Kind};
 /// The variable GTK reads. Named once so the doctor and the tests agree.
 pub const ENV: &str = "GSK_RENDERER";
 
-/// How long the probe may take. The doctor allows eight seconds because a
-/// person is waiting on a report; here the answer is wanted before the engine
-/// opens its window, which is a few seconds into a launch, and a driver that
-/// has not answered by then is not going to be treated as a reason to change
-/// anything (see [`Decision::KeepUnknown`]).
+/// How long the probe may take. The answer is wanted before the engine opens its
+/// window, and a driver still silent by then changes nothing (see
+/// [`Decision::KeepUnknown`]).
 pub const PROBE_LIMIT: Duration = Duration::from_secs(8);
 
 /// What to do about GSK_RENDERER, and the words for why.
@@ -53,10 +51,6 @@ pub enum Decision {
 }
 
 impl Decision {
-    pub fn is_cairo(&self) -> bool {
-        self.cairo().is_some()
-    }
-
     /// Why cairo was chosen and what leaving GTK alone would have cost, for
     /// the client's log line and the doctor, which must not word it twice.
     pub fn cairo(&self) -> Option<(&str, &'static str)> {
@@ -76,11 +70,10 @@ impl Decision {
     }
 }
 
-/// NVIDIA's own driver, as opposed to Mesa's NVK on the same card: NVK reports
-/// the same vendor id and brings Mesa's window-system code, which is not what
-/// the cores stop in. A driver that does not name itself is taken to be
-/// NVIDIA's, because the wrong guess that way costs a title bar and web windows
-/// drawn in software and the other way costs the client.
+/// NVIDIA's own driver, not Mesa's NVK, which reports the same vendor id but
+/// brings Mesa's window-system code and does not crash there. An unnamed driver
+/// counts as NVIDIA's: a wrong guess that way costs a title bar and web windows
+/// drawn in software, the other way costs the client.
 fn nvidias_own_driver(d: &Device) -> bool {
     crate::nvidia::is_nvidia(d.vendor_id)
         && d.kind != Kind::Cpu
@@ -121,16 +114,16 @@ pub fn decide(user: Option<&str>, probed: &Result<Vec<Device>, Failure>) -> Deci
     }
 }
 
+/// The thread asking Vulkan what it has.
+type Probe = JoinHandle<Result<Vec<Device>, Failure>>;
+
 /// The probe, started and not yet collected. `None` when [`begin`] was not
 /// called, which is what a test binary or a client that never opens a GTK
 /// window looks like, and [`settle`] then does nothing.
-static PENDING: Mutex<Option<JoinHandle<Result<Vec<Device>, Failure>>>> = Mutex::new(None);
+static PENDING: Mutex<Option<Probe>> = Mutex::new(None);
 
-/// Start the probe in the background, unless the user already chose.
-///
-/// Called early in `cordial-run`, before the engine is loaded. A thread rather
-/// than a wait: the child process is the isolation, and this only keeps the
-/// launch from standing still for it.
+/// Start the probe in the background unless the user already chose. Called early
+/// in `cordial-run`, before the engine loads, so the launch does not wait on it.
 pub fn begin() {
     if user_choice().is_some() {
         return;
@@ -205,12 +198,9 @@ fn keep_out(command: &mut Command, launchers: bool) {
     }
 }
 
-/// Collect the probe and set `GSK_RENDERER` if it says to. Must run before
-/// GTK creates the window's renderer, which happens when the toplevel is
-/// realised, so `host_window::init_wayland` is the latest it can be called.
-///
-/// Prints one line saying what it decided and why, whichever way. `None` when
-/// no probe was started, which includes the user having chosen already.
+/// Collect the probe and set `GSK_RENDERER` if it says to. Must run before GTK
+/// realises the toplevel, so `host_window::init_wayland` is the latest it can be
+/// called. `None` when no probe was started, including when the user had chosen.
 pub fn settle() -> Option<Decision> {
     let handle = PENDING.lock().unwrap_or_else(|p| p.into_inner()).take()?;
     let asked = std::time::Instant::now();
@@ -259,6 +249,12 @@ pub fn settle() -> Option<Decision> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Decision {
+        fn is_cairo(&self) -> bool {
+            self.cairo().is_some()
+        }
+    }
 
     fn device(kind: Kind, name: &str) -> Device {
         Device {

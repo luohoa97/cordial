@@ -1,0 +1,91 @@
+use super::*;
+
+pub(super) fn serve(
+    mut proc: PluginProc,
+    mut broker: Broker,
+    store: Store,
+    shared: Shared,
+    plugin_dir: PathBuf,
+    declared: Vec<preferences::Declaration>,
+    grants_path: PathBuf,
+) {
+    let id = proc.id.clone();
+    // One Discord connection for the plugin's whole run, so a plugin setting
+    // presence every tick does not hand-shake that often.
+    let mut presence = DiscordPresence::new();
+    // `None` so the first request always rereads the grant.
+    let mut grants_seen: Option<std::time::SystemTime> = None;
+    let denials_path = denials::path_in(store.profile_dir());
+    // What has already been written to `denials_path`, so a plugin retrying a
+    // refused call costs one disk write. Never cleared, even if the capability
+    // is granted and revoked again.
+    let mut denied_already: BTreeSet<Capability> = BTreeSet::new();
+    while let Some(req) = proc.next_request() {
+        let req = match req {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(target: "plugins", "plugin {id}: sent something unreadable ({e})");
+                break;
+            }
+        };
+        // Reread before deciding, so a grant written between two requests is in
+        // force for the second.
+        refresh_grant(&grants_path, &id, &mut broker, &shared, &mut grants_seen);
+        let auth = authorise(&mut broker, &id, &req);
+        if let Err(Response::Denied { capability, .. }) = &auth {
+            if let Some(cap) = Capability::parse(capability) {
+                if denied_already.insert(cap) {
+                    if let Err(e) = denials::record(&denials_path, &id, cap) {
+                        tracing::warn!(target: "plugins", "plugin {id}: could not record the {capability} denial: {e}");
+                    }
+                }
+            }
+        }
+        let response = match auth {
+            Err(refusal) => refusal,
+            Ok(()) => dispatch(&id, &req, &store, &mut presence, &shared, &plugin_dir, &declared),
+        };
+        if proc.reply(&response).is_err() {
+            break;
+        }
+    }
+    // The plugin is gone, so nothing may still reach it. An asset overlay it
+    // registered just stops being consulted (ADR-010).
+    shared.writers.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    // And its core-event queue: dropping the `Pump` closes its channel and ends
+    // its thread.
+    shared.listeners.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    // And the reconciler's record. `stop_one` waits for this removal before a
+    // restart spawns the replacement. Removed here so that a plugin exiting on
+    // its own takes the same path as a killed one.
+    shared.running.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    // And any outstanding-kill marker: the plugin is provably gone.
+    shared.stopping.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    env().unregister_overlay(&id);
+    proc.kill();
+}
+
+/// Re-read `id`'s grant if the file's `mtime` changed (a failed metadata read is
+/// `None`, so the file appearing or going also reloads), so a capability turned
+/// on in Settings reaches a running plugin.
+///
+/// **Both snapshots must be updated.** `broker` gates the plugin's calls and
+/// `Listener::granted` what `publish_core` sends it.
+pub(super) fn refresh_grant(
+    grants_path: &Path,
+    id: &str,
+    broker: &mut Broker,
+    shared: &Shared,
+    last_seen: &mut Option<std::time::SystemTime>,
+) {
+    let modified = std::fs::metadata(grants_path).and_then(|m| m.modified()).ok();
+    if modified == *last_seen {
+        return;
+    }
+    *last_seen = modified;
+    let granted = grants::load(grants_path).get(id).cloned().unwrap_or_default();
+    broker.grant(id, granted.clone());
+    if let Some(listener) = shared.listeners.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
+        listener.granted = granted;
+    }
+}

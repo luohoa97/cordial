@@ -1,16 +1,10 @@
-//! The client's settings table (ADR-044): what each live key does to this
-//! process, and what is in force now.
+//! The client's settings table (ADR-044): what each live key does to this process
+//! and what is in force.
 //!
-//! A running client applies the few settings that are read on a hot path and can
-//! safely change: each is an atomic in the module that uses it, so applying one is
-//! a store from the calling thread and needs no hand-off to the pump (unlike
-//! `devctl`, which calls engine natives). `crate::control` (ADR-055) does the
-//! listening for `settings.set` and `settings.get` and calls [`apply`] and
-//! [`current`].
-//!
-//! **This is not `devctl`.** That socket is opt-in, drives input and captures
-//! frames (ADR-019); the control socket is always on and can only set the values
-//! in `cordial_protocol::settings::Update`.
+//! Each live setting is an atomic in the module that uses it, so applying one is
+//! a store from any thread. `crate::control` (ADR-055) calls [`apply`] and
+//! [`current`]. **This is not `devctl`** (ADR-019): that socket is opt-in and
+//! drives input; this path only sets values.
 
 use cordial_protocol::settings::{Accel, Throttle, Update};
 use serde_json::Value;

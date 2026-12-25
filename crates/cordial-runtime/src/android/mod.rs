@@ -1,16 +1,10 @@
-//! Cordial's implementation of the Android NDK APIs in `libandroid.so`.
+//! Cordial's implementation of the Android NDK APIs in `libandroid.so`:
+//! `AAsset*` in [`asset`], `ANativeWindow_*` over a host window in [`window`] and
+//! [`wayland`], `ALooper_*` over epoll in [`looper`] and `AConfiguration_*` in
+//! [`config`].
 //!
-//! Thirty-two functions across four groups, all currently stubbed except assets:
-//!
-//! | Group | Functions | State |
-//! |---|---|---|
-//! | `AAsset*` | 6 | implemented — see [`asset`] |
-//! | `ANativeWindow_*` | 10 | implemented over a host window — see [`window`]/[`wayland`] |
-//! | `ALooper_*` | 7 | implemented over epoll — see [`looper`] |
-//! | `AConfiguration_*` | 9 | implemented — see [`config`] |
-//!
-//! The order is not arbitrary: assets gate everything, because the engine cannot
-//! load a shader or a font without them. See docs/design/path-to-a-frame.md.
+//! Assets gate everything, because the engine cannot load a shader or a font
+//! without them. See docs/design/path-to-a-frame.md.
 
 pub mod accessibility;
 pub mod asset;
@@ -67,17 +61,10 @@ pub(crate) fn trace(args: std::fmt::Arguments<'_>) {
 
 // ------------------------------------------------------------ display backend
 //
-// ADR-011: Wayland is the target; X11 (via `window.rs`, over Xwayland where
-// there is no real X server) stays in the tree as a diagnosable fallback while
-// the Wayland path proves itself, not as a second supported configuration. See
-// that ADR for why — the short version is that a resize on Xwayland cannot be
-// made atomic no matter how this code is written, because the protocol has no
-// way to express "the new content is ready"; `xdg_toplevel`'s configure/ack/
-// commit sequence exists for exactly that.
-//
-// The choice is made once, from the environment, and then fixed for the life
-// of the process — `open_window` and `overrides()` have to agree on it, and a
-// value that could change after the window is open would let them disagree.
+// ADR-011: Wayland is the target, and X11 (`window.rs`, over Xwayland) is a
+// diagnosable fallback. The choice is made once from the environment and fixed
+// for the life of the process, because `open_window` and `overrides()` must
+// agree on it.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Backend {
@@ -85,25 +72,19 @@ pub enum Backend {
     Wayland,
 }
 
-/// Which display backend this run uses. `WAYLAND_DISPLAY` set means a Wayland
-/// compositor is available and is preferred; its absence means either a bare
-/// Xorg session or an Xwayland-rootless host, and X11 is what both of those
-/// actually offer a client. Reported unconditionally, the same way `window.rs`
-/// always reports its window placement — "which backend Cordial picked" is
-/// exactly the kind of fact a bug report needs and a trace flag would hide.
+/// Which display backend this run uses, always logged because a bug report
+/// needs it.
 pub fn backend() -> Backend {
     static CHOSEN: OnceLock<Backend> = OnceLock::new();
     *CHOSEN.get_or_init(|| {
-        // Prefer Wayland whenever a compositor is there (ADR-011). This matters beyond
-        // preference: web views attach an `AdwDialog` to the GTK host window, which only
-        // the Wayland backend creates, so on X11 every `openWindow` (Join, sign-in,
-        // Robux) is dropped. `CORDIAL_X11=1` forces X11, so a Wayland regression can
-        // still be reported from a working client.
+        // Prefer Wayland (ADR-011). Web views attach to the GTK host window,
+        // which only the Wayland backend creates, so on X11 every `openWindow`
+        // (Join, sign-in, Robux) is dropped. `CORDIAL_X11=1` forces X11.
         //
-        // **"Is there a compositor" is `gamescope::wayland_usable_here`, not "is the
-        // variable set".** gamescope exports `WAYLAND_DISPLAY=""` without
-        // `--expose-wayland`, and with it the socket lacks `wl_subcompositor`, which the
-        // engine's surface needs, so that is X11 too (ADR-058).
+        // "Is there a compositor" is `gamescope::wayland_usable_here`, not "is
+        // `WAYLAND_DISPLAY` set": gamescope without `--expose-wayland` sets it
+        // empty, and with it the socket lacks `wl_subcompositor`, which the
+        // engine's surface needs (ADR-058).
         let forced = std::env::var_os("CORDIAL_X11").is_some();
         let b = if forced {
             Backend::X11
@@ -132,13 +113,9 @@ pub fn backend() -> Backend {
     })
 }
 
-/// The open window, whichever backend it came from. Callers that only need
-/// `geometry()` — which is all `bin/load/` wants from the return value of
-/// [`open_window`] — can use this directly; callers that need the backend's
-/// own native handles (EGL, Vulkan) go through [`window::current`] or
-/// [`wayland::current`] instead, because those handles have different shapes
-/// per backend and forcing them into one enum would just move the `match` from
-/// here to there.
+/// The open window, whichever backend it came from. For native handles (EGL,
+/// Vulkan) go through [`window::current`] or [`wayland::current`], whose shapes
+/// differ.
 pub enum WindowHandle {
     X11(&'static window::HostWindow),
     Wayland(&'static wayland::WaylandWindow),
@@ -161,14 +138,8 @@ pub fn open_window(width: u32, height: u32, title: &str) -> Result<WindowHandle,
     }
 }
 
-/// The canvas in pixels, whichever backend is open, and `(0, 0)` before there
-/// is one.
-///
-/// `nativePassInput` takes the surface size as two of its six arguments, and a
-/// scripted touch has no `wl_touch` event to read it off the way
-/// `wayland/touch.rs`'s handlers do. Zero is what "there is no window" honestly looks
-/// like: it is also a handle of 0, so nothing reaches the engine on that path
-/// anyway and there is no wrong size to be believed.
+/// The canvas in pixels, and `(0, 0)` before there is a window. For callers like
+/// a scripted touch, which has no `wl_touch` event to read the size from.
 pub fn canvas_size() -> (i32, i32) {
     let g = match backend() {
         Backend::Wayland => wayland::current().map(|w| w.geometry()),
@@ -201,25 +172,20 @@ fn parse_scale(value: &str) -> Option<f32> {
     value.trim().parse::<f32>().ok().filter(|s| *s > 0.0 && *s <= 8.0)
 }
 
-/// The density the engine is told, in physical pixels per density-independent
-/// pixel: `CORDIAL_DPI_SCALE` if set, otherwise the scale of the output the
-/// window opened on.
-///
-/// Settled by the first caller and never again, because the engine reads it
-/// once too (docs/analysis/log-platform.md). Following the window to another output here would
-/// give `AConfiguration` a dp size the engine's own density contradicts.
+/// The density the engine is told, in physical pixels per dp:
+/// `CORDIAL_DPI_SCALE`, else the scale of the output the window opened on.
+/// Settled by the first caller, because the engine reads it only once: following
+/// the window to another output would make `AConfiguration` disagree with the
+/// engine's own density (docs/analysis/log-platform.md).
 pub fn density_scale() -> f32 {
     static DENSITY: OnceLock<f32> = OnceLock::new();
     *DENSITY.get_or_init(|| scale_override("CORDIAL_DPI_SCALE", parse_scale).unwrap_or_else(display_scale))
 }
 
-/// A length in canvas pixels as `NativeInputInterface` wants it.
-///
-/// Its mouse and touch natives multiply positions by the density they were given at
-/// launch, so pixels put the cursor of a 200% screen twice as far out as the hand,
-/// and clicks missed. Mouse deltas they take as they are, and pixels turned the
-/// camera twice as fast. By that density and not the window's scale, which can move on
-/// (docs/analysis/log-platform.md). AGDK's `MotionEvent`s are pixels, as on Android.
+/// Canvas pixels as `NativeInputInterface` wants them. Its mouse and touch
+/// natives multiply positions by the density given at launch, but take mouse
+/// deltas as they are. Divide by that density, not the window's current scale
+/// (docs/analysis/log-platform.md). AGDK's `MotionEvent`s are in pixels.
 pub fn px_to_dp(px: f32) -> f32 {
     px / density_scale()
 }
@@ -241,12 +207,10 @@ pub fn set_screen_px(width: i32, height: i32) {
     config::set_screen(dp(width), dp(height));
 }
 
-/// Describe the display to every framework class that reports it. Has to run
+/// Describe the display to every framework class that reports it. Must run
 /// before `initializeNativeCode`, the only time the engine reads its density.
-///
-/// The size is the monitor's rather than the window's, because that is what
-/// `DisplayMetrics` means on Android; X11 has no such answer here and gives the
-/// window's.
+/// The size is the monitor's, as `DisplayMetrics` means on Android, except on
+/// X11, which gives the window's.
 pub fn describe_display(window: &WindowHandle) {
     let (width, height, _) = window.geometry();
     let (screen_w, screen_h) = match window {
@@ -274,14 +238,10 @@ pub fn connection_fd() -> Option<c_int> {
     }
 }
 
-/// TEMPORARY INSTRUMENTATION -- not for commit.
-/// The physical size of the display this window is on, in millimetres.
-///
-/// `None` when nothing knows: no window yet, no toplevel, an X11 backend that
-/// does not track it, or a compositor reporting no physical size for the
-/// output -- which is ordinary for virtual and remote ones. The caller passes
-/// zeroes on, and the engine reads those as null, which is a branch it already
-/// has a handler for. See `DeviceUtils` in `native/init_params.cpp`.
+/// The physical size in millimetres of the display this window is on, or `None`
+/// when nothing knows (no window, X11, virtual and remote outputs). The caller
+/// then passes zeroes, which the engine reads as null and handles. See
+/// `DeviceUtils` in `native/init_params.cpp`.
 pub fn display_physical_mm() -> Option<(i32, i32)> {
     match backend() {
         Backend::Wayland => wayland::display_physical_mm(),
@@ -296,14 +256,10 @@ pub fn backend_instr_geometry() -> String {
     }
 }
 
-/// TEMPORARY INSTRUMENTATION -- not for commit.
+/// Fullscreen on demand, for the development control socket and script actions.
 pub fn backend_set_fullscreen(on: bool) {
     match backend() {
         Backend::Wayland => wayland::instr_set_fullscreen(on),
-        // X11 too, and only because a Wayland surface cannot be photographed
-        // on this desktop — see `window::HostWindow::set_fullscreen`. A
-        // fullscreen transition that can be seen on one backend is worth more
-        // than one that can only be counted on the other.
         Backend::X11 => {
             if let Some(w) = window::current() {
                 w.set_fullscreen(on);
@@ -321,11 +277,8 @@ pub fn backend_close_window() {
     }
 }
 
-/// Whether the user has closed the engine's window, for the active backend.
-///
-/// The X11 backend observes the window manager's `WM_DELETE_WINDOW` message;
-/// Wayland observes GTK's toplevel disappearing. Both feed the same graceful
-/// lifecycle path in `looper::pump`.
+/// Whether the user has closed the engine's window (`WM_DELETE_WINDOW` on X11,
+/// the GTK toplevel going away on Wayland).
 pub fn window_closed() -> bool {
     match backend() {
         Backend::Wayland => wayland::window_closed(),
@@ -333,24 +286,14 @@ pub fn window_closed() -> bool {
     }
 }
 
-/// Whether the engine's window currently has focus, for the active backend.
-///
-/// `None` means "this backend does not know", which is not the same answer as
-/// `Some(false)` and must not be collapsed into one: the caller drives
-/// `onWindowFocusChangedNative` off this, and telling the engine it has lost
-/// focus because nothing was watching would throttle a window the user is
-/// looking at. X11 answers `None`: `window.rs` does not report focus.
-///
-/// **Visibility is deliberately not folded in.** A window that is focused but
-/// not visible is still reported focused; see the comment in the body.
+/// Whether the engine's window has focus. `None` means this backend does not
+/// know (X11), and must not be collapsed into `Some(false)`: that would tell the
+/// engine it lost focus and throttle a window the user is looking at. Visibility
+/// is deliberately not folded in.
 pub fn backend_focused() -> Option<bool> {
-    // `CORDIAL_REPORT_FOCUS=0` stops telling the engine about focus at all,
-    // as a control for a report that switching away during a game load
-    // leaves WASD dead (not reproduced by focus changes;
-    // `docs/analysis/log-startup.md`).
-    //
-    // Returning `None` here is "not known", which the caller treats as
-    // leave-the-last-state-alone.
+    // `CORDIAL_REPORT_FOCUS=0` stops telling the engine about focus, as a
+    // control for dead WASD after switching away during a game load
+    // (docs/analysis/log-startup.md). `None` leaves the last state alone.
     if !report_focus() {
         return None;
     }
@@ -358,24 +301,16 @@ pub fn backend_focused() -> Option<bool> {
         Backend::Wayland => wayland::focused(),
         Backend::X11 => None,
     };
-    // **Visibility does not answer the focus question, and conflating them
-    // killed clients.** Focus is only reported on a *transition*, so a `false`
-    // manufactured from a SUSPENDED that the compositor never clears can never
-    // be taken back: the engine gets APP_CMD_LOST_FOCUS, stops drawing and
-    // stays dead with the window plainly focused
-    // (`docs/analysis/log-startup.md`, "Folding visibility into focus").
-    //
-    // So focus means focus. An occluded window may keep simulating, which
-    // costs CPU. `backend_visible` is still available to the pump's own
-    // throttle, which is where a visibility policy belongs.
+    // Focus means focus, not visibility. Focus is only reported on a
+    // transition, so a `false` made from a SUSPENDED the compositor never clears
+    // cannot be taken back, and the engine stops drawing with the window
+    // focused (docs/analysis/log-startup.md, "Folding visibility into focus").
+    // A visibility policy belongs in the pump's throttle (`backend_visible`).
     focused
 }
 
-/// Whether to tell the engine about focus changes at all. On by default.
-///
-/// Read once and cached: the answer cannot change within a run, and this sits
-/// on the pump's per-tick path where a `getenv` would be paid millions of times
-/// for a value that never moves.
+/// Whether to tell the engine about focus changes (default on). Cached because
+/// this is on the pump's per-tick path.
 fn report_focus() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -393,12 +328,8 @@ fn report_focus() -> bool {
     })
 }
 
-/// Whether the engine's window is visible, for the active backend.
-///
-/// `None` means "not known", on the same footing and for the same reason as
-/// [`backend_focused`]. X11 answers `None`: `window.rs` tracks no visibility
-/// and a `_NET_WM_STATE_HIDDEN` reader would be a second implementation of
-/// something ADR-011 makes the fallback.
+/// Whether the engine's window is visible. `None` means not known, as for
+/// [`backend_focused`], and is what X11 answers.
 pub fn backend_visible() -> Option<bool> {
     match backend() {
         Backend::Wayland => wayland::visible(),
@@ -443,11 +374,9 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
     v.extend(config::overrides());
     v.extend(looper::overrides());
     v.extend(image_reader::overrides());
-    // Only the selected backend's ANativeWindow_*/EGL overrides are
-    // registered — registering both would mean whichever one is NOT hosting
-    // the window still answers `ANativeWindow_getWidth` and the rest with
-    // whatever its own (unopened) window's defaults are, which is a wrong
-    // answer that looks like a right one.
+    // Only the selected backend's overrides: the other one's
+    // `ANativeWindow_getWidth` and the rest would answer with an unopened
+    // window's defaults, which look right and are not.
     v.extend(match backend() {
         Backend::Wayland => wayland::overrides(),
         Backend::X11 => window::overrides(),

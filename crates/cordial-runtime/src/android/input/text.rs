@@ -9,32 +9,13 @@ use super::{report_unregistered, PASS_TEXT, RETURN_PRESSED, RETURN_PRESSED_CALLS
 
 /// Enter on a single-line box, as an editor action.
 ///
-/// On Android the box is an `EditText` and Enter never reaches the engine as a
-/// key: the IME's action listener syncs the final text and calls
+/// On Android the box is an `EditText`: Enter syncs the final text and calls
 /// `nativeReturnPressedFromOnScreenKeyboard(handle)`, and the engine decides
-/// from there whether the box lets go of focus (it calls `hideKeyboard`) and
-/// whether its text clears or stays (`onLuaTextBoxChangedCallback`). This is
-/// that call and nothing more -- Cordial neither blurs the box nor clears the
-/// editor itself, because a chat box that sends and empties, a search box that
-/// submits and stays and a box that simply finishes are the engine's three
-/// answers to one keypress, and guessing between them here is how Enter came to
-/// leave a newline in a sent message.
-///
-/// The caller has already synced the text, which is what the Java side does
-/// first. `returnKeyType` and `manualFocusRelease` are read only to be traced.
-/// mocktail (Apache-2.0, `src/runtime/roblox_text_editor.cc`, `FinishLocked`)
-/// goes further after this call, and says it matches `RbxKeyboard`'s editor
-/// action listener: unless `manualFocusRelease` is set it also drives
-/// `nativePassText(handle, text, finished = true)` and closes its editor
-/// itself. INFERRED, and deliberately not done here: nothing in this project
-/// shows the Java side ending the session itself rather than the engine's
-/// `hideKeyboard` doing it, and driving `nativePassText` on a key was the thing
-/// retracted on 2026-08-24 as buying nothing. If a signed-in single-line box
-/// stays focused after Enter, that missing call, gated on
-/// `manual_focus_release`, is the first thing to try.
+/// whether the box loses focus and whether its text clears. So Cordial neither
+/// blurs the box nor clears it here. The caller has already synced the text.
 ///
 /// A synthetic box (devctl's `fakefocus`) is counted and traced but not sent:
-/// its handle was never issued by the engine.
+/// the engine never issued its handle.
 pub fn return_pressed(which: i64) {
     let n = RETURN_PRESSED_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
     let synthetic = which == cordial_linker_sys::game_activity::SYNTHETIC_TEXTBOX_HANDLE;
@@ -65,22 +46,12 @@ pub fn return_pressed(which: i64) {
     if trace_text() {
         tracing::trace!(target: "input::text", "nativeReturnPressedFromOnScreenKeyboard({which}) -> {r:?}");
     }
-    // **Then the final text, as the soft keyboard's action listener sends it.**
-    //
-    // `nativeReturnPressedFromOnScreenKeyboard` alone only says Enter was hit.
-    // A game's own TextBox (a chat box, a phone's message field) is submitted
-    // when it loses focus with Enter as the reason, and that is the engine's
-    // answer to the final `nativePassText(.., finished = true)`, which the
-    // Android listener sends right after the return call unless the box asked
-    // to release its own focus. Without it Enter synced the text and told the
-    // engine and then nothing happened: reported against a game's phone chat as
-    // "pressing Enter no longer sends" after 3e21de0 replaced the raw Return
-    // key. The sign-in fields declare `manualFocusRelease=1` and never needed
-    // it, which is why the signed-out check of that commit passed.
-    //
-    // mocktail (Apache-2.0, `src/runtime/roblox_text_editor.cc`, `FinishLocked`)
-    // does exactly this sequence and is the reference for the order. `INFERRED`
-    // for a real chat box: no signed-in run has held it.
+    // **Then the final text.** A game's own TextBox (chat, a phone's message
+    // field) is submitted by the final `nativePassText(.., finished = true)`,
+    // which the Android listener sends unless the box releases its own focus;
+    // without it Enter does nothing there. The order follows mocktail
+    // (Apache-2.0, `src/runtime/roblox_text_editor.cc`, `FinishLocked`).
+    // `INFERRED` for a real chat box (`docs/analysis/log-text-entry.md`).
     if r.is_ok() && finish_text_after_return(spec_release_flag(), return_passtext_enabled()) {
         let pass = PASS_TEXT.load(Ordering::Relaxed);
         if pass.is_null() {
@@ -107,10 +78,8 @@ fn return_passtext_enabled() -> bool {
     *ON.get_or_init(|| std::env::var("CORDIAL_RETURN_PASSTEXT").map_or(true, |v| v != "0"))
 }
 
-/// Whether Enter on a single-line box also sends the final text. The Android
-/// listener does unless the box releases its own focus; a box whose spec could
-/// not be read is treated as not releasing, which is the common case. Pure, so
-/// the cases are tested.
+/// Whether Enter on a single-line box also sends the final text: yes unless the
+/// box releases its own focus. An unreadable spec counts as not releasing.
 fn finish_text_after_return(manual_focus_release: Option<i32>, enabled: bool) -> bool {
     enabled && manual_focus_release.unwrap_or(0) == 0
 }
@@ -120,28 +89,23 @@ fn evdev_is_enter(code: i32) -> bool {
     matches!(code, 28 | 96)
 }
 
-/// Whether an Enter belongs to the editor over the focused box rather than to
-/// the engine. Pure, so the cases are tested rather than argued.
+/// Whether an Enter belongs to the editor over the focused box, not the engine.
 ///
-/// On Android the `EditText` consumes the key and nothing downstream hears it.
-/// A multi-line box gets its newline from the editor (GTK inserts it and the
-/// text is synced); a single-line box gets [`return_pressed`], which needs the
-/// native to exist -- without it the raw key is the only way Enter can reach
-/// the engine, so it is left alone.
+/// A multi-line box gets its newline from the editor; a single-line box gets
+/// [`return_pressed`], and without that native the raw key is the only way Enter
+/// reaches the engine, so it is left alone.
 fn enter_belongs_to_editor(evdev: i32, box_focused: bool, multiline: bool, can_return: bool) -> bool {
     evdev_is_enter(evdev) && box_focused && (multiline || can_return)
 }
 
-/// Enter keys whose press was withheld from the engine, so the release is too.
-/// The mirror of `keyboard::FORWARDED_PRESSES`, for the same stuck-key reason: a press
-/// withheld while a box had focus must not leave a release the engine never
-/// had a press for, and a press forwarded before focus must still be released.
+/// Enter keys whose press was withheld, so the release is withheld too, and a
+/// press forwarded before focus still gets its release (the mirror of
+/// `keyboard::FORWARDED_PRESSES`).
 static WITHHELD_ENTERS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
-/// Decide, for one Enter transition arriving at the Wayland keyboard, whether
-/// the editor consumes it; `true` means it must not reach the engine by any
-/// path. Only the Wayland path asks: on X11 the editor is its own GTK window
-/// (ADR-062), which takes Enter itself and calls `return_pressed`.
+/// Whether the editor consumes this Enter transition; `true` means it must not
+/// reach the engine by any path. Wayland only: on X11 the editor is its own GTK
+/// window (ADR-062) and calls `return_pressed` itself.
 pub fn editor_consumes_enter(down: bool, evdev: i32) -> bool {
     if !evdev_is_enter(evdev) || keys_to_game_while_typing() {
         return false;
@@ -186,10 +150,7 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
     // Remembered before it goes, so the engine's reflection of it cannot be
     // mistaken for its own edit -- see `apply_engine_text`.
     echo_guard(|g| g.note_sent(text, std::time::Instant::now()));
-    // The per-keystroke sync first: this is the call that actually fills the
-    // field. `nativePassText` is driven alongside it for the same reason both
-    // mouse paths are — the interface declares both and the cost of driving
-    // one that turns out to be a no-op is nothing.
+    // The per-keystroke sync: this is the call that actually fills the field.
     let sync = SYNC_TEXTBOX.load(std::sync::atomic::Ordering::Relaxed);
     if !sync.is_null() {
         // SAFETY: `sync` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
@@ -199,45 +160,11 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
             }
         }
     }
-    // `nativePassText` is deliberately NOT driven per keystroke.
-    //
-    // The two calls are not alternatives. `syncTextboxTextAndCursorPosition2`
-    // takes no box handle and updates whichever box has focus — that is the
-    // per-keystroke update. `nativePassText` takes the handle `showKeyboard`
-    // issued and is the *finish* call: on Android it is the soft keyboard
-    // delivering its final text and dismissing itself.
-    //
-    // **RETRACTED, 2026-08-24: driving both no longer blurs the box.** Nine
-    // runs across two sessions -- six by an agent on the sign-in field, three
-    // here with `CORDIAL_PASS_TEXT_ON_KEY=1` -- typed six and eight characters
-    // with every keystroke driving `nativePassText` as well, and produced zero
-    // early blurs. `textbox blurred` fired only at teardown. Whatever the
-    // original trace caught, it does not reproduce on this build.
-    //
-    // The default stays off anyway, because the run that disproved the blur
-    // also showed it buys nothing: with `nativePassText` on all eight
-    // keystrokes the focused field still rendered **empty**, and only Cordial's
-    // own editor overlay showed the text. Feeding the engine exactly what an
-    // Android IME feeds does not make it draw a focused TextBox, which is
-    // `docs/analysis/log-text-entry.md` §1 confirmed rather than escaped. A default flipped for a
-    // reason that turned out to be wrong, with no measured benefit, is a change
-    // nobody could attribute later.
-    //
-    // The original account, kept because the shape of it is what the flag is
-    // for -- the character landed and the box immediately lost focus:
-    //
-    //     textbox focused ... current=0 bytes
-    //     key down "g" focus=Some(140515299098752)
-    //     text -> "g" caret=1
-    //     textbox blurred
-    //     ... textbox focused ... current=1 bytes   <- the "g" was accepted
-    //
-    // So the field really was receiving the text; every keystroke also ended
-    // the editing session, which is why it needed re-clicking per character and
-    // why no caret ever persisted.
-    //
-    // `CORDIAL_PASS_TEXT_ON_KEY=1` restores the old behaviour for anyone
-    // testing this claim rather than taking it on trust.
+    // `nativePassText` is not driven per keystroke. `syncTextbox` updates
+    // whichever box has focus; `nativePassText` takes a handle and is the finish
+    // call. Driving it per key does not make the engine draw a focused box
+    // (`docs/analysis/log-text-entry.md`). `CORDIAL_PASS_TEXT_ON_KEY=1` turns it
+    // on.
     static PASS_TEXT_ON_KEY: OnceLock<bool> = OnceLock::new();
     let f = if *PASS_TEXT_ON_KEY.get_or_init(|| std::env::var_os("CORDIAL_PASS_TEXT_ON_KEY").is_some()) {
         PASS_TEXT.load(std::sync::atomic::Ordering::Relaxed)
@@ -273,23 +200,10 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
 
 static TEXT_BUFFER: Mutex<TextField> = Mutex::new(TextField::new());
 
-/// The editing state Cordial keeps on behalf of the engine.
-///
-/// Android delegates text editing to the IME, and with a hardware keyboard the
-/// IME is still in the loop — it receives the key events and commits finished
-/// text through the InputConnection. Cordial is that IME here, so it owns the
-/// caret as well as the contents. Sending the whole string with the caret
-/// pinned to the end is what made typing feel broken: every keystroke dragged
-/// the caret back, so arrows and clicking into the middle of a field could not
-/// work by construction.
-///
-/// The caret is counted in `char`s, not bytes, because that is what the engine
-/// is told and what a person means by "third character".
-///
-/// This state is display-server independent by construction: it is driven by
-/// committed text and caret movements (`Edit`), which is exactly the vocabulary
-/// `zwp_text_input_v3` hands over on Wayland and `XLookupString` approximates
-/// on X11. Neither backend needs its own copy.
+/// The editing state Cordial keeps for the engine. Android delegates editing to
+/// the IME, and Cordial is that IME, so it owns the caret as well as the
+/// contents. The caret counts `char`s, not bytes, as the engine is told. Both
+/// backends drive it through [`Edit`].
 struct TextField {
     pub(super) text: String,
     pub(super) caret: usize,
@@ -314,12 +228,8 @@ impl TextField {
         self.text = text;
     }
 
-    /// As [`Self::seed`], but with the caret placed explicitly rather than at
-    /// the end — for seeding from `InputConnection.setState`, which reports a
-    /// real selection, unlike `showKeyboard`'s byte array which carries no
-    /// caret at all. Clamped into range: a stale or out-of-sync `selectionEnd`
-    /// from the engine must not panic the char-boundary arithmetic elsewhere
-    /// in this struct.
+    /// As [`Self::seed`], with the caret from `InputConnection.setState`, clamped
+    /// so that a stale `selectionEnd` cannot break the char arithmetic.
     fn seed_with_caret(&mut self, text: String, caret_chars: i32) {
         let len = text.chars().count();
         self.caret = caret_chars.max(0) as usize;
@@ -372,16 +282,10 @@ impl TextField {
         self.caret != before
     }
 
-    /// `zwp_text_input_v3.delete_surrounding_text`: remove `before` bytes
-    /// immediately before the caret and `after` bytes immediately after it.
-    ///
-    /// The protocol counts in bytes, not characters — deliberately so an IME
-    /// never has to know the client's internal representation — but this
-    /// buffer is a `String`, so a byte count that does not land on a UTF-8
-    /// character boundary would panic on `remove`/slicing rather than
-    /// misbehave quietly. Both cuts are clamped to the nearest valid boundary
-    /// at or before the requested byte offset, which only ever deletes less
-    /// than asked, never more and never a partial codepoint.
+    /// `zwp_text_input_v3.delete_surrounding_text`: remove `before` bytes before
+    /// the caret and `after` bytes after it. The protocol counts bytes, so each
+    /// cut is clamped to a UTF-8 boundary, deleting less than asked and never
+    /// part of a codepoint.
     fn delete_surrounding(&mut self, before: usize, after: usize) -> bool {
         let caret_byte = self.byte_offset();
 
@@ -389,10 +293,7 @@ impl TextField {
             caret_byte
         } else {
             let want = caret_byte.saturating_sub(before);
-            // Walk forward from `want` to the next real boundary rather than
-            // backward from `caret_byte`, so a `want` that already landed
-            // exactly on a boundary is left alone rather than over-deleting
-            // one extra character.
+            // Forward from `want`, so one already on a boundary stays put.
             (want..=caret_byte).find(|&i| self.text.is_char_boundary(i)).unwrap_or(caret_byte)
         };
         let end = if after == 0 {
@@ -420,14 +321,10 @@ pub enum Caret {
     End,
 }
 
-/// The focus generation `TEXT_BUFFER` was last seeded for. `showKeyboard`
-/// bumps the engine-side counter on every focus change; when this falls behind
-/// it, the buffer belongs to a box that no longer has focus and is reseeded
-/// from whatever the engine says the newly focused box contains.
-///
-/// Without this, moving from the username field to the password field carries
-/// the username into it, and the first keystroke in a pre-filled field appends
-/// rather than continues.
+/// The focus generation `TEXT_BUFFER` was last seeded for. `showKeyboard` bumps
+/// the engine's counter on every focus change; when this falls behind, the
+/// buffer is another box's and is reseeded, or a username would carry into the
+/// password field.
 static TEXT_GENERATION: Mutex<Option<u32>> = Mutex::new(None);
 /// Changes whenever the committed text buffer changes or is reseeded. The
 /// Wayland overlay uses this as a cheap invalidation key, avoiding a clone of
@@ -453,45 +350,22 @@ pub enum Edit<'a> {
     },
 }
 
-/// Reseed the buffer when focus has moved since it was last filled, shared by
-/// [`edit_text_buffer`] and [`text_buffer_snapshot`] so the two cannot drift
-/// into different reseed conditions.
+/// Reseed the buffer when focus has moved (`textbox_generation()`), for both
+/// [`edit_text_buffer`] and [`text_buffer_snapshot`].
 ///
-/// The *trigger* is still `textbox_generation()` — `showKeyboard`'s
-/// focus-change counter, proven in practice (see `docs/analysis/log-text-entry.md` §1's account
-/// of the bouncing-focus bug this generation check exists to survive). What
-/// changed is the *content* reseeded: `InputConnection.setState` is the
-/// engine's own outbound report of what a field contains, and — once at least
-/// one has actually arrived — is preferred over `showKeyboard`'s byte array,
-/// which is a one-shot snapshot taken only at the moment focus changed and
-/// carries no caret at all (`seed_with_caret` uses `setState`'s
-/// `selectionEnd`; `showKeyboard`'s path still defaults to the end of the
-/// text, via `seed`, as it always has).
-///
-/// Deliberately *not* done: reseeding on every `ime_state_generation()`
-/// change, i.e. treating each `setState` as a live overwrite regardless of
-/// focus. `setState` is also how the engine would echo back a state Cordial
-/// itself just pushed via `pass_text`/`sync_textbox`, and reseeding on that
-/// echo — mid-keystroke, not at a focus boundary — is exactly the shape of
-/// feedback loop that produced the focus-bounce bug `keyboard_report_enabled`
-/// documents. Restricting the new source to the existing, already-safe reseed
-/// boundary avoids reopening that without the interactive test needed to
-/// confirm a live-overwrite version does not regress it.
+/// The content comes from `InputConnection.setState` once one has arrived (it
+/// carries a caret), else from `showKeyboard`'s snapshot. Deliberately not
+/// reseeded on every `setState`: the engine may echo what Cordial just pushed,
+/// and overwriting mid-keystroke is a feedback loop like the focus bounce
+/// (`docs/analysis/log-text-entry.md`).
 fn reseed_if_needed(buf: &mut TextField) {
     let generation = cordial_linker_sys::game_activity::textbox_generation();
     let mut seen = TEXT_GENERATION.lock().unwrap_or_else(|e| e.into_inner());
     if *seen != Some(generation) {
         if trace_text() {
-            // **Lengths only, never the text.** This runs on every focus and
-            // one of the boxes it runs for is a password field.
-            //
-            // Worth keeping rather than deleting after the investigation it was
-            // added for: `ime_gen` has been 0 on every run measured so far,
-            // meaning `InputConnection.setState` never fires and the
-            // `ime_state_*` branch below has never once been taken. If that
-            // ever changes, this line is how anyone finds out. `showkb_len` is
-            // the branch that does the work, and it is correct -- a box
-            // refocused with content in it reports that content's length.
+            // **Lengths only, never the text**: one of these boxes is a password
+            // field. `ime_gen` has been 0 on every run so far, meaning
+            // `setState` never fires; this line would show if that changed.
             tracing::trace!(target: "input::text",
                 "textbox reseed gen={generation} ime_gen={} ime_len={} showkb_len={}",
                 cordial_linker_sys::game_activity::ime_state_generation(),
@@ -504,10 +378,7 @@ fn reseed_if_needed(buf: &mut TextField) {
             let (_, selection_end) = cordial_linker_sys::game_activity::ime_state_selection();
             buf.seed_with_caret(text, selection_end);
         } else {
-            // No `setState` has landed yet this session — nothing has told
-            // Cordial anything through the new path, and treating that as
-            // "the field is empty" would wrongly blank a pre-filled box that
-            // `showKeyboard`'s snapshot still has correctly.
+            // No `setState` yet, which must not blank a pre-filled box.
             buf.seed(cordial_linker_sys::game_activity::textbox_text());
         }
         *seen = Some(generation);
@@ -515,11 +386,8 @@ fn reseed_if_needed(buf: &mut TextField) {
     }
 }
 
-/// Apply one edit to the focused field.
-///
-/// Returns the contents and caret to send, or `None` when nothing changed —
-/// resending identical state on every arrow key at the end of a field makes the
-/// engine redraw for no reason.
+/// Apply one edit to the focused field. Returns the contents and caret to send,
+/// or `None` when nothing changed, so the engine does not redraw for nothing.
 pub fn edit_text_buffer(edit: Edit<'_>) -> Option<(String, i32)> {
     let mut buf = TEXT_BUFFER.lock().unwrap_or_else(|e| e.into_inner());
     reseed_if_needed(&mut buf);
@@ -555,27 +423,18 @@ pub fn edit_text_buffer(edit: Edit<'_>) -> Option<(String, i32)> {
     })
 }
 
-/// What a bulk edit does with a control character on the way in: newlines
-/// survive -- a multi-line box such as CM2's Assembler needs them, and this
-/// path exists for payloads a harness writes, not for a single-line search
-/// bar -- CRLF is normalised to LF first so a Windows-authored file does not
-/// double every line, and any other control character becomes a space rather
-/// than silently vanishing the whole insert the way [`Edit::Insert`]'s
-/// all-or-nothing refusal would. Shared by [`compose_replacement`] below and,
-/// for the Wayland `gtk::Text` widget which does not go through `Edit` at
-/// all, by `clipboard::paste_text` and `clipboard::set_text` directly -- so a
-/// payload is flattened identically whichever backend ends up holding the
-/// field.
+/// Flatten a bulk edit: CRLF becomes LF, newlines survive (a multi-line box
+/// needs them), and other control characters become spaces, where
+/// [`Edit::Insert`] would refuse the whole insert. Also used by
+/// `clipboard::paste_text` and `set_text` for the widget path, so both backends
+/// treat a payload alike.
 pub fn flatten_for_field(text: &str) -> String {
     text.replace("\r\n", "\n").chars().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect()
 }
 
 /// `paste`/`settext`'s shared arithmetic: flatten, reject a payload over
-/// `max_bytes`, then either clear the field first (`settext`) or leave it
-/// alone (`paste`, which inserts at the caret like a real Ctrl+V). Pure and
-/// independent of `TEXT_BUFFER` and the engine, so it can be driven against a
-/// throwaway [`TextField`] in a test instead of a running client -- see
-/// `mod tests` below.
+/// `max_bytes`, and for `settext` clear the field first. Pure, so it can be
+/// tested without a client.
 fn compose_replacement(field: &mut TextField, text: &str, replace_all: bool, max_bytes: usize) -> Result<(), String> {
     if text.len() > max_bytes {
         return Err(format!("{} bytes; the limit is {max_bytes}", text.len()));
@@ -593,18 +452,13 @@ fn compose_replacement(field: &mut TextField, text: &str, replace_all: bool, max
     Ok(())
 }
 
-/// The devctl `paste`/`settext` buffer path: X11 with `CORDIAL_X11_EDITOR=off`
-/// (ADR-062), and Wayland's own fallback if this is ever reached before a
-/// window exists. **Not what runs while a `gtk::Text` owns the field** -- see
-/// `clipboard::paste_text`/`clipboard::set_text`, which write the widget
-/// directly on Wayland so it, this mirror and the engine cannot disagree
-/// afterward; this function exists for the backend that has no widget to be
-/// the authority in the first place.
+/// The devctl `paste`/`settext` buffer path, for X11 with
+/// `CORDIAL_X11_EDITOR=off` (ADR-062) and Wayland before a window exists. **Not
+/// used while a `gtk::Text` owns the field**: see `clipboard::paste_text`, which
+/// writes the widget so it, this mirror and the engine cannot disagree.
 ///
-/// `Ok(None)` means no box has focus. Otherwise the handle text was sent to,
-/// the field's new contents and its caret are returned for the caller to
-/// forward to the engine — this function does not touch the engine itself,
-/// so everything but the focus check is in [`compose_replacement`].
+/// `Ok(None)` means no box has focus. Otherwise returns the handle, contents and
+/// caret for the caller to send; the engine is not touched here.
 pub fn devctl_replace_text(
     text: &str,
     replace_all: bool,
@@ -628,52 +482,28 @@ pub fn text_buffer_revision() -> u64 {
     TEXT_REVISION.load(Ordering::Relaxed)
 }
 
-/// The focused field's contents and caret, reseeding first exactly as
-/// [`edit_text_buffer`] does, but without requiring an edit to apply.
-///
-/// The Wayland IME bridge needs this to splice a not-yet-committed preedit
-/// string into the caret position for display — that is not an edit to the
-/// committed buffer (see `wayland.rs`'s module doc on why preedit is tracked
-/// separately), so it cannot go through `edit_text_buffer`, which only ever
-/// reports state when something actually changed.
+/// The focused field's contents and caret, reseeding first as
+/// [`edit_text_buffer`] does but without an edit. The IME bridge uses it to
+/// splice preedit in at the caret for display.
 pub fn text_buffer_snapshot() -> (String, i32) {
     let mut buf = TEXT_BUFFER.lock().unwrap_or_else(|e| e.into_inner());
     reseed_if_needed(&mut buf);
     (buf.text.clone(), buf.caret as i32)
 }
 
-/// The same reading, taken without touching anything.
-///
-/// [`text_buffer_snapshot`] reseeds from the engine before it answers, which is
-/// right for a caller about to render the field and wrong for one that only
-/// wants to know what is in it. The development control surface is the second
-/// kind: a query that mutates the buffer it is reporting on is an instrument
-/// that changes what it measures, and this project has lost enough time to
-/// those already.
+/// The same reading without reseeding, for the control surface: a query must not
+/// mutate the buffer it reports on.
 pub fn text_buffer_peek() -> (String, i32) {
     let buf = TEXT_BUFFER.lock().unwrap_or_else(|e| e.into_inner());
     (buf.text.clone(), buf.caret as i32)
 }
 
-/// Take the editor widget's text as the truth, wholesale.
+/// Take the editor widget's text as the truth. With a real `gtk::Text` owning the
+/// field this buffer is only a mirror, kept for the overlay, preedit display,
+/// reseeding, and X11 with `CORDIAL_X11_EDITOR=off` (ADR-062).
 ///
-/// **This is the buffer stopping being an editor and becoming a mirror.** The
-/// comment on `CORDIAL_NO_TEXT_BUFFER` in `wayland.rs` calls Cordial keeping a
-/// shadow copy of a field Roblox owns "a design error, not a feature", and
-/// lists what it cost: an empty group clearing the box, characters landing at
-/// the end regardless of the caret, and the caret being this side's guess
-/// rather than anybody's fact. A real `gtk::Text` now owns the text and does
-/// its own editing, so none of those are this buffer's to get wrong any more.
-///
-/// It is kept rather than deleted because three things still read it --
-/// `text_buffer_snapshot` for the overlay, `splice_preedit` for IME display,
-/// and `reseed_if_needed` for the engine's own value at a focus boundary -- and
-/// because X11 with `CORDIAL_X11_EDITOR=off` (ADR-062) still edits it the old
-/// way.
-///
-/// The generation is stamped as current so [`reseed_if_needed`] does not
-/// immediately overwrite what the user just typed with what the engine last
-/// said the box contained.
+/// The generation is stamped current so [`reseed_if_needed`] does not overwrite
+/// what was just typed.
 pub fn adopt_editor_text(text: &str, caret: i32) {
     let mut buf = TEXT_BUFFER.lock().unwrap_or_else(|e| e.into_inner());
     let caret = caret.max(0) as usize;
@@ -690,29 +520,18 @@ pub fn adopt_editor_text(text: &str, caret: i32) {
 
 // ------------------------------------------------------ engine-to-editor text
 
-/// How long a text Cordial sent is still expected to come back as an echo.
-///
-/// The engine reflects what it was told through `onLuaTextBoxChangedCallback`,
-/// and does so asynchronously, so by the time "o" comes back the user may have
-/// typed "ok". Applying that echo would put the box back a keystroke. The
-/// window is short on purpose: an entry that is never consumed (the engine does
-/// not have to echo) would otherwise swallow a later, genuine engine push of
-/// the same text -- a chat box emptied by sending is exactly an empty string
-/// the user may have sent a moment earlier by backspacing to nothing.
+/// How long a text Cordial sent is expected back as an echo, which arrives
+/// asynchronously: applying a late "o" after the user typed "ok" would undo a
+/// keystroke. Kept short, because an entry never echoed would swallow a later
+/// genuine push of the same text.
 const ECHO_WINDOW: std::time::Duration = std::time::Duration::from_millis(1000);
 /// More than a person types between two pump ticks, fewer than a paste storm.
 const ECHO_CAPACITY: usize = 8;
 
-/// Texts Cordial recently sent to the engine, for recognising the engine
-/// reflecting them back.
-///
-/// The idea is mocktail's (`RobloxTextEditor::ConsumePendingNativeEchoLocked`,
-/// Apache-2.0): a bounded list, one entry used up per echo. Not its code, and
-/// the expiry is Cordial's own addition for the reason on [`ECHO_WINDOW`].
-///
-/// Pure in time -- `now` is a parameter -- so the cases that matter (a stale
-/// echo, an expired entry, a genuine push equal to an old send) are testable
-/// without sleeping.
+/// Texts Cordial recently sent, for recognising the engine reflecting them back.
+/// The bounded list, one entry used per echo, is mocktail's idea
+/// (`RobloxTextEditor::ConsumePendingNativeEchoLocked`, Apache-2.0); the expiry
+/// is for the reason on [`ECHO_WINDOW`]. `now` is a parameter so it is testable.
 #[derive(Default)]
 struct EchoGuard {
     sent: std::collections::VecDeque<(std::time::Instant, String)>,
@@ -733,9 +552,8 @@ impl EchoGuard {
     }
 
     /// Whether `text` is the engine reflecting something Cordial sent. A match
-    /// uses up that entry *and every older one*: replies come back in order, so
-    /// if the newer echo has arrived the older was coalesced away and will not
-    /// come, and leaving it would make it eat a genuine push later.
+    /// uses up that entry and every older one: replies come back in order, so
+    /// the older ones were coalesced and would later eat a genuine push.
     fn consume_echo(&mut self, text: &str, now: std::time::Instant) -> bool {
         self.prune(now);
         match self.sent.iter().position(|(_, t)| t == text) {
@@ -761,14 +579,9 @@ fn echo_guard<R>(f: impl FnOnce(&mut EchoGuard) -> R) -> R {
     f(g.get_or_insert_with(EchoGuard::default))
 }
 
-/// Where the caret goes when the engine rewrites a box under it.
-///
-/// The user's position is kept only when it can still mean the same thing: the
-/// new text is the old text with more on the end, and the caret was not at the
-/// end. A caret that was at the end follows the text, as it would in a field
-/// something is appending to; anything else is a different string, and "after
-/// the last character" is the one position that is never out of range. Counts
-/// are characters, not bytes.
+/// Where the caret goes when the engine rewrites a box under it. Kept if the new
+/// text is the old with more appended and the caret was not at the end; otherwise
+/// it goes to the end. Counts are characters.
 fn caret_after_engine_text(old: &str, old_caret: usize, new: &str) -> usize {
     let new_len = new.chars().count();
     let old_len = old.chars().count();
@@ -780,23 +593,15 @@ fn caret_after_engine_text(old: &str, old_caret: usize, new: &str) -> usize {
 }
 
 /// Apply the text `onLuaTextBoxChangedCallback` delivered to the mirror buffer,
-/// from the pump. Returns whether the buffer changed, in which case its
-/// revision has moved and the next overlay sync seeds the widget from it --
-/// under `host_window.rs`'s seeding guard, so the widget's own change signal
-/// does not echo the engine's text back at it as a keystroke.
+/// from the pump. Returns whether it changed, so the next overlay sync seeds the
+/// widget from it.
 ///
-/// **The engine's text wins over what is in the box, and that is the point.**
-/// The case this exists for is a chat box: Enter makes the engine send the
-/// message and empty its own TextBox, and until this ran the editor went on
-/// showing the sent text. Two things stop it winning when it should not: a text
-/// equal to one Cordial just sent is the engine reflecting it (see
-/// [`EchoGuard`]), and a push tagged with a previous box's focus generation was
-/// meant for a box that is gone.
+/// **The engine's text wins**, so that a chat box it empties on send is emptied
+/// on screen. Except for an echo of what Cordial just sent ([`EchoGuard`]) and a
+/// push tagged with a previous box's focus generation.
 ///
-/// Deliberately does not call `text_input` to refresh AGDK's own copy: that is
-/// an inbound event the engine acts on, and sending one in response to the
-/// engine's own push is the kind of loop `keyboard_report_enabled` documents.
-/// The next keystroke carries the full text and brings AGDK's copy level.
+/// Deliberately no `text_input` call to refresh AGDK's copy: the engine acts on
+/// it, which would be a loop. The next keystroke brings it level.
 pub fn apply_engine_text() -> bool {
     static SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let generation = cordial_linker_sys::game_activity::engine_text_generation();
@@ -915,10 +720,9 @@ mod tests {
         assert!(!g.consume_echo("o", at(95, t0)));
     }
 
-    /// The chat-box case: the user backspaced to nothing a moment ago, so ""
-    /// is in the guard, and the engine clearing the box after Enter is the same
-    /// string. Genuine only once the entry has expired -- the window is the
-    /// whole mitigation, so it is pinned.
+    /// The chat-box case: "" was sent by backspacing a moment ago, and the engine
+    /// clearing the box after Enter is the same string. Genuine only once the
+    /// entry has expired.
     #[test]
     fn a_push_equal_to_an_old_send_is_genuine_once_the_entry_expires() {
         let t0 = std::time::Instant::now();
@@ -974,9 +778,7 @@ mod tests {
 
     // -------------------------------------------------- devctl paste/settext
     //
-    // All against `compose_replacement` directly, with a throwaway
-    // `TextField` and no engine, no widget and no socket -- see its own doc
-    // comment for why `focused` is a parameter rather than a live FFI call.
+    // Against `compose_replacement` with a throwaway `TextField`.
 
     #[test]
     fn devctl_settext_clears_before_inserting() {
@@ -1016,12 +818,8 @@ mod tests {
 
     #[test]
     fn devctl_replace_flattens_control_characters_but_keeps_newlines() {
-        // Unlike `paste_into_engine`'s single-line host-clipboard path, a
-        // newline survives here -- payloads through this path are written by
-        // a harness, not typed into a search bar, and a multi-line box such
-        // as CM2's Assembler needs them. A tab is not text a field can
-        // represent and becomes a space rather than vanishing the whole
-        // insert. See `flatten_for_field`.
+        // Unlike the single-line clipboard path a newline survives here, and a
+        // tab becomes a space. See `flatten_for_field`.
         let mut f = TextField::new();
         compose_replacement(&mut f, "a\nb\tc\r\nd", false, 1 << 20).unwrap();
         assert_eq!(f.text, "a\nb c\nd", "CRLF should collapse to one LF, not two lines");
@@ -1029,10 +827,8 @@ mod tests {
 
     #[test]
     fn a_caret_edits_where_it_is_not_at_the_end() {
-        // Every keystroke used to send the whole string with the caret pinned to
-        // the end, which meant arrows and clicking into the middle of a field
-        // could not work however the engine behaved. This is the regression that
-        // made typing feel broken rather than absent.
+        // Pinning the caret to the end of what is sent broke arrows and clicking
+        // into the middle of a field.
         let mut f = TextField::new();
         f.seed("hello".into());
         assert_eq!(f.caret, 5);
@@ -1121,27 +917,18 @@ mod tests {
 
     #[test]
     fn delete_surrounding_clamps_to_a_char_boundary_rather_than_panicking() {
-        // A byte count that lands mid-codepoint must not slice the string
-        // there — this is the case the doc comment on `delete_surrounding`
-        // calls out explicitly, so it gets its own test rather than trusting
-        // the boundary-walk to be exercised incidentally.
+        // A byte count landing mid-codepoint must not slice the string there.
         let mut f = TextField::new();
         f.seed("café".into()); // caret at 4 chars = byte 5 (é is 2 bytes)
-                               // Asking for 1 byte lands between é's two bytes, mid-codepoint. The
-                               // buffer clamps down to the nearest boundary at or after that point
-                               // — which is the caret itself here — rather than either panicking or
-                               // deleting more than the 1 byte actually requested. Nothing to
-                               // delete is therefore the correct, safe answer, not a bug.
+                               // Asking for 1 byte lands inside é. The clamp moves to the next
+                               // boundary, the caret itself, so deleting nothing is correct.
         assert!(!f.delete_surrounding(1, 0));
         assert_eq!(f.text, "café");
     }
 
     #[test]
     fn a_reported_snapshot_does_not_require_a_change_to_reflect_state() {
-        // `text_buffer_snapshot` exists precisely because `edit_text_buffer`
-        // only reports when something changed; the preedit splice needs the
-        // current state unconditionally, including when nothing has been
-        // typed into this field yet.
+        // The preedit splice needs the state even when nothing has been typed.
         let mut f = TextField::new();
         f.seed("draft".into());
         assert_eq!((f.text.clone(), f.caret as i32), ("draft".to_string(), 5));

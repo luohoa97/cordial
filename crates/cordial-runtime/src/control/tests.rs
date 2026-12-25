@@ -1,11 +1,6 @@
-//! The server against the crate's conformance harness, against the launcher's
-//! own client (`cordial_runtime_link`), and against a launcher that
-//! behaves badly.
-//!
-//! The backend is a fake: applying a real setting stores to this test process's
-//! globals, and a real `lifecycle.stop` asks the pump of whichever test binary
-//! this is to quit. What the fake does not replace is anything about the
-//! protocol, which is all of the server under test.
+//! The server against the conformance harness, the launcher's own client
+//! (`cordial_runtime_link`) and a launcher that behaves badly. The backend is a
+//! fake, since a real setting or `lifecycle.stop` would act on this test process.
 
 use super::*;
 use cordial_protocol::conformance::{run_against_runtime, Link as ConfLink, Outcome, RuntimeOpts};
@@ -221,10 +216,9 @@ fn the_runtime_survives_the_launcher_closing_and_a_reattach_finds_what_it_missed
     server.publish_game_left(msg::GameLeft { at: 1_700_000_001_000 });
     wait_for("game.left", || again.snapshot().game_left.is_some());
     assert!(again.snapshot().game_joined.is_none(), "leaving clears the join");
-    // The counter carried on across the gap, so the first event this link saw is
-    // not number 1. A link cannot count from a number it never saw, which is why
-    // it asks for the snapshot on every attach instead of inferring what it
-    // missed from `n`.
+    // The counter carried on across the gap, so this link's first event is not
+    // number 1. It cannot count from a number it never saw, hence the snapshot on
+    // every attach.
     assert!(again.events_seen() >= 1);
     assert_eq!(again.events_missed(), 0, "no gap is claimed that this link cannot have seen");
 }

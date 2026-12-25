@@ -118,10 +118,9 @@ fn a_relaunch_does_not_read_the_log_of_the_client_it_stopped() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Not a test of the code but of the claim: runs the classifier over every
-/// engine log under the colon-separated directories in `CORDIAL_FREEZE_CORPUS`
-/// and prints how many land where. `cargo test -p cordial-shell --lib
-/// freeze_corpus -- --ignored --nocapture`.
+/// Runs the classifier over every engine log under the colon-separated
+/// directories in `CORDIAL_FREEZE_CORPUS` and prints how many land where:
+/// `cargo test -p cordial-shell --lib freeze_corpus -- --ignored --nocapture`.
 #[test]
 #[ignore = "reads logs from this machine, which CI does not have"]
 fn freeze_corpus() {

@@ -1,19 +1,11 @@
-//! The X11 backend's text editor: the runtime half.
+//! The X11 backend's text editor, the runtime half: drives
+//! [`cordial_window::x11_editor::X11Editor`], as `wayland/textbox.rs` does on
+//! Wayland. The engine does not draw a focused TextBox's contents (ADR-024, #86);
+//! see [ADR-062](../../../../docs/adr/ADR-062-the-x11-editor-is-an-override-redirect-window.md).
 //!
-//! [`cordial_window::x11_editor::X11Editor`] is the widget and the window; this
-//! is what drives it, the counterpart of `wayland/textbox.rs`'s `sync_text_overlay`,
-//! `update_text_overlay` and the two `connect_editor_*` closures. Before it,
-//! typed text on X11 reached the engine through the buffer path in `window.rs`
-//! and was never drawn, because the engine does not draw a focused TextBox's own
-//! contents (ADR-024 has the reasoning; #86 the report).
-//!
-//! The decision and what it rules out is
-//! [ADR-062](../../../../docs/adr/ADR-062-the-x11-editor-is-an-override-redirect-window.md).
-//!
-//! **Everything here runs on the pump thread**, which is the thread that
-//! initialised GTK, so the editor lives in a `thread_local` and a call from any
-//! other thread finds nothing and falls back to the buffer path. The GTK
-//! signals fire from inside [`pump`], with no borrow held.
+//! **Everything here runs on the pump thread**, which initialised GTK, so the
+//! editor is a `thread_local` and other threads fall back to the buffer path.
+//! GTK signals fire from inside [`pump`], with no borrow held.
 
 use super::text_geometry::{Placed, Resolver};
 use cordial_linker_sys::game_activity::RawTextBoxInfo;

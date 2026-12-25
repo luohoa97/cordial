@@ -12,11 +12,7 @@
 // [ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md).
 #![allow(unsafe_code)]
 
-/// Window title: name, version, and which graphics API is actually in use.
-///
-/// Roblox links GLES2 and EGL and only `dlopen`s Vulkan, so GLES is the path
-/// that has to work; naming it in the title means a screenshot says which
-/// backend produced it without anyone having to ask.
+/// Window title, naming the graphics API so a screenshot says which was used.
 pub fn window_title(backend: &str) -> String {
     format!("Cordial {} ({backend})", env!("CARGO_PKG_VERSION"))
 }

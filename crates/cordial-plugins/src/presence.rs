@@ -1,12 +1,9 @@
-//! Discord Rich Presence, ADR-007's worked example.
+//! Discord Rich Presence, ADR-007's worked example: Cordial holds the connection to Discord's IPC
+//! socket and the plugin only sends a [`PresencePayload`].
 //!
-//! Cordial holds the connection to Discord's IPC socket; the plugin only sends a
-//! [`PresencePayload`]. No socket, descriptor or raw protocol reaches a plugin.
-//!
-//! The protocol is Discord's public IPC framing over a Unix socket: `opcode: u32 LE`, `length:
-//! u32 LE`, then that many bytes of JSON. Opcode 0 is the handshake
-//! (`{"v":1,"client_id":"..."}`), opcode 1 carries later commands including `SET_ACTIVITY`.
-//! Nothing here comes from Roblox.
+//! The framing is Discord's public IPC: `opcode: u32 LE`, `length: u32 LE`, then that many bytes
+//! of JSON. Opcode 0 is the handshake (`{"v":1,"client_id":"..."}`) and opcode 1 carries later
+//! commands including `SET_ACTIVITY`.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -16,20 +13,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-/// What a plugin may ask Cordial to publish. Deliberately a closed struct
-/// with `deny_unknown_fields` rather than a JSON value forwarded verbatim —
-/// the whole reason this is brokered rather than a raw socket handed to the
-/// plugin is that Cordial decides what shape crosses the wire to Discord, and
-/// a permissive `Value` would quietly undo that the moment Discord's IPC grew
-/// a field this struct does not know about.
+/// What a plugin may ask Cordial to publish. A closed struct with `deny_unknown_fields`, not a
+/// forwarded JSON value, so Cordial decides what crosses to Discord.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PresencePayload {
-    /// The Discord application this presence is published under. Not a
-    /// secret and not itself a channel — it only selects which app's name
-    /// and icon Discord shows next to the activity — but still validated as
-    /// a snowflake so a plugin cannot smuggle an arbitrary string into a
-    /// field Cordial does not otherwise inspect before it reaches Discord.
+    /// The Discord application the presence is published under. Validated as a snowflake, so no
+    /// arbitrary string reaches Discord through it.
     pub client_id: String,
     #[serde(default)]
     pub details: Option<String>,
@@ -42,17 +32,12 @@ pub struct PresencePayload {
     pub start: Option<i64>,
     #[serde(default)]
     pub end: Option<i64>,
-    /// The big picture beside the activity, as **a token Cordial minted**.
+    /// The big picture, as **a token Cordial minted**, never a URL: a free string would let a
+    /// plugin publish an arbitrary link under Cordial's name and icon. An unresolved key shows no
+    /// picture.
     ///
-    /// Not a URL. Cordial resolves Roblox ids to pictures in its runtime and hands out an
-    /// opaque key; this echoes one back, and an unresolved key renders as no picture.
-    ///
-    /// **Stronger than validating a URL on purpose.** A free string here would let a plugin
-    /// publish an arbitrary link under Cordial's name and icon, and a key cannot be a link at
-    /// all.
-    ///
-    /// An empty string is "the game cleared this" (no picture), which is different from absent
-    /// (Cordial's own). See `bloxstrap_rpc::Presence::to_payload`.
+    /// An empty string means the game cleared it; absent means Cordial's own. See
+    /// `bloxstrap_rpc::Presence::to_payload`.
     #[serde(default)]
     pub large_image_key: Option<String>,
     #[serde(default)]
@@ -62,12 +47,8 @@ pub struct PresencePayload {
     pub small_image_key: Option<String>,
     #[serde(default)]
     pub small_text: Option<String>,
-    /// The experience being played, for the buttons Cordial adds.
-    ///
-    /// **Not the same thing as `details` and `state`, which are decoration.**
-    /// These two are identifiers, and Cordial turns them into URLs -- so they
-    /// are validated here rather than passed through, and a plugin cannot set
-    /// the resulting link directly. See [`buttons_for`].
+    /// The experience being played, for Cordial's buttons. Unlike `details` and `state` these
+    /// become URLs, so they are validated here and a plugin cannot set the link ([`buttons_for`]).
     #[serde(default)]
     pub place_id: Option<u64>,
     /// The server instance, when one is known. `roblox://...&gameInstanceId=`
@@ -104,10 +85,8 @@ impl PresencePayload {
                 return Err("job_id must be a server instance UUID".into());
             }
         }
-        // A key is only ever looked up, never formatted into anything, so the
-        // check here is a sanity bound rather than a security boundary -- the
-        // boundary is that unknown keys resolve to nothing. Empty is allowed
-        // and means cleared.
+        // A key is only looked up, so this is a sanity bound; unknown keys resolve to nothing.
+        // Empty means cleared.
         for (name, key) in
             [("large_image_key", &payload.large_image_key), ("small_image_key", &payload.small_image_key)]
         {
@@ -159,33 +138,18 @@ impl PresencePayload {
             }
             activity.insert("assets".into(), Value::Object(assets));
         }
-        // **Cordial's own button, on every presence, including one a game
-        // drove.** BloxstrapRPC lets an experience set the details and the
-        // state from inside itself; this is the one part of the activity that
-        // is Cordial's and not the caller's, which is why it is added here in
-        // the broker rather than by the plugin that happened to make the call.
-        // ADR-007's shape exactly: Cordial performs the effect, so Cordial
-        // decides what its own name is attached to.
-        //
-        // Deliberately not a field a payload may set. `PresencePayload` is
-        // `deny_unknown_fields`, so a plugin asking for `buttons` is refused
-        // rather than quietly ignored -- a plugin that could set its own would
-        // be able to publish an arbitrary link under Cordial's name and icon,
-        // which is a different capability from "show a presence" and is not
-        // one anything has been granted.
+        // Added here by the broker to every presence, game-driven ones included, and not a field a
+        // payload may set (`deny_unknown_fields` refuses `buttons`): that would publish an
+        // arbitrary link under Cordial's name and icon, which nothing has been granted.
         activity.insert("buttons".into(), json!(buttons_for(self.place_id, self.job_id.as_deref())));
         Value::Object(activity)
     }
 }
 
-/// Pictures Cordial has resolved, by the asset id they came from.
-///
-/// **A plugin names an id; it never supplies a URL.** Only Cordial writes this map, from what
-/// Roblox's thumbnail service answered, so a made-up id gets no picture and no plugin string
-/// becomes a link under Cordial's name. A host whitelist would still let a URL cross the
-/// boundary.
-///
-/// A map, not one current image, because a presence has two slots.
+/// Pictures Cordial has resolved, by asset id. **A plugin names an id and never supplies a URL**:
+/// only Cordial writes this, from Roblox's thumbnail service, so no plugin string becomes a link
+/// under Cordial's name. A host allow-list would still let a URL cross. A map, because a presence
+/// has two picture slots.
 static RESOLVED_IMAGES: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
     std::sync::Mutex::new(None);
 
@@ -196,12 +160,7 @@ pub fn remember_image(key: &str, url: &str) {
     guard.get_or_insert_with(Default::default).insert(key.to_string(), url.to_string());
 }
 
-/// The picture for one of Cordial's keys, if it resolved.
-///
-/// A key nothing has resolved answers `None` and the activity carries no
-/// image -- which is also what an empty key means, the game having cleared the
-/// slot. Both render as no picture, the honest outcome for "there is nothing
-/// to show here".
+/// The picture for one of Cordial's keys, if it resolved. An unresolved or empty key is `None`.
 fn resolved_image(key: Option<&str>) -> Option<String> {
     let id = key?;
     if id.is_empty() {
@@ -217,16 +176,13 @@ fn cordial_button() -> Value {
     json!({ "label": "Cordial on GitHub", "url": "https://github.com/luohoa97/cordial" })
 }
 
-/// The buttons under an activity: at most one about the game, then Cordial's.
+/// The buttons under an activity: at most one about the game, then Cordial's, since Discord
+/// allows two.
 ///
-/// Discord allows two and Cordial's link is on every activity, so only one is about the game:
-/// the join link when there is one, otherwise the game page. The URL shape is adapted from
-/// Bloxstrap (MIT, Bloxstrap Labs): `roblox://experiences/start?placeId=…&gameInstanceId=…`.
-///
-/// **No join button without a job id**: a `placeId` alone launches a *new* server.
-///
-/// Cordial does not know whether the server is public, so the link is offered and Roblox
-/// refuses it if the clicker cannot join.
+/// The join link if there is one, else the game page. **No join button without a job id**: a
+/// `placeId` alone launches a new server. Cordial does not know whether the server is public, so
+/// Roblox refuses a clicker who cannot join. The URL shape is adapted from Bloxstrap (MIT,
+/// Bloxstrap Labs): `roblox://experiences/start?placeId=…&gameInstanceId=…`.
 fn buttons_for(place_id: Option<u64>, job_id: Option<&str>) -> Vec<Value> {
     let mut buttons = Vec::with_capacity(2);
     if let Some(place) = place_id {
@@ -250,14 +206,9 @@ fn buttons_for(place_id: Option<u64>, job_id: Option<&str>) -> Vec<Value> {
 const OP_HANDSHAKE: u32 = 0;
 const OP_FRAME: u32 = 1;
 
-/// Every path Discord's IPC socket might be at, in search order.
-///
-/// ADR-007 names this search as the reason to broker presence at all rather
-/// than let every plugin reimplement it: `discord-ipc-0` through `-9`
-/// (Discord increments the suffix if an earlier one is taken, most often by
-/// a second Discord instance), and, when Discord itself is a Flatpak, nested
-/// under its own app-id directory because Flatpak sandboxes rewrite
-/// `XDG_RUNTIME_DIR` per app.
+/// Every path Discord's IPC socket might be at, in search order: `discord-ipc-0` to `-9` (the
+/// suffix rises when one is taken), and under a Flatpak Discord's app-id directory, since Flatpak
+/// rewrites `XDG_RUNTIME_DIR` per app.
 fn candidate_sockets() -> Vec<PathBuf> {
     let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
         return Vec::new();
@@ -280,10 +231,8 @@ fn write_frame(stream: &mut UnixStream, opcode: u32, body: &Value) -> std::io::R
     stream.write_all(&bytes)
 }
 
-/// Read one frame back. Discord acknowledges both the handshake and every
-/// command, and a socket that never answers is as good as one that is not
-/// there — a two second timeout on the stream (set by the caller) turns a
-/// hang into a clean failure instead of blocking Cordial on a dead peer.
+/// Read one frame back. The caller's two second timeout turns a dead peer into an error rather
+/// than blocking Cordial.
 fn read_frame(stream: &mut UnixStream) -> std::io::Result<(u32, Vec<u8>)> {
     let mut header = [0u8; 8];
     stream.read_exact(&mut header)?;
@@ -296,10 +245,7 @@ fn read_frame(stream: &mut UnixStream) -> std::io::Result<(u32, Vec<u8>)> {
 
 fn handshake(stream: &mut UnixStream, client_id: &str) -> std::io::Result<()> {
     write_frame(stream, OP_HANDSHAKE, &json!({"v": 1, "client_id": client_id}))?;
-    // Discord answers the handshake with a DISPATCH/READY frame; any
-    // well-formed frame back is proof the peer is really Discord's IPC
-    // server and not some other process that happened to be listening on
-    // that path.
+    // Any well-formed frame back (normally DISPATCH/READY) shows the peer speaks Discord's IPC.
     read_frame(stream)?;
     Ok(())
 }
@@ -314,14 +260,8 @@ fn next_nonce() -> String {
 /// Cordial process; never exposed to a plugin.
 pub struct DiscordPresence {
     connected: Option<(String, UnixStream)>,
-    /// Whether "Discord is not running" has already been logged for the
-    /// current stretch of unavailability. Discord not running is the normal
-    /// case (most users do not have it open), so `presence.set` failing must
-    /// not spam the log on every lifecycle event — one line per stretch,
-    /// reset the moment a connection succeeds again, is enough to be found
-    /// without becoming noise. See AGENTS.md: a stub must never claim
-    /// success it did not have, so the call itself still fails every time;
-    /// only the logging is throttled.
+    /// "Discord is not running" is the normal case, so it is logged once per stretch of
+    /// unavailability. The call still fails every time.
     unavailable_logged: bool,
 }
 
@@ -337,11 +277,8 @@ impl DiscordPresence {
         }
     }
 
-    /// Connect and handshake for `client_id` if not already connected under
-    /// it. No retry loop inside this function: one attempt per call, because
-    /// a caller that wants another attempt makes another call — an internal
-    /// retry here would be the tight loop AGENTS.md and ADR-007 both warn
-    /// against for a resource that is routinely just absent.
+    /// Connect and handshake for `client_id` unless already connected under it. One attempt per
+    /// call: an internal retry would be a tight loop against a resource that is routinely absent.
     fn ensure_connected(&mut self, client_id: &str) -> Result<(), String> {
         if let Some((connected_id, _)) = &self.connected {
             if connected_id == client_id {
@@ -394,24 +331,11 @@ impl DiscordPresence {
             }
         };
 
-        // **Discord's answer is read and then judged, which it was not.** This
-        // used to be `Ok(_) => Ok(())`: any well-formed frame back counted as
-        // success. Discord replies to a `SET_ACTIVITY` it *rejects* with an
-        // equally well-formed frame carrying `evt: "ERROR"`, so a refused
-        // activity was reported to the plugin as `ok` and written to the
-        // plugin log as `ok`. That is the shape AGENTS.md calls a stub that
-        // lies -- the caller proceeds on an answer that is not true -- and it
-        // made the log useless as evidence for the one question anybody asks
-        // of it, which is whether the presence actually landed.
-        //
-        // Found while trying to verify a real game's presence end to end: the
-        // log said `ok` and there was no way to tell from inside Cordial
-        // whether Discord had stored anything.
+        // Discord rejects a `SET_ACTIVITY` with a well-formed frame carrying `evt: "ERROR"`, so
+        // the reply has to be judged, or a refused activity reads as `ok`.
         let reply: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-        // `CORDIAL_LOG=presence=trace`. Trace rather than debug because the
-        // reply echoes the whole stored activity, which on a game presence
-        // names the place and the server instance; that belongs in a
-        // developer's terminal on request and not in every user's log.
+        // `CORDIAL_LOG=presence=trace`. Trace, because the reply echoes the activity, which names
+        // the place and server.
         tracing::trace!(target: "presence", "discord replied: {reply}");
         if reply["evt"] == json!("ERROR") {
             // Not a dead socket, so the connection is kept: Discord is
@@ -465,11 +389,7 @@ mod tests {
         }
     }
 
-    /// A join link needs the server, not just the place.
-    ///
-    /// **A `placeId` on its own starts a *new* server**, so a "Join server"
-    /// button built from one would send somebody to a place the player is not.
-    /// The game page is offered instead, which is honest about what it does.
+    /// A `placeId` on its own starts a new server, so the game page is offered instead.
     #[test]
     fn without_a_job_id_there_is_no_join_button() {
         let b = super::buttons_for(Some(17625359962), None);
@@ -477,11 +397,8 @@ mod tests {
         assert_eq!(b[0]["url"], "https://www.roblox.com/games/17625359962");
     }
 
-    /// With one, the deeplink names the instance.
-    ///
-    /// The shape is Bloxstrap's (MIT), adapted: their
-    /// `ActivityData.GetInviteDeeplink` builds
-    /// `roblox://experiences/start?placeId=…&gameInstanceId=…`.
+    /// With one, the deeplink names the instance. The shape is Bloxstrap's (MIT), adapted from
+    /// `ActivityData.GetInviteDeeplink`.
     #[test]
     fn a_job_id_produces_a_join_deeplink_naming_the_instance() {
         let b = super::buttons_for(Some(17625359962), Some("3182c122-8e1c-4f50-b0ac-6fb67ba0082f"));
@@ -498,11 +415,8 @@ mod tests {
         assert_eq!(super::buttons_for(None, None).len(), 1);
     }
 
-    /// **A job id that is not a UUID is refused before it reaches a URL.**
-    ///
-    /// It arrives from a plugin over the wire and ends up in a `roblox://`
-    /// link handed to another program, so the check is at the boundary rather
-    /// than trusted from wherever it came.
+    /// A job id from a plugin ends up in a `roblox://` link handed to another program, so it is
+    /// checked at the boundary.
     #[test]
     fn a_job_id_that_is_not_a_uuid_is_refused_at_the_payload() {
         let bad = serde_json::json!({
@@ -561,10 +475,7 @@ mod tests {
         assert_eq!(p.details.as_deref(), Some("Playing Baseplate"));
     }
 
-    /// **A key Cordial resolved becomes the picture; one it did not is
-    /// nothing.** The bug behind this: `to_payload` dropped images entirely on
-    /// a comment claiming they were Discord asset keys, so a game that set
-    /// cover art got Cordial's own icon.
+    /// A key Cordial resolved becomes the picture; any other is nothing.
     #[test]
     fn a_resolved_key_becomes_the_image_and_an_unknown_one_is_ignored() {
         super::remember_image("a13913198647", "https://tr.rbxcdn.com/180DAY-abc/420/420/Image/Png/noFilter");
@@ -610,12 +521,8 @@ mod tests {
         assert!(activity["assets"]["large_image"].is_null(), "a cleared image must not become a URL: {activity}");
     }
 
-    /// Stands in for Discord: accepts one connection, reads a handshake
-    /// frame, answers it, then reads one SET_ACTIVITY frame and reports its
-    /// opcode and JSON body back over a channel — this is what "verify
-    /// socket discovery and framing against a local test double" means. It
-    /// is not, and cannot be, a substitute for having watched a real Discord
-    /// client show the activity; see the written report for that caveat.
+    /// Stands in for Discord: accepts one connection, answers the handshake and reports the
+    /// `SET_ACTIVITY` frame. Not a substitute for watching a real Discord client.
     fn spawn_fake_discord(path: PathBuf) -> std::sync::mpsc::Receiver<(u32, Value)> {
         let listener = UnixListener::bind(&path).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -638,10 +545,8 @@ mod tests {
         rx
     }
 
-    // XDG_RUNTIME_DIR is process-wide state, and cargo runs tests in this
-    // file on multiple threads by default. Every test that points it at a
-    // scratch directory holds this lock for as long as the env var is set,
-    // so the two below cannot race each other and corrupt the socket search.
+    // XDG_RUNTIME_DIR is process-wide and tests run in parallel, so every test that sets it holds
+    // this.
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
@@ -703,15 +608,7 @@ mod tests {
         rx
     }
 
-    /// **A refused activity is an error, not an `ok`.**
-    ///
-    /// This is the bug the test exists for: `send_activity` used to treat any
-    /// well-formed reply as success, and Discord refuses an activity with a
-    /// well-formed reply. So a rejected presence was reported to the plugin as
-    /// `ok` and written to the plugin log as `ok`, which made the log useless
-    /// as evidence for the only question anybody asks of it. AGENTS.md: never
-    /// make a stub lie -- reporting failure keeps the gap where somebody can
-    /// find it.
+    /// Discord refuses an activity with a well-formed reply, which must not read as success.
     #[test]
     fn a_refused_activity_is_reported_as_a_failure() {
         let _guard = ENV_LOCK.lock().unwrap();

@@ -1,64 +1,25 @@
-//! What Cordial tells the engine about the battery, and where that comes from.
-//!
-//! The engine exports two natives for this and nothing in this project has ever
-//! called either:
+//! What Cordial tells the engine about the battery, read from
+//! `/sys/class/power_supply`, the job Android's application does:
 //!
 //! ```text
 //! NativeGLInterface.reportBatteryStateChanged(II)V
 //! NativeGLInterface.reportBatteryStatus(Lcom/roblox/engine/jni/model/BatteryStatus;)V
 //! ```
 //!
-//! On real Android, the *application* reads `BatteryManager`/`ACTION_BATTERY_CHANGED`
-//! and calls these; Cordial is the application in this architecture (the same
-//! reasoning `client_settings.rs` gives for fetching client settings itself
-//! rather than waiting to be handed them), so reading `/sys/class/power_supply`
-//! and making the calls is the job, not a workaround. `upower` was deliberately
-//! not added as a dependency — sysfs already has every file this module reads,
-//! with no daemon or D-Bus round trip needed to get at it.
-//!
-//! ## Where the two-int call's argument meaning came from
-//!
-//! `docs/traces/waydroid-roblox-startup.log.gz` — a real Android capture of this
-//! same APK — shows, at roughly fifteen-second intervals:
+//! **The meaning and numbering of the two ints is `INFERRED`**, from Android's
+//! `BatteryManager` `BATTERY_STATUS_*` and `BATTERY_PLUGGED_*`: the dex's
+//! `BatteryStatus` enums have exactly their member sets, and a real-device trace
+//! (`docs/traces/waydroid-roblox-startup.log.gz`) logs the pair about every
+//! fifteen seconds:
 //!
 //! ```text
 //! I BatteryStatusObserver: startObserving
 //! I rbx.perfdata: perfdata battery AC CHARGING 0uAmps 0mW
 //! ```
 //!
-//! four times, 15.002s / 15.005s / 15.002s apart. That is the app's own internal
-//! log, not a dump of the native call's arguments, so it does not settle the
-//! exact integers `reportBatteryStateChanged(II)V` receives — but it does settle
-//! that the two things this subsystem tracks together are a *power source*
-//! ("AC") and a *charging state* ("CHARGING"), reported as a pair on a roughly
-//! fifteen-second cadence. That shape — two small enumerated ints, reported
-//! together, periodically — is what `state_changed_args` below produces.
-//! **Which of the two ints is which, and their exact numbering, is `INFERRED`**:
-//! taken from Android's own public `BatteryManager.BATTERY_STATUS_*` and
-//! `BATTERY_PLUGGED_*` constants, corroborated by `tools/dex_fields.py` reading
-//! `BatteryStatus`'s nested `$a`/`$b`/`$c` enums (health/plugged/status) as
-//! having exactly the member sets Android's own three enums have — seven health
-//! values, six plugged values, five status values, name for name. That is
-//! strong evidence Roblox modelled this on Android's own constants rather than
-//! inventing its own numbering, not a captured call.
-//!
-//! ## Never a comfortable lie
-//!
-//! Every optional field below is `None`, not a manufactured number, when this
-//! machine's kernel driver does not expose the sysfs node that would answer it
-//! — `native/opensles.cpp` reporting `SL_RESULT_FEATURE_UNSUPPORTED` rather than
-//! handing back a dead engine object is the same principle applied to audio.
-//! A desktop with no battery gets `Reading { battery: None, .. }`, not a battery
-//! reported as present, full, and on mains. `state_changed_args` returns `None`
-//! for that case too — see its own doc for why skipping the call, rather than
-//! inventing a reading for a battery that does not exist, is the honest choice.
-//!
-//! ## Two batteries
-//!
-//! `scan` picks the first battery-type entry, sorted by directory name, that
-//! reports itself present. This is a choice, not a measurement: the two natives
-//! this module feeds each want a single reading, and no machine this was tested
-//! on has two batteries to check a smarter merge against. `INFERRED`.
+//! A field the kernel does not expose is `None`, never a made-up number, and a
+//! desktop has no battery rather than a full one. With two batteries `scan` takes
+//! the first by name that reports present (`INFERRED`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -98,10 +59,8 @@ pub mod health {
     pub const COLD: i32 = 7;
 }
 
-/// What one battery-type sysfs entry said. Every field but `present` and
-/// `status` is `Option` because the kernel driver behind any one entry answers
-/// a different subset of these — this developer's own `BAT0` has no `health`
-/// or `temp` node at all, which is the ordinary case, not a fault.
+/// One battery-type sysfs entry. Drivers answer different subsets, hence the
+/// `Option`s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Battery {
     pub present: bool,
@@ -115,12 +74,8 @@ pub struct Battery {
     pub voltage_mv: Option<i32>,
     pub current_now_ua: Option<i32>,
     pub current_avg_ua: Option<i32>,
-    /// From `charge_counter` specifically, not `charge_now` — they are
-    /// different kernel nodes (a coulomb-counter accumulator against a present
-    /// charge level), and substituting one for the other under this name would
-    /// itself be the kind of comfortable lie this module exists to avoid. Left
-    /// `None` on hardware — this developer's included — that only exposes
-    /// `charge_now`.
+    /// From `charge_counter` only: `charge_now` is a different node, not a
+    /// substitute.
     pub charge_counter_uah: Option<i32>,
     pub power_now_uw: Option<i32>,
     pub technology: Option<String>,
@@ -136,11 +91,8 @@ pub struct Reading {
     /// `None` when no `type == "Battery"` entry exists at all — an ordinary
     /// desktop, not an error condition.
     pub battery: Option<Battery>,
-    /// Android's `EXTRA_PLUGGED` shape: the bitwise-OR of `plugged::{AC,USB,
-    /// WIRELESS,DOCK}` for every `Mains`/`USB`/`Wireless`/`Dock`-type entry
-    /// this machine has that currently reports `online`, or `plugged::
-    /// NOT_PLUGGED` if none do. `None` only when the machine has no such entry
-    /// to ask at all — different from "asked, and nothing is plugged in".
+    /// Android's `EXTRA_PLUGGED`: the OR of `plugged::*` for each online supply,
+    /// or `NOT_PLUGGED`. `None` only when there is no supply to ask.
     pub plugged: Option<i32>,
 }
 
@@ -190,11 +142,8 @@ fn map_health(s: &str) -> i32 {
     }
 }
 
-/// The kernel's `power_supply` `type` values that represent a power *source*
-/// rather than a battery — `POWER_SUPPLY_TYPE_*` in
-/// `Documentation/ABI/testing/sysfs-class-power`. `USB` covers every
-/// `USB_DCP`/`USB_CDP`/`USB_C`/`USB_PD`/... subtype, which all report the same
-/// plugged bit as far as Android's coarser enum is concerned.
+/// The kernel `type` values that are a power *source*. `USB` covers every USB
+/// subtype.
 fn map_plug_kind(type_str: &str) -> Option<i32> {
     if type_str == "Mains" {
         Some(plugged::AC)
@@ -210,10 +159,7 @@ fn map_plug_kind(type_str: &str) -> Option<i32> {
 }
 
 fn read_battery(dir: &Path) -> Battery {
-    // Genuinely absent on some drivers (this developer's own `BAT0` has it),
-    // and a battery entry existing at all is itself weak evidence it is the
-    // real one — so absence defaults to present rather than absent, and
-    // `status`/`capacity` carry the rest of the honesty burden.
+    // Absent on some drivers, and the entry existing suggests it is real.
     let present = trimmed(&dir.join("present")).map(|s| s == "1").unwrap_or(true);
     let percentage = trimmed(&dir.join("capacity"))
         .and_then(|s| s.parse::<i64>().ok())
@@ -244,11 +190,8 @@ fn read_battery(dir: &Path) -> Battery {
     }
 }
 
-/// Scan `power_supply_dir` — ordinarily `/sys/class/power_supply` — for a
-/// battery and whatever is supplying power. Never fails: a directory that does
-/// not exist, or exists and is empty, reads the same as a machine with neither
-/// a battery nor a mains sensor, because on a great many real machines that is
-/// exactly what is true.
+/// Scan `power_supply_dir` for a battery and whatever is supplying power. A
+/// missing or empty directory reads as neither, which is true on many machines.
 pub fn scan(power_supply_dir: &Path) -> Reading {
     let mut battery: Option<Battery> = None;
     let mut plugged_bits: Option<i32> = None;
@@ -279,16 +222,9 @@ pub fn scan(power_supply_dir: &Path) -> Reading {
     Reading { battery, plugged: plugged_bits }
 }
 
-/// What to pass `reportBatteryStateChanged(II)V` — `(status, plugged)` — or
-/// `None` to skip the call.
-///
-/// `None` covers both "no battery-type entry exists" and "one exists but
-/// reports itself not present" (a removable-battery laptop with the bay
-/// empty). Neither has a status to report changing, and this call has no slot
-/// for "there is no battery" the way `BatteryStatus.present` does — so rather
-/// than invent a meaning for absence in a two-int call that was never given
-/// one, this skips the call entirely, which the task this module was written
-/// for explicitly allows.
+/// `(status, plugged)` for `reportBatteryStateChanged`, or `None` to skip the
+/// call: no battery, or an empty bay. The two-int call has no way to say "there
+/// is no battery", so it is not invented.
 pub fn state_changed_args(r: &Reading) -> Option<(i32, i32)> {
     let b = r.battery.as_ref()?;
     if !b.present {
@@ -297,13 +233,11 @@ pub fn state_changed_args(r: &Reading) -> Option<(i32, i32)> {
     Some((b.status, r.plugged.unwrap_or(plugged::NOT_PLUGGED)))
 }
 
-/// Read the battery again every `every`, on a worker thread, and hand each
-/// reading to `report` on this one. Needs this thread's `MainContext` pumped.
+/// Read the battery every `every` on a worker thread and hand each reading to
+/// `report` on this one, whose `MainContext` must be pumped.
 ///
-/// **A read here is a question to the firmware and can take seconds.** The
-/// reporting thread also delivers input, so reading on it held every key and
-/// button release for that long and the character walked on (#108): the stall
-/// in that log, 3,057 ms, began within 5 ms of this poll falling due.
+/// **A read is a question to the firmware and can take seconds.** On the input
+/// thread it held key releases and the character walked on (#108).
 pub fn watch(dir: PathBuf, every: Duration, mut report: impl FnMut(Reading) + 'static) {
     glib::spawn_future_local(async move {
         loop {
@@ -421,11 +355,8 @@ mod tests {
         write(&bat1, "capacity", "42");
 
         let r = scan(&root);
-        // BAT0 sorts first and is the one `scan` picks, even though it is not
-        // present -- "first present" is not the rule; "first, sorted" is, and
-        // its own `present` field is what a caller reads to know whether that
-        // matters. Documented here so a future change to prefer BAT1 is a
-        // deliberate one, not a silent regression this test would not catch.
+        // "First by name" is the rule, not "first present": preferring BAT1
+        // should be a deliberate change.
         let b = r.battery.expect("BAT0 exists");
         assert!(!b.present);
         assert_eq!(b.percentage, None);

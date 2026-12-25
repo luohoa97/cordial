@@ -1,16 +1,7 @@
-//! The JNI descriptors of an APK's declared `native` methods, read from its
-//! dex files (docs/vr/dynarmic-design.md §3.3).
-//!
-//! The arm64 engine's `Java_*` exports are guest code, and a host caller --
-//! `cordial-run`'s bring-up, libjnivm, the web view and permission bridges --
-//! calls them with a SysV frame. The host entry that translates that frame
-//! needs the method's argument types, and the export's name does not carry
-//! them unless the method is overloaded. The dex does: every `native` method
-//! is declared there with its prototype, which is the same question `javap -s`
-//! or `dexdump` answers.
-//!
-//! Declaration metadata only: the string, type, proto and method tables and
-//! each class's method list with its access flags. No code item is read.
+//! The JNI descriptors of an APK's `native` methods, from its dex files
+//! (docs/vr/dynarmic-design.md §3.3): a host caller of a guest `Java_*` export
+//! needs the argument types, which the export name carries only when overloaded.
+//! Declaration metadata only; no code item is read.
 
 use std::collections::HashMap;
 use std::io::Read;

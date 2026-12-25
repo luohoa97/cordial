@@ -10,11 +10,8 @@ use gtk4::prelude::*;
 
 use crate::natives::report_native;
 
-/// The size the window is asked for, `CORDIAL_RESOLUTION=<w>x<h>` or 1280x720.
-///
-/// Roblox sizes its framebuffers and picks its interface assets from what the surface
-/// reports, so this is the size the whole pipeline runs at. `CORDIAL_FULLSCREEN`
-/// overrides it with the monitor's own.
+/// The window size asked for, `CORDIAL_RESOLUTION=<w>x<h>` or 1280x720. The whole
+/// pipeline runs at it; `CORDIAL_FULLSCREEN` overrides it.
 pub(crate) fn requested_resolution() -> (u32, u32) {
     let Ok(v) = std::env::var("CORDIAL_RESOLUTION") else {
         return (1280, 720);
@@ -29,11 +26,8 @@ pub(crate) fn requested_resolution() -> (u32, u32) {
     (1280, 720)
 }
 
-/// Every monitor GDK knows about, with the one the engine's window is mostly on marked
-/// current. Empty before GDK is up.
-///
-/// Only from the thread that opened the window, which is the one that pumps it.
-/// `INFERRED` with several monitors: nobody has watched the current one change there.
+/// Every monitor GDK knows, the window's current one marked. Empty before GDK is
+/// up. Only from the thread that pumps the window. `INFERRED` with several.
 fn refresh_outputs() -> Vec<cordial_runtime::refresh::Output> {
     let Some(display) = gtk4::gdk::Display::default() else { return Vec::new() };
 
@@ -96,10 +90,8 @@ pub(crate) fn wire_refresh_rate(lib: linker::Library) {
             let current = cordial_runtime::refresh::current_for(&outputs);
             if cordial_runtime::refresh::worth_announcing(previous_current.get(), current) {
                 if let Some(hz) = current {
-                    // The engine takes the rate as information and still runs at 60;
-                    // "Display refresh" is the scheduler target set to it
-                    // (`flags::display_refresh_flags`). Recorded before the re-apply
-                    // is asked for, so the document that builds carries it (ADR-044).
+                    // The engine still runs at 60; "Display refresh" is the scheduler
+                    // target. Record before asking for the re-apply (ADR-044).
                     cordial_runtime::refresh::note_announced(hz);
                     cordial_runtime::flag_reapply::request_apply();
                     // SAFETY: `current_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
@@ -122,14 +114,9 @@ pub(crate) fn wire_refresh_rate(lib: linker::Library) {
     }
 }
 
-/// Tell the engine about the battery, and keep it told (`reportBatteryStateChanged`,
-/// `reportBatteryStatus`). See `cordial_runtime::battery` for the sysfs read and for
-/// what is `INFERRED` about the two integers.
-///
-/// Polled every fifteen seconds, as the Android app's `BatteryStatusObserver` does
-/// (docs/traces/), and reported only when the reading differs from the last one.
-/// Only the first read is made on this thread, before the game is up: see
-/// [`cordial_runtime::battery::watch`].
+/// Tell the engine about the battery, polled every fifteen seconds as the Android
+/// app does and reported on change (`cordial_runtime::battery`). Only the first
+/// read is on this thread.
 pub(crate) fn wire_battery_reporting(lib: linker::Library) {
     let state_changed_native = lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_reportBatteryStateChanged");
     let status_native = lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_reportBatteryStatus");

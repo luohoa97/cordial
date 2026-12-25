@@ -2,16 +2,10 @@ use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-/// Write a file in a profile at `0600`, atomically.
-///
-/// Temp file plus rename: an interrupted truncate-and-write would leave half a
-/// cookie, which still parses as one and fails authentication on the next
-/// launch. The mode is set on the temp file *before* anything is written to
-/// it, so there is no `0644` window with a live session in it.
-///
-/// **One writer, for both stores and both kinds**, so the mode and the rename
-/// cannot drift. It is the only thing in Cordial that writes a session to
-/// disk.
+/// Write a file in a profile at `0600`, atomically. A truncate-and-write that
+/// was interrupted would leave half a cookie, which still parses and then fails
+/// authentication. The mode is set before anything is written, so a live session
+/// is never readable by others. Everything this module writes goes through here.
 pub(super) fn write_private(dir: &Path, name: &str, body: &str) -> std::io::Result<()> {
     let final_path = dir.join(name);
     let tmp = dir.join(format!("{name}.new"));
@@ -57,13 +51,10 @@ pub(super) fn read_bounded(path: &Path, max_bytes: usize) -> BoundedRead {
     }
 }
 
-/// Overwrite a file's bytes, then unlink it, because `remove_file` alone
-/// leaves a live session token in unallocated blocks.
-///
-/// **A floor, not a guarantee**: a copy-on-write filesystem (btrfs) may write
-/// new blocks and leave the originals, and no overwrite touches snapshots,
-/// remapped SSD blocks or backups. Changing the password is still the honest
-/// advice if the file was ever somewhere it should not have been.
+/// Overwrite a file's bytes, then unlink it, because `remove_file` alone leaves
+/// a live session token in unallocated blocks. A floor, not a guarantee: a
+/// copy-on-write filesystem may leave the originals, and snapshots, remapped SSD
+/// blocks and backups are out of reach.
 pub(super) fn shred(path: &Path) -> std::io::Result<()> {
     let len = std::fs::metadata(path)?.len();
     {
