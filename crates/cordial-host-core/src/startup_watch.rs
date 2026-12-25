@@ -202,6 +202,12 @@ pub fn thread_stack(tid: i64) -> Option<Vec<String>> {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+    // A signal that went unanswered is still pending, and the default action it
+    // would meet on delivery ends the process. Ignoring it throws it away.
+    if sent && !got {
+        // SAFETY: `SIG_IGN` is a valid disposition for this signal.
+        unsafe { libc::signal(libc::SIGUSR2, libc::SIG_IGN) };
+    }
     // SAFETY: puts back exactly what `sigaction` returned above.
     unsafe { libc::sigaction(libc::SIGUSR2, &previous, std::ptr::null_mut()) };
     if !got {
@@ -334,6 +340,30 @@ mod tests {
         assert!(stack.iter().any(|f| f.starts_with("#0 ")), "{stack:?}");
         // A tid that does not exist is None, not a hang.
         assert!(thread_stack(i32::MAX as i64).is_none());
+
+        // One that does not answer in time. The signal is delivered when it
+        // unblocks it, and must not take the process with it. In this test so
+        // that two captures never run at once.
+        let (tid_tx, tid_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let deaf = std::thread::spawn(move || {
+            // SAFETY: a zeroed set, filled by `sigemptyset` before use.
+            let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
+            // SAFETY: `set` is a valid set, and only this thread's mask changes.
+            unsafe {
+                libc::sigemptyset(&mut set);
+                libc::sigaddset(&mut set, libc::SIGUSR2);
+                libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+            }
+            // SAFETY: `gettid` takes no arguments and cannot fail.
+            tid_tx.send(unsafe { libc::syscall(libc::SYS_gettid) } as i64).unwrap();
+            let _ = go_rx.recv();
+            // SAFETY: as above.
+            unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut()) };
+        });
+        assert!(thread_stack(tid_rx.recv().unwrap()).is_none());
+        go_tx.send(()).unwrap();
+        deaf.join().unwrap();
     }
 
     #[test]
