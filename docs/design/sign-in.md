@@ -414,6 +414,12 @@ URI format and whether tickets are genuinely single-use and session-scoped")
 — this investigation corroborates that it's worth answering, without
 answering it.
 
+**Since then:** the website's Play sends a `roblox-player:` link, and redeeming its
+ticket returns a `.ROBLOSECURITY`, which Cordial has used to learn whose the link is
+([ADR-035](../adr/ADR-035-browser-account-routing.md)). Cordial can now keep it as a
+profile's sign-in ([ADR-089](../adr/ADR-089-sign-in-with-your-browser.md)). Whether
+that session is durable is still not measured.
+
 ### 4.4 Verdict on §4
 
 No path was found that is both (a) confirmed to work and (b) avoids either a

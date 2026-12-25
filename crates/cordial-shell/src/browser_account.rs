@@ -52,6 +52,12 @@ pub(crate) fn user(profile_dir: &Path) -> Option<u64> {
     profile::account(profile_dir, store()).map(|account| account.0.get())
 }
 
+/// Whether nobody is signed in on this profile, for certain: unlike no [`user`],
+/// which is also what a keyring that did not answer gives. Blocking.
+pub(crate) fn signed_out(profile_dir: &Path) -> bool {
+    cordial_shell::secrets::signed_out(store(), profile_dir)
+}
+
 /// Whether this profile's account can play `universes`, or `None`: signed out, or
 /// Roblox did not say. Blocking, and the caller checks the profile's VPN first
 /// (ADR-016).

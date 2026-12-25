@@ -70,7 +70,7 @@ fn accepting_writes_only_a_profile_that_is_free_and_still_signed_out() {
     assert_eq!(cookies(), before);
     drop(open);
 
-    let matched = offer.accept().ok().expect("nobody is signed in there");
+    let matched = offer.accept().expect("nobody is signed in there");
     assert_eq!((matched.name(), matched.store()), ("empty", Store::File));
     assert!(matched.still_matches("empty", &root.path().join("empty")));
     assert_eq!(super::user(&root.path().join("empty")), Some(34));

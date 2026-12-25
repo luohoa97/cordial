@@ -1,7 +1,7 @@
 //! Whether a link can sign somebody in to an account that they did not choose.
 //! Any web page can open one with a ticket of its own in it.
 
-use super::super::browser_sign_in::YES;
+use super::super::browser_sign_in::{SignedOutBar, YES};
 use super::*;
 use crate::browser_account::offer_for_test;
 use std::time::{Duration, Instant};
@@ -138,5 +138,44 @@ fn a_yes_to_one_account_never_counts_for_the_next() {
         glib::MainContext::default().block_on(task).unwrap();
         assert!(sessions(&root).is_empty());
     }
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run alone"]
+fn the_bar_is_there_only_while_nobody_is_signed_in() {
+    let (root, _env) = profiles();
+    let (shell, _launches, _config) = super::tests::fallback_shell();
+    let bar = SignedOutBar::new(shell.config.clone(), &shell.join.banner);
+    let shown = || bar.banner().is_revealed();
+    bar.refresh();
+    wait_for("the bar", shown);
+
+    // A waiting link says something more urgent, and Discard brings this back.
+    shell.join.banner.set_revealed(true);
+    assert!(!shown());
+    shell.join.banner.set_revealed(false);
+    assert!(shown());
+
+    let jar = |name: &str, body: &str| {
+        std::fs::create_dir_all(root.path().join(name)).unwrap();
+        std::fs::write(root.path().join(name).join("cookies"), body).unwrap();
+    };
+    jar("last-used", ".roblox.com\t.ROBLOSECURITY=MADE-UP\n");
+    bar.refresh();
+    wait_for("the bar going", || !shown());
+    // Nor does it come back with the end of a link.
+    shell.join.banner.set_revealed(true);
+    shell.join.banner.set_revealed(false);
+    assert!(!shown());
+
+    // An empty file is what a sign-out leaves.
+    jar("last-used", "");
+    bar.refresh();
+    wait_for("the bar after a sign-out", shown);
+    std::env::set_var("CORDIAL_BROWSER_ACCOUNT_ROUTING", "0");
+    bar.refresh();
+    wait_for("the bar going when this is turned off", || !shown());
+    std::env::remove_var("CORDIAL_BROWSER_ACCOUNT_ROUTING");
     shell.window.close();
 }

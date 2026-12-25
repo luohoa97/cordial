@@ -68,6 +68,9 @@ returns nothing for "no sign-in" and for "could not look" alike.
   taken over the keyring's copy later (ADR-012), so a profile that has ever been used
   is not certain either and a new one is made. On a computer that never had a keyring
   that costs one extra profile, once.
+- The bar follows the same rule, so it never says that nobody is signed in when the
+  keyring did not answer. Without a keyring it shows on an unused profile only. The
+  menu item is there in every case.
 - A profile that is open keeps its lock. Its client would save its own signed-out
   cookies over the new ones, so Cordial asks for its window to be closed first.
 
@@ -93,3 +96,19 @@ reaches a command line, an environment, a log or a report. The types that hold t
 have no `Debug`.
 
 `CORDIAL_BROWSER_ACCOUNT_ROUTING=0` turns all of it off, the banner included.
+
+## Measured
+
+All with made-up accounts and local servers, on 0.37.3:
+
+- Each of these was taken out in turn, and a test failed each time: checking after a
+  yes that the link is still the one waiting, the second before yes, no as the
+  default, settling what a deleted profile owes, a silent keyring being "not
+  certain", and looking again under the lock.
+- A made-up login as the launcher writes it, given to the client with no network:
+  the client starts "as a signed-in user", copies the session to its API hosts and
+  stays up without the age group and country. The same run on an empty profile starts
+  "as nobody signed in" and shows Roblox's Sign In page.
+
+Not known: whether Roblox accepts the session in the client, whether it lasts, and
+whether Roblox asks for a check anyway. Only a real account can say.

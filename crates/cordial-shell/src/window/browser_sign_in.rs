@@ -101,7 +101,7 @@ impl SignedOutBar {
         let bar = self.clone();
         glib::spawn_future_local(async move {
             let nobody = match dir {
-                Some(dir) => gio::spawn_blocking(move || browser_account::user(&dir).is_none()).await.unwrap_or(false),
+                Some(dir) => gio::spawn_blocking(move || browser_account::signed_out(&dir)).await.unwrap_or(false),
                 None => false,
             };
             if bar.config.borrow().profile == chosen {
