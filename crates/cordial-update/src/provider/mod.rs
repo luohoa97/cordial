@@ -106,9 +106,6 @@ pub trait Provider {
     /// user will search for.
     fn name(&self) -> &'static str;
 
-    /// Whether using this source makes network requests.
-    fn needs_network(&self) -> bool;
-
     /// The newest build this source can supply.
     fn newest(&self, progress: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable>;
 
@@ -632,7 +629,6 @@ mod tests {
         let providers = all();
         assert_eq!(providers.len(), 1);
         assert_eq!(providers[0].name(), "apkpure");
-        assert!(providers[0].needs_network());
         assert!(named("local").is_none(), "Sober's directory is an import, not a source");
         // An import is a function that takes a build somebody already chose,
         // and it goes through the signature check like a download: an
@@ -738,9 +734,6 @@ mod tests {
         fn name(&self) -> &'static str {
             "never"
         }
-        fn needs_network(&self) -> bool {
-            false
-        }
         fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
             Ok(Available { name: self.0.to_string(), code: 1 })
         }
@@ -777,9 +770,6 @@ mod tests {
     impl Provider for Asked {
         fn name(&self) -> &'static str {
             "asked"
-        }
-        fn needs_network(&self) -> bool {
-            false
         }
         fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
             Ok(Available { name: self.0.to_string(), code: 1 })
@@ -884,9 +874,6 @@ mod tests {
         fn name(&self) -> &'static str {
             self.0
         }
-        fn needs_network(&self) -> bool {
-            false
-        }
         fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
             Ok(Available { name: self.1.to_string(), code: 0 })
         }
@@ -941,9 +928,6 @@ mod tests {
     impl Provider for Hostile {
         fn name(&self) -> &'static str {
             "hostile"
-        }
-        fn needs_network(&self) -> bool {
-            false
         }
         fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
             Ok(Available { name: "9999.9.9".into(), code: u64::MAX })
@@ -1026,9 +1010,6 @@ mod tests {
             fn name(&self) -> &'static str {
                 "halfway"
             }
-            fn needs_network(&self) -> bool {
-                false
-            }
             fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
                 Ok(Available { name: "9999.9.9".into(), code: 1 })
             }
@@ -1068,9 +1049,6 @@ mod tests {
         impl Provider for Genuine {
             fn name(&self) -> &'static str {
                 "genuine"
-            }
-            fn needs_network(&self) -> bool {
-                false
             }
             fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
                 Ok(Available { name: "1.0.0".into(), code: 1 })

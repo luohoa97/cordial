@@ -455,10 +455,6 @@ impl Provider for ApkPure {
         "apkpure"
     }
 
-    fn needs_network(&self) -> bool {
-        true
-    }
-
     /// No retry on the broad filter, deliberately: it would let an ARM-only release become "the
     /// newest version" and send every later step towards a build that cannot start.
     /// `docs/analysis/apk-mirrors.md` has a real one.
