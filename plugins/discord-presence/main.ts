@@ -191,6 +191,27 @@ let lastStatus: string | null = null;
 // `deno check`.
 let heartbeat: ReturnType<typeof setInterval> | null = null;
 
+// **`client.launch` goes out once, so a plugin switched on, granted or updated
+// while the client runs never hears it.** This process only exists while the
+// client does, so when no launch has arrived by now it was before our time. The
+// wait keeps an ordinary start to the one presence the launch event sends.
+const LATE_START_MS = 2_000;
+const lateStart = setTimeout(() => {
+  if (!running) startSession("already running").catch(() => {});
+}, LATE_START_MS);
+
+async function startSession(reason: string) {
+  startedAt ??= Math.floor(Date.now() / 1000);
+  running = true;
+  // Forced, so a reader sees the answer to this event rather than the answer
+  // to the last one up to twenty seconds ago.
+  lastStatus = null;
+  await pushPresence(reason);
+  heartbeat ??= setInterval(() => {
+    pushPresence("retry").catch(() => {});
+  }, RESEND_MS);
+}
+
 async function pushPresence(reason: string) {
   if (!running || startedAt === null) return;
   // **No `details` and no `state`, deliberately.**
@@ -291,16 +312,9 @@ async function onGamePresence(payload: unknown) {
 
 async function onLifecycleEvent(event: string) {
   if (event === LAUNCH || event === READY) {
-    startedAt ??= Math.floor(Date.now() / 1000);
-    running = true;
-    // Forced, so a reader sees the answer to this event rather than the answer
-    // to the last one up to twenty seconds ago.
-    lastStatus = null;
-    await pushPresence(event);
-    heartbeat ??= setInterval(() => {
-      pushPresence("retry").catch(() => {});
-    }, RESEND_MS);
+    await startSession(event);
   } else if (event === SHUTDOWN) {
+    clearTimeout(lateStart);
     if (heartbeat !== null) {
       clearInterval(heartbeat);
       heartbeat = null;

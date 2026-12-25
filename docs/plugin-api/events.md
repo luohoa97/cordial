@@ -33,7 +33,7 @@ The `cordial/init` handshake uses the same shape. It is not an event anyone publ
 > [!WARNING]
 > A plugin that waits for `client.ready` or `window.resized` waits forever. They are in the table so that adding a publisher later cannot forget the capability. Design around the others.
 
-- **`client.launch`** goes out immediately after `start_all` returns, the first moment anybody can be told. `profile` is the active profile's *name*, not its path, and `null` if the path has no final component.
+- **`client.launch`** goes out immediately after `start_all` returns, the first moment anybody can be told. `profile` is the active profile's *name*, not its path, and `null` if the path has no final component. It is not repeated: a plugin switched on, granted or updated while the client runs starts after it and never hears it.
 - **`engine.version`** follows once the version has been read from `libroblox.so`. If it cannot be read nothing is published and Cordial prints `plugins: engine version not readable, so cordial/engine.version is not published`.
 - **`client.shutdown`** is the last thing any plugin is told and is followed by a bounded flush.
 - **`game.presence`** is what a running experience set as its Rich Presence (BloxstrapRPC lines the engine writes to its own log, read by Cordial; nothing is hooked). The payload is the merged presence so far, with keys such as `details`, `state`, `start`, `end`, `large_image_key`, `large_text`, `small_image_key`, `small_text`, `place_id` and `job_id`, and it is `{}` when you leave the game. Gated on `presence.set` rather than `lifecycle.read`, so a plugin allowed to know the client started does not thereby learn what you play. Described from the source, not observed in a run (INFERRED).
