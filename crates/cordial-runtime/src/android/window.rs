@@ -1367,7 +1367,12 @@ impl HostWindow {
                         );
                     }
 
-                    super::input::pass_mouse_move_delta(cx as f32, cy as f32, dx as f32, dy as f32);
+                    // A pixel here is about one count of the mouse whatever the
+                    // desktop's scale, unlike Wayland's motion, which grows with
+                    // it. Undo the division by density on the way out, or the
+                    // camera turns half as fast at 200%.
+                    let [dx, dy] = [dx, dy].map(|v| v as f32 * super::density_scale());
+                    super::input::pass_mouse_move_delta(cx as f32, cy as f32, dx, dy);
 
                     let mut state = self.pointer_lock.lock().unwrap_or_else(|e| e.into_inner());
 
