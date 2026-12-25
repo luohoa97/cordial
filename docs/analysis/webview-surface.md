@@ -285,6 +285,10 @@ memory. After another account has signed in, after a sign-out, or after a page
 has signed in by itself, the next window starts with an empty one
 (`cordial_runtime::web_cookies` decides).
 
+Roblox's own cookies that carry an expiry date are kept for the next run, in the
+same place as the login and without it. What is kept, and why not by WebKit, is
+in [ADR-012](../adr/ADR-012-profiles-and-instances.md).
+
 ## 5. What WebKitGTK answers directly, and what it does not
 
 Assessed against the WebKitGTK 6.0 API. Marked **INFERRED** throughout: none of

@@ -275,3 +275,55 @@ fn web_windows_can_close_before_they_have_their_cookies() {
     window.present();
     assert_eq!(visit(&window, None, "document.cookie"), "");
 }
+
+/// What the runtime would have put in the secret store.
+static SAVED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Between runs the jar is what the store kept of it, and the login is not in it.
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn web_windows_keep_cookies_for_the_next_run_but_not_the_login() {
+    adw::init().unwrap();
+    gtk4::Settings::default().expect("settings").set_gtk_enable_animations(false);
+    let window = gtk4::Window::new();
+    window.set_default_size(1280, 720);
+    window.present();
+    cordial_window::webview::keep_cookies_in(cordial_window::webview::CookieStore {
+        load: || SAVED.lock().unwrap().clone(),
+        save: |text| *SAVED.lock().unwrap() = Some(text.into()),
+        forget: || *SAVED.lock().unwrap() = None,
+    });
+    const READ: &str = "document.cookie";
+    const SET: &str = "for (const c of ['visitor=1; max-age=3600', 'until-closed=1', 'GuestData=page; max-age=3600']) \
+        document.cookie = c + '; path=/; domain=.roblox.com; secure'; document.cookie";
+    let saved = || SAVED.lock().unwrap().clone().unwrap_or_default();
+
+    visit(&window, Some("fake-login"), SET);
+    run(10, || saved().contains("visitor"));
+    assert!(saved().contains("visitor"), "nothing was saved");
+    for name in ["fake-login", "ROBLOSECURITY", "until-closed", "GuestData"] {
+        assert!(!saved().contains(name), "{name} was saved");
+    }
+    // A new run starts without a jar.
+    cordial_window::webview::forget_cookies();
+    assert_eq!(visit(&window, Some("fake-login"), READ), "visitor=1");
+
+    // A page that signs in by itself: nobody knows whose cookies these are now.
+    // Its login comes from the server, since script may not replace the engine's.
+    let request = cordial_window::webview::WindowRequest {
+        url: "about:blank".into(),
+        roblox_session_cookie: Some("fake-login".into()),
+        ..Default::default()
+    };
+    let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows about:blank");
+    let jar = page_in(&dialog).network_session().and_then(|s| s.cookie_manager()).expect("a cookie jar");
+    let mut other = webkit6::soup::Cookie::new(".ROBLOSECURITY", "fake-other", ".roblox.com", "/", -1);
+    other.set_http_only(true);
+    jar.add_cookie(&other, gtk4::gio::Cancellable::NONE, |added| added.expect("the cookie is accepted"));
+    run(5, || saved().is_empty());
+    assert_eq!(saved(), "");
+    // WebKit crashes when a jar outlives its session.
+    drop(jar);
+    close_and_expect_freed(dialog, "a window signed in by itself");
+    assert_eq!(visit(&window, Some("fake-login"), READ), "");
+}

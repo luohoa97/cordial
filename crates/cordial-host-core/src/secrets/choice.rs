@@ -18,7 +18,7 @@ use super::{
     LOCAL_STORAGE_SCHEMA, SETTING,
 };
 
-const KINDS: [Kind; 2] = [Kind::Cookies, Kind::Identity];
+pub(crate) const KINDS: [Kind; 3] = [Kind::Cookies, Kind::Identity, Kind::WebCookies];
 
 /// The engine's secure values as their file holds them: account, then name.
 type Values = BTreeMap<String, BTreeMap<String, String>>;
