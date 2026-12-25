@@ -28,7 +28,7 @@
 use super::{Archives, Available, Progress, Provider};
 use crate::url_policy;
 use crate::Unreachable;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -350,8 +350,16 @@ fn downloads_for(d: &[u8], version: &str) -> Vec<String> {
     out
 }
 
-/// Stream one URL to `dest`, with the size ceiling applied to the bytes that arrive:
-/// `Content-Length` is a claim by the party supplying them and only an early refusal.
+type Answer = Result<(String, ureq::http::Response<ureq::Body>), Unreachable>;
+
+fn header(response: &ureq::http::Response<ureq::Body>, name: &str) -> Option<String> {
+    response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned)
+}
+
+/// One request, with these extra headers.
+type Get<'a> = dyn FnMut(&[(&str, &str)]) -> Answer + 'a;
+
+/// Stream one URL to `dest`.
 fn download(
     mirror: &Mirror,
     url: &str,
@@ -360,15 +368,31 @@ fn download(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<(), Unreachable> {
     let agent = url_policy::agent(CONNECT, ARCHIVE_TRANSFER);
-    let (final_url, mut response) = url_policy::walk(&agent, url, &mirror.download_allowed(), &[])?;
+    let allowed = mirror.download_allowed();
+    receive(&mut |headers| url_policy::walk(&agent, url, &allowed, headers), cancel, dest, progress)
+}
+
+/// Write what `get` answers with to `dest`, with the size ceiling applied to the bytes that arrive:
+/// `Content-Length` is a claim by the party supplying them and only an early refusal.
+///
+/// The agent's time limit covers a whole response, body included, so a slow link runs into it. A
+/// response cut short after bringing bytes is continued with a `Range` request; one that brings
+/// nothing ends the download, which is what stops a stalled connection. `get` is a parameter
+/// because the tests' server is plain http, which [`url_policy`] refuses.
+fn receive(
+    get: &mut Get,
+    cancel: &super::Cancel,
+    dest: &Path,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<(), Unreachable> {
+    let (mut final_url, mut response) = get(&[])?;
 
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(Unreachable::Status { url: final_url, status, body: String::new() });
     }
 
-    let total =
-        response.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    let mut total = header(&response, "content-length").and_then(|v| v.parse::<u64>().ok());
     if let Some(t) = total {
         if t > MAX_ARCHIVE {
             return Err(Unreachable::Malformed {
@@ -388,32 +412,72 @@ fn download(
             .open(&temporary)
             .map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
 
-        let mut reader = response.body_mut().as_reader();
+        // What names this file to `If-Range`, which may not be given a weak ETag. Without one, or
+        // without a length, two responses cannot be shown to be parts of one file.
+        let mut validator = header(&response, "etag")
+            .filter(|v| !v.starts_with("W/"))
+            .map(|v| ("etag", v))
+            .or_else(|| header(&response, "last-modified").map(|v| ("last-modified", v)));
         let mut buf = vec![0u8; 256 * 1024];
         let mut done: u64 = 0;
         let mut announced: u64 = 0;
         loop {
-            let n = reader
-                .read(&mut buf)
-                .map_err(|e| Unreachable::Transport { url: final_url.clone(), why: e.to_string() })?;
-            if n == 0 {
-                break;
-            }
-            done += n as u64;
-            // Between chunks: a read in flight cannot be interrupted. The error unwinds like any
-            // failure, so the partial file is removed rather than mistaken for a resumable one.
+            let had = done;
+            let mut reader = response.body_mut().as_reader();
+            let cut = loop {
+                let n = match reader.read(&mut buf) {
+                    Ok(0) => break None,
+                    Ok(n) => n,
+                    Err(e) => break Some(e),
+                };
+                done += n as u64;
+                // Between chunks: a read in flight cannot be interrupted. The error unwinds like any
+                // failure, so the partial file is removed rather than mistaken for a resumable one.
+                cancel.check()?;
+                if done > MAX_ARCHIVE {
+                    return Err(Unreachable::Malformed {
+                        url: final_url.clone(),
+                        why: "the archive exceeds its size limit".into(),
+                    });
+                }
+                file.write_all(&buf[..n]).map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
+                // Every megabyte: a coarser step makes the progress bar jump.
+                if done - announced >= 1024 * 1024 {
+                    announced = done;
+                    progress(Progress::Fetching { file: name.clone(), done, total });
+                }
+            };
+            let Some(cut) = cut else { break };
             cancel.check()?;
-            if done > MAX_ARCHIVE {
-                return Err(Unreachable::Malformed {
-                    url: final_url.clone(),
-                    why: "the archive exceeds its size limit".into(),
-                });
-            }
-            file.write_all(&buf[..n]).map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
-            // Every megabyte: a coarser step makes the progress bar jump.
-            if done - announced >= 1024 * 1024 {
-                announced = done;
-                progress(Progress::Fetching { file: name.clone(), done, total });
+            let (true, Some(length), Some((kind, value))) = (done > had, total, &validator) else {
+                return Err(Unreachable::Transport { url: final_url.clone(), why: cut.to_string() });
+            };
+            tracing::info!("download cut at {done} of {length} bytes ({cut}), continuing");
+            let range = format!("bytes={done}-");
+            (final_url, response) = get(&[("Range", &range), ("If-Range", value)])?;
+            match response.status().as_u16() {
+                206 if header(&response, "content-range")
+                    == Some(format!("bytes {done}-{}/{length}", length.saturating_sub(1)))
+                    && header(&response, kind).is_none_or(|v| v == *value) => {}
+                // The whole file again: the range was ignored, or the file has changed. Start over,
+                // and do not ask a second time, or a server with no ranges would loop for ever.
+                200 => {
+                    total = header(&response, "content-length").and_then(|v| v.parse().ok());
+                    validator = None;
+                    file.set_len(0)
+                        .and_then(|()| file.rewind())
+                        .map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
+                    (done, announced) = (0, 0);
+                }
+                206 => {
+                    return Err(Unreachable::Malformed {
+                        url: final_url.clone(),
+                        why: "the server answered with a different part or a different file from \
+                              the one asked for"
+                            .into(),
+                    })
+                }
+                status => return Err(Unreachable::Status { url: final_url.clone(), status, body: String::new() }),
             }
         }
         if done == 0 {
@@ -788,6 +852,163 @@ mod tests {
         let archives = classify(&[base.clone(), split.clone()]).expect("both halves are present");
         assert_eq!(archives.base, base);
         assert_eq!(archives.split, split);
+    }
+
+    const LIMIT: Duration = Duration::from_millis(400);
+
+    /// What one request to the test server is answered with: a head, then `body` in ten pieces
+    /// `pause` apart. A `body` shorter than the head's length leaves the client waiting.
+    struct Reply {
+        head: String,
+        body: Vec<u8>,
+        pause: Duration,
+    }
+
+    fn reply(status: &str, headers: &str, length: usize, body: &[u8], pause_ms: u64) -> Reply {
+        Reply {
+            head: format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n{headers}Connection: close\r\n\r\n"),
+            body: body.to_vec(),
+            pause: Duration::from_millis(pause_ms),
+        }
+    }
+
+    /// Fetch from a server on 127.0.0.1 that answers with what `answer` makes of each request.
+    /// Returns the outcome, the file that was left and the requests made.
+    fn fetched(
+        name: &str,
+        answer: impl Fn(usize, &str) -> Reply + Send + 'static,
+    ) -> (Result<(), Unreachable>, Option<Vec<u8>>, Vec<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a.apk", listener.local_addr().unwrap());
+        let (seen, requests) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for (i, stream) in listener.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                let mut request = Vec::new();
+                let mut byte = [0u8];
+                while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                    request.push(byte[0]);
+                }
+                let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                let Reply { head, body, pause } = answer(i, &request);
+                let _ = seen.send(request);
+                std::thread::spawn(move || {
+                    let _ = stream.write_all(head.as_bytes());
+                    for piece in body.chunks(body.len().div_ceil(10).max(1)) {
+                        std::thread::sleep(pause);
+                        if stream.write_all(piece).is_err() {
+                            return;
+                        }
+                    }
+                    // Held open until the client gives up.
+                    let _ = stream.read(&mut [0u8]);
+                });
+            }
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(LIMIT)).build().into();
+        let dest = scratch(name).join("a.apk");
+        let outcome = receive(
+            &mut |headers| {
+                let mut request = agent.get(&url);
+                for (name, value) in headers {
+                    request = request.header(*name, *value);
+                }
+                let response =
+                    request.call().map_err(|e| Unreachable::Transport { url: url.clone(), why: e.to_string() })?;
+                Ok((url.clone(), response))
+            },
+            &crate::provider::Cancel::new(),
+            &dest,
+            &mut |_| {},
+        );
+        assert!(!dest.with_extension("partial").exists(), "no partial file is left behind");
+        (outcome, std::fs::read(&dest).ok(), requests.try_iter().collect())
+    }
+
+    /// Bytes that pass the ZIP check and differ from place to place, so a misjoin shows.
+    fn archive(seed: u8) -> Vec<u8> {
+        let mut d = b"PK\x03\x04".to_vec();
+        d.extend((0..4000u32).map(|i| (i % 251) as u8 ^ seed));
+        d
+    }
+
+    /// Where a request's `Range` starts.
+    fn from_byte(request: &str) -> usize {
+        request.split("range: bytes=").nth(1).and_then(|r| r.split('-').next()?.parse().ok()).unwrap_or(0)
+    }
+
+    /// The rest of `file` from where `request` asks, under `etag`.
+    fn rest_of(file: &[u8], request: &str, etag: &str, pause_ms: u64) -> Reply {
+        let at = from_byte(request);
+        let headers = format!("ETag: {etag}\r\nContent-Range: bytes {at}-{}/{}\r\n", file.len() - 1, file.len());
+        reply("206 Partial Content", &headers, file.len() - at, &file[at..], pause_ms)
+    }
+
+    /// Ten pieces 150 ms apart take 1.5 s, several times the limit.
+    #[test]
+    fn a_slow_transfer_that_outlasts_the_time_limit_is_continued() {
+        let file = archive(0);
+        let served = file.clone();
+        let (outcome, got, requests) = fetched("slow", move |i, request| match i {
+            0 => reply("200 OK", "ETag: \"a\"\r\n", served.len(), &served, 150),
+            _ => rest_of(&served, request, "\"a\"", 150),
+        });
+        outcome.expect("a moving download finishes");
+        assert_eq!(got.unwrap(), file);
+        assert!(requests.len() > 1 && requests[1].contains("if-range: \"a\""), "{requests:?}");
+    }
+
+    #[test]
+    fn a_stalled_server_ends_in_an_error() {
+        let file = archive(0);
+        let (outcome, got, requests) = fetched("stalled", move |i, request| match i {
+            0 => reply("200 OK", "ETag: \"a\"\r\n", file.len(), &file[..1000], 1),
+            // The rest is promised and never sent.
+            _ => reply(
+                "206 Partial Content",
+                &format!("Content-Range: bytes {}-{}/{}\r\n", from_byte(request), file.len() - 1, file.len()),
+                file.len() - from_byte(request),
+                b"",
+                1,
+            ),
+        });
+        assert!(matches!(outcome, Err(Unreachable::Transport { .. })), "{outcome:?}");
+        assert!(got.is_none());
+        assert_eq!(requests.len(), 2, "one that brought bytes, one that brought none");
+    }
+
+    #[test]
+    fn a_file_that_changed_between_attempts_is_not_spliced() {
+        // A server that honours `If-Range` sends the whole new file.
+        let new = archive(0x55);
+        let served = new.clone();
+        let (outcome, got, _) = fetched("changed", move |i, _| match i {
+            0 => reply("200 OK", "ETag: \"a\"\r\n", served.len(), &archive(0)[..1000], 1),
+            _ => reply("200 OK", "ETag: \"b\"\r\n", served.len(), &served, 1),
+        });
+        outcome.expect("started again from the new file");
+        assert_eq!(got.unwrap(), new);
+
+        // One that does not is caught by the ETag on its 206.
+        let (outcome, got, _) = fetched("changed-206", |i, request| match i {
+            0 => reply("200 OK", "ETag: \"a\"\r\n", archive(0).len(), &archive(0)[..1000], 1),
+            _ => rest_of(&archive(0x55), request, "\"b\"", 1),
+        });
+        assert!(matches!(outcome, Err(Unreachable::Malformed { .. })), "{outcome:?}");
+        assert!(got.is_none());
+    }
+
+    #[test]
+    fn a_server_that_ignores_range_still_gives_the_right_bytes() {
+        let file = archive(0);
+        let served = file.clone();
+        let (outcome, got, requests) = fetched("no-range", move |i, _| {
+            let sent = if i == 0 { &served[..1000] } else { &served[..] };
+            reply("200 OK", "ETag: \"a\"\r\n", served.len(), sent, 1)
+        });
+        outcome.expect("started again from zero");
+        assert_eq!(got.unwrap(), file);
+        assert!(requests[1].contains("range: bytes=1000-"), "{requests:?}");
     }
 
     /// Against the real mirror, so run by hand: `cargo test -p cordial-update
