@@ -11,6 +11,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde::de::{Deserializer as _, Error as _, IgnoredAny, MapAccess, Visitor};
+
 /// Where a profile's own flags document lives.
 ///
 /// **Here rather than only in `cordial_runtime::flags` for the same reason as
@@ -31,7 +33,7 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
 ///
 /// Bloxstrap exports (a flat object of strings) paste in unchanged. Booleans and numbers become
 /// strings, as `cordial_runtime::flags::read_layer` does. An object, array or null is refused
-/// **by name**, so nobody bisects a long paste to find it.
+/// **by name and line**, so nobody bisects a long paste to find it.
 ///
 /// An empty document is `Ok` and empty: that is how the editor clears the file.
 pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
@@ -45,11 +47,42 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
     let mut values = BTreeMap::new();
     for (key, value) in obj {
         if key.trim().is_empty() {
-            return Err("a flag with an empty name".to_string());
+            return Err(on_its_line(text, key, "a flag with an empty name".to_string()));
         }
-        values.insert(key.clone(), value_text(key, value)?);
+        let value = value_text(key, value).map_err(|why| on_its_line(text, key, why))?;
+        values.insert(key.clone(), value);
     }
     Ok(values)
+}
+
+/// `why` with the line of `text` that `key` is on in front. A parsed document has
+/// no positions, so this reads it again and stops with an error right after the
+/// name, since an error is what serde_json gives a line to.
+fn on_its_line(text: &str, key: &str, why: String) -> String {
+    struct StopAfter<'a>(&'a str);
+
+    impl<'de> Visitor<'de> for StopAfter<'_> {
+        type Value = ();
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some(name) = map.next_key::<String>()? {
+                if name == self.0 {
+                    return Err(A::Error::custom("found"));
+                }
+                map.next_value::<IgnoredAny>()?;
+            }
+            Ok(())
+        }
+    }
+
+    match serde_json::Deserializer::from_str(text).deserialize_map(StopAfter(key)) {
+        Err(found) => format!("line {}: {why}", found.line()),
+        Ok(()) => why,
+    }
 }
 
 /// A JSON value as the string Roblox stores, or why it has none.
