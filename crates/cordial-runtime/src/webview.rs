@@ -341,15 +341,15 @@ pub fn extract_device_cookies(jar: &str) -> Vec<(&'static str, String, bool)> {
 
 /// The signed-in session's `.ROBLOSECURITY` for the profile at `dir`, `None` if
 /// signed out or unreadable, and [`extract_device_cookies`] beside it. One call,
-/// because each read of the store can be a Secret Service round trip.
+/// because it asks the engine for its whole jar, or the store if that is empty,
+/// which can be a Secret Service round trip.
 ///
-/// Not called from [`on_open_window`]: nothing establishes that the engine's
-/// publishing thread may block on a Secret Service round trip (up to five
-/// seconds).
+/// Not called from [`on_open_window`], whose thread may be neither allowed to
+/// block for that long (up to five seconds) nor to call back into the engine.
 ///
 /// Never logs the value, only [`extract_roblosecurity`]'s fixed error strings.
 pub fn roblox_cookies(dir: &std::path::Path) -> (Option<String>, Vec<(&'static str, String, bool)>) {
-    let jars = crate::cookies::load(dir);
+    let jars = crate::cookies::current(dir);
     let Some((_, jar)) = jars.iter().find(|(host, _)| host == "roblox.com" || host == ".roblox.com") else {
         return (None, Vec::new());
     };

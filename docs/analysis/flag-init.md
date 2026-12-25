@@ -1353,6 +1353,14 @@ failure that takes sixty seconds to reproduce would tell us nothing.
 
 ### §13.1 The tracker cookie comes through the WebView, not from an API call
 
+**Wrong, corrected 2026-12-25.** The engine makes this request itself, with no
+web view: on a new signed-out profile it posts `device/initialize` during its
+first start and gets `RBXEventTrackerV2`, `GuestData` and
+`RBXAppDeviceIdentifier` back (3 of 3 new profiles, build 2.749.0.1427; status
+200 in a recording). That was with the `pc-windows-11` identity, the only one
+that gets the last of the three (ADR-063). Its log then says `BTID = <number>`; `BTID = -1` means the
+request failed. The reasoning below is kept as it was written.
+
 Tried, and it does not work the way §13 assumed.
 
 `browser-tracker-api/device/initialize` refuses a plain request. `GET` answers

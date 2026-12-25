@@ -271,7 +271,9 @@ constructed without a base directory, which is the right default here.
 
 Cordial copies four cookies into each web window: `.ROBLOSECURITY`, and the three
 that name the device rather than the account (`RBXEventTrackerV2`, `GuestData`,
-`RBXAppDeviceIdentifier`). Until 2026-12-25 it copied only the first. On a
+`RBXAppDeviceIdentifier`). They come from the engine's jar, and from the saved
+store only while the engine holds none: with "Keyring" chosen and no usable
+keyring nothing is saved, and windows opened from the store had none of them. Until 2026-12-25 it copied only the first. On a
 signed-out `/login` the page then made its own tracker and guest ids, different
 from the engine's; seeded, all three matched the engine's and still did ten
 seconds later. **This did not cure the "press and hold" check**, which failed
