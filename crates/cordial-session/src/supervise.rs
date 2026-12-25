@@ -65,8 +65,12 @@ fn capture(
     tail: Arc<Mutex<VecDeque<String>>>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        for line in BufReader::new(stream).lines().map_while(Result::ok) {
-            let line = if logged(&line) { line } else { format!("[{name}] {line}") };
+        // Not `lines`, which fails on one that is not UTF-8. Stopping there would
+        // close the pipe, and the runtime's next write to it would be fatal.
+        for line in BufReader::new(stream).split(b'\n').map_while(Result::ok) {
+            let line = String::from_utf8_lossy(&line);
+            let line = line.strip_suffix('\r').unwrap_or(&line);
+            let line = if logged(line) { line.to_string() } else { format!("[{name}] {line}") };
             println!("{line}");
             let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
             if t.len() == TAIL_LINES {

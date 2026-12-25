@@ -281,14 +281,18 @@ impl Instance {
 /// took the lock first; within one stream it is exact.
 fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, game: u32, to_stderr: bool) {
     std::thread::spawn(move || {
-        for line in BufReader::new(reader).lines() {
+        // Not `lines`, which fails on one that is not UTF-8. Stopping there would
+        // close the pipe, and the game's next write to it would be fatal.
+        for line in BufReader::new(reader).split(b'\n') {
             let Ok(line) = line else { break };
+            let line = String::from_utf8_lossy(&line);
+            let line = line.strip_suffix('\r').unwrap_or(&line);
             // A clock on every line the runtime prints. Cordial's own arrive
             // stamped (ADR-075); GTK, Mesa, crash reports and the guest path's
             // prints do not, and without one a startup regression cannot be read
             // from a log. A stamped line is left alone.
             use cordial_shell::session_log::{already_stamped, stamp};
-            let line = if already_stamped(&line) { line } else { format!("{} {line}", stamp()) };
+            let line = if already_stamped(line) { line.to_string() } else { format!("{} {line}", stamp()) };
             if to_stderr {
                 let mut out = std::io::stderr().lock();
                 let _ = writeln!(out, "{}", labelled(&line, game));
