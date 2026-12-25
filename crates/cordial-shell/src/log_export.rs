@@ -10,8 +10,9 @@
 //!
 //! Removed, in this order per line: saved-session lines and chat channel text
 //! (`[FLog::...Chat...]`, and the same under `DFLog` and `SFLog`), replaced by a
-//! marker; ids and names already learned, the home directory (`~`),
-//! `/home/<name>` and profile names under `instances/`, often the account's; the
+//! marker, as is what a profile's VPN check printed; ids and names already
+//! learned, ids in a `/users/` path, the home directory (`~`), `/home/<name>`
+//! and profile names under `instances/`, often the account's; the
 //! value after any key naming a secret, a user id, a username or typed text
 //! (`text=`); every URL's query, fragment and `user:pass@`, since an
 //! authentication URL is identified by its query; and any `_|WARNING:` value,
@@ -428,10 +429,17 @@ impl Redactor {
         if let Some(prefix) = chat_prefix(line) {
             return format!("{prefix} (message withheld)");
         }
+        if let Some((before, _)) = line.split_once(cordial_host_core::network::CHECK_OUTPUT) {
+            return format!("{before}(what the VPN check printed was left out)");
+        }
 
         let mut s = line.to_string();
         for (n, id) in self.ids.iter().enumerate() {
             s = replace_bounded(&s, id, &format!("<user-id-{}>", n + 1), is_digit);
+        }
+        // The session file is redacted as it is written, with nothing learnt.
+        for id in path_ids(&s) {
+            s = replace_bounded(&s, &id, "<user-id>", is_digit);
         }
         for (n, name) in self.names.iter().enumerate() {
             s = replace_bounded(&s, name, &format!("<username-{}>", n + 1), is_word);

@@ -99,6 +99,25 @@ fn the_join_line_loses_its_user_id_and_keeps_its_place() {
 }
 
 #[test]
+fn an_id_in_a_web_address_goes_without_being_learnt_first() {
+    let out = redactor().redact_line("opening https://www.roblox.com/users/1234567890/profile");
+    assert_eq!(out, "opening https://www.roblox.com/users/<user-id>/profile");
+}
+
+/// `--play` and `cordial-run` print the refusal whole, for whoever ran them.
+#[test]
+fn what_a_vpn_check_printed_is_left_out() {
+    let refusal = cordial_host_core::network::Refusal::CheckFailed {
+        command: "my-vpn status".into(),
+        code: "1".into(),
+        detail: format!("\n{}IPv4: 203.0.113.7", cordial_host_core::network::CHECK_OUTPUT),
+    };
+    let out = redactor().redact(&refusal.to_string());
+    assert!(out.contains("my-vpn status exited 1"), "{out}");
+    assert!(!out.contains("203.0.113.7"), "{out}");
+}
+
+#[test]
 fn typed_text_is_withheld_but_its_length_is_kept() {
     let r = redactor();
     // `input::text` traced without the show-passwords switch: a length only.

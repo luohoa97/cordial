@@ -395,6 +395,7 @@ fn connect_use(row: &adw::ActionRow, play: &gtk::Button, build: Option<String>, 
                     true
                 }
                 Err(e) => {
+                    tracing::warn!(target: "settings", "could not save the runtime version choice: {e}");
                     show_status(&state, "The choice was not saved", &e);
                     false
                 }
@@ -449,6 +450,8 @@ fn start_job(state: &Rc<Section>, job: DownloadJob, runtime_update: bool) {
                     finished.finish_with(&id)
                 }
                 Ok(id) => finished.finish(&id),
+                // A stop is not a failure. The macOS fetch words it "download failed: Download stopped."
+                Err(why) if why.ends_with(&cordial_update::Unreachable::Cancelled.to_string()) => finished.stopped(),
                 Err(why) => finished.failed(&why),
             }
             if let Some(state) = weak.upgrade() {
