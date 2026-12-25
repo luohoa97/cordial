@@ -118,7 +118,8 @@ continues in the older notes they link.
 - **NVIDIA GPUs, by us.** Users play on them, and some report crashes; see
   [NVIDIA graphics](nvidia.md).
 - **ARM64, by us.** Users have played on a Raspberry Pi 5. On a Nintendo Switch
-  games crash; see [Architectures](multiarch.md).
+  games crashed; 0.37.3 has a fix that nobody has tried on one yet. See
+  [Architectures](multiarch.md).
 - **The launcher's new layout and 3D logo** on NVIDIA, Intel or slow graphics
   cards, and the layout on touchscreens and scaled displays. If the launcher
   misbehaves, turn off **Settings → General → Theme → 3D logo**.
