@@ -205,7 +205,8 @@ def components(lines, is_md):
         i += 1
     text = re.sub(r"<!--.*?-->", "", "\n".join(out), flags=re.S)
     if meta:
-        front = ["---"] + [f'{k}: "{attr(v)}"' for k, v in meta.items()] + ["---", ""]
+        # YAML, not MDX: it takes backslash escapes and shows an entity as typed.
+        front = ["---"] + [f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in meta.items()] + ["---", ""]
         text = "\n".join(front) + text.lstrip("\n")
     return text
 
