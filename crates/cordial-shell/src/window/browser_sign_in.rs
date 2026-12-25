@@ -70,6 +70,8 @@ pub(super) struct SignedOutBar {
     nobody: Rc<Cell<bool>>,
     /// The browser was opened to sign in, and no link has come from it yet.
     waiting: Rc<Cell<bool>>,
+    /// How many times [`SignedOutBar::refresh`] has asked.
+    asked: Rc<Cell<u32>>,
     config: Rc<RefCell<ShellConfig>>,
 }
 
@@ -95,6 +97,7 @@ impl SignedOutBar {
             join: join.clone(),
             nobody: Rc::default(),
             waiting: Rc::default(),
+            asked: Rc::default(),
             config,
         };
         let (weak, nobody, waiting) = (bar.banner.downgrade(), bar.nobody.clone(), bar.waiting.clone());
@@ -142,12 +145,15 @@ impl SignedOutBar {
             crate::launch::effective_runtime(self.config.borrow().game_runtime.as_deref()) == Some("rosemary");
         let dir = profile::dir(&chosen).ok().filter(|_| browser_account::enabled() && !unknown);
         let bar = self.clone();
+        let turn = bar.asked.get() + 1;
+        bar.asked.set(turn);
         glib::spawn_future_local(async move {
             let nobody = match dir {
                 Some(dir) => gio::spawn_blocking(move || browser_account::signed_out(&dir)).await.unwrap_or(false),
                 None => false,
             };
-            if bar.config.borrow().profile == chosen {
+            // An earlier question can be answered later, with what was true before.
+            if bar.asked.get() == turn && bar.config.borrow().profile == chosen {
                 bar.nobody.set(nobody);
                 show(&bar.banner, &bar.join, nobody, bar.waiting.get());
             }
