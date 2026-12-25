@@ -1357,7 +1357,8 @@ failure that takes sixty seconds to reproduce would tell us nothing.
 web view: on a new signed-out profile it posts `device/initialize` during its
 first start and gets `RBXEventTrackerV2`, `GuestData` and
 `RBXAppDeviceIdentifier` back (3 of 3 new profiles, build 2.749.0.1427; status
-200 in a recording). Its log then says `BTID = <number>`; `BTID = -1` means the
+200 in a recording). That was with the `pc-windows-11` identity, the only one
+that gets the last of the three (ADR-063). Its log then says `BTID = <number>`; `BTID = -1` means the
 request failed. The reasoning below is kept as it was written.
 
 Tried, and it does not work the way §13 assumed.
