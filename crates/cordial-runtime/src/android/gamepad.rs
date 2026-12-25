@@ -931,7 +931,16 @@ fn drain(pad: &mut Pad) -> bool {
                     }
                     (true, JS_EVENT_AXIS) => {
                         init_axes = init_axes.max(index.saturating_add(1));
-                        // Counted, not replayed: see `replay_init`.
+                        // See `replay_init`: after the announcement this is a
+                        // re-send, and a stick let go during the stall says so
+                        // nowhere else. Before it, the record only declares.
+                        let stick_or_hat = matches!(
+                            pad.layout.axis(index),
+                            Some(AXIS_X | AXIS_Y | AXIS_Z | AXIS_RZ | AXIS_HAT_X | AXIS_HAT_Y)
+                        );
+                        if pad.announced && stick_or_hat {
+                            send_axis(pad.id, index, value, &pad.layout, &mut pad.sticks);
+                        }
                     }
                     (false, k) if pad.announced => {
                         dispatch(pad.id, k, index, value, &pad.layout, &mut pad.sticks, &mut pad.held)
@@ -1006,9 +1015,9 @@ fn track_button(held: &mut u32, index: u8, down: bool) {
 /// A button held when the device opens is really held. The burst can also come
 /// back later: when a stalled pump lets joydev's 64-record queue fill, it drops
 /// the records and resends the state as init records, and a release among the
-/// dropped ones exists nowhere else. Axes are left out on purpose: a stick
-/// corrects itself on its next event, and a trigger at rest reads as full scale
-/// on some pads.
+/// dropped ones exists nowhere else. The same is true of a stick or hat, which
+/// sends nothing more once at rest, so `drain` follows those. Triggers are left
+/// out: at rest they read as full scale on some pads.
 fn replay_init(held: u32, index: u8, value: i16) -> Option<(u8, u8, i16)> {
     let told_down = 1u32.checked_shl(index.into()).is_some_and(|bit| held & bit != 0);
     ((value != 0) != told_down).then_some((JS_EVENT_BUTTON, index, value))
@@ -1177,6 +1186,32 @@ mod tests {
             sticks: super::AxisState::default(),
             held: 0,
         }
+    }
+
+    /// joydev answers an overflowed queue with the pad's state as init records,
+    /// and a stick let go among the dropped events is said nowhere else.
+    #[test]
+    fn a_stick_or_hat_resent_as_an_init_record_is_followed() {
+        use std::io::Write;
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+        let resend = |announced: bool| {
+            let (mut kernel, node) = UnixStream::pair().unwrap();
+            node.set_nonblocking(true).unwrap();
+            // Left stick and D-pad back at rest, right stick pushed: type 0x82.
+            for (index, value) in [(0u8, 0i16), (6, 0), (3, 32767)] {
+                let v = value.to_le_bytes();
+                kernel.write_all(&[0, 0, 0, 0, v[0], v[1], 0x82, index]).unwrap();
+            }
+            let mut p = Pad { file: std::fs::File::from(OwnedFd::from(node)), ..pad(0, announced) };
+            p.sticks.left = (1.0, 0.0);
+            p.sticks.hat = (-1.0, 0.0);
+            assert!(super::drain(&mut p));
+            (p.sticks.left.0, p.sticks.hat.0, p.sticks.right.0)
+        };
+        assert_eq!(resend(true), (0.0, 0.0, 1.0));
+        // Before the announcement an init record only declares the axis.
+        assert_eq!(resend(false), (1.0, -1.0, 0.0));
     }
 
     /// The case that motivated reading the directory: the one node a launcher
