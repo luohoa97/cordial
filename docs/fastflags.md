@@ -25,6 +25,8 @@ FastFlags are Roblox's internal tuning switches. Cordial lets you override any o
 
 Values can be booleans, numbers or strings. Roblox stores them all as strings and Cordial converts. The format is Bloxstrap's, so a list from a video or a Discord message pastes in as it is.
 
+While the text is not valid JSON, or a value is something else such as `null` or a list, **Apply** is off and the message under the box names the line.
+
 ### Start Roblox again
 
 A `DF` flag also reaches a game that is already running, the others apply the next time you press Play; see [When a change takes effect](#when-a-change-takes-effect).
