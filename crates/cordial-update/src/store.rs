@@ -1038,8 +1038,9 @@ pub fn resolve(choice: Choice<'_>, entries: &[Entry]) -> Resolved {
 
 /// Which builds a garbage collection removes.
 ///
-/// Kept: the newest entry, every pinned one, every one in use, and the `spare`
-/// newest of whatever is left. **A pinned build does not count against
+/// Kept: the newest entry, the newest launchable one ([`latest`]), every pinned
+/// one, every one in use, and the `spare` newest of whatever is left. **A pinned
+/// build does not count against
 /// `spare`**: the bound it replaces ([`KEEP`]) counted pins towards the limit,
 /// so two pins evicted the build before the newest, which is the one the
 /// store exists to keep.
@@ -1051,11 +1052,12 @@ pub fn gc_plan(entries: &[Entry], pins: &[String], in_use: &[String], spare: usi
     let mut by_age: Vec<&Entry> = entries.iter().filter(|e| is_valid_version(&e.version)).collect();
     by_age.sort_by(|a, b| compare(&b.version, &a.version));
     let newest = by_age.first().map(|e| e.version.clone());
+    let runnable = latest(entries).map(|e| e.version.clone());
     let mut spared = 0usize;
     let mut doomed = Vec::new();
     for entry in by_age {
         let v = &entry.version;
-        if Some(v) == newest.as_ref() || pins.contains(v) || in_use.contains(v) {
+        if Some(v) == newest.as_ref() || Some(v) == runnable.as_ref() || pins.contains(v) || in_use.contains(v) {
             continue;
         }
         if spared < spare {
