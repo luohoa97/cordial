@@ -580,7 +580,8 @@ twice) with only the User-Agent changed (instrument:
 | mocktail's (`ROBLOX Android App <v> Tablet Hybrid()  GooglePlayStore ...`) | `true` | present | 0 | `executeRoblox` called |
 | Cordial's own `android-tablet` string (device block, `GooglePlayStore`) | `true` | present | 0 | `executeRoblox` called |
 | `Android App <v> Tablet Hybrid()` with a device block and the `Cordial` channel | `true` | present | 0 | `executeRoblox` called |
-| `Android App <v> Tablet Hybrid()  Cordial RobloxApp/<v> (GlobalDist; Cordial)`, no device block (the one now used) | `true` | present | 0 | `executeRoblox` called |
+| `Android App <v> Tablet Hybrid()  Cordial RobloxApp/<v> (GlobalDist; Cordial)`, no device block (used until 2026-12-25) | `true` | present | 0 | `executeRoblox` called |
+| the same after WebKitGTK's own User-Agent, on `/login` (the one now used) | `true` | not asked | not asked | `executeRoblox` called |
 | `...Android App <v> Tablet  Cordial ...` (no `Hybrid()`) | `false` | absent | 2 | nothing reaches the bridge |
 
 The call that does arrive under the Android shape is exactly the envelope

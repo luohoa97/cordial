@@ -257,6 +257,12 @@ pub struct WindowRequest {
     pub user_agent: Option<String>,
 }
 
+/// The `User-Agent` WebKitGTK gives itself here: this system, and its own version.
+/// Asked for rather than written down, so that an updated WebKitGTK stays right.
+pub fn browser_user_agent() -> String {
+    webkit6::Settings::new().user_agent().unwrap_or_default().into()
+}
+
 /// Present `dialog`, and give the window it may get of its own a size to report.
 ///
 /// Where the compositor draws the title bar (KWin) the host is a plain

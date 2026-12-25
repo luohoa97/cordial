@@ -474,8 +474,11 @@ pub fn screen_needs_native_bridge(screen: Option<&str>) -> bool {
 /// finished sign-in challenge never reaches the engine (#83,
 /// `docs/analysis/webview-surface.md` section 10). Both `ROBLOX Android App` and
 /// `Hybrid()` are needed. The channel stays `Cordial`, not `GooglePlayStore`.
+/// They follow `browser`, WebKitGTK's own User-Agent, as an app's words follow the
+/// web view's in any app: the window once sent an engine name with no system and
+/// no version, which describes no browser there is.
 /// `None` when `engine_ua` has no readable version.
-pub fn native_bridge_user_agent(engine_ua: &str) -> Option<String> {
+pub fn native_bridge_user_agent(engine_ua: &str, browser: &str) -> Option<String> {
     if engine_ua.contains("ROBLOX Android App") && engine_ua.contains("Hybrid()") {
         return Some(engine_ua.to_string());
     }
@@ -484,8 +487,8 @@ pub fn native_bridge_user_agent(engine_ua: &str) -> Option<String> {
     let well_formed = !version.is_empty() && version.len() <= 32 && version.split('.').all(|part| !part.is_empty());
     well_formed.then(|| {
         format!(
-            "Mozilla/5.0 AppleWebKit/605.1.15 (KHTML, like Gecko)  ROBLOX Android App \
-             {version} Tablet Hybrid()  Cordial RobloxApp/{version} (GlobalDist; Cordial)"
+            "{browser}  ROBLOX Android App {version} Tablet Hybrid()  \
+             Cordial RobloxApp/{version} (GlobalDist; Cordial)"
         )
     })
 }
@@ -1229,7 +1232,11 @@ pub fn to_shell_request(
         // The same identity `setWebviewUserAgent` gives the engine, except that
         // a window needing the native bridge gets the Android hybrid shape.
         // `None` leaves WebKitGTK's default rather than a fabricated string.
-        user_agent: window_user_agent(request.native_bridge, user_agent()),
+        user_agent: window_user_agent(
+            request.native_bridge,
+            user_agent(),
+            &cordial_window::webview::browser_user_agent(),
+        ),
     }
 }
 
@@ -1254,13 +1261,14 @@ pub fn page_theme(app_storage: &str) -> &'static str {
     }
 }
 
-/// The User-Agent one window is opened with. Split from [`to_shell_request`]
-/// so the choice can be tested without a native shim to ask.
-pub fn window_user_agent(native_bridge: bool, engine_ua: Option<String>) -> Option<String> {
+/// The User-Agent one window is opened with, where `browser` is WebKitGTK's own.
+/// Split from [`to_shell_request`] so the choice can be tested without a native
+/// shim to ask.
+pub fn window_user_agent(native_bridge: bool, engine_ua: Option<String>, browser: &str) -> Option<String> {
     if !native_bridge {
         return engine_ua;
     }
-    match engine_ua.as_deref().and_then(native_bridge_user_agent) {
+    match engine_ua.as_deref().and_then(|ua| native_bridge_user_agent(ua, browser)) {
         Some(ua) => {
             tracing::debug!(target: "webview", "this window runs with the app's native bridge (Android hybrid User-Agent)");
             Some(ua)
@@ -1590,6 +1598,10 @@ mod tests {
         AppleWebKit/537.36 (KHTML, like Gecko)  ROBLOX Windows App 2.738.1397 Desktop Hybrid()  \
         Cordial RobloxApp/2.738.1397 (GlobalDist; Cordial)";
 
+    /// WebKitGTK 2.54.6's own, from a new `webkit6::Settings`.
+    const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) \
+        Version/60.5 Safari/605.1.15";
+
     /// The window the engine opens for a sign-in challenge is the one that must
     /// reach the app, and nothing else is changed by it: Join works under the
     /// desktop identity (#40) and is not to be put at risk by a fix for sign-in.
@@ -1607,38 +1619,42 @@ mod tests {
     /// false, and the same string without `Hybrid()` is false too.
     #[test]
     fn the_native_bridge_user_agent_says_android_hybrid_and_keeps_the_cordial_channel() {
-        let ua = native_bridge_user_agent(DESKTOP_UA).expect("the version is in the string");
+        let ua = native_bridge_user_agent(DESKTOP_UA, BROWSER_UA).expect("the version is in the string");
+        assert!(ua.starts_with(&format!("{BROWSER_UA}  ROBLOX ")), "{ua}");
         assert!(ua.contains("ROBLOX Android App 2.738.1397 Tablet Hybrid()"), "{ua}");
         assert!(ua.ends_with("Cordial RobloxApp/2.738.1397 (GlobalDist; Cordial)"), "{ua}");
         assert!(!ua.contains("Windows") && !ua.contains("GooglePlayStore"), "{ua}");
         // The engine's own User-Agent is untouched: only the window changes.
         assert!(DESKTOP_UA.contains("Windows App"));
+        // An engine that names no device makes the same window.
+        let bare = "RobloxApp/2.738.1397(GlobalDist; Cordial)";
+        assert_eq!(native_bridge_user_agent(bare, BROWSER_UA), Some(ua));
     }
 
     #[test]
     fn a_user_agent_that_is_already_android_hybrid_is_kept_as_it_is() {
         let already = "Mozilla/5.0 AppleWebKit/537.36 ROBLOX Android App 2.738.1397 Tablet \
             Hybrid()  GooglePlayStore RobloxApp/2.738.1397 (GlobalDist; GooglePlayStore)";
-        assert_eq!(native_bridge_user_agent(already).as_deref(), Some(already));
+        assert_eq!(native_bridge_user_agent(already, BROWSER_UA).as_deref(), Some(already));
     }
 
     #[test]
     fn no_version_means_no_native_user_agent_rather_than_an_invented_one() {
         for ua in ["", "Mozilla/5.0", "x RobloxApp/ (GlobalDist)", "x RobloxApp/2. y", "x RobloxApp/.2 y"] {
-            assert_eq!(native_bridge_user_agent(ua), None, "{ua:?}");
+            assert_eq!(native_bridge_user_agent(ua, BROWSER_UA), None, "{ua:?}");
         }
     }
 
     #[test]
     fn a_window_gets_the_native_user_agent_only_when_it_asks() {
-        let plain = window_user_agent(false, Some(DESKTOP_UA.into()));
+        let plain = window_user_agent(false, Some(DESKTOP_UA.into()), BROWSER_UA);
         assert_eq!(plain.as_deref(), Some(DESKTOP_UA));
-        let native = window_user_agent(true, Some(DESKTOP_UA.into())).expect("a string");
+        let native = window_user_agent(true, Some(DESKTOP_UA.into()), BROWSER_UA).expect("a string");
         assert!(native.contains("Android App") && native.contains("Hybrid()"), "{native}");
         // Asking for the bridge with nothing to build it from keeps what there is.
-        assert_eq!(window_user_agent(true, Some("no version".into())).as_deref(), Some("no version"));
-        assert_eq!(window_user_agent(true, None), None);
-        assert_eq!(window_user_agent(false, None), None);
+        assert_eq!(window_user_agent(true, Some("no version".into()), BROWSER_UA).as_deref(), Some("no version"));
+        assert_eq!(window_user_agent(true, None, BROWSER_UA), None);
+        assert_eq!(window_user_agent(false, None, BROWSER_UA), None);
     }
 
     /// The parser only knows what the engine wrote. Whether a window needs the
