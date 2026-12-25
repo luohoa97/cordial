@@ -132,16 +132,17 @@ pub fn write_entry(dir: &Path, exec: Option<&str>) -> Result<(), String> {
 /// for, since a first request may show a permission dialog.
 pub fn portal(enabled: bool) -> Result<(), String> {
     use std::collections::HashMap;
-    use zbus::zvariant::Value;
-    let bus = zbus::blocking::Connection::session().map_err(|e| format!("no session bus: {e}"))?;
-    let mut options: HashMap<&str, Value> = HashMap::new();
-    options.insert("reason", Value::from(PORTAL_REASON));
-    options.insert("autostart", Value::from(enabled));
-    options.insert("background", Value::from(enabled));
-    bus.call_method(
-        Some("org.freedesktop.portal.Desktop"),
+    use zbus::{OwnedObjectPath, Variant};
+    let bus = cordial_bus::session().map_err(|e| format!("no session bus: {e}"))?;
+    let mut options: HashMap<&str, Variant> = HashMap::new();
+    options.insert("reason", Variant::from(PORTAL_REASON));
+    options.insert("autostart", Variant::from(enabled));
+    options.insert("background", Variant::from(enabled));
+    cordial_bus::call::<OwnedObjectPath, _>(
+        &bus,
+        "org.freedesktop.portal.Desktop",
         "/org/freedesktop/portal/desktop",
-        Some("org.freedesktop.portal.Background"),
+        "org.freedesktop.portal.Background",
         "RequestBackground",
         &("", options),
     )

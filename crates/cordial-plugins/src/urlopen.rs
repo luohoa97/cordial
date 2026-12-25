@@ -5,8 +5,7 @@
 //! scheme, some of which run local programs with their own argument parsing.
 
 use std::collections::HashMap;
-use zbus::blocking::Connection;
-use zbus::zvariant::Value;
+use zbus::{OwnedObjectPath, Variant};
 
 /// Check the scheme without a URL-parsing dependency. Case-insensitive, and strict about `://` so
 /// that `javascript:` merely containing "http" cannot pass.
@@ -22,15 +21,16 @@ fn validate_scheme(raw: &str) -> Result<(), String> {
 /// touched, so a refusal does not depend on there being a session bus.
 pub fn open(raw: &str) -> Result<(), String> {
     validate_scheme(raw)?;
-    let conn = Connection::session().map_err(|e| format!("could not reach the session bus: {e}"))?;
-    let options: HashMap<&str, Value> = HashMap::new();
+    let conn = cordial_bus::session().map_err(|e| format!("could not reach the session bus: {e}"))?;
+    let options: HashMap<&str, Variant> = HashMap::new();
     // The first argument is a portal "parent window" handle; Cordial has no
     // portal-aware window identifier to offer here, and the portal accepts
     // an empty one and opens without trying to be modal to a parent.
-    conn.call_method(
-        Some("org.freedesktop.portal.Desktop"),
+    cordial_bus::call::<OwnedObjectPath, _>(
+        &conn,
+        "org.freedesktop.portal.Desktop",
         "/org/freedesktop/portal/desktop",
-        Some("org.freedesktop.portal.OpenURI"),
+        "org.freedesktop.portal.OpenURI",
         "OpenURI",
         &("", raw, options),
     )

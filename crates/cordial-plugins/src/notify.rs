@@ -6,8 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use zbus::blocking::Connection;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -17,24 +16,24 @@ pub fn send(summary: &str, body: &str) -> Result<(), String> {
     if summary.trim().is_empty() {
         return Err("notify.send needs a non-empty summary".into());
     }
-    let conn = Connection::session().map_err(|e| format!("could not reach the session bus: {e}"))?;
+    let conn = cordial_bus::session().map_err(|e| format!("could not reach the session bus: {e}"))?;
 
     // The portal takes a sender-chosen id. Plugins cannot withdraw, so unique per call is enough.
     let id = format!("cordial-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
 
-    let mut notification: HashMap<&str, Value> = HashMap::new();
-    notification.insert("title", Value::from(summary));
-    notification.insert("body", Value::from(body));
+    let mut notification: HashMap<&str, Variant> = HashMap::new();
+    notification.insert("title", Variant::from(summary));
+    notification.insert("body", Variant::from(body));
 
-    conn.call_method(
-        Some("org.freedesktop.portal.Desktop"),
+    cordial_bus::call::<(), _>(
+        &conn,
+        "org.freedesktop.portal.Desktop",
         "/org/freedesktop/portal/desktop",
-        Some("org.freedesktop.portal.Notification"),
+        "org.freedesktop.portal.Notification",
         "AddNotification",
         &(id.as_str(), notification),
     )
-    .map_err(|e| format!("the notification portal refused the call: {e}"))?;
-    Ok(())
+    .map_err(|e| format!("the notification portal refused the call: {e}"))
 }
 
 #[cfg(test)]

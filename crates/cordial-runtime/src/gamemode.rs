@@ -18,10 +18,10 @@ const LIVE_WAIT: Duration = Duration::from_millis(1500);
 
 /// Held for the process so that [`unregister`] need not open a bus connection
 /// during teardown.
-static CONNECTION: std::sync::OnceLock<Option<zbus::blocking::Connection>> = std::sync::OnceLock::new();
+static CONNECTION: std::sync::OnceLock<Option<zbus::Connection>> = std::sync::OnceLock::new();
 
-fn connection() -> Option<&'static zbus::blocking::Connection> {
-    CONNECTION.get_or_init(|| zbus::blocking::Connection::session().ok()).as_ref()
+fn connection() -> Option<&'static zbus::Connection> {
+    CONNECTION.get_or_init(|| cordial_bus::session().ok()).as_ref()
 }
 
 /// gamemoded answers a successful method call with `-1` (pid refused) or `-2`
@@ -29,8 +29,7 @@ fn connection() -> Option<&'static zbus::blocking::Connection> {
 fn call_daemon(method: &str) -> Result<i32, String> {
     let conn = connection().ok_or_else(|| "no session bus".to_string())?;
     let pid = std::process::id() as i32;
-    let reply = conn.call_method(Some(SERVICE), OBJECT, Some(SERVICE), method, &(pid,)).map_err(|e| e.to_string())?;
-    reply.body().deserialize::<i32>().map_err(|e| e.to_string())
+    cordial_bus::call(conn, SERVICE, OBJECT, SERVICE, method, &(pid,)).map_err(|e| e.to_string())
 }
 
 /// What this process has asked of gamemoded, and what it was told.
@@ -365,12 +364,7 @@ mod tests {
     /// What gamemoded says about this pid: 0 not active, 1 active but this
     /// client is not registered, 2 registered (`QueryStatus` in its D-Bus API).
     fn status() -> Result<i32, String> {
-        let conn = connection().ok_or_else(|| "no session bus".to_string())?;
-        let pid = std::process::id() as i32;
-        let reply = conn
-            .call_method(Some(SERVICE), OBJECT, Some(SERVICE), "QueryStatus", &(pid,))
-            .map_err(|e| e.to_string())?;
-        reply.body().deserialize::<i32>().map_err(|e| e.to_string())
+        call_daemon("QueryStatus")
     }
 
     /// Against the real `gamemoded`, checked through a different call. Briefly

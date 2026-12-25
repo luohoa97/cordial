@@ -68,8 +68,8 @@ that is not the obstacle either. **Homebrew is, and it needs neither root nor a
 reboot:** `brew install gdb` drops a working gdb 17.2 in `$HOME`. `eu-stack`
 comes from the same place and is a decent second best -- it needs no symbols and
 is a single command -- but it leaves libroblox frames as bare addresses and, more
-importantly, printed the async-io reactor's lock as an unresolved frame where gdb
-named `Mutex<polling::Events>` and the source line.
+importantly, printed a contended lock (async-io's, since removed) as an
+unresolved frame where gdb named `Mutex<polling::Events>` and the source line.
 
 What to read first, and what each answer means:
 
@@ -79,12 +79,14 @@ What to read first, and what each answer means:
   engine asked for a blocking wait and nothing woke it. That distinction is
   invisible in a backtrace alone: **always quote the process's CPU beside the
   stack**, or the two states look identical.
-- **A thread in `Mutex::lock_contended`** is worth a second look and usually
-  innocent. `async_io::driver::main_loop` waiting on `Mutex<polling::Events>`
-  while a `zbus::Connection` thread sits in `polling::Poller::wait` on the same
-  `REACTOR` singleton is async-io working exactly as designed -- any thread may
-  become the poller and the driver waits its turn. Check the addresses match the
-  same reactor before calling it a deadlock.
+- **A thread named `zruntime`** is zbus's, one for each thread that has opened a
+  D-Bus connection still in use. Idle, it sits in `epoll_wait` inside
+  `zruntime::driver::helper` and uses no CPU: two of them, 0 ticks over five
+  seconds. A thread stopped in `zbus::block_on` is waiting for an answer to a
+  D-Bus call, and `cordial_bus::call` has no time limit.
+- **A thread in `Mutex::lock_contended`** is worth a second look. Up to 0.37 it was
+  usually innocent, because zbus 5 ran on async-io, whose driver thread waits its
+  turn on `Mutex<polling::Events>`. Nothing in Cordial uses async-io since zbus 6.
 - **Zero CPU does not disprove a deadlock.** A thread blocked on a futex burns
   nothing; that is what blocking is. This was got backwards once already, and it
   killed a live lead for an afternoon.

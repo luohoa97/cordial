@@ -56,7 +56,8 @@ cordial-runtime-link = { path = "../cordial-runtime-link" }
 cordial-update = { path = "../cordial-update" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-zbus = { version = "5.18.0", features = ["blocking"] }
+cordial-bus = { path = "../cordial-bus" }
+zbus = { version = "6.8", default-features = false, features = ["default-rt"] }
 ureq = "3.3.0"
 percent-encoding = "2"
 # `v4_12`, and that number is measured rather than chosen. The pin said

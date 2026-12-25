@@ -804,23 +804,20 @@ pub fn audio(env: &Env) -> Check {
     }
 }
 
-fn session_bus() -> Option<zbus::blocking::Connection> {
-    zbus::blocking::Connection::session().ok()
+fn session_bus() -> Option<zbus::Connection> {
+    cordial_bus::session().ok()
 }
 
 /// Whether `name` is owned now or can be started on demand.
-fn bus_has(bus: &zbus::blocking::Connection, name: &str) -> bool {
-    let proxy = match zbus::blocking::fdo::DBusProxy::new(bus) {
-        Ok(p) => p,
-        Err(_) => return false,
-    };
-    let listed = |names: zbus::fdo::Result<Vec<zbus::names::OwnedBusName>>| {
-        names.map(|n| n.iter().any(|b| b.as_str() == name)).unwrap_or(false)
-    };
-    listed(proxy.list_names()) || listed(proxy.list_activatable_names())
+fn bus_has(bus: &zbus::Connection, name: &str) -> bool {
+    const BUS: &str = "org.freedesktop.DBus";
+    ["ListNames", "ListActivatableNames"].iter().any(|list| {
+        cordial_bus::call::<Vec<String>, _>(bus, BUS, "/org/freedesktop/DBus", BUS, list, &())
+            .is_ok_and(|names| names.iter().any(|n| n == name))
+    })
 }
 
-pub fn keyring(bus: Option<&zbus::blocking::Connection>) -> Check {
+pub fn keyring(bus: Option<&zbus::Connection>) -> Check {
     let requested = crate::secrets::requested();
     match bus {
         None => check(
@@ -875,7 +872,7 @@ fn keyring_check(requested: &str, usable: impl FnOnce() -> Result<(), String>) -
     )
 }
 
-pub fn gamemode(bus: Option<&zbus::blocking::Connection>) -> Check {
+pub fn gamemode(bus: Option<&zbus::Connection>) -> Check {
     match bus {
         // Without a bus this cannot tell, and the keyring line has already
         // said GameMode will not work -- "not installed" would be a guess.

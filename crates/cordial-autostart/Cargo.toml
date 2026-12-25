@@ -10,5 +10,5 @@ publish = false
 workspace = true
 
 [dependencies]
-# Already in the tree at this version via cordial-shell and cordial-update.
-zbus = { version = "5.18.0", features = ["blocking"] }
+cordial-bus = { path = "../cordial-bus" }
+zbus = { version = "6.8", default-features = false, features = ["default-rt"] }

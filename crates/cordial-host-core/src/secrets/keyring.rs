@@ -4,8 +4,7 @@ use std::sync::mpsc::{sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
 use super::{
     CALL_TIMEOUT, CONTENT_TYPE, ENCODED_PREFIX, IFACE_COLLECTION, IFACE_ITEM, IFACE_SERVICE, SERVICE, SERVICE_PATH,
@@ -103,7 +102,7 @@ type Request = (Ask, SyncSender<Answer>);
 type Worker = Mutex<Sender<Request>>;
 
 /// All D-Bus calls happen on one thread, and callers only wait so long for it.
-/// `zbus`'s blocking API has no per-call timeout, so calling it from the looper
+/// `cordial_bus::call` has no timeout, so calling it from the looper
 /// or notification thread would let a wedged keyring daemon wedge the client.
 fn worker() -> &'static Worker {
     static HANDLE: OnceLock<Worker> = OnceLock::new();
@@ -158,46 +157,67 @@ fn serve(rx: Receiver<Request>) {
 
 struct Keyring {
     conn: Connection,
-    service: Proxy<'static>,
     session: OwnedObjectPath,
     collection: OwnedObjectPath,
 }
 
 impl Keyring {
     fn connect() -> Result<Keyring, String> {
-        let conn = Connection::session().map_err(|_| "there is no session bus".to_string())?;
-        let service = Proxy::new_owned(conn.clone(), SERVICE, SERVICE_PATH, IFACE_SERVICE)
-            .map_err(|e| format!("the secret service could not be addressed ({e})"))?;
+        let conn = cordial_bus::session().map_err(|_| "there is no session bus".to_string())?;
 
         // `plain`, not the DH-negotiated transport. DH would encrypt a hop over
         // a unix socket in the user's own runtime directory, and whoever can
         // read that can ask the daemon for the item anyway: it would be
         // obfuscation passed off as security.
-        let (_output, session): (OwnedValue, OwnedObjectPath) = service
-            .call("OpenSession", &("plain", Value::from("")))
-            .map_err(|_| "there is no secret service on the session bus".to_string())?;
+        let (_output, session): (OwnedVariant, OwnedObjectPath) = cordial_bus::call(
+            &conn,
+            SERVICE,
+            SERVICE_PATH,
+            IFACE_SERVICE,
+            "OpenSession",
+            &("plain", Variant::from("")),
+        )
+        .map_err(|_| "there is no secret service on the session bus".to_string())?;
 
-        let collection: OwnedObjectPath = service
-            .call("ReadAlias", &("default",))
-            .map_err(|e| format!("the secret service has no default collection ({e})"))?;
+        let collection: OwnedObjectPath =
+            cordial_bus::call(&conn, SERVICE, SERVICE_PATH, IFACE_SERVICE, "ReadAlias", &("default",))
+                .map_err(|e| format!("the secret service has no default collection ({e})"))?;
         if collection.as_str() == "/" {
             return Err("the secret service has no default collection".to_string());
         }
 
-        Ok(Keyring { conn, service, session, collection })
+        Ok(Keyring { conn, session, collection })
     }
 
-    fn proxy(&self, path: &OwnedObjectPath, interface: &'static str) -> Result<Proxy<'static>, String> {
-        Proxy::new_owned(self.conn.clone(), SERVICE, path.clone().into_inner(), interface)
-            .map_err(|e| format!("{path} could not be addressed ({e})"))
+    /// The unlocked items matching these attributes.
+    fn search(&self, attrs: &HashMap<String, String>) -> Result<Vec<OwnedObjectPath>, String> {
+        let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
+            cordial_bus::call(&self.conn, SERVICE, SERVICE_PATH, IFACE_SERVICE, "SearchItems", &(attrs,))
+                .map_err(|e| format!("the keyring could not be searched ({e})"))?;
+        Ok(unlocked)
+    }
+
+    fn property<T>(&self, path: &OwnedObjectPath, interface: &str, name: &str) -> zbus::Result<T>
+    where
+        T: TryFrom<OwnedVariant, Error = zbus::Error>,
+    {
+        let properties = "org.freedesktop.DBus.Properties";
+        let value: OwnedVariant =
+            cordial_bus::call(&self.conn, SERVICE, path.as_str(), properties, "Get", &(interface, name))?;
+        value.try_into()
+    }
+
+    fn secret(&self, item: &OwnedObjectPath) -> zbus::Result<Vec<u8>> {
+        let (_session, _parameters, value, _content): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
+            cordial_bus::call(&self.conn, SERVICE, item.as_str(), IFACE_ITEM, "GetSecret", &(&self.session,))?;
+        Ok(value)
     }
 
     /// **Read `Locked`; never call `Unlock`.** Unlocking is a prompt, shown to
     /// somebody who asked to play and has not seen a window yet. With auto-login
     /// the login keyring stays locked, so this is an ordinary answer.
     fn open(&self) -> Result<(), String> {
-        let collection = self.proxy(&self.collection, IFACE_COLLECTION)?;
-        match collection.get_property::<bool>("Locked") {
+        match self.property::<bool>(&self.collection, IFACE_COLLECTION, "Locked") {
             Ok(false) => Ok(()),
             Ok(true) => Err("the desktop keyring is locked, and unlocking it is not something a game \
                  launcher should demand before it will start"
@@ -218,19 +238,12 @@ impl Keyring {
     }
 
     fn list(&self, attrs: &HashMap<String, String>) -> Result<String, String> {
-        let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = self
-            .service
-            .call("SearchItems", &(attrs,))
-            .map_err(|e| format!("the keyring could not be searched ({e})"))?;
         let mut items: Vec<(HashMap<String, String>, String)> = Vec::new();
-        for path in unlocked {
-            let item = self.proxy(&path, IFACE_ITEM)?;
-            let attrs = item
-                .get_property::<HashMap<String, String>>("Attributes")
+        for path in self.search(attrs)? {
+            let attrs = self
+                .property::<HashMap<String, String>>(&path, IFACE_ITEM, "Attributes")
                 .map_err(|e| format!("a stored value's attributes could not be read ({e})"))?;
-            let (_session, _parameters, value, _content): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) = item
-                .call("GetSecret", &(&self.session,))
-                .map_err(|e| format!("a stored value could not be read ({e})"))?;
+            let value = self.secret(&path).map_err(|e| format!("a stored value could not be read ({e})"))?;
             let value = String::from_utf8(value).map_err(|_| "a stored value is not text".to_string())?;
             items.push((attrs, value));
         }
@@ -238,34 +251,27 @@ impl Keyring {
     }
 
     fn read(&self, attrs: &HashMap<String, String>) -> Answer {
-        let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = self
-            .service
-            .call("SearchItems", &(attrs,))
-            .map_err(|e| format!("the keyring could not be searched ({e})"))?;
-        let Some(item) = unlocked.into_iter().next() else {
+        let Some(item) = self.search(attrs)?.into_iter().next() else {
             return Ok(None);
         };
-        let (_session, _parameters, value, _content): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) = self
-            .proxy(&item, IFACE_ITEM)?
-            .call("GetSecret", &(&self.session,))
-            .map_err(|e| format!("the stored session could not be read ({e})"))?;
+        let value = self.secret(&item).map_err(|e| format!("the stored session could not be read ({e})"))?;
         // The bytes are dropped rather than carried into the error: an error
         // string is the one place a value reliably reaches a log.
         String::from_utf8(value).map(Some).map_err(|_| "the stored session is not text".to_string())
     }
 
     fn write(&self, attrs: &HashMap<String, String>, label: &str, body: String) -> Result<(), String> {
-        let mut properties: HashMap<&str, Value<'_>> = HashMap::new();
-        properties.insert("org.freedesktop.Secret.Item.Label", Value::from(label));
-        properties.insert("org.freedesktop.Secret.Item.Attributes", Value::from(attrs.clone()));
+        let mut properties: HashMap<&str, Variant<'_>> = HashMap::new();
+        properties.insert("org.freedesktop.Secret.Item.Label", Variant::from(label));
+        properties.insert("org.freedesktop.Secret.Item.Attributes", Variant::from(attrs.clone()));
         let secret = (self.session.clone(), Vec::<u8>::new(), body.into_bytes(), CONTENT_TYPE);
         // `replace` is true: the attributes are the identity of the item, so a
         // second save for the same profile and store must update one item
         // rather than accumulate a row per launch in the user's keyring.
-        let (_item, prompt): (OwnedObjectPath, OwnedObjectPath) = self
-            .proxy(&self.collection, IFACE_COLLECTION)?
-            .call("CreateItem", &(properties, secret, true))
-            .map_err(|e| format!("the session could not be stored ({e})"))?;
+        let item = (properties, secret, true);
+        let (_item, prompt): (OwnedObjectPath, OwnedObjectPath) =
+            cordial_bus::call(&self.conn, SERVICE, self.collection.as_str(), IFACE_COLLECTION, "CreateItem", &item)
+                .map_err(|e| format!("the session could not be stored ({e})"))?;
         if prompt.as_str() != "/" {
             return Err("storing the session would have needed a prompt".to_string());
         }
@@ -273,15 +279,10 @@ impl Keyring {
     }
 
     fn remove(&self, attrs: &HashMap<String, String>) -> Result<(), String> {
-        let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = self
-            .service
-            .call("SearchItems", &(attrs,))
-            .map_err(|e| format!("the keyring could not be searched ({e})"))?;
-        for item in unlocked {
-            let _prompt: OwnedObjectPath = self
-                .proxy(&item, IFACE_ITEM)?
-                .call("Delete", &())
-                .map_err(|e| format!("a stored session could not be removed ({e})"))?;
+        for item in self.search(attrs)? {
+            let _prompt: OwnedObjectPath =
+                cordial_bus::call(&self.conn, SERVICE, item.as_str(), IFACE_ITEM, "Delete", &())
+                    .map_err(|e| format!("a stored session could not be removed ({e})"))?;
         }
         Ok(())
     }

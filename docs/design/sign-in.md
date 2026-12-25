@@ -1155,7 +1155,7 @@ The hard constraint is the owner's, and it governs the whole module: **a stored
 session is a convenience and never a prerequisite** — a locked keyring must not
 prevent a launch. So the collection's `Locked` property
 is read and `Unlock` is **never** called; every call is bounded by a timeout on
-a thread of its own, because `zbus`'s blocking API has none and a save runs on
+a thread of its own, because the D-Bus call has none and a save runs on
 the looper thread. A missing or locked service selects announced file fallback
 in `auto` mode, or no saved session in explicit `keyring` mode. An unreadable
 stored session leaves the client on the landing page rather than failing launch.

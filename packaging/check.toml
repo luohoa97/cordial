@@ -12,6 +12,7 @@
 # their C++ again.
 [profile.release.package]
 cordial-autostart = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-bus = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
 cordial-host-core = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
 cordial-log = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
 cordial-plugin-host = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }

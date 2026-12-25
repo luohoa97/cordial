@@ -308,8 +308,8 @@ with the runtime through its existing `secrets` module:
   would unlock it was never typed, so locked is the ordinary state on those
   machines rather than an edge case;
 - runs every D-Bus call on its own thread behind a two-second probe timeout and
-  a five-second call timeout, because `zbus`'s blocking API has no per-call
-  timeout and a save runs on the looper thread — an unbounded call there would
+  a five-second call timeout, because a D-Bus call here has no time limit of
+  its own and a save runs on the looper thread — an unbounded call there would
   present as the client freezing mid-game, not as a slow keyring;
 - treats missing, locked, dismissed, absent and unusable identically: nothing
   saved, one line in the log, a client on the landing page.

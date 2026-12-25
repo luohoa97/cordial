@@ -22,7 +22,8 @@ tracing = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The Secret Service (`secrets`).
-zbus = { version = "5.18.0", features = ["blocking"] }
+cordial-bus = { path = "../cordial-bus" }
+zbus = { version = "6.8", default-features = false, features = ["default-rt"] }
 # Version strings in the build store (`profile`).
 cordial-update = { path = "../cordial-update" }
 # `TitleBar`, which `title_bar` re-exports.

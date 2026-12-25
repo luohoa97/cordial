@@ -18,6 +18,7 @@ members = [
     "crates/cordial-runtime-core",
     "crates/cordial-rosemary",
     "crates/cordial-autostart",
+    "crates/cordial-bus",
     "crates/cordial-webview-core",
 ]
 

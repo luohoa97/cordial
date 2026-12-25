@@ -83,16 +83,12 @@ const OBJECT: &str = "/org/freedesktop/NetworkManager";
 /// Ask NetworkManager. The error says what could not be reached, for the log: "no system bus" and
 /// "NetworkManager is not running" are different machines to fix.
 pub fn query() -> Result<Metered, String> {
-    let connection = zbus::blocking::Connection::system()
-        .map_err(|e| format!("no system bus, so {SERVICE} could not be asked: {e}"))?;
-    let reply = connection
-        .call_method(Some(SERVICE), OBJECT, Some("org.freedesktop.DBus.Properties"), "Get", &(SERVICE, "Metered"))
-        .map_err(|e| format!("{SERVICE} did not answer Get(Metered): {e}"))?;
-    // The body has to outlive the `Value` borrowed out of it, which is why this
-    // is two bindings rather than a chain.
-    let body = reply.body();
-    let value: zbus::zvariant::Value =
-        body.deserialize().map_err(|e| format!("{SERVICE} answered Get(Metered) with something unreadable: {e}"))?;
+    let connection =
+        cordial_bus::system().map_err(|e| format!("no system bus, so {SERVICE} could not be asked: {e}"))?;
+    let properties = "org.freedesktop.DBus.Properties";
+    let value: zbus::OwnedVariant =
+        cordial_bus::call(&connection, SERVICE, OBJECT, properties, "Get", &(SERVICE, "Metered"))
+            .map_err(|e| format!("{SERVICE} did not answer Get(Metered): {e}"))?;
     match u32::try_from(&value) {
         Ok(n) => Ok(Metered::from_nm(n)),
         Err(e) => Err(format!("{SERVICE} answered Get(Metered) with {value:?}, not a u32: {e}")),
