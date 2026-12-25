@@ -95,6 +95,7 @@ fn main() -> libadwaita::glib::ExitCode {
         cordial_shell::version::full(),
         cordial_shell::logging::active_filter()
     );
+    tracing::info!(target: "cordial", "running on {}", diagnostics::machine());
 
     let app = application(instance);
     connect_application(&app);
