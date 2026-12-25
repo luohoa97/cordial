@@ -39,13 +39,13 @@ ring = "0.17"
 # `cordial-shell` already pin.
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # `org.freedesktop.NetworkManager`'s `Metered` property, on the system bus.
-# Same mechanism as GameMode and the Secret Service, and the same version
-# `cordial-plugins` and `cordial-runtime` already pin.
-zbus = { version = "5.18.0", features = ["blocking"] }
+# Same mechanism as GameMode and the Secret Service.
+cordial-bus = { path = "../cordial-bus" }
+zbus = { version = "6.8", default-features = false, features = ["default-rt"] }
 pulldown-cmark = { version = "0.13.4", default-features = false }
 # `flock(2)` for `provider::exclusive`, safely -- see ADR-036. Already in the
-# tree at this version via async-io/zbus, so this is a direct user of a crate
-# that is present rather than a second copy.
+# tree at this version, so this is a direct user of a crate that is present
+# rather than a second copy.
 rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
 
 [dev-dependencies]

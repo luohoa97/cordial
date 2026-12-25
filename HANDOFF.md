@@ -13,9 +13,8 @@ The two sections below were checked on 2026-12-18 and not since.
 
 Nothing was upgraded. Checked 2026-12-18.
 
-- **Rust:** `cargo deny check advisories` reports one finding: `zvariant`
-  5.13.1 and `zvariant_derive` are unmaintained (RUSTSEC-2026-0370). The fix is
-  moving to `zbus` 6 or `zgvariant`; no safe in-place upgrade exists. No
+- **Rust:** `cargo deny check advisories` reported one finding, that `zvariant`
+  is unmaintained (RUSTSEC-2026-0370). Moving to `zbus` 6 removed it (#481). No
   `deny.toml` is checked in, so this was run with defaults. `cargo update
   --dry-run` shows 123 lockfile entries that could move within their semver
   ranges, for example `zvariant_utils` 3.5.0 to 4.2.0.

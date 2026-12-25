@@ -275,8 +275,7 @@ answer there is. Installing and using lldb and gdb:
   syscall frames; retry with gdb.
 - **Read the main thread, and quote the process's CPU beside the stack.** Polling
   and blocked looks identical in a backtrace.
-- A thread in `Mutex::lock_contended` is usually innocent (async-io's reactor);
-  match the addresses before calling it a deadlock.
+- A thread named `zruntime` in `epoll_wait` is zbus, idle. It is not the looper.
 - **Zero CPU does not disprove a deadlock.**
 - Sample twice.
 

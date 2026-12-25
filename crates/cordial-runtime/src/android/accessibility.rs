@@ -18,10 +18,8 @@ use std::time::Duration;
 
 use cordial_linker_sys::accessibility as ffi;
 
-use zbus::blocking::connection::Builder as ConnectionBuilder;
-use zbus::blocking::Connection;
-use zbus::interface;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::connection::Builder as ConnectionBuilder;
+use zbus::{interface, Connection, OwnedObjectPath};
 
 /// `AtspiRole` ordinals from `at-spi2-core`'s `atspi-constants.h`, counting from
 /// `ATSPI_ROLE_INVALID = 0`. A wrong one raises no error, the client just
@@ -491,11 +489,9 @@ pub fn start() {
 }
 
 fn a11y_bus_address() -> Result<String, String> {
-    let session = Connection::session().map_err(|e| format!("no session bus: {e}"))?;
-    let reply = session
-        .call_method(Some("org.a11y.Bus"), "/org/a11y/bus", Some("org.a11y.Bus"), "GetAddress", &())
-        .map_err(|e| format!("org.a11y.Bus.GetAddress failed: {e}"))?;
-    reply.body().deserialize::<String>().map_err(|e| format!("GetAddress reply had an unexpected shape: {e}"))
+    let session = cordial_bus::session().map_err(|e| format!("no session bus: {e}"))?;
+    cordial_bus::call(&session, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", &())
+        .map_err(|e| format!("org.a11y.Bus.GetAddress failed: {e}"))
 }
 
 fn run() {
@@ -514,12 +510,18 @@ fn run() {
     }
 }
 
+/// Not through `cordial_bus`: a Flatpak reaches this bus by its own socket and not
+/// through `xdg-dbus-proxy`, so zbus can log in by itself.
 fn connect() -> Result<(Connection, ChildIds), String> {
     let address = a11y_bus_address()?;
-    let conn = ConnectionBuilder::address(address.as_str())
-        .map_err(|e| format!("bad AT-SPI bus address {address:?}: {e}"))?
+    zbus::block_on(serve_root(&address))
+}
+
+async fn serve_root(address: &str) -> Result<(Connection, ChildIds), String> {
+    let conn = ConnectionBuilder::address(address)
         .build()
-        .map_err(|e| format!("could not connect to the AT-SPI bus: {e}"))?;
+        .await
+        .map_err(|e| format!("could not connect to the AT-SPI bus at {address:?}: {e}"))?;
 
     let bus_name = conn
         .unique_name()
@@ -529,9 +531,11 @@ fn connect() -> Result<(Connection, ChildIds), String> {
     let children: ChildIds = Arc::new(Mutex::new(Vec::new()));
     conn.object_server()
         .at(ROOT_PATH, RootAccessible { bus_name: bus_name.clone(), children: children.clone() })
+        .await
         .map_err(|e| format!("could not register the root Accessible object: {e}"))?;
     conn.object_server()
         .at(ROOT_PATH, RootApplication { id: Mutex::new(-1) })
+        .await
         .map_err(|e| format!("could not register the root Application object: {e}"))?;
 
     // Without this Cordial's objects answer direct calls but neither Orca nor
@@ -540,13 +544,15 @@ fn connect() -> Result<(Connection, ChildIds), String> {
     // and the registry never replies (`NoReply`). Hence the one-element tuple,
     // and `OwnedObjectPath` so the path encodes as `o` rather than `s`.
     let root_path = OwnedObjectPath::try_from(ROOT_PATH).expect("a fixed valid path");
-    let embed_result = conn.call_method(
-        Some("org.a11y.atspi.Registry"),
-        "/org/a11y/atspi/accessible/root",
-        Some("org.a11y.atspi.Socket"),
-        "Embed",
-        &((bus_name.as_str(), root_path),),
-    );
+    let embed_result = conn
+        .call_method(
+            Some("org.a11y.atspi.Registry"),
+            "/org/a11y/atspi/accessible/root",
+            Some("org.a11y.atspi.Socket"),
+            "Embed",
+            &((bus_name.as_str(), root_path),),
+        )
+        .await;
     match embed_result {
         Ok(_) => {}
         Err(e) => {
@@ -580,6 +586,62 @@ fn node_signature(n: &ffi::Node) -> (String, String, String, i32, i32, i32, i32,
     )
 }
 
+/// Make the bus's node objects match `nodes`.
+async fn publish(conn: &Connection, nodes: &[ffi::Node], known: &mut std::collections::HashMap<u32, Registered>) {
+    let mut seen = std::collections::HashSet::new();
+
+    for n in nodes {
+        seen.insert(n.id);
+        let sig = node_signature(n);
+        let changed = match known.get(&n.id) {
+            Some(existing) => existing.generation_signature != sig,
+            None => true,
+        };
+        if !changed {
+            continue;
+        }
+        let path = node_path(n.id);
+        // Idempotent: `remove` on an object that was never
+        // registered simply returns `Ok(false)`, which is fine on a
+        // node's first appearance.
+        let _ = conn.object_server().remove::<NodeAccessible, _>(&path).await;
+        let _ = conn.object_server().remove::<NodeComponent, _>(&path).await;
+        let _ = conn.object_server().remove::<NodeAction, _>(&path).await;
+
+        let password = n.state & ffi::state_bit::PASSWORD != 0;
+        let role = guess_role(&n.class_name, password);
+        let name = if !n.text.is_empty() { n.text.clone() } else { n.content_description.clone() };
+        let description = if n.text.is_empty() { String::new() } else { n.content_description.clone() };
+
+        let bus_name = conn.unique_name().map(|u| u.to_string()).unwrap_or_default();
+        let node = NodeAccessible { bus_name, name, description, role, state: n.state };
+        if let Err(e) = conn.object_server().at(&path, node).await {
+            tracing::warn!(target: "accessibility", "could not register node {}: {e}", n.id);
+            continue;
+        }
+        let extents = NodeComponent { left: n.left, top: n.top, right: n.right, bottom: n.bottom };
+        let _ = conn.object_server().at(&path, extents).await;
+        let actions = n.actions.iter().map(|&id| (action_name(id).to_string(), String::new(), String::new())).collect();
+        let _ = conn.object_server().at(&path, NodeAction { actions }).await;
+
+        known.insert(n.id, Registered { generation_signature: sig });
+    }
+
+    // Anything previously known but not in this snapshot was
+    // recycled — matches `AccessibilityNodeInfo.recycle()` clearing
+    // the C++-side registry entry.
+    let gone: Vec<u32> = known.keys().copied().filter(|id| !seen.contains(id)).collect();
+    for id in gone {
+        let path = node_path(id);
+        let _ = conn.object_server().remove::<NodeAccessible, _>(&path).await;
+        let _ = conn.object_server().remove::<NodeComponent, _>(&path).await;
+        let _ = conn.object_server().remove::<NodeAction, _>(&path).await;
+        known.remove(&id);
+    }
+}
+
+/// Calls that arrive while this sleeps are answered all the same: zbus runs a
+/// connection on a thread of its own whenever no `block_on` is running it.
 fn poll_loop(conn: Connection, children: ChildIds) {
     let mut known: std::collections::HashMap<u32, Registered> = std::collections::HashMap::new();
     let mut last_generation = u32::MAX; // forces the first iteration to run.
@@ -588,60 +650,7 @@ fn poll_loop(conn: Connection, children: ChildIds) {
         if gen != last_generation {
             last_generation = gen;
             let nodes = ffi::snapshot();
-            let mut seen = std::collections::HashSet::new();
-
-            for n in &nodes {
-                seen.insert(n.id);
-                let sig = node_signature(n);
-                let changed = match known.get(&n.id) {
-                    Some(existing) => existing.generation_signature != sig,
-                    None => true,
-                };
-                if !changed {
-                    continue;
-                }
-                let path = node_path(n.id);
-                // Idempotent: `remove` on an object that was never
-                // registered simply returns `Ok(false)`, which is fine on a
-                // node's first appearance.
-                let _ = conn.object_server().remove::<NodeAccessible, _>(&path);
-                let _ = conn.object_server().remove::<NodeComponent, _>(&path);
-                let _ = conn.object_server().remove::<NodeAction, _>(&path);
-
-                let password = n.state & ffi::state_bit::PASSWORD != 0;
-                let role = guess_role(&n.class_name, password);
-                let name = if !n.text.is_empty() { n.text.clone() } else { n.content_description.clone() };
-                let description = if n.text.is_empty() { String::new() } else { n.content_description.clone() };
-
-                let bus_name = conn.unique_name().map(|u| u.to_string()).unwrap_or_default();
-                if let Err(e) =
-                    conn.object_server().at(&path, NodeAccessible { bus_name, name, description, role, state: n.state })
-                {
-                    tracing::warn!(target: "accessibility", "could not register node {}: {e}", n.id);
-                    continue;
-                }
-                let _ = conn
-                    .object_server()
-                    .at(&path, NodeComponent { left: n.left, top: n.top, right: n.right, bottom: n.bottom });
-                let actions =
-                    n.actions.iter().map(|&id| (action_name(id).to_string(), String::new(), String::new())).collect();
-                let _ = conn.object_server().at(&path, NodeAction { actions });
-
-                known.insert(n.id, Registered { generation_signature: sig });
-            }
-
-            // Anything previously known but not in this snapshot was
-            // recycled — matches `AccessibilityNodeInfo.recycle()` clearing
-            // the C++-side registry entry.
-            let gone: Vec<u32> = known.keys().copied().filter(|id| !seen.contains(id)).collect();
-            for id in gone {
-                let path = node_path(id);
-                let _ = conn.object_server().remove::<NodeAccessible, _>(&path);
-                let _ = conn.object_server().remove::<NodeComponent, _>(&path);
-                let _ = conn.object_server().remove::<NodeAction, _>(&path);
-                known.remove(&id);
-            }
-
+            zbus::block_on(publish(&conn, &nodes, &mut known));
             *children.lock().expect("not poisoned") = nodes.iter().map(|n| n.id).collect();
         }
 
@@ -670,7 +679,7 @@ mod tests {
     /// `at-spi-bus-launcher` has replaced its socket file, and tests then fail
     /// with `Connection refused`.
     fn have_a11y_bus() -> bool {
-        a11y_bus_address().is_ok_and(|a| ConnectionBuilder::address(a.as_str()).and_then(|b| b.build()).is_ok())
+        a11y_bus_address().is_ok_and(|a| zbus::block_on(ConnectionBuilder::address(a.as_str()).build()).is_ok())
     }
 
     /// A wrong AT-SPI ordinal or bit silently mislabels every node, so these are
@@ -708,26 +717,51 @@ mod tests {
         // A second, independent connection stands in for "some other
         // process" — the same arm's-length check `notify.rs` makes by going
         // through the real portal rather than asserting on its own request.
-        let client = Connection::session()
-            .and_then(|_| {
-                let address = a11y_bus_address().expect("checked reachable above");
-                ConnectionBuilder::address(address.as_str())
-                    .expect("a fresh Builder from the same address string")
-                    .build()
-            })
+        let address = a11y_bus_address().expect("checked reachable above");
+        let client = zbus::block_on(ConnectionBuilder::address(address.as_str()).build())
             .expect("a second connection to the same bus should also succeed");
 
-        let reply = client
-            .call_method(
-                Some(bus_name.as_str()),
-                ROOT_PATH,
-                Some("org.freedesktop.DBus.Properties"),
-                "Get",
-                &("org.a11y.atspi.Application", "ToolkitName"),
-            )
-            .expect("the root Application object should answer a property read");
-        let toolkit: zbus::zvariant::OwnedValue = reply.body().deserialize().expect("a Get reply is a single variant");
+        let toolkit: zbus::OwnedVariant = cordial_bus::call(
+            &client,
+            &bus_name,
+            ROOT_PATH,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            &("org.a11y.atspi.Application", "ToolkitName"),
+        )
+        .expect("the root Application object should answer a property read");
         let toolkit: String = toolkit.try_into().expect("ToolkitName is a string");
         assert_eq!(toolkit, "Cordial");
+    }
+
+    /// The engine publishes no nodes in an ordinary client, so nothing else runs
+    /// [`publish`].
+    #[test]
+    fn a_node_appears_changes_and_goes_with_the_snapshot() {
+        if !have_a11y_bus() {
+            eprintln!("skipping: no AT-SPI bus reachable in this environment");
+            return;
+        }
+        let (conn, _children) = connect().expect("connecting to a real, reachable AT-SPI bus should succeed");
+        let bus_name = conn.unique_name().expect("a bus connection always has one").to_string();
+        let address = a11y_bus_address().expect("checked reachable above");
+        let client = zbus::block_on(ConnectionBuilder::address(address.as_str()).build())
+            .expect("a second connection to the same bus should also succeed");
+        let name = || -> zbus::Result<String> {
+            let of = ("org.a11y.atspi.Accessible", "Name");
+            let path = node_path(7);
+            let value: zbus::OwnedVariant =
+                cordial_bus::call(&client, &bus_name, path.as_str(), "org.freedesktop.DBus.Properties", "Get", &of)?;
+            value.try_into()
+        };
+
+        let mut known = std::collections::HashMap::new();
+        for text in ["Play", "Stop"] {
+            let node = ffi::Node { id: 7, text: text.to_string(), ..Default::default() };
+            zbus::block_on(publish(&conn, &[node], &mut known));
+            assert_eq!(name().expect("a published node answers"), text);
+        }
+        zbus::block_on(publish(&conn, &[], &mut known));
+        assert!(name().is_err(), "a node that is gone must not answer");
     }
 }

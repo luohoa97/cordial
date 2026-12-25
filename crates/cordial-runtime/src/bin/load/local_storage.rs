@@ -15,12 +15,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use cordial_runtime::secrets::{self, Store};
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
 const SERVICE: &str = "org.freedesktop.secrets";
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";
 const IFACE_SERVICE: &str = "org.freedesktop.Secret.Service";
+const IFACE_COLLECTION: &str = "org.freedesktop.Secret.Collection";
 const IFACE_ITEM: &str = "org.freedesktop.Secret.Item";
 /// A schema of its own, so that a search for a session in secrets.rs's
 /// `org.cordial.Session` can never turn up one of these.
@@ -64,39 +64,36 @@ fn with_timeout<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send 
         .unwrap_or_else(|_| Err(format!("the secret service did not answer within {} seconds", CALL_TIMEOUT.as_secs())))
 }
 
-fn session() -> Result<(Connection, Proxy<'static>, OwnedObjectPath, OwnedObjectPath), String> {
-    let conn = Connection::session().map_err(|_| "there is no session bus".to_string())?;
-    let service = Proxy::new_owned(conn.clone(), SERVICE, SERVICE_PATH, IFACE_SERVICE)
-        .map_err(|e| format!("the secret service could not be addressed ({e})"))?;
-    let (_output, open_session): (OwnedValue, OwnedObjectPath) = service
-        .call("OpenSession", &("plain", Value::from("")))
-        .map_err(|_| "there is no secret service on the session bus".to_string())?;
-    let collection: OwnedObjectPath = service
-        .call("ReadAlias", &("default",))
-        .map_err(|e| format!("the secret service has no default collection ({e})"))?;
+fn session() -> Result<(Connection, OwnedObjectPath, OwnedObjectPath), String> {
+    let conn = cordial_bus::session().map_err(|_| "there is no session bus".to_string())?;
+    let (_output, open_session): (OwnedVariant, OwnedObjectPath) =
+        cordial_bus::call(&conn, SERVICE, SERVICE_PATH, IFACE_SERVICE, "OpenSession", &("plain", Variant::from("")))
+            .map_err(|_| "there is no secret service on the session bus".to_string())?;
+    let collection: OwnedObjectPath =
+        cordial_bus::call(&conn, SERVICE, SERVICE_PATH, IFACE_SERVICE, "ReadAlias", &("default",))
+            .map_err(|e| format!("the secret service has no default collection ({e})"))?;
     if collection.as_str() == "/" {
         return Err("the secret service has no default collection".to_string());
     }
-    Ok((conn, service, open_session, collection))
+    Ok((conn, open_session, collection))
 }
 
-fn proxy(conn: &Connection, path: &OwnedObjectPath, iface: &'static str) -> Result<Proxy<'static>, String> {
-    Proxy::new_owned(conn.clone(), SERVICE, path.clone().into_inner(), iface)
-        .map_err(|e| format!("{path} could not be addressed ({e})"))
+/// The unlocked items matching these attributes.
+fn search(conn: &Connection, attrs: HashMap<String, String>) -> Result<Vec<OwnedObjectPath>, String> {
+    let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
+        cordial_bus::call(conn, SERVICE, SERVICE_PATH, IFACE_SERVICE, "SearchItems", &(attrs,))
+            .map_err(|e| format!("the keyring could not be searched ({e})"))?;
+    Ok(unlocked)
 }
 
 fn keyring_read(request_attrs: HashMap<String, String>) -> Result<Option<String>, String> {
     with_timeout(move || {
-        let (conn, service, item_session, _collection) = session()?;
-        let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = service
-            .call("SearchItems", &(request_attrs,))
-            .map_err(|e| format!("the keyring could not be searched ({e})"))?;
-        let Some(item) = unlocked.into_iter().next() else {
+        let (conn, item_session, _collection) = session()?;
+        let Some(item) = search(&conn, request_attrs)?.into_iter().next() else {
             return Ok(None);
         };
         let (_session, _parameters, value, _content): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
-            proxy(&conn, &item, IFACE_ITEM)?
-                .call("GetSecret", &(&item_session,))
+            cordial_bus::call(&conn, SERVICE, item.as_str(), IFACE_ITEM, "GetSecret", &(&item_session,))
                 .map_err(|e| format!("the stored value could not be read ({e})"))?;
         String::from_utf8(value).map(Some).map_err(|_| "the stored value is not text".to_string())
     })
@@ -104,14 +101,14 @@ fn keyring_read(request_attrs: HashMap<String, String>) -> Result<Option<String>
 
 fn keyring_write(request_attrs: HashMap<String, String>, label: String, body: String) -> Result<(), String> {
     with_timeout(move || {
-        let (conn, _service, item_session, collection) = session()?;
-        let mut properties: HashMap<&str, Value<'_>> = HashMap::new();
-        properties.insert("org.freedesktop.Secret.Item.Label", Value::from(label.as_str()));
-        properties.insert("org.freedesktop.Secret.Item.Attributes", Value::from(request_attrs));
+        let (conn, item_session, collection) = session()?;
+        let mut properties: HashMap<&str, Variant<'_>> = HashMap::new();
+        properties.insert("org.freedesktop.Secret.Item.Label", Variant::from(label.as_str()));
+        properties.insert("org.freedesktop.Secret.Item.Attributes", Variant::from(request_attrs));
         let secret = (item_session, Vec::<u8>::new(), body.into_bytes(), CONTENT_TYPE);
+        let item = (properties, secret, true);
         let (_item, prompt): (OwnedObjectPath, OwnedObjectPath) =
-            proxy(&conn, &collection, "org.freedesktop.Secret.Collection")?
-                .call("CreateItem", &(properties, secret, true))
+            cordial_bus::call(&conn, SERVICE, collection.as_str(), IFACE_COLLECTION, "CreateItem", &item)
                 .map_err(|e| format!("the value could not be stored ({e})"))?;
         if prompt.as_str() != "/" {
             return Err("storing the value would have needed a prompt".to_string());
@@ -122,13 +119,9 @@ fn keyring_write(request_attrs: HashMap<String, String>, label: String, body: St
 
 fn keyring_remove(request_attrs: HashMap<String, String>) -> Result<(), String> {
     with_timeout(move || {
-        let (conn, service, _item_session, _collection) = session()?;
-        let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = service
-            .call("SearchItems", &(request_attrs,))
-            .map_err(|e| format!("the keyring could not be searched ({e})"))?;
-        for item in unlocked {
-            let _prompt: OwnedObjectPath = proxy(&conn, &item, IFACE_ITEM)?
-                .call("Delete", &())
+        let (conn, _item_session, _collection) = session()?;
+        for item in search(&conn, request_attrs)? {
+            let _prompt: OwnedObjectPath = cordial_bus::call(&conn, SERVICE, item.as_str(), IFACE_ITEM, "Delete", &())
                 .map_err(|e| format!("a stored value could not be removed ({e})"))?;
         }
         Ok(())
@@ -374,5 +367,24 @@ pub extern "C" fn cordial_local_storage_delete_user(user_id: c_longlong) -> c_in
         0
     } else {
         -1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "writes to the keyring on the session bus; run with --ignored on a scratch one"]
+    fn a_value_goes_into_the_keyring_and_back_out() {
+        let of = |key: &str| {
+            HashMap::from([("xdg:schema".to_string(), SCHEMA.to_string()), ("key".to_string(), key.to_string())])
+        };
+        keyring_write(of("a"), "Cordial test".into(), "first".into()).unwrap();
+        keyring_write(of("a"), "Cordial test".into(), "second".into()).unwrap();
+        assert_eq!(keyring_read(of("a")).unwrap().as_deref(), Some("second"));
+        assert_eq!(keyring_read(of("b")).unwrap(), None);
+        keyring_remove(of("a")).unwrap();
+        assert_eq!(keyring_read(of("a")).unwrap(), None);
     }
 }

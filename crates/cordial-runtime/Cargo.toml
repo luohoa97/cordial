@@ -103,9 +103,9 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # The AT-SPI bridge (android::accessibility) speaks org.a11y.atspi.* directly
 # over D-Bus — see that module's own doc comment for why a hand-rolled bridge
 # was chosen over routing through cordial-window's GTK/libadwaita widgets.
-# Same version cordial-plugins already pins, so this adds an edge to an
-# already-resolved dependency rather than a new one to fetch.
-zbus = { version = "5.18.0", features = ["blocking"] }
+# `service` is what serves the objects.
+cordial-bus = { path = "../cordial-bus" }
+zbus = { version = "6.8", default-features = false, features = ["default-rt", "service"] }
 # Roblox's engine detects mimalloc at runtime and logs `[DFLog::Mimalloc]
 # Mimalloc integration detected` when it finds it; libroblox.so does not link
 # it (zero `mi_` symbols in its own undefined-symbols table), so it must be

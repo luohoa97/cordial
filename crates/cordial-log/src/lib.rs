@@ -20,7 +20,7 @@ pub const DEFAULT_FILTER: &str = "info,engine=debug";
 
 /// What "Record a detailed log" asks for: every step Cordial takes, and none
 /// of the traces, which record input. The libraries stay at INFO.
-pub const DETAILED_FILTER: &str = "debug,zbus=info,ureq=info,rustls=info";
+pub const DETAILED_FILTER: &str = "debug,zbus=info,zruntime=info,ureq=info,rustls=info";
 
 /// Variables ADR-075 removed, and the filter that does their job now.
 const REMOVED: &[(&str, &str)] = &[
