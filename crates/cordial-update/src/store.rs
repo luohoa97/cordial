@@ -148,6 +148,30 @@ pub fn relocate(from: &Path, to: &Path) -> io::Result<Vec<String>> {
     Ok(moved)
 }
 
+/// Working folders, each named after the process filling it, which removes it unless it is killed.
+const WORKING: [&str; 3] = [".filing.", ".moving.", ".pulling."];
+
+/// Remove working folders that nobody has touched for a day: a killed one holds hundreds of MB, and
+/// [`list_in`] does not show it. By age and not by whether the process lives, because a Flatpak
+/// sees only its own process numbers.
+fn sweep_abandoned(root: &Path) {
+    const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if !WORKING.iter().any(|w| name.to_string_lossy().starts_with(w)) {
+            continue;
+        }
+        let touched = entry.metadata().and_then(|m| m.modified()).ok();
+        if touched.and_then(|t| t.elapsed().ok()).is_none_or(|age| age < DAY) {
+            continue;
+        }
+        match std::fs::remove_dir_all(entry.path()) {
+            Ok(()) => tracing::info!(target: "update", "removed {}, left by a stopped install", entry.path().display()),
+            Err(e) => tracing::warn!(target: "update", "{} could not be removed: {e}", entry.path().display()),
+        }
+    }
+}
+
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)?.flatten() {
@@ -699,6 +723,7 @@ pub fn is_in_use(dir: &Path) -> bool {
 /// ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)).
 pub fn gc_in(root: &Path, pins: &[String], spare: usize) -> Vec<String> {
     let Ok(_lock) = lock(root) else { return Vec::new() };
+    sweep_abandoned(root);
     let entries = list_in(root);
     let running: Vec<String> = entries.iter().filter(|e| is_in_use(&e.dir)).map(|e| e.version.clone()).collect();
     let mut removed = Vec::new();
@@ -1169,6 +1194,25 @@ mod tests {
         let left: Vec<String> = list_in(root).into_iter().map(|e| e.version).collect();
         assert_eq!(left, vec!["2.742.0.9", "2.740.0.5", "2.730.0.1"]);
         assert!(gc_in(root, &["2.730.0.1".to_string()], SPARE).is_empty(), "idempotent on disk too");
+    }
+
+    #[test]
+    fn gc_removes_working_folders_only_once_nobody_can_be_using_them() {
+        let scratch = Scratch::new("gc-abandoned");
+        let root = scratch.path();
+        build(root, "2.742.0.9");
+        let day = std::time::Duration::from_secs(24 * 60 * 60);
+        let names = [".filing.41", ".moving.42.2.1.0", ".pulling.43", ".filing.44", ".fetching"];
+        for name in names {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join("engine"), "half").unwrap();
+            let age = if name == ".filing.44" { day / 2 } else { day * 2 };
+            std::fs::File::open(root.join(name)).unwrap().set_modified(std::time::SystemTime::now() - age).unwrap();
+        }
+        gc_in(root, &[], SPARE);
+        let left: Vec<&str> = names.into_iter().filter(|n| root.join(n).exists()).collect();
+        assert_eq!(left, [".filing.44", ".fetching"], "one may still be filling, the other is the next download's");
+        assert_eq!(list_in(root).len(), 1);
     }
 
     #[test]
