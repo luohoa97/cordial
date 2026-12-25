@@ -12,9 +12,11 @@
 //! which also says why not a network namespace).
 //!
 //! `network.json` lives in the profile because egress is identity-scoped
-//! (ADR-013). A profile without one is [`Mode::Default`].
+//! (ADR-013). A profile without one is [`Mode::Default`]. One that is there and
+//! cannot be used refuses, since it may be the one that asked for a VPN.
 
 use serde::{Deserialize, Serialize};
+use std::io::Write as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -56,34 +58,41 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
     std::env::var_os("CORDIAL_NETWORK").map(PathBuf::from).unwrap_or_else(|| profile_dir.join("network.json"))
 }
 
-/// Read a profile's requirement. A missing file, a malformed one (most likely an
-/// interrupted write) or an unknown `mode` (a newer version's) gives
-/// [`Mode::Default`], the last two with a warning. A damaged `vpn-required` file
-/// therefore launches unprotected.
-pub fn load(profile_dir: &Path) -> NetworkConfig {
+/// Read a profile's requirement. Only a missing file means there is none. One
+/// that cannot be read, is not JSON or names an unknown `mode` is an error, or a
+/// damaged `vpn-required` file would launch unprotected.
+pub fn load(profile_dir: &Path) -> Result<NetworkConfig, Refusal> {
     let path = path_in(profile_dir);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return NetworkConfig::default();
-    };
-    match serde_json::from_str(&text) {
-        Ok(config) => config,
-        Err(e) => {
-            tracing::warn!(target: "settings", "{} is not usable ({e}); treating as no requirement", path.display());
-            NetworkConfig::default()
+    let unusable = |why: String| Refusal::Unusable { path: path.clone(), why };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        // A link to a file that has gone is there, and not missing.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
+            return Ok(NetworkConfig::default());
         }
-    }
+        Err(e) => return Err(unusable(e.to_string())),
+    };
+    serde_json::from_str(&text).map_err(|e| unusable(e.to_string()))
 }
 
 pub fn save(profile_dir: &Path, config: &NetworkConfig) -> std::io::Result<()> {
     std::fs::create_dir_all(profile_dir)?;
     let text = serde_json::to_string_pretty(config).expect("NetworkConfig always serialises");
-    std::fs::write(path_in(profile_dir), text)
+    // Renamed into place, so an interrupted write cannot leave half a file.
+    let path = path_in(profile_dir);
+    let tmp = path.with_extension("json.tmp");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, &path)
 }
 
 /// Why an instance was refused. Typed so that a caller never has to match on the
 /// rendered text.
 #[derive(Debug)]
 pub enum Refusal {
+    /// `network.json` is there and cannot be used, so what it asked for is unknown.
+    Unusable { path: PathBuf, why: String },
     /// `vpn-required` with no `check` configured. Refusing is the only honest
     /// answer: the profile asked for a guarantee and nothing was given that
     /// could establish it.
@@ -97,6 +106,13 @@ pub enum Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Refusal::Unusable { path, why } => write!(
+                f,
+                "this profile was not launched because {} cannot be used, and it may have \
+                 required a VPN: {why}\nCorrect the file, or delete it if this profile needs \
+                 no VPN.",
+                path.display()
+            ),
             Refusal::NoCheck => write!(
                 f,
                 "this profile is set to vpn-required (network.json) but has no \"check\" \
@@ -123,7 +139,7 @@ impl std::fmt::Display for Refusal {
 /// `cordial-run`) so that neither can start an instance a `vpn-required` profile
 /// asked not to run unprotected. [`Mode::Default`] runs nothing.
 pub fn ensure_launchable(profile_dir: &Path) -> Result<(), Refusal> {
-    let config = load(profile_dir);
+    let config = load(profile_dir)?;
     match config.mode {
         Mode::Default => Ok(()),
         Mode::VpnRequired => run_check(&config.check, LAUNCH_CHECK_LIMIT),
@@ -191,7 +207,7 @@ fn run_check(argv: &[String], limit: Duration) -> Result<(), Refusal> {
 ///
 /// A launch is given longer, and the check's own words: see [`ensure_launchable`].
 pub fn passes_within(profile_dir: &Path, limit: Duration) -> bool {
-    let config = load(profile_dir);
+    let Ok(config) = load(profile_dir) else { return false };
     if config.mode == Mode::Default {
         return true;
     }
@@ -233,30 +249,60 @@ mod tests {
     #[test]
     fn a_profile_with_no_file_gets_the_default_and_is_always_launchable() {
         let dir = scratch("absent");
-        assert_eq!(load(&dir).mode, Mode::Default);
+        assert_eq!(load(&dir).unwrap().mode, Mode::Default);
         assert!(ensure_launchable(&dir).is_ok(), "no requirement means no gate at all");
     }
 
+    /// Refused at both gates, naming the file and what to do about it.
+    fn assert_refused(dir: &Path, reason: &str) {
+        let err = ensure_launchable(dir).expect_err("must not launch on a file that cannot be used").to_string();
+        assert!(err.contains(&path_in(dir).display().to_string()), "{err}");
+        assert!(err.contains(reason), "{err}");
+        assert!(err.contains("delete it"), "{err}");
+        assert!(!passes_within(dir, Duration::from_secs(20)));
+    }
+
     #[test]
-    fn a_malformed_file_falls_back_to_default_rather_than_refusing_to_start() {
+    fn a_malformed_file_refuses() {
         let dir = scratch("malformed");
         std::fs::write(path_in(&dir), "{not json").unwrap();
-        assert_eq!(load(&dir).mode, Mode::Default);
+        assert_refused(&dir, "line 1");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_refuses() {
+        let dir = scratch("unreadable");
+        std::fs::create_dir_all(path_in(&dir)).unwrap();
+        assert_refused(&dir, "directory");
+
+        let dir = scratch("dangling");
+        std::os::unix::fs::symlink(dir.join("gone.json"), path_in(&dir)).unwrap();
+        assert_refused(&dir, "No such file");
+    }
+
+    #[test]
+    fn a_save_replaces_the_file_rather_than_writing_into_it() {
+        let dir = scratch("atomic-save");
+        std::fs::write(path_in(&dir), "old").unwrap();
+        std::fs::hard_link(path_in(&dir), dir.join("same-file")).unwrap();
+        save(&dir, &NetworkConfig::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("same-file")).unwrap(), "old");
+        assert_eq!(load(&dir).unwrap().mode, Mode::Default);
     }
 
     #[test]
     fn a_saved_requirement_round_trips() {
         let dir = scratch("roundtrip");
         save(&dir, &NetworkConfig { mode: Mode::VpnRequired, check: Vec::new() }).unwrap();
-        assert_eq!(load(&dir).mode, Mode::VpnRequired);
+        assert_eq!(load(&dir).unwrap().mode, Mode::VpnRequired);
     }
 
     #[test]
-    fn an_unknown_mode_string_falls_back_to_default_and_says_why() {
-        // A newer version's mode must not stop the profile launching.
+    fn an_unknown_mode_refuses() {
+        // A typo, or a newer version's mode. Neither is "no requirement".
         let dir = scratch("unknown-mode");
-        std::fs::write(path_in(&dir), r#"{"mode":"some-future-mode"}"#).unwrap();
-        assert_eq!(load(&dir).mode, Mode::Default);
+        std::fs::write(path_in(&dir), r#"{"mode":"vpn_required"}"#).unwrap();
+        assert_refused(&dir, "unknown variant");
     }
 
     #[test]
@@ -267,8 +313,8 @@ mod tests {
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
         save(&a, &NetworkConfig { mode: Mode::VpnRequired, check: Vec::new() }).unwrap();
-        assert_eq!(load(&a).mode, Mode::VpnRequired);
-        assert_eq!(load(&b).mode, Mode::Default, "a neighbouring profile must not inherit this");
+        assert_eq!(load(&a).unwrap().mode, Mode::VpnRequired);
+        assert_eq!(load(&b).unwrap().mode, Mode::Default, "a neighbouring profile must not inherit this");
     }
 
     /// A profile that asked for a guarantee and gave nothing to establish it

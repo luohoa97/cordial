@@ -1,6 +1,14 @@
 # ADR-016: A profile can refuse to run without a VPN, checked by a command it names
 
-**Status:** accepted, amended 2026-09-08
+**Status:** accepted, amended 2026-09-08 and 2026-12-24
+
+## Amendment, 2026-12-24: a `network.json` that cannot be used refuses
+
+A file that could not be read, was not JSON or named an unknown `mode` used to
+count as no requirement, so a damaged or mistyped `vpn-required` profile
+launched without its VPN. Only a missing file means no requirement now. The
+refusal names the file, and it is corrected or deleted by hand. The cost is that
+a `mode` added by a newer version stops an older one launching the profile.
 
 ## Amendment, 2026-09-08: the check is the operator's command, not one project's
 

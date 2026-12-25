@@ -178,7 +178,7 @@ fn fetch_slowly(url: &str) -> Result<Answer, Unreachable> {
 /// opened by another profile before the VPN was up.
 fn allowed(profile_dir: &Path, limit: Duration) -> bool {
     let allowed = network::passes_within(profile_dir, limit);
-    if allowed && network::load(profile_dir).mode == network::Mode::VpnRequired {
+    if allowed && network::load(profile_dir).is_ok_and(|config| config.mode == network::Mode::VpnRequired) {
         http::forget_connections();
     }
     allowed
