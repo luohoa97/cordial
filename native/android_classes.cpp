@@ -680,9 +680,9 @@ void trace_identity(const char* field) {
 /// What Cordial answers when the engine asks which platform it is running on.
 ///
 /// It follows the profile's device identity (`CORDIAL_DEVICE_PROFILE`, see
-/// `device_identity()` in `native/init_params.cpp`): `pc-windows-11`, the
-/// default, answers `Windows`, and `android-tablet` and `roblox-app` answer
-/// `Android`, matching the User-Agent and `BuildInfo` model sent with it.
+/// `device_identity()` in `native/init_params.cpp`): `roblox-app`, the
+/// default, and `android-tablet` answer `Android`, and `pc-windows-11` answers
+/// `Windows`, matching the User-Agent and `BuildInfo` model sent with it.
 ///
 /// INFERRED: that `getPlatformName` means `Enum.Platform`. It may mean the
 /// user's platform; see docs/analysis/platform-identity.md.

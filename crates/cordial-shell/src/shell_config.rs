@@ -292,25 +292,25 @@ impl PresentMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum GraphicsOptimization {
-    /// The client's defaults: the `pc-windows-11` identity and the engine's own
-    /// thread sizing. Still the default because nothing else is measured, and a
-    /// tablet identity was reported to break PC features.
+    /// The client's defaults: the `roblox-app` identity, the only one claiming no
+    /// form factor, and the engine's own thread sizing. `roblox-app` was a choice
+    /// of its own while the default was a Windows PC, so a saved one lands here.
     #[default]
+    #[serde(alias = "roblox-app")]
     Balanced,
-    /// `roblox-app`: the bare `RobloxApp/<version>(GlobalDist; Cordial)` token,
-    /// the only identity claiming no form factor. roblox.com serves it the
-    /// embedded app layout as for the others (`device_identity` in
-    /// `native/init_params.cpp`).
-    RobloxApp,
+    /// `pc-windows-11`, the default until 2026-12-25, kept for a game that turns
+    /// out to need it. It contradicts what a sign-in check's window says
+    /// (ADR-063).
+    WindowsPc,
     /// Claim an Android tablet, the only way to tell the engine it is mobile
     /// (`InitParams.isTablet`). Reported to break PC features; offered as the
     /// only route to mobile-tier defaults, not recommended.
     MobileTier,
-    /// The default `pc-windows-11` identity, plus
+    /// The default identity, plus
     /// [`cordial_runtime::flags::Performance::Throughput`]:
     /// more engine worker threads and parallel prerender.
     MoreCores,
-    /// The default `pc-windows-11` identity, plus
+    /// The default identity, plus
     /// [`cordial_runtime::flags::Performance::Latency`]:
     /// fewer threads and a smaller physics batch, for a machine short of cores.
     FewerCores,
@@ -322,7 +322,7 @@ impl GraphicsOptimization {
     pub fn index(self) -> u32 {
         match self {
             GraphicsOptimization::Balanced => 0,
-            GraphicsOptimization::RobloxApp => 1,
+            GraphicsOptimization::WindowsPc => 1,
             GraphicsOptimization::MobileTier => 2,
             GraphicsOptimization::MoreCores => 3,
             GraphicsOptimization::FewerCores => 4,
@@ -332,7 +332,7 @@ impl GraphicsOptimization {
     pub fn from_index(index: u32) -> Self {
         match index {
             0 => GraphicsOptimization::Balanced,
-            1 => GraphicsOptimization::RobloxApp,
+            1 => GraphicsOptimization::WindowsPc,
             2 => GraphicsOptimization::MobileTier,
             3 => GraphicsOptimization::MoreCores,
             _ => GraphicsOptimization::FewerCores,
@@ -345,7 +345,7 @@ impl GraphicsOptimization {
     pub fn device_profile_env(self) -> Option<&'static str> {
         match self {
             GraphicsOptimization::Balanced | GraphicsOptimization::MoreCores | GraphicsOptimization::FewerCores => None,
-            GraphicsOptimization::RobloxApp => Some("roblox-app"),
+            GraphicsOptimization::WindowsPc => Some("pc-windows-11"),
             GraphicsOptimization::MobileTier => Some("android-tablet"),
         }
     }
@@ -354,7 +354,7 @@ impl GraphicsOptimization {
     /// client's own default. Same reasoning as [`Self::device_profile_env`].
     pub fn performance_env(self) -> Option<&'static str> {
         match self {
-            GraphicsOptimization::Balanced | GraphicsOptimization::RobloxApp | GraphicsOptimization::MobileTier => None,
+            GraphicsOptimization::Balanced | GraphicsOptimization::WindowsPc | GraphicsOptimization::MobileTier => None,
             GraphicsOptimization::MoreCores => Some("throughput"),
             GraphicsOptimization::FewerCores => Some("latency"),
         }
@@ -875,6 +875,19 @@ mod tests {
         // Once: the next save finds a readable file and leaves the copy alone.
         save(&p, &ShellConfig::default()).unwrap();
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), typed);
+    }
+
+    #[test]
+    fn a_saved_roblox_app_identity_is_the_default_now_and_windows_is_still_a_choice() {
+        // `roblox-app` was its own entry while the default was a Windows PC.
+        let mode = |text: &str| parse(text).expect("an object").graphics_optimization_mode;
+        assert_eq!(mode(r#"{"graphics_optimization_mode": "roblox-app"}"#), GraphicsOptimization::Balanced);
+        assert_eq!(GraphicsOptimization::Balanced.device_profile_env(), None);
+        let windows = mode(r#"{"graphics_optimization_mode": "windows-pc"}"#);
+        assert_eq!(windows.device_profile_env(), Some("pc-windows-11"));
+        for index in 0..5 {
+            assert_eq!(GraphicsOptimization::from_index(index).index(), index);
+        }
     }
 
     #[test]

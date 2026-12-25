@@ -139,8 +139,9 @@ env:
                                      blurrier
   CORDIAL_PLATFORM_NAME=<name>       what Cordial answers when the engine asks
                                      which platform it is on. Defaults to the
-                                     device profile's: Windows for pc-windows-11,
-                                     Android for android-tablet and roblox-app;
+                                     device profile's: Android for roblox-app (the
+                                     default) and android-tablet, Windows for
+                                     pc-windows-11;
                                      =Linux is the previous client. See
                                      docs/analysis/platform-identity.md
   CORDIAL_WHEEL_SCALE=<f>            scroll wheel detents per notch (default 1);
