@@ -1419,11 +1419,6 @@ fn after_freeze(
             }
         }
         freeze_recovery::Next::GiveUp => {
-            tracing::error!(
-                target: "launch",
-                "the client froze at startup {} times; giving up",
-                restarts + 1
-            );
             window.present();
             alert(window, freeze_recovery::GIVE_UP_HEADING, &freeze_recovery::give_up_body());
         }
@@ -1935,13 +1930,22 @@ fn stuck_diagnosis(before: Option<u64>, after: Option<u64>, wchan: Option<&str>)
 const STOP_POLL: Duration = Duration::from_millis(250);
 
 /// Say something went wrong in a dialog to be acknowledged, as each of these
-/// needs an action; toasts are for the good case.
+/// needs an action; toasts are for the good case. Logged too, or a report from
+/// somebody who closed the dialog has nothing about it.
 pub fn alert(parent: &gtk::Window, heading: &str, body: &str) {
+    tracing::warn!(target: "launch", "{}", alert_line(heading, body));
     // In-window, for the reason `profile_busy` gives: a toplevel dialog gives
     // focus away when it closes.
     let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
     dialog.add_response("ok", "Close");
     dialog.present(Some(parent));
+}
+
+/// What [`alert`] logs: the body's first line only. The later ones can hold the
+/// client's whole command line, or what a VPN check printed, which is often the
+/// machine's own address.
+fn alert_line(heading: &str, body: &str) -> String {
+    format!("{heading}: {}", body.lines().next().unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -1956,6 +1960,18 @@ mod tests {
             running_for: Some(Duration::from_secs(31 * 60)),
             prefix: None,
         }
+    }
+
+    #[test]
+    fn a_logged_alert_leaves_out_the_command_line_and_the_vpn_checks_output() {
+        let spawn = "Could not start /usr/bin/cordial-run: No such file or directory (os error 2)\n\n\
+                     /usr/bin/cordial-run --run 0 --join-url 'roblox://experiences/start?placeId=1818'";
+        assert_eq!(
+            alert_line("Roblox could not start", spawn),
+            "Roblox could not start: Could not start /usr/bin/cordial-run: No such file or directory (os error 2)"
+        );
+        let vpn = "its check said no. Bring the connection up.\nmy-vpn status exited 1\nIPv4: 203.0.113.7";
+        assert_eq!(alert_line("Refused", vpn), "Refused: its check said no. Bring the connection up.");
     }
 
     #[test]

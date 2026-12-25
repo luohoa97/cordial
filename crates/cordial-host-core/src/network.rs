@@ -104,6 +104,10 @@ pub enum Refusal {
     CheckFailed { command: String, code: String, detail: String },
 }
 
+/// Starts each line quoted from a check. A VPN's status often names this
+/// machine's own address, so the log redactor withholds what follows it.
+pub const CHECK_OUTPUT: &str = "[vpn check] ";
+
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -187,10 +191,10 @@ fn run_check(argv: &[String], limit: Duration) -> Result<(), Refusal> {
     let mut detail = String::new();
     for stream in [&output.stdout, &output.stderr] {
         let text = String::from_utf8_lossy(stream);
-        let text = text.trim();
-        if !text.is_empty() {
+        for line in text.trim().chars().take(600).collect::<String>().lines() {
             detail.push('\n');
-            detail.push_str(&text.chars().take(600).collect::<String>());
+            detail.push_str(CHECK_OUTPUT);
+            detail.push_str(line);
         }
     }
     Err(Refusal::CheckFailed {
@@ -371,12 +375,12 @@ mod tests {
             &dir,
             &NetworkConfig {
                 mode: Mode::VpnRequired,
-                check: vec!["sh".into(), "-c".into(), "echo tunnel is down; exit 3".into()],
+                check: vec!["sh".into(), "-c".into(), "echo tunnel is down; echo at home; exit 3".into()],
             },
         )
         .unwrap();
         let err = ensure_launchable(&dir).expect_err("a failing check must refuse");
-        assert!(err.to_string().contains("tunnel is down"), "{err}");
+        assert!(err.to_string().ends_with("\n[vpn check] tunnel is down\n[vpn check] at home"), "{err}");
         assert!(err.to_string().contains("exited 3"), "{err}");
     }
 

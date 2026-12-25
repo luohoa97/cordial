@@ -182,13 +182,22 @@ impl Meter {
         self.status.set_label("Download stopped.");
     }
 
-    /// A failure, said in full and left on screen.
+    /// A failure, said in full and left on screen. Logged here, not by each
+    /// caller: most of them did not, and the reason was gone with the window.
     pub fn failed(&self, why: &str) {
+        tracing::warn!(target: "update", "install failed: {}", loggable(why));
         self.stop_pulsing();
         self.bar.set_fraction(0.0);
         self.status.set_label(why);
         self.status.add_css_class("error");
     }
+}
+
+/// An on-screen error as one log line: its first paragraph, since what follows a
+/// blank line is advice. All of that paragraph, because "no source had a Roblox
+/// build." puts each source's reason on a line of its own.
+pub fn loggable(text: &str) -> String {
+    text.split("\n\n").next().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Marks a header-button bar that has no denominator yet, so its tick callback
@@ -314,6 +323,13 @@ mod tests {
         assert_eq!(button_tooltip(114_500_000, Some(229_000_000)), "Downloading Roblox: 50% of 229 MB");
         assert_eq!(button_tooltip(12_000_000, None), "Downloading Roblox: 12 MB so far");
         assert_eq!(button_tooltip(12_000_000, Some(0)), "Downloading Roblox: 12 MB so far");
+    }
+
+    #[test]
+    fn a_failure_is_logged_on_one_line_with_its_reasons_and_without_the_advice() {
+        let shown = "no source had a Roblox build.\n  mirror: HTTP 503\n  sober: not installed\n\nTry again later.";
+        assert_eq!(loggable(shown), "no source had a Roblox build. mirror: HTTP 503 sober: not installed");
+        assert_eq!(loggable(""), "");
     }
 
     #[test]

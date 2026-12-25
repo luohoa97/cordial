@@ -71,7 +71,7 @@ These targets replace no variable. Their lines were untargeted prints:
 | `instr`, `stats`, `devctl` | what `CORDIAL_INSTR`, `CORDIAL_COUNT_GL` and the control socket print |
 | `unanswered` | each Java member the engine asked for that Cordial does not have, and each made-up answer, once, when first hit |
 | `report` | the same list with counts, at a clean exit |
-| `cordial` | refusals to start, bad variables, and the logger itself |
+| `cordial` | refusals to start, bad variables, the logger itself, and the machine the launcher runs on |
 
 A step that succeeds is DEBUG and a step that fails is WARN or ERROR, so in a
 default log a step that is not mentioned did not fail. `CORDIAL_LOG=debug`

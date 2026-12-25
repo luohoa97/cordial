@@ -302,7 +302,7 @@ pub fn poll() {
             Event::Joined { place_id, universe_id, user_id } => {
                 tracing::info!(
                     target: "game",
-                    "joined place {place_id} (universe {universe_id}) as {user_id}"
+                    "joined place {place_id} (universe {universe_id}) user_id={user_id}"
                 );
                 {
                     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
