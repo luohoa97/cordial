@@ -344,7 +344,9 @@ because without a notification that write is all that records the sign-out.
 part-way, still deletes it and leaves a
 `.<name>.signed-out-<kind>` file beside the profiles. A new profile of that name
 turns it into the marker above. A directory removed by hand leaves none, and its
-items are picked up again.
+items are picked up again. With the keyring open, deletion also removes the
+engine's secure values for the profile. A locked deletion leaves them, and
+nothing is owed for them.
 
 **A file a failed adoption left** would be adopted over a later save, so a save
 into the keyring removes it once the item reads back, and otherwise writes the

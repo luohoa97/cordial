@@ -788,8 +788,10 @@ fn remove_with(
         keyring_unreached = kinds
             .iter()
             .try_for_each(|&kind| crate::secrets::erase_with(store, &dir, kind, ask))
-            .err()
-            .map(|e| e.to_string());
+            .map_err(|e| e.to_string())
+            // Keyed by the path too.
+            .and_then(|()| crate::secrets::erase_engine_values(&dir, ask))
+            .err();
     }
     if keyring_unreached.is_some() {
         for kind in kinds {
@@ -1071,6 +1073,35 @@ mod tests {
         let removed = remove_with("stuck", answering, &|_| Ok(None));
         assert!(matches!(removed, Err(RemoveError::Erase(_))));
         assert!(dir.exists());
+    }
+
+    #[test]
+    fn deleting_a_profile_takes_its_engine_values_and_no_other_profiles() {
+        use crate::secrets::{Ask, Store, LOCAL_STORAGE_SCHEMA};
+        let (_root, _g) = scratch("remove-values");
+        // One path begins with the whole of the other.
+        create("p");
+        create("p2");
+        let value = |name: &str| {
+            std::collections::HashMap::from([
+                ("xdg:schema".to_string(), LOCAL_STORAGE_SCHEMA.to_string()),
+                ("application".to_string(), "cordial".to_string()),
+                ("profile".to_string(), dir(name).unwrap().display().to_string()),
+                ("user".to_string(), "1".to_string()),
+                ("key".to_string(), "K".to_string()),
+            ])
+        };
+        let items = std::cell::RefCell::new(vec![value("p"), value("p2")]);
+        // A search matches items that have every attribute asked for, exactly.
+        let keyring = |request| {
+            if let Ask::Remove(wanted) = request {
+                items.borrow_mut().retain(|item| !wanted.iter().all(|(k, v)| item.get(k) == Some(v)));
+            }
+            Ok(None)
+        };
+        let removed = remove_with("p", || (Store::Keyring, None), &keyring).unwrap();
+        assert_eq!(removed, Removed::default());
+        assert_eq!(*items.borrow(), [value("p2")]);
     }
 
     /// **Needs a session bus and a Secret Service**, and writes one entry

@@ -427,6 +427,12 @@ pub(crate) fn erase_with(store: Store, dir: &Path, kind: Kind, ask: &dyn Fn(Ask)
     Ok(())
 }
 
+/// Remove the engine's secure values for a profile. A search matches whole
+/// attribute values, so a path that begins with this one is not matched.
+pub(crate) fn erase_engine_values(dir: &Path, ask: &dyn Fn(Ask) -> Answer) -> Result<(), String> {
+    ask(Ask::Remove(choice::local_attributes(dir))).map(drop)
+}
+
 /// Where a session is kept, for a startup line to name.
 pub fn where_kept(store: Store, dir: &Path, kind: Kind) -> String {
     match store {

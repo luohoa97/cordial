@@ -127,7 +127,7 @@ pub(super) fn change_with(
     Ok(())
 }
 
-fn local_attributes(dir: &Path) -> HashMap<String, String> {
+pub(super) fn local_attributes(dir: &Path) -> HashMap<String, String> {
     HashMap::from([
         ("xdg:schema".to_string(), LOCAL_STORAGE_SCHEMA.to_string()),
         ("application".to_string(), "cordial".to_string()),
