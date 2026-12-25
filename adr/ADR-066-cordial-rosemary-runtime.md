@@ -97,7 +97,10 @@ joined two games.
   file list to verify against and test channels are not supported.
   `DeployHistory.txt` is public but since March 2026 names most past builds
   `version-hidden`, so **an older macOS build cannot be fetched, only the
-  current one**; rolling back means keeping what was downloaded.
+  current one**; rolling back means keeping what was downloaded. (Lines before
+  March 2026 still name the key, and the 0.711 and 0.712 archives answered 206
+  on 2026-12-18, so those could be fetched by key. Nothing in Cordial reads the
+  file.)
   The bundle's executable is a thin x86-64 Mach-O, so an aarch64 host depends on
   Rosemary emulating it, which is unmeasured.
 - **Verifying the client.** `cordial_update::mac::codesign::verify_slice`

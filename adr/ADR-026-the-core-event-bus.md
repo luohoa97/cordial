@@ -174,8 +174,7 @@ It misses events, and the loss is counted rather than silent.
   `  plugin <id>: <n> core event(s) dropped, its queue was full` for each. A
   plugin that has already exited is not listed — its listener went with it — so
   "no drops reported" is a weaker claim than it looks for a plugin that died
-  mid-run. (`Session::dropped_by_plugin()` is the same thing on the host nobody
-  runs, and has no non-test caller.)
+  mid-run.
 - `plugin_host::flush_core_events(limit)` waits, bounded, for queued pushes to
   reach every plugin. `limit` is applied **per plugin**, not to the call as a
   whole, so the worst case is `limit` multiplied by the number of running

@@ -95,7 +95,6 @@ Passing the broker is not the same as reaching an effect. Refusals that come fro
 | `scheme "file" is refused; only http and https may be opened` | `url.open` with a scheme other than `http`/`https`. |
 | `"../../etc" must be a path inside the plugin's own directory` | `assets.override` with an absolute or `..` path. |
 | `Discord is not running` | `presence.set` with no Discord IPC socket answering. |
-| `no broker wired for "flags.set"` | Only from `cordial_plugins::host::Session`, the test host. The client's own host in `plugin_host.rs` serves it. |
 
 An `error` is used for an unwired method rather than `denied`, so you are not sent looking for a permission that was never the problem. Each method's own refusals are on its page: [flags](/plugin-api/flags), [surface](/plugin-api/surface).
 

@@ -68,15 +68,9 @@ The loss is counted, not silent.
 | Queue full | The event is dropped and that plugin's counter incremented. The plugin is not told and a push has no sequence number. |
 | Reporting | The client prints `  plugin <id>: <n> core event(s) dropped, its queue was full` at exit. A plugin that already exited is not listed. |
 | Shutdown flush | `flush_core_events(limit)` waits up to `limit` per plugin. The client uses 500 ms, then prints `  plugins: a plugin did not read its queue within 500 ms; exiting without it`. |
-| Measured | In `host.rs`'s own test, 4000 events of 4 KiB published in about 6 ms, 3735 dropped and counted, consumer far behind. That shows the publisher's cost does not track the reader's speed. It does not show a genuinely wedged consumer was survived. |
+| Measured | In a test of the same queue, 4000 events of 4 KiB published in about 6 ms, 3735 dropped and counted, consumer far behind. That shows the publisher's cost does not track the reader's speed. It does not show a genuinely wedged consumer was survived. |
 
 Write a plugin that expects to miss things. One needing exactly-once delivery should ask Cordial for state instead.
-
-<Note>
-
-The repository has two plugin hosts. `crates/cordial-runtime/src/plugin_host.rs` is the one `cordial-run` starts and the one whose messages and limits this page quotes. `cordial_plugins::host::Session` has the same shape and is constructed only in that crate's tests.
-
-</Note>
 
 ## Plugin-declared events
 
