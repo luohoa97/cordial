@@ -141,6 +141,12 @@ class Limits(unittest.TestCase):
         d = build(release(body=body))["embeds"][0]["description"]
         self.assertEqual(d.split("\n\n**[Read")[0].count("```") % 2, 0)
 
+    def test_closing_a_cut_fence_stays_within_the_limit(self):
+        for width in range(1, 60):
+            with self.subTest(width=width):
+                body = "intro\n\n```\n" + ("x" * width + "\n") * 4000 + "```\n"
+                self.check(build(release(body=body)))
+
     def test_cut_prefers_a_line_boundary(self):
         body = "\n".join(f"line number {i:04d}" for i in range(1000))
         d = build(release(body=body))["embeds"][0]["description"]
