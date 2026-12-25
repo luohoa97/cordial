@@ -163,7 +163,7 @@ pub fn native_descriptors(apk: &Path) -> Result<HashMap<String, String>, String>
     let mut ambiguous = Vec::new();
     for i in 0..zip.len() {
         let mut e = zip.by_index(i).map_err(|e| e.to_string())?;
-        let n = e.name().to_owned();
+        let n = e.name().map_err(|e| e.to_string())?.into_owned();
         if !(n.starts_with("classes") && n.ends_with(".dex") && !n.contains('/')) {
             continue;
         }

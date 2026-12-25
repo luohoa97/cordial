@@ -14,7 +14,9 @@ tracing = "0.1"
 # The same client `cordial-runtime::client_settings` already uses for Roblox's
 # settings CDN, so this adds an edge to an already-resolved dependency rather
 # than a second HTTP stack with a second TLS story.
-ureq = "3.3.0"
+# Below 3.6 because its default TLS provider there is `aws-lc-rs`, a second crypto library built
+# from C beside the `ring` already here. Cargo picks one version, so this holds for every crate.
+ureq = ">=3.3.0, <3.6"
 # A real URL parser, for the allow-list in `url_policy`. Already in the tree as
 # ureq's own dependency, so this makes a direct user of a crate that is present
 # rather than adding one. String matching is not an option there: the host of
@@ -35,7 +37,7 @@ ring = "0.17"
 # An APK is a zip, and every refusal in ADR-014's list is about zips. Same
 # version and the same minimal feature set `cordial-runtime` and
 # `cordial-shell` already pin.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # `org.freedesktop.NetworkManager`'s `Metered` property, on the system bus.
 # Same mechanism as GameMode and the Secret Service, and the same version
 # `cordial-plugins` and `cordial-runtime` already pin.
