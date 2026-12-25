@@ -722,9 +722,21 @@ frame_scope_probe`, against a page with one same-origin `srcdoc` child:
 
 A nested frame does receive the script under `AllFrames`, and can reach
 `window.webkit.messageHandlers`: handlers are registered per script world, not
-per frame. `AllFrames` is WebKitGTK's documented default. Cordial narrows to
-`TopFrame` because `script-message-received` does not say which frame sent a
-message.
+per frame. `AllFrames` is WebKitGTK's documented default.
+
+**This section used to conclude that `TopFrame` kept the bridge out of nested
+frames, and that was wrong.** `TopFrame` only decides where Cordial's script
+runs. The handlers were registered in the page's own script world, which every
+frame has, and `script-message-received` does not say which frame sent a message.
+
+Since 2026-12-25 the handlers are registered in a script world of Cordial's own
+(`BRIDGE_WORLD` in `webview.rs`), where only a relay in the top frame runs. The
+page calls `__globalRobloxAndroidBridge__.executeRoblox` as before, and no frame
+of a page has `window.webkit`, as in any other WebKitGTK window. The iOS app's
+`RobloxWKHybrid` handler is no longer offered: it can only be reached through
+`window.webkit`, and no page here was ever seen to ask for it.
+`web_bridge_answers_the_page_and_no_frame_inside_it` in
+`crates/cordial-window/tests/webview_window.rs` holds this.
 
 ## 12. `about:` frames and the sign-in security check (2026-12-13)
 

@@ -1,9 +1,9 @@
 //! Does a WebKitGTK user script reach a nested frame, and can that frame use
 //! `window.webkit.messageHandlers`?
 //!
-//! `webview.rs` injects the bridge shim with `TopFrame` although `AllFrames` is
-//! the default, and the documentation does not settle either question. The
-//! result is in `docs/analysis/webview-surface.md` section 11.
+//! The documentation settles neither question. Both answers are yes, which is why
+//! `webview.rs` registers the bridge in a script world of its own. The result is
+//! in `docs/analysis/webview-surface.md` section 11.
 //!
 //! ```bash
 //! cargo run -p cordial-window --features webview --example frame_scope_probe
@@ -88,8 +88,8 @@ fn main() {
     if all.iter().any(|s| s == "nested") {
         println!(
             "ANSWER: a nested frame both receives the script and can reach the\n\
-             handler. Cordial's TopFrame choice is therefore what keeps the\n\
-             bridge out of iframes, and AllFrames would put it there."
+             handler, so TopFrame alone does not keep a handler away from\n\
+             iframes. Only a script world of its own does."
         );
     } else if all.len() == top.len() {
         println!(
