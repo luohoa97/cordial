@@ -149,12 +149,12 @@ pub fn canvas_size() -> (i32, i32) {
 }
 
 /// Physical pixels per logical unit for the open window, or `1` when there is
-/// no window or the backend is X11 (whose windows are sized in logical units by
-/// Xwayland and upscaled by the compositor).
+/// no window. On X11 it is the desktop's `Xft.dpi`, so it stays `1` where a
+/// compositor upscales Xwayland windows itself and publishes 96.
 pub fn display_scale() -> f32 {
     match backend() {
         Backend::Wayland => wayland::current().map_or(1.0, |w| w.scale()),
-        Backend::X11 => 1.0,
+        Backend::X11 => window::current().map_or(1.0, |w| w.scale()),
     }
 }
 

@@ -42,6 +42,8 @@ struct Xlib {
     send_event: unsafe extern "C" fn(Display, Window, c_int, c_long, *mut c_void) -> c_int,
     sync: unsafe extern "C" fn(Display, c_int) -> c_int,
     store_name: unsafe extern "C" fn(Display, Window, *const c_char) -> c_int,
+    /// A value from the server's resource database. Xlib owns the string.
+    get_default: unsafe extern "C" fn(Display, *const c_char, *const c_char) -> *const c_char,
     flush: unsafe extern "C" fn(Display) -> c_int,
     destroy_window: unsafe extern "C" fn(Display, Window) -> c_int,
     // ---- input, added for keyboard/mouse delivery ----
@@ -112,6 +114,7 @@ impl Xlib {
                 create_simple_window: lib.function(c"XCreateSimpleWindow")?,
                 map_window: lib.function(c"XMapWindow")?,
                 store_name: lib.function(c"XStoreName")?,
+                get_default: lib.function(c"XGetDefault")?,
                 flush: lib.function(c"XFlush")?,
                 destroy_window: lib.function(c"XDestroyWindow")?,
                 select_input: lib.function(c"XSelectInput")?,
@@ -162,6 +165,8 @@ pub struct HostWindow {
     input: Mutex<InputState>,
     pointer_lock: Mutex<PointerLockState>,
     fullscreen: AtomicBool,
+    /// Pixels per logical unit, read once at `open`. See [`scale_from_xft_dpi`].
+    scale: f32,
     /// Whether the server reports auto-repeat as presses alone. If not, a
     /// repeat's release has to be recognised by its neighbour, see
     /// [`is_autorepeat_pair`].
@@ -375,62 +380,95 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
         return p;
     };
 
-    #[repr(C)]
-    struct XineramaScreenInfo {
-        screen_number: c_int,
-        x_org: i16,
-        y_org: i16,
-        width: i16,
-        height: i16,
-    }
-
-    // SAFETY: libXinerama and its one query, declared with its `Xinerama.h` signature.
-    unsafe {
-        let Ok(lib) = HostLibrary::open(c"libXinerama.so.1") else {
-            tracing::warn!(target: "window", "CORDIAL_MONITOR needs libXinerama; ignoring");
-            return p;
-        };
-        type Query = unsafe extern "C" fn(Display, *mut c_int) -> *mut XineramaScreenInfo;
-        let Ok(query) = lib.function::<Query>(c"XineramaQueryScreens") else {
-            return p;
-        };
-        // The caller already has a display open; re-opening here would be a
-        // second connection for one query, so this runs against the same one.
-        let d = CURRENT_DISPLAY.load(std::sync::atomic::Ordering::Relaxed);
-        if d == 0 {
+    let list = match monitors() {
+        Ok(list) if !list.is_empty() => list,
+        Ok(_) => return p,
+        Err(e) => {
+            tracing::warn!(target: "window", "CORDIAL_MONITOR ignored: {e}");
             return p;
         }
+    };
+    let m = list.get(want).unwrap_or_else(|| {
+        tracing::warn!(
+            target: "window",
+            "CORDIAL_MONITOR={want} but only {} monitor(s); using the first", list.len()
+        );
+        &list[0]
+    });
+    p.monitor = Some(want.min(list.len() - 1) as c_long);
+    if p.fullscreen {
+        // Cover the monitor exactly, which pins fullscreen to it.
+        p.x = m.x_org as c_int;
+        p.y = m.y_org as c_int;
+        p.width = m.width as c_int;
+        p.height = m.height as c_int;
+    } else {
+        // Clamped at the origin so an oversized window still starts
+        // on-screen rather than off the top-left of its monitor.
+        p.x = m.x_org as c_int + ((m.width as c_int - win_w) / 2).max(0);
+        p.y = m.y_org as c_int + ((m.height as c_int - win_h) / 2).max(0);
+    }
+    p
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct XineramaScreenInfo {
+    screen_number: c_int,
+    x_org: i16,
+    y_org: i16,
+    width: i16,
+    height: i16,
+}
+
+/// Every monitor, on the display `open` holds. Empty when Xinerama is off.
+fn monitors() -> Result<Vec<XineramaScreenInfo>, String> {
+    let d = CURRENT_DISPLAY.load(std::sync::atomic::Ordering::Relaxed);
+    if d == 0 {
+        return Ok(Vec::new());
+    }
+    // SAFETY: libXinerama and its one query, declared with its `Xinerama.h`
+    // signature, on a display that is never closed. The array is read before
+    // anything else can touch it, and Xlib's allocation is left to the process:
+    // this runs once or twice, at startup.
+    unsafe {
+        let lib = HostLibrary::open(c"libXinerama.so.1")?;
+        type Query = unsafe extern "C" fn(Display, *mut c_int) -> *mut XineramaScreenInfo;
+        let query = lib.function::<Query>(c"XineramaQueryScreens")?;
         let mut n: c_int = 0;
         let screens = query(d as Display, &mut n);
         if screens.is_null() || n <= 0 {
-            return p;
+            return Ok(Vec::new());
         }
-        let list = std::slice::from_raw_parts(screens, n as usize);
-        let m = match list.get(want) {
-            Some(m) => m,
-            None => {
-                tracing::warn!(
-                    target: "window",
-                    "CORDIAL_MONITOR={want} but only {n} monitor(s); using the first"
-                );
-                &list[0]
-            }
-        };
-        p.monitor = Some(want.min(n as usize - 1) as c_long);
-        if p.fullscreen {
-            // Cover the monitor exactly, which pins fullscreen to it.
-            p.x = m.x_org as c_int;
-            p.y = m.y_org as c_int;
-            p.width = m.width as c_int;
-            p.height = m.height as c_int;
-        } else {
-            // Clamped at the origin so an oversized window still starts
-            // on-screen rather than off the top-left of its monitor.
-            p.x = m.x_org as c_int + ((m.width as c_int - win_w) / 2).max(0);
-            p.y = m.y_org as c_int + ((m.height as c_int - win_h) / 2).max(0);
-        }
-        p
+        Ok(std::slice::from_raw_parts(screens, n as usize).to_vec())
     }
+}
+
+/// The desktop's scale from `Xft.dpi`, which is where X11 desktops publish it and
+/// what Qt, Chromium and Firefox read: 96 is 100%. X11 has no scale per monitor.
+///
+/// Never below 1: a low value is a font preference or a monitor's true dpi, not
+/// a request for a smaller interface.
+fn scale_from_xft_dpi(value: &str) -> Option<f32> {
+    let dpi = value.trim().parse::<f32>().ok().filter(|d| d.is_finite() && *d > 0.0)?;
+    Some((dpi / 96.0).clamp(1.0, 8.0))
+}
+
+/// The pixel size for a window asked for in logical units, kept within
+/// `monitor` (pixels). The window has to grow with the density: alone, a higher
+/// density lays Roblox out on a fraction of the window and everything is huge.
+/// At scale 1 the size is the caller's, untouched.
+fn scaled_size(logical: (u32, u32), scale: f32, monitor: Option<(i32, i32)>) -> (c_int, c_int) {
+    let logical = (logical.0 as i32, logical.1 as i32);
+    if scale == 1.0 {
+        return logical;
+    }
+    let to = |v: i32, by: f32| (v as f32 * by).round() as i32;
+    let (w, h) = match monitor {
+        Some((mw, mh)) => cordial_window_policy::fit_within(logical, (to(mw, 1.0 / scale), to(mh, 1.0 / scale))),
+        None => logical,
+    };
+    (to(w, scale), to(h, scale))
 }
 
 /// The open display, so `window_origin` can query monitors on the same
@@ -650,7 +688,16 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
     let detectable_autorepeat = unsafe { use_detectable_autorepeat(&xlib, display) };
 
     CURRENT_DISPLAY.store(display as usize, std::sync::atomic::Ordering::Relaxed);
-    let place = placement(width as c_int, height as c_int);
+    // SAFETY: `display` is open, and the names are NUL-terminated. The string is
+    // Xlib's and is copied before anything else can call into it.
+    let xft_dpi = unsafe {
+        let v = (xlib.get_default)(display, c"Xft".as_ptr(), c"dpi".as_ptr());
+        (!v.is_null()).then(|| std::ffi::CStr::from_ptr(v).to_string_lossy().into_owned())
+    };
+    let scale = xft_dpi.as_deref().and_then(scale_from_xft_dpi).unwrap_or(1.0);
+    let sizes: Vec<_> = monitors().unwrap_or_default().iter().map(|m| (m.width as i32, m.height as i32)).collect();
+    let (width, height) = scaled_size((width, height), scale, cordial_window_policy::smallest_monitor(&sizes));
+    let place = placement(width, height);
     // Always logged: it tells a wrong computation from a window manager that
     // ignored the position.
     tracing::debug!(
@@ -690,6 +737,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         }),
         pointer_lock: Mutex::new(PointerLockState::new()),
         fullscreen: AtomicBool::new(place.fullscreen),
+        scale,
         detectable_autorepeat,
     };
     // X11 core input has no touch and nothing here binds XInput2's, so no
@@ -729,6 +777,11 @@ impl HostWindow {
     /// than poll for it.
     pub fn connection_fd(&self) -> c_int {
         self.conn_fd
+    }
+
+    /// Pixels per logical unit, from the desktop's `Xft.dpi`.
+    pub fn scale(&self) -> f32 {
+        self.scale
     }
 
     pub fn geometry(&self) -> (i32, i32, i32) {
@@ -1314,7 +1367,12 @@ impl HostWindow {
                         );
                     }
 
-                    super::input::pass_mouse_move_delta(cx as f32, cy as f32, dx as f32, dy as f32);
+                    // A pixel here is about one count of the mouse whatever the
+                    // desktop's scale, unlike Wayland's motion, which grows with
+                    // it. Undo the division by density on the way out, or the
+                    // camera turns half as fast at 200%.
+                    let [dx, dy] = [dx, dy].map(|v| v as f32 * super::density_scale());
+                    super::input::pass_mouse_move_delta(cx as f32, cy as f32, dx, dy);
 
                     let mut state = self.pointer_lock.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -1833,6 +1891,28 @@ fn keysym_text_fallback(lookup_len: c_int, x11_state: c_uint, keysym: c_ulong) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xft_dpi_is_a_scale_and_never_shrinks_the_interface() {
+        assert_eq!(scale_from_xft_dpi("96"), Some(1.0));
+        assert_eq!(scale_from_xft_dpi(" 192\n"), Some(2.0));
+        assert_eq!(scale_from_xft_dpi("120.0"), Some(1.25));
+        assert_eq!(scale_from_xft_dpi("75"), Some(1.0));
+        for bad in ["", "0", "-96", "nan", "inf", "large"] {
+            assert_eq!(scale_from_xft_dpi(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_scaled_window_keeps_its_logical_size_and_fits_the_monitor() {
+        let hd = (1280, 720);
+        assert_eq!(scaled_size(hd, 2.0, Some((3840, 2160))), (2560, 1440));
+        // 1920x1080 at 150% is 1280x720 logical, so the panel allowance applies.
+        assert_eq!(scaled_size(hd, 1.5, Some((1920, 1080))), (1776, 936));
+        assert_eq!(scaled_size(hd, 2.0, None), (2560, 1440));
+        // Unscaled is as it always was, even on a monitor too small for it.
+        assert_eq!(scaled_size(hd, 1.0, Some((1024, 768))), (1280, 720));
+    }
 
     #[test]
     fn an_event_buffer_reads_back_what_xlib_lays_out() {

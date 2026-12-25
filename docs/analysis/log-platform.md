@@ -1416,6 +1416,17 @@ through a hidden KWin, matching pictures one full turn apart, four sweeps a laun
 Every sweep was within 0.4 of these. `INFERRED`: up and down, third person and an
 unlocked pointer, which end in the same call.
 
+**X11 needs the opposite care.** There a captured pointer moves in X pixels, about
+one for each count of the mouse whatever `Xft.dpi` says, so dividing by the density
+slows the camera down. Measured the same way with XTest on a hidden Xwayland, three
+sweeps in one launch each, all within 0.2:
+
+| Build | `Xft.dpi` | Density | X pixels for a full turn |
+|---|---|---|---|
+| density follows `Xft.dpi`, delta divided | 192 | 2 | **1440** |
+| delta multiplied back | 192 | 2 | 720 |
+| delta multiplied back | 96 | 1 | 720 |
+
 `CORDIAL_RENDER_SCALE=75%`, which Settings' Render scale row sends, is a share of
 the output's scale where a bare number replaces it. Canvas and density still move
 together, so the interface keeps its size, and the caveat below about moving to
