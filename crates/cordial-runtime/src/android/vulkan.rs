@@ -798,6 +798,12 @@ extern "C" fn vk_create_device(
         #[cfg(all(feature = "vr", target_arch = "x86_64"))]
         CREATED_DEVICE.store(device as usize, std::sync::atomic::Ordering::Relaxed);
         super::vulkan_etc::device_created(physical_device, device);
+        STRIP_RELAXED_PRECISION.store(
+            device_identity(physical_device)
+                .is_some_and(|id| cordial_host_core::nvidia::relaxed_precision_crashes(&id.gate))
+                && std::env::var_os("CORDIAL_KEEP_RELAXED_PRECISION").is_none(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
     rc
 }
@@ -1755,9 +1761,50 @@ extern "C" fn vk_get_physical_device_format_properties(
 /// engine asks first — see the two call sites above.
 static HOST_CREATE_SHADER_MODULE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Counted, not altered: see [`vk_get_physical_device_format_properties`] for
-/// why a passthrough counter belongs here rather than a guess read off the
-/// binary or mocktail's shader-multithreading flag.
+/// Whether the engine's device needs [`without_relaxed_precision`]. One slot, as
+/// for [`PHYSICAL_DEVICE`].
+static STRIP_RELAXED_PRECISION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `VkShaderModuleCreateInfo`, laid out as the specification defines it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkShaderModuleCreateInfo {
+    s_type: i32,
+    p_next: *const c_void,
+    flags: u32,
+    code_size: usize,
+    p_code: *const u32,
+}
+
+/// A copy of the shader for a driver that crashes on `RelaxedPrecision`
+/// ([`cordial_host_core::nvidia::relaxed_precision_crashes`], ADR-046). The
+/// `Vec` owns the code the returned structure points at. `None` leaves the
+/// engine's own to be passed on.
+fn without_relaxed_precision(create_info: *const c_void) -> Option<(VkShaderModuleCreateInfo, Vec<u32>)> {
+    // SAFETY: the caller passes a valid `VkShaderModuleCreateInfo` or null.
+    let info = unsafe { (create_info as *const VkShaderModuleCreateInfo).as_ref() }?;
+    if info.p_code.is_null() || !info.p_code.is_aligned() || info.code_size % 4 != 0 {
+        return None;
+    }
+    // SAFETY: `code_size` bytes at `p_code` are the caller's to promise, and the
+    // alignment `u32` needs was checked above.
+    let code = unsafe { std::slice::from_raw_parts(info.p_code, info.code_size / 4) };
+    let (code, removed) = cordial_host_core::nvidia::strip_relaxed_precision(code)?;
+    // Once, at the first shader: it is there to prove this ran, and the crash it
+    // works around leaves no later moment to print a total.
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        tracing::info!(
+            target: "vulkan",
+            "removing RelaxedPrecision from shaders, which this NVIDIA driver crashes on \
+             ({removed} in the first one); CORDIAL_KEEP_RELAXED_PRECISION=1 turns this off"
+        );
+    });
+    Some((VkShaderModuleCreateInfo { code_size: code.len() * 4, p_code: code.as_ptr(), ..*info }, code))
+}
+
+/// Counted, and altered only for a driver that crashes on what the engine sends:
+/// see [`without_relaxed_precision`].
 extern "C" fn vk_create_shader_module(
     device: *mut c_void,
     create_info: *const c_void,
@@ -1771,7 +1818,12 @@ extern "C" fn vk_create_shader_module(
     type Fn_ = extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32;
     // SAFETY: resolved from the host loader for exactly this name.
     let f: Fn_ = unsafe { std::mem::transmute(f) };
-    let rc = f(device, create_info, allocator, out);
+    let stripped = STRIP_RELAXED_PRECISION
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .then(|| without_relaxed_precision(create_info))
+        .flatten();
+    let info = stripped.as_ref().map_or(create_info, |(info, _code)| info as *const _ as *const c_void);
+    let rc = f(device, info, allocator, out);
     if rc == VK_SUCCESS {
         super::glcount::CREATE_SHADER_MODULE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
