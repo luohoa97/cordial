@@ -376,8 +376,8 @@ fn the_file_store_never_asks_the_keyring() {
     save_with(Store::File, &dir, Kind::Cookies, "a login", &ask).unwrap();
     erase_with(Store::File, &dir, Kind::Cookies, &ask).unwrap();
     assert_eq!(load_with(Store::File, &dir, Kind::Cookies, &ask), None);
-    save_with(Store::File, &dir, Kind::Cookies, "another", &ask).unwrap();
-    assert_eq!(load_with(Store::File, &dir, Kind::Cookies, &ask).as_deref(), Some("another"));
+    save_with(Store::File, &dir, Kind::Cookies, SIGNED_IN, &ask).unwrap();
+    assert_eq!(load_with(Store::File, &dir, Kind::Cookies, &ask).as_deref(), Some(SIGNED_IN));
 }
 
 #[test]
@@ -388,4 +388,53 @@ fn moving_into_the_keyring_keeps_a_sign_outs_marker() {
     super::choice::remove_old(&dir, Store::Keyring).unwrap();
     assert!(is_marker(&dir.join("identity")));
     assert!(!dir.join("cookies").exists());
+}
+
+/// Cookie stores in the shape `cookies.rs` writes, signed in and not.
+const SIGNED_IN: &str = "roblox.com\tGuestData=UserID=1; .ROBLOSECURITY=fake\n";
+const SIGNED_OUT: &str = "roblox.com\tGuestData=UserID=-1; RBXEventTrackerV2=x\n";
+
+#[test]
+fn a_launch_that_never_saw_the_login_does_not_replace_it() {
+    let dir = scratch("guest");
+    let fake = Fake::holding(SIGNED_IN);
+    let ask = |request| fake.ask(request);
+    // `auto` with a locked keyring is `File`: the engine's signed-out jar is saved.
+    save_with(Store::File, &dir, Kind::Cookies, SIGNED_OUT, &ask).unwrap();
+    for _launch in 0..2 {
+        assert_eq!(load_with(Store::Keyring, &dir, Kind::Cookies, &ask).as_deref(), Some(SIGNED_IN));
+    }
+    assert!(!dir.join("cookies").exists());
+}
+
+#[test]
+fn a_sign_out_outlasts_the_signed_out_jar_saved_after_it() {
+    let dir = scratch("guest-after");
+    let fake = Fake::holding(SIGNED_IN);
+    let ask = |request| fake.ask(request);
+    save_with(Store::File, &dir, Kind::Cookies, SIGNED_IN, &ask).unwrap();
+    erase_with(Store::File, &dir, Kind::Cookies, &ask).unwrap();
+    // The flush that follows a sign-out.
+    save_with(Store::File, &dir, Kind::Cookies, SIGNED_OUT, &ask).unwrap();
+    assert_eq!(load_with(Store::Keyring, &dir, Kind::Cookies, &ask), None);
+    assert!(fake.item.borrow().is_none(), "the login signed out of must be removed");
+}
+
+#[test]
+fn moving_into_the_keyring_does_not_replace_a_login_with_a_signed_out_jar() {
+    let dir = scratch("guest-move");
+    let fake = Fake::holding(SIGNED_IN);
+    let ask = |request| fake.ask(request);
+    std::fs::write(dir.join("cookies"), SIGNED_OUT).unwrap();
+    super::choice::copy_to_keyring(&dir, &ask).unwrap();
+    assert_eq!(*fake.item.borrow(), Some(encode_keyring(SIGNED_IN)));
+}
+
+#[test]
+fn a_snapshot_looks_past_a_signed_out_jar_as_a_load_does() {
+    let dir = scratch("guest-snapshot");
+    std::fs::write(dir.join("cookies"), SIGNED_OUT).unwrap();
+    let request = SnapshotRequest { store: Store::Keyring, profile_dir: &dir, kind: Kind::Cookies, max_bytes: 1024 };
+    let seen = snapshot_with(request, |_| Ok(Some(SIGNED_IN.to_string())));
+    assert_eq!(seen.as_deref(), Some(SIGNED_IN.as_bytes()));
 }

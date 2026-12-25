@@ -213,6 +213,16 @@ fn is_marker(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.len() == 0)
 }
 
+/// Whether a body holds a signed-in session. Only cookies can be without one:
+/// an identity is never written for nobody. The engine's jar is not empty while
+/// signed out, so being there says nothing.
+fn holds_session(kind: Kind, body: &str) -> bool {
+    kind != Kind::Cookies
+        || body
+            .split(['\t', '\n', ';'])
+            .any(|pair| pair.trim_start().strip_prefix(".ROBLOSECURITY=").is_some_and(|value| !value.is_empty()))
+}
+
 fn load_with(store: Store, dir: &Path, kind: Kind, ask: &dyn Fn(Ask) -> Answer) -> Option<String> {
     match store {
         // Neither read nor deleted: whoever asked for keyring-or-nothing asked
@@ -266,8 +276,9 @@ fn load_with(store: Store, dir: &Path, kind: Kind, ask: &dyn Fn(Ask) -> Answer) 
 /// Read exactly what a runtime load would consume, without changing storage.
 ///
 /// The keyring runtime adopts a readable plaintext file before consulting the
-/// service. Routing follows that precedence but deliberately leaves the file
-/// and keyring untouched. Missing, locked, malformed and oversized values all
+/// service, unless the file is signed out and the service's copy is not. Routing
+/// follows that precedence but deliberately leaves the file and keyring
+/// untouched. Missing, locked, malformed and oversized values all
 /// fail closed.
 pub fn snapshot(request: SnapshotRequest<'_>) -> Option<Vec<u8>> {
     snapshot_with(request, read_keyring)
@@ -278,6 +289,7 @@ fn snapshot_with(
     keyring_read: impl FnOnce(&HashMap<String, String>) -> Result<Option<String>, String>,
 ) -> Option<Vec<u8>> {
     let file = || read_bounded(&request.profile_dir.join(request.kind.name()), request.max_bytes);
+    let signed_in = |bytes: &[u8]| holds_session(request.kind, &String::from_utf8_lossy(bytes));
     match request.store {
         Store::None => None,
         Store::File => match file() {
@@ -286,7 +298,14 @@ fn snapshot_with(
         },
         Store::Keyring => match file() {
             // Empty is a sign-out: the keyring behind it is not read.
-            BoundedRead::Present(bytes) => (!bytes.is_empty()).then_some(bytes),
+            BoundedRead::Present(bytes) if bytes.is_empty() => None,
+            BoundedRead::Present(bytes) if signed_in(&bytes) => Some(bytes),
+            BoundedRead::Present(bytes) => match keyring_read(&attributes(request.profile_dir, request.kind)) {
+                Ok(Some(kept)) if kept.len() <= request.max_bytes && signed_in(kept.as_bytes()) => {
+                    Some(kept.into_bytes())
+                }
+                _ => Some(bytes),
+            },
             BoundedRead::TooLarge => None,
             BoundedRead::Unavailable => {
                 let body = keyring_read(&attributes(request.profile_dir, request.kind)).ok()??;
@@ -306,6 +325,9 @@ pub fn save(store: Store, dir: &Path, kind: Kind, body: &str) -> std::io::Result
 fn save_with(store: Store, dir: &Path, kind: Kind, body: &str, ask: &dyn Fn(Ask) -> Answer) -> std::io::Result<()> {
     match store {
         Store::None => Ok(()),
+        // The flush that follows a sign-out has a signed-out jar, which would
+        // take the marker's place and with it the sign-out.
+        Store::File if is_marker(&dir.join(kind.name())) && !holds_session(kind, body) => Ok(()),
         Store::File => write_private(dir, kind.name(), body),
         Store::Keyring => {
             let attrs = attributes(dir, kind);

@@ -329,6 +329,12 @@ writes. A keyring that is locked or absent is neither read nor emptied.
 means signed out: nothing falls back past it, and the next launch that reaches
 the keyring removes the item and then the file.
 
+**A signed-out jar does not replace a login.** The engine's jar holds cookies
+while signed out too, so a launch with the keyring locked writes a `cookies`
+file, and adopting it used to overwrite the signed-in item. A file without
+`.ROBLOSECURITY` is now discarded when the item has one. A sign-out still wins:
+the flush after it leaves the empty marker in place.
+
 **Keyed by the profile's full path, not its name.** Every agent and every test
 in this repository is told to run under its own `XDG_DATA_HOME`, and every one
 of those roots contains a profile called `default`. Keying on the name would let
