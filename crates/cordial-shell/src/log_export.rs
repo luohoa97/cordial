@@ -14,7 +14,8 @@
 //! What is removed, in the order applied to each line:
 //!
 //! - lines about the saved session (targets `cookies` and `identity`, or those
-//!   words in brackets) and the text of chat channels (`[FLog::...Chat...]`) are replaced by a marker;
+//!   words in brackets) and the text of chat channels (`[FLog::...Chat...]`, and the same under
+//!   `DFLog` and `SFLog`) are replaced by a marker;
 //! - ids and names already learned, wherever they appear; the home directory
 //!   as `~`; `/home/<name>` as `/home/<user>`; profile names under
 //!   `instances/`, which are routinely the account's name;
@@ -502,12 +503,15 @@ fn replace_after(text: &str, marker: &str, with: &str) -> String {
     out
 }
 
-/// `[FLog::...]` for a channel that carries what people said, or `None`.
+/// The line up to and including its channel, if that channel carries what
+/// people said, or `None`. Dynamic and synced channels print as `DFLog` and
+/// `SFLog`. The earliest match wins, so a tag typed into a message is not kept.
 fn chat_prefix(line: &str) -> Option<&str> {
-    let p = line.find("[FLog::")?;
-    let close = p + line[p..].find(']')?;
-    let channel = line[p + 7..close].to_ascii_lowercase();
-    channel.contains("chat").then(|| &line[..=close])
+    line.match_indices('[').find_map(|(p, _)| {
+        let tag = ["[FLog::", "[DFLog::", "[SFLog::"].into_iter().find(|t| line[p..].starts_with(t))?;
+        let close = p + line[p..].find(']')?;
+        line[p + tag.len()..close].to_ascii_lowercase().contains("chat").then(|| &line[..=close])
+    })
 }
 
 /// A log file chosen for the archive.
