@@ -271,6 +271,16 @@ fn present_with_size(dialog: &adw::Dialog, parent: &impl IsA<gtk4::Widget>) {
     }
 }
 
+/// Give GTK the font resolution it takes for granted, 96, where the desktop
+/// published none. WebKitGTK 2.54 then uses the monitor's size in millimetres
+/// instead, for every page but the first: `devicePixelRatio` was 0.26 on a
+/// headless Weston and 282 on a KWin without a monitor, which looks blank.
+fn set_missing_font_dpi() {
+    if let Some(settings) = gtk4::Settings::default().filter(|s| s.gtk_xft_dpi() <= 0) {
+        settings.set_gtk_xft_dpi(96 * 1024);
+    }
+}
+
 /// Open a web window for `request`, attached to `parent`. Returns the dialog for a
 /// later `closeWindow` or `mutateWindow`. A URL the policy refuses opens nothing
 /// and says so, so it cannot look as though nobody was listening.
@@ -349,6 +359,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
         settings.set_enable_write_console_messages_to_stdout(true);
     }
 
+    set_missing_font_dpi();
     let view = webkit6::WebView::builder()
         .network_session(&network_session)
         .user_content_manager(&user_content)
