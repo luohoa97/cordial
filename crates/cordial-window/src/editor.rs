@@ -378,7 +378,10 @@ impl EditorCore {
         buffer.apply_tag(tag, &start, &end);
         let target = buffer.iter_at_offset(overlay.caret_chars.max(0));
         if buffer.iter_at_mark(&buffer.get_insert()).offset() != target.offset() {
+            // Guarded: the runtime's own caret, not a move to report back.
+            self.view_seeding.set(true);
             buffer.place_cursor(&target);
+            self.view_seeding.set(false);
         }
 
         let (y, h) = multiline_placement(y, h);
