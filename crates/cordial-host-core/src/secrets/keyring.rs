@@ -25,7 +25,7 @@ pub(super) fn wedged() -> bool {
 
 /// The real service. A parameter wherever a test stands something else in, so
 /// that no unit test reaches anybody's keyring.
-pub(super) fn service(request: Ask) -> Answer {
+pub(crate) fn service(request: Ask) -> Answer {
     ask(request, CALL_TIMEOUT)
 }
 

@@ -27,8 +27,8 @@ mod snapshot_tests;
 mod tests;
 
 use file::{read_bounded, read_file, shred, write_private, BoundedRead};
-pub(crate) use keyring::Ask;
-use keyring::{ask, encode_keyring, read_keyring, read_keyring_with, service, Answer};
+use keyring::{ask, encode_keyring, read_keyring, read_keyring_with};
+pub(crate) use keyring::{service, Answer, Ask};
 use migration::adopt_file;
 
 pub use choice::{change, overridden, requested, saved, Choice};
@@ -399,7 +399,7 @@ pub fn erase(store: Store, dir: &Path, kind: Kind) -> std::io::Result<()> {
     erase_with(store, dir, kind, &service)
 }
 
-fn erase_with(store: Store, dir: &Path, kind: Kind, ask: &dyn Fn(Ask) -> Answer) -> std::io::Result<()> {
+pub(crate) fn erase_with(store: Store, dir: &Path, kind: Kind, ask: &dyn Fn(Ask) -> Answer) -> std::io::Result<()> {
     // The file goes whichever store is active, since a profile that has used the
     // file backend can still have one. A stale identity after logout would look
     // signed in for a cookie the server has thrown away. The keyring is only

@@ -340,7 +340,8 @@ somebody was signed in, with or without a file, and not for a signed-out jar
 alone. A save into the keyring has no such guard,
 because without a notification that write is all that records the sign-out.
 
-**Deleting a profile with the keyring unreachable** leaves a
+**Deleting a profile with the keyring unreachable**, or one that stops answering
+part-way, still deletes it and leaves a
 `.<name>.signed-out-<kind>` file beside the profiles. A new profile of that name
 turns it into the marker above. A directory removed by hand leaves none, and its
 items are picked up again.
