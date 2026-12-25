@@ -87,8 +87,18 @@ permissions:
 # publish target, nothing here is a partially-written OSTree repository that
 # a cancelled run could leave corrupt. A second push superseding an
 # in-flight run just means the newer .deb is the one that ends up built.
+#
+# Only a run that will build joins the group. Every finished "Native packages"
+# run starts this workflow, pull requests included, and one that was about to be
+# skipped cancelled v0.37.3's pacman and RPM builds. Same condition as the job's
+# `if` below: change both together.
 concurrency:
-  group: apt-repo
+  group: >-
+    ${{ (github.event_name != 'workflow_run' ||
+    (github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.conclusion == 'success' &&
+    startsWith(github.event.workflow_run.head_branch, 'v'))) &&
+    'apt-repo' || github.run_id }}
   cancel-in-progress: true
 
 jobs:
