@@ -275,6 +275,8 @@ impl WaylandWindow {
         // (`refresh_input_region`), and the dialog's buttons sit over it.
         // Unconditional, as the setter is a no-op when unchanged.
         self.host.0.set_dialog_up(true);
+        // What was said about the last window is not about this one.
+        self.host.0.set_notice(None);
         // Drop a `relative_motion` sample already waiting in `MOUSE_MOTION`, or
         // it is applied to the first report after the dialog closes.
         // `relative_pointer_motion` stops further accumulation.
@@ -293,6 +295,11 @@ impl WaylandWindow {
         }
         // A pointer-meaning boundary like enter, leave and lock changes.
         super::input::MOUSE_MOTION.forget_pending();
+    }
+
+    /// See [`cordial_window::host_window::HostWindow::set_notice`].
+    pub fn notice(&self, text: &str) {
+        self.host.0.set_notice(Some(text));
     }
 }
 

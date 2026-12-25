@@ -265,8 +265,13 @@ fn erase_from(store: Store, dir: &Path, signed_in: bool) -> std::io::Result<()> 
         secrets::save(store, dir, KIND, "")?;
     }
     let erased = secrets::erase(store, dir, KIND);
-    DIRTY.store(true, Ordering::Release);
+    mark_dirty();
     erased
+}
+
+/// Have the jar written at the next poll.
+pub fn mark_dirty() {
+    DIRTY.store(true, Ordering::Release);
 }
 
 /// How often the jar is written even with no change announced. The engine's

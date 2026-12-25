@@ -502,17 +502,16 @@ pub const DEVICE_PROFILE_ENV: &str = "CORDIAL_DEVICE_PROFILE";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceProfile {
-    /// The bare app token, the shape Sober sends:
-    /// `RobloxApp/<version>(GlobalDist; Cordial)`. The only one claiming no form
-    /// factor Cordial has not got, but **not the default** until a frame rate has
-    /// been measured with it; see `device_identity` in `native/init_params.cpp`.
+    /// The bare app token, `RobloxApp/<version>(GlobalDist; Cordial)`, and **the
+    /// default**: the only one claiming no form factor Cordial has not got, and so
+    /// the only one that agrees with every web window (ADR-063).
     RobloxApp,
     /// An Android tablet. **The only identity that asserts a mobile form factor to
     /// the engine**, through `InitParams.isTablet`; use it to get mobile-tier
     /// defaults, and measure.
     AndroidTablet,
-    /// mocktail's `pc-windows-11`, **the default**. roblox.com reads it as
-    /// `data-app-type="uwp"`, a Microsoft Store app, which Cordial is not.
+    /// mocktail's `pc-windows-11`, the default until 2026-12-25. roblox.com reads
+    /// it as `data-app-type="uwp"`, a Microsoft Store app, which Cordial is not.
     PcWindows11,
     /// The Quest build behind an OpenXR session: platform `MetaOS`, no keyboard or
     /// mouse. The default under `cordial-run --guest-arm64`; under the PC identity
@@ -523,8 +522,8 @@ pub enum DeviceProfile {
 impl DeviceProfile {
     pub fn parse(text: &str) -> Option<DeviceProfile> {
         match text.trim().to_ascii_lowercase().as_str() {
-            "" | "pc" | "pc-windows-11" | "windows" | "windows-11" => Some(DeviceProfile::PcWindows11),
-            "roblox-app" | "app" | "roblox" => Some(DeviceProfile::RobloxApp),
+            "pc" | "pc-windows-11" | "windows" | "windows-11" => Some(DeviceProfile::PcWindows11),
+            "" | "roblox-app" | "app" | "roblox" => Some(DeviceProfile::RobloxApp),
             "android" | "android-tablet" | "tablet" => Some(DeviceProfile::AndroidTablet),
             "meta-quest" | "quest" | "metaos" => Some(DeviceProfile::MetaQuest),
             _ => None,
@@ -546,7 +545,7 @@ impl Default for DeviceProfile {
     /// which is what reaches the engine; two defaults that disagree would log one
     /// identity and send another.
     fn default() -> Self {
-        DeviceProfile::PcWindows11
+        DeviceProfile::RobloxApp
     }
 }
 
@@ -705,10 +704,8 @@ pub(crate) mod tests {
 
     #[test]
     fn device_profile_parses_every_spelling_and_nothing_else() {
-        // The empty string means "the default", and the default is the PC
-        // identity -- this used to assert the tablet, which was the drift
-        // against `native/init_params.cpp` that the same change fixed.
-        assert_eq!(DeviceProfile::parse(""), Some(DeviceProfile::PcWindows11));
+        // The empty string means "the default".
+        assert_eq!(DeviceProfile::parse(""), Some(DeviceProfile::default()));
         assert_eq!(DeviceProfile::parse("android-tablet"), Some(DeviceProfile::AndroidTablet));
         assert_eq!(DeviceProfile::parse("PC-Windows-11"), Some(DeviceProfile::PcWindows11));
         assert_eq!(DeviceProfile::parse("windows"), Some(DeviceProfile::PcWindows11));
@@ -721,8 +718,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_default_profile_is_the_one_the_engine_gets_with_nothing_set() {
-        // Must agree with `device_identity` in `native/init_params.cpp`.
-        assert_eq!(DeviceProfile::default(), DeviceProfile::PcWindows11);
+        // `tests/default_identity.rs` holds the native half to the same answer.
+        assert_eq!(DeviceProfile::default(), DeviceProfile::RobloxApp);
     }
 
     #[test]

@@ -503,6 +503,9 @@ pub fn native_bridge_user_agent(engine_ua: &str) -> Option<String> {
 /// The app-bridge notification type the engine sends.
 pub const OPEN_CAPTCHA_VIEW: &str = "OPEN_CAPTCHA_VIEW";
 
+/// Roblox answers 404 to both of these, although its Android app still names them
+/// (`docs/analysis/webview-surface.md` section 15). Kept, because there is no
+/// other address to use: the window opens and says so.
 const CAPTCHA_LOGIN_URL: &str = "https://www.roblox.com/captcha/app/login";
 const CAPTCHA_SIGNUP_URL: &str = "https://www.roblox.com/captcha/app/signup";
 const CAPTCHA_TITLE: &str = "Roblox verification";

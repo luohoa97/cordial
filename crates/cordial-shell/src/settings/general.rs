@@ -562,13 +562,13 @@ fn build_graphics_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<Path
     group.add(&row);
 
     // Order has to match GraphicsOptimization::index/from_index. Keep labels
-    // short, or an ellipsis hides what tells the Windows PC entries apart.
+    // short, or an ellipsis hides what tells the Roblox app entries apart.
     let optimisation_model = gtk::StringList::new(&[
-        "Windows PC",
         "Roblox app",
+        "Windows PC",
         "Android tablet",
-        "Windows PC - more cores",
-        "Windows PC - fewer cores",
+        "Roblox app - more cores",
+        "Roblox app - fewer cores",
     ]);
     let optimisation = adw::ComboRow::builder()
         .name("graphics_optimization_mode")
