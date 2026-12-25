@@ -266,6 +266,57 @@ fn starts_confined(real: &Path, binds: &[PathBuf]) -> std::io::Result<()> {
     )))
 }
 
+/// Nothing fetched and no `deno.json`: an import map could point anywhere, and Deno downloads from
+/// its default hosts without asking for the network permission. `bwrap` already allowed neither.
+const LOCAL_ONLY: [&str; 3] = ["--no-remote", "--no-npm", "--no-config"];
+
+/// Refuse a plugin that imports a file from outside its own folder.
+///
+/// **"No Deno permissions" does not cover imports.** Deno loads every module it can find by reading
+/// the source without a permission check, `--deny-read` included, and a file imported as text is
+/// handed to the plugin. Without `bwrap`, which is every Flatpak, one line read the saved login. An
+/// address the plugin computes as it runs is checked, so what `deno info` lists is what needs
+/// refusing here. See [ADR-018](../../../docs/adr/ADR-018-plugin-sub-sandboxing.md).
+pub fn check_imports(entry: &Path) -> std::io::Result<()> {
+    let deno = interpreter().map_or_else(|| PathBuf::from("deno"), |(real, _)| real);
+    let out = Command::new(deno).args(["info", "--json", "--quiet"]).args(LOCAL_ONLY).arg(entry).output()?;
+    let folder = entry.parent().unwrap_or(Path::new("/")).canonicalize()?;
+    match outside(&out.stdout, &folder) {
+        Some(paths) if paths.is_empty() => Ok(()),
+        Some(paths) => Err(std::io::Error::other(format!(
+            "it imports a file that is outside its own folder or cannot be loaded: {}",
+            paths.join(", ")
+        ))),
+        // Not started: an unanswered question is not a yes.
+        None => Err(std::io::Error::other(format!(
+            "its imports could not be checked: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))),
+    }
+}
+
+/// The files in a `deno info --json` document that are not known to be under `folder`, or `None` if
+/// it is not such a document. `folder` is canonical.
+///
+/// A module that would not load has no `local` path, and is refused unless it is the entry: the
+/// syntax error a plugin gets for importing somebody else's file as code quotes the file.
+fn outside(info: &[u8], folder: &Path) -> Option<Vec<String>> {
+    let info: serde_json::Value = serde_json::from_slice(info).ok()?;
+    let entry = info.get("roots")?.get(0)?.as_str()?;
+    let mut found = Vec::new();
+    for module in info.get("modules")?.as_array()? {
+        let specifier = module.get("specifier")?.as_str()?;
+        let inside = match module.get("local").and_then(|l| l.as_str()) {
+            Some(local) => Path::new(local).canonicalize().is_ok_and(|p| p.starts_with(folder)),
+            None => !specifier.starts_with("file:") || specifier == entry,
+        };
+        if !inside {
+            found.push(specifier.to_string());
+        }
+    }
+    Some(found)
+}
+
 /// Build the command that runs `entry`, optionally reloading it as it changes.
 ///
 /// `reload` is Deno's `--watch`, not `--watch-hmr`: a plugin's contract is its startup handshake,
@@ -282,6 +333,7 @@ pub fn command(sandbox: Sandbox, entry: &Path, reload: bool) -> Command {
 /// there ([`interpreter_at`]). `--die-with-parent` stops a plugin outliving a crashed Cordial.
 fn command_with(sandbox: Sandbox, entry: &Path, reload: bool, interpreter: Option<(PathBuf, Vec<PathBuf>)>) -> Command {
     let mut deno_args: Vec<&str> = vec!["run", "--no-prompt", "--quiet"];
+    deno_args.extend(LOCAL_ONLY);
     if reload {
         deno_args.push("--watch");
         deno_args.push("--no-clear-screen");

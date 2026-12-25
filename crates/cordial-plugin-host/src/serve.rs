@@ -1,5 +1,6 @@
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn serve(
     mut proc: PluginProc,
     mut broker: Broker,
@@ -8,6 +9,7 @@ pub(super) fn serve(
     plugin_dir: PathBuf,
     declared: Vec<preferences::Declaration>,
     grants_path: PathBuf,
+    ceiling: Option<BTreeSet<Capability>>,
 ) {
     let id = proc.id.clone();
     // One Discord connection for the plugin's whole run, so a plugin setting
@@ -28,7 +30,7 @@ pub(super) fn serve(
         };
         // Reread before deciding, so a grant written between two requests is in
         // force for the second.
-        refresh_grant(&grants_path, &id, &mut broker, &shared, &mut grants_seen);
+        refresh_grant(&grants_path, &id, ceiling.as_ref(), &mut broker, &shared, &mut grants_seen);
         let auth = authorise(&mut broker, &id, &req);
         if let Err(Response::Denied { capability, .. }) = &auth {
             note_denial(&mut denied_already, &denials_path, &id, capability);
@@ -75,9 +77,13 @@ pub(super) fn note_denial(seen: &mut BTreeSet<Capability>, path: &Path, id: &str
 ///
 /// **Both snapshots must be updated.** `broker` gates the plugin's calls and
 /// `Listener::granted` what `publish_core` sends it.
+///
+/// `ceiling` is what an updated plugin's manifest asks for. The file still holds what the old
+/// version was granted, so without it the first call undid ADR-038's narrowing.
 pub(super) fn refresh_grant(
     grants_path: &Path,
     id: &str,
+    ceiling: Option<&BTreeSet<Capability>>,
     broker: &mut Broker,
     shared: &Shared,
     last_seen: &mut Option<std::time::SystemTime>,
@@ -87,7 +93,10 @@ pub(super) fn refresh_grant(
         return;
     }
     *last_seen = modified;
-    let granted = grants::load(grants_path).get(id).cloned().unwrap_or_default();
+    let mut granted = grants::load(grants_path).get(id).cloned().unwrap_or_default();
+    if let Some(ceiling) = ceiling {
+        granted = cordial_plugins::reconcile::intersect_for_restart(&granted, ceiling);
+    }
     broker.grant(id, granted.clone());
     if let Some(listener) = shared.listeners.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
         listener.granted = granted;

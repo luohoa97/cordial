@@ -177,6 +177,7 @@ impl Plugin {
         }
         let sandbox = crate::sandbox::available();
         crate::sandbox::check_interpreter(sandbox)?;
+        crate::sandbox::check_imports(entry)?;
         tracing::debug!(target: "plugins", "plugin {id}: {}", sandbox.describe());
         if reload {
             // Said, because a plugin restarting on its own is behaviour
