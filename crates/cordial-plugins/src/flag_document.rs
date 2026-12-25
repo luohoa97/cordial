@@ -5,7 +5,7 @@
 //! cannot depend on the runtime. Two implementations would be the bug, a window saying "Saved 40
 //! flags" over a game with none.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::de::{Deserializer as _, Error as _, IgnoredAny, MapAccess, Visitor};
@@ -132,6 +132,44 @@ pub fn kind_of(name: &str) -> Kind {
     } else {
         kind
     }
+}
+
+/// `name` as the engine's own table spells it: without the `FFlag`/`DFInt`/... prefix, and without a
+/// list ending, which `libroblox.so` does not store either. A name with no such prefix is unchanged.
+fn bare_name(name: &str) -> &str {
+    let typed = name.strip_prefix('D').or_else(|| name.strip_prefix('S')).unwrap_or(name);
+    let Some(bare) = ["FFlag", "FInt", "FLog", "FString"].iter().find_map(|prefix| typed.strip_prefix(prefix)) else {
+        return name;
+    };
+    LISTS.iter().find_map(|ending| bare.strip_suffix(ending)).unwrap_or(bare)
+}
+
+/// The names that are in neither `engine`, the bytes of `libroblox.so`, nor `settings`, Roblox's own
+/// client settings document. A hint that a name is misspelt or retired, never proof either way.
+///
+/// **The library alone is not enough.** Most flags in Roblox's settings are absent from it, among
+/// them numbered ones that do work (`FFlagGraphicsVulkanExtendedDynamicState2`), so a document that
+/// cannot be read yields no names rather than a long wrong list. Both lookups are of whole names.
+pub fn not_found<'a>(names: impl IntoIterator<Item = &'a str>, engine: &[u8], settings: &str) -> Vec<String> {
+    let Ok(document) = serde_json::from_str::<serde_json::Value>(settings) else { return Vec::new() };
+    let Some(listed) = document["applicationSettings"].as_object() else { return Vec::new() };
+    let listed: HashSet<&str> = listed.keys().map(|name| bare_name(name)).collect();
+    let mut wanted: Vec<&str> = names
+        .into_iter()
+        // Cordial's own names, which no engine table holds.
+        .filter(|name| !name.starts_with("Cordial") && *name != "FFlagUserLaunchedWithBloxstrap")
+        .filter(|name| !listed.contains(bare_name(name)))
+        .collect();
+    let mut unseen: HashSet<&[u8]> = wanted.iter().map(|name| bare_name(name).as_bytes()).collect();
+    // One pass over the library however many names there are.
+    for word in engine.split(|&byte| byte == 0) {
+        if unseen.is_empty() {
+            break;
+        }
+        unseen.remove(word);
+    }
+    wanted.retain(|name| unseen.contains(bare_name(name).as_bytes()));
+    wanted.into_iter().map(str::to_string).collect()
 }
 
 /// The value to store for `raw` under `name`, or why it cannot be.
@@ -322,6 +360,41 @@ pub fn write(path: &Path, values: &BTreeMap<String, String>) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whole names only, every prefix and list ending removed first, and Cordial's own left alone.
+    #[test]
+    fn only_names_neither_the_engine_nor_roblox_knows_are_not_found() {
+        let engine = b"\0DebugDisplayFPS\0TargetFpsLimit\0Channel\0Label\0Synced\0";
+        let settings = r#"{"applicationSettings": {"FFlagLuaOnly": "True", "FFlagState2": "True"}}"#;
+        let known = [
+            "FFlagDebugDisplayFPS",
+            "DFFlagDebugDisplayFPS",
+            "SFFlagSynced",
+            "FIntTargetFpsLimit",
+            "DFIntTargetFpsLimit",
+            "FLogChannel",
+            "DFLogChannel",
+            "FStringLabel",
+            "DFStringLabel",
+            "FFlagDebugDisplayFPS_PlaceFilter",
+            "DFIntTargetFpsLimit_UniverseFilter",
+            "FStringLabel_DataCenterFilter",
+            "FFlagDebugDisplayFPS_IXP",
+            "FFlagLuaOnly",
+            "FFlagState2",
+            "CordialPresentMode",
+            "FFlagUserLaunchedWithBloxstrap",
+        ];
+        assert_eq!(not_found(known, engine, settings), Vec::<String>::new());
+
+        // Part of a stored name, a longer one, and a misspelt prefix.
+        let unknown = ["FFlagDebugDisplay", "FFlagDisplayFPS", "FIntTargetFpsLimit2", "FFLagSynced"];
+        assert_eq!(not_found(unknown, engine, settings), unknown);
+
+        // Without Roblox's document nothing is said.
+        assert!(not_found(unknown, engine, "{}").is_empty());
+        assert!(not_found(unknown, engine, "<Error>").is_empty());
+    }
 
     /// **A Bloxstrap export pastes in unchanged.** That is the whole point of
     /// the editor, and it is a claim about someone else's format, so it gets a

@@ -1,8 +1,9 @@
 //! The FastFlags page: the profile's flags.json edited as text, with highlighting and import.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use libadwaita as adw;
 use libadwaita::gtk;
@@ -155,6 +156,67 @@ fn wire_live_check(view: &gtk::TextView, status_label: &gtk::Label, apply: &gtk:
     refresh(&view.buffer());
 }
 
+/// What to say about the names in `text` that the build `profile` would launch does not know, or
+/// nothing: none unknown, no build or settings document to ask, or Rosemary, whose Roblox is another
+/// binary. Reads about 110 MB, so never call it on the GTK thread.
+fn unknown_flags_note(text: &str, profile: &str, runtime: Option<&str>) -> Option<String> {
+    let flags = cordial_plugins::flag_document::parse(text).ok()?;
+    if flags.is_empty() {
+        return None;
+    }
+    // Decided in the order `window.rs` decides what to launch.
+    let entry = if runtime == Some(crate::runtime_versions::ANDROID_VR_ID) {
+        cordial_update::quest::current()?
+    } else if crate::launch::effective_runtime(runtime) == Some("rosemary") || crate::install::override_apk().is_some()
+    {
+        return None;
+    } else {
+        crate::install::selected(cordial_shell::profile::dir(profile).ok().as_deref())?
+    };
+    let engine = std::fs::read(entry.dir.join("libroblox.so")).ok()?;
+    // The copy the client keeps; there is none until Roblox has been started once.
+    let settings = std::fs::read_to_string(cordial_update::install::cache_root().join("enginesettings.json")).ok()?;
+    let missing = cordial_plugins::flag_document::not_found(flags.keys().map(String::as_str), &engine, &settings);
+    (!missing.is_empty()).then(|| {
+        format!(
+            "Not found in Roblox {} or in Roblox's own settings, so probably ignored: {}",
+            entry.version,
+            missing.join(", ")
+        )
+    })
+}
+
+/// Run [`unknown_flags_note`] once typing pauses. A hint only: Apply does not wait for it.
+fn wire_name_check(view: &gtk::TextView, note: &gtk::Label, config: Rc<RefCell<ShellConfig>>) {
+    let note = note.clone();
+    let latest = Rc::new(Cell::new(0u64));
+    let check = move |buffer: &gtk::TextBuffer| {
+        let mine = latest.get() + 1;
+        latest.set(mine);
+        note.set_visible(false);
+        let (buffer, note, config, latest) = (buffer.clone(), note.clone(), config.clone(), latest.clone());
+        gtk::glib::timeout_add_local_once(Duration::from_millis(500), move || {
+            if latest.get() != mine {
+                return;
+            }
+            let text = buffer_text(&buffer);
+            let profile = config.borrow().profile.clone();
+            let runtime = config.borrow().game_runtime.clone();
+            gtk::glib::spawn_future_local(async move {
+                let said =
+                    gtk::gio::spawn_blocking(move || unknown_flags_note(&text, &profile, runtime.as_deref())).await;
+                // The text may have changed while the scan ran.
+                if let (true, Ok(Some(said))) = (latest.get() == mine, said) {
+                    note.set_label(&said);
+                    note.set_visible(true);
+                }
+            });
+        });
+    };
+    check(&view.buffer());
+    view.buffer().connect_changed(check);
+}
+
 /// Import merges into the box's contents, saved or not, and saves at once,
 /// unlike typing, which waits for Apply. Per entry, so one refused value costs
 /// that flag only (`flag_document::import`).
@@ -285,6 +347,15 @@ pub(super) fn build_fastflags_page(
     let status_label = gtk::Label::builder().wrap(true).xalign(0.0).build();
     status_label.add_css_class("caption");
 
+    let note_label =
+        gtk::Label::builder().wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).xalign(0.0).visible(false).build();
+    note_label.add_css_class("caption");
+    note_label.add_css_class("warning");
+    // A long name breaks across lines, and a hyphen at the break would misspell it.
+    let attributes = gtk::pango::AttrList::new();
+    attributes.insert(gtk::pango::AttrInt::new_insert_hyphens(false));
+    note_label.set_attributes(Some(&attributes));
+
     let status_column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(2)
@@ -292,6 +363,7 @@ pub(super) fn build_fastflags_page(
         .valign(gtk::Align::Center)
         .build();
     status_column.append(&status_label);
+    status_column.append(&note_label);
     status_column.append(&where_label);
 
     // Under the path and not beside it: with large text the two together were
@@ -309,6 +381,7 @@ pub(super) fn build_fastflags_page(
     page.add(&group);
 
     wire_live_check(&view, &status_label, &apply);
+    wire_name_check(&view, &note_label, config);
 
     wire_import(&import, &view, dialog, profile_dir.clone());
     {

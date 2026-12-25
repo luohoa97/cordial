@@ -360,6 +360,55 @@ mod tests {
         }
     }
 
+    /// A name the installed build and Roblox's settings both lack is named under the editor, and a
+    /// list they know is not remarked on. A stand-in build of a few bytes, so no real one is needed.
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn a_flag_name_nothing_knows_is_pointed_out_and_still_saves() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("XDG_DATA_HOME", home.path().join("data"));
+        std::env::set_var("XDG_CACHE_HOME", home.path().join("cache"));
+        std::env::remove_var("CORDIAL_FLAGS");
+        std::env::remove_var("CORDIAL_APK");
+        let build = cordial_update::store::root().join("2.749.0.1427");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(build.join("libroblox.so"), b"\0DebugDisplayFPS\0").unwrap();
+        let cache = cordial_update::install::cache_root();
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("enginesettings.json"), r#"{"applicationSettings": {}}"#).unwrap();
+
+        adw::init().unwrap();
+        let parent = adw::Window::builder().default_width(1024).default_height(800).build();
+        let config = Rc::new(RefCell::new(ShellConfig::default()));
+        let dialog = build_preferences_window(&parent, config, Rc::new("/nonexistent/shell.json".into()));
+        parent.present();
+        dialog.present(Some(&parent));
+        dialog.set_visible_page_name("fastflags");
+        pump(600);
+        let page = dialog.visible_page().unwrap();
+        let editor = all_of::<gtk::TextView>(page.upcast_ref()).remove(0);
+        let note = || {
+            all_of::<gtk::Label>(page.upcast_ref())
+                .into_iter()
+                .find(|l| l.is_visible() && l.label().starts_with("Not found in"))
+        };
+
+        editor.buffer().set_text(r#"{"FFlagDebugDisplayFPS": "True", "FFlagInvented": "True"}"#);
+        pump(1500);
+        let said = note().expect("an invented name is pointed out").label();
+        assert!(said.contains("2.749.0.1427") && said.ends_with(": FFlagInvented"), "{said}");
+        let apply =
+            all_of::<gtk::Button>(page.upcast_ref()).into_iter().find(|b| b.label().as_deref() == Some("Apply"));
+        assert!(apply.unwrap().is_sensitive(), "a hint never stops a save");
+
+        editor.buffer().set_text(r#"{"FFlagDebugDisplayFPS": "True"}"#);
+        assert!(note().is_none(), "the old answer is not left up while the next one is worked out");
+        pump(1500);
+        assert!(note().is_none(), "a list that is all known has nothing said about it");
+        dialog.force_close();
+        parent.destroy();
+    }
+
     /// The page names at the bottom stay whole at large text and in a narrow
     /// window, and keep to one equal-width row wherever that row holds them.
     #[test]
