@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn nvidias_own_driver_is_cairo_and_says_which() {
         // A driver that says nothing about itself still has a packed version.
-        for (name, version) in [(Some("NVIDIA"), "(620.70.06)"), (None, "(620.70.6)")] {
+        for (name, version) in [(Some("NVIDIA"), "(620.70.06)"), (None, "(620.70.06)")] {
             match decide(None, &Ok(vec![nvidia(name)])) {
                 Decision::CairoBesideNvidia(why) => {
                     assert!(why.contains("RTX 3090 Ti") && why.contains(version), "{why}")

@@ -592,7 +592,9 @@ mod tests {
 
     #[test]
     fn nvidia_and_mesa_pack_their_driver_versions_differently() {
-        assert_eq!(nvidia().driver_version_text(), "555.58.2");
+        assert_eq!(nvidia().driver_version_text(), "555.58.02");
+        let no_patch = Device { driver_version: (550 << 22) | (120 << 14), ..nvidia() };
+        assert_eq!(no_patch.driver_version_text(), "550.120");
         let mesa = Device { vendor_id: 0x1002, driver_version: (25 << 22) | (1 << 12) | 3, ..nvidia() };
         assert_eq!(mesa.driver_version_text(), "25.1.3");
         assert_eq!(nvidia().api_version_text(), "1.3.277");
