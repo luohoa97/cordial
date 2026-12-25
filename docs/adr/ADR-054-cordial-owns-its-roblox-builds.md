@@ -136,6 +136,8 @@ at launch with a window open. **Default `spare = 1`**: the build before the
 newest stays, because the reason the store exists (ADR-033) is that an
 update regresses and the user wants yesterday's build in two clicks; spare 0 is
 the literal "keep the newest only" and is an open question below.
+The newest launchable build is never collected either, so newer entries that
+cannot launch do not cost the one Latest runs.
 
 **Migration, first launch after the upgrade, once and by construction.** For
 the legacy state found on disk:
