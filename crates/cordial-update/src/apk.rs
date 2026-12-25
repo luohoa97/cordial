@@ -1,79 +1,43 @@
 //! Getting something out of an APK, on the assumption that it is hostile.
 //!
-//! ADR-015: "[ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)'s
-//! extraction rules apply here in full and were written for exactly this shape
-//! of problem — an APK is a zip, and every refusal in that list is about zips."
-//! So this is `cordial_plugins::unpack`'s list, applied to a zip, and every one
-//! of them refuses by name rather than skipping the entry: an extractor that
-//! silently steps over what it did not like produces a directory that is subtly
-//! not what was published, and whoever debugs it has nothing to go on.
+//! ADR-015 applies [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)'s
+//! extraction rules in full, so this is `cordial_plugins::unpack`'s list applied to a zip. Every
+//! rule refuses by name rather than skipping the entry, which would leave a directory subtly
+//! unlike what was published and nothing to debug from.
 //!
-//! ## Where a zip differs from a tar, and what that costs
+//! An entry with no Unix mode is treated as a regular file, because many zip producers write none
+//! and refusing those would refuse most APKs. A mode that says it is something else is refused.
+//! Zip cannot express a hard link, so ADR-014's hard-link refusal has no counterpart here.
 //!
-//! ADR-014 chose `.tar.zst` for plugins partly *because* zip carries Unix mode
-//! bits in an extension field that producers populate inconsistently. That was
-//! a reason not to pick zip; it is not an escape from checking, because the APK
-//! format is not ours to choose. Two consequences, both stated here rather than
-//! discovered later:
-//!
-//! **An entry with no Unix mode at all is treated as a regular file.** There is
-//! nothing else it can be treated as, and refusing every mode-less entry would
-//! refuse most APKs — many zip producers write no Unix attributes whatsoever.
-//! What is refused is an entry whose mode *does* say it is something other than
-//! a file or a directory.
-//!
-//! **Zip has no hard links.** ADR-014 refuses them in a tar; there is no field
-//! here that could express one, so there is nothing to check and this says so
-//! rather than carrying a refusal that can never fire and looks like coverage.
-//!
-//! ## What Cordial actually takes out of an APK
-//!
-//! For the phone build, exactly one entry: [`LIBRARY_IN_APK`]. It is written to a fixed path
-//! Cordial chose, so nothing the archive says about *where* an entry goes is
-//! ever acted on — which is precisely why the path refusals below are still
-//! applied to the whole archive rather than to the one entry. They are how a
-//! hostile APK is noticed at all. An archive built to escape somebody's
-//! extractor is not an archive to take one file out of and shrug about the rest.
+//! For the phone build exactly one entry is taken, [`LIBRARY_IN_APK`], to a path Cordial chose.
+//! The path refusals still run over the whole archive: that is how a hostile APK is noticed at
+//! all.
 
 use std::fmt;
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 
-/// The Android ABI this build of Cordial can execute, spelled the way an APK
-/// spells it.
+/// The Android ABI this build of Cordial can execute, spelled as an APK spells it.
 ///
-/// **Cordial never translates the phone build's machine code** --
-/// `docs/multiarch.md` decided that -- so the only phone library it can load
-/// is the one built for the host's own architecture. Which means the ABI is a
-/// property of *this binary*, fixed at compile time, and not something to
-/// detect at run time or ask the user for. This used to say Cordial never
-/// translates machine code at all; the VR mode runs the Quest build's arm64
-/// engine under a translator (ADR-053), but that build is imported by the user
-/// and stored apart, and never passes through this constant.
+/// The phone build's machine code is never translated (`docs/multiarch.md`), so this is fixed at
+/// compile time. The VR mode's Quest build (ADR-053) is stored apart and never passes through it.
 ///
-/// Two spellings, and confusing them is the trap worth naming: the directory
-/// inside the APK is `lib/arm64-v8a/` with a hyphen, and Play's split archive
-/// for the same ABI is `split_config.arm64_v8a.apk` with an underscore. Both
-/// appear below.
+/// Note the two spellings: the directory in the APK is `lib/arm64-v8a/` with a hyphen, and Play's
+/// split archive is `split_config.arm64_v8a.apk` with an underscore.
 #[cfg(target_arch = "x86_64")]
 pub const HOST_ABI: &str = "x86_64";
 #[cfg(target_arch = "aarch64")]
 pub const HOST_ABI: &str = "arm64-v8a";
 
 /// The engine, and where it lives inside whichever APK carries it.
-///
-/// Per-architecture rather than built from [`HOST_ABI`] at run time, so it
-/// stays a `&'static str` and every caller keeps working unchanged.
 #[cfg(target_arch = "x86_64")]
 pub const LIBRARY_IN_APK: &str = "lib/x86_64/libroblox.so";
 #[cfg(target_arch = "aarch64")]
 pub const LIBRARY_IN_APK: &str = "lib/arm64-v8a/libroblox.so";
 
-// A host Roblox does not ship a build for cannot be served by this runtime at
-// all, and failing at compile time says so once rather than leaving somebody to
-// discover it from a linker error inside `dlopen`. `docs/multiarch.md` has the
-// table.
+// A host Roblox ships no build for cannot run at all, so fail at compile time rather than in
+// `dlopen`. `docs/multiarch.md` has the table.
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 compile_error!(
     "Cordial executes Roblox's own Android build natively and never translates \
@@ -89,10 +53,8 @@ pub struct Limits {
 }
 
 impl Default for Limits {
-    /// An APK is not a plugin archive, so these are not ADR-014's numbers. The
-    /// build this runtime loads holds a few tens of thousands of entries and
-    /// around 115 MB of engine; these are well above that and well below
-    /// anything that fills a disk before the refusal arrives.
+    /// Not ADR-014's numbers, which are for plugin archives. The build holds a few tens of
+    /// thousands of entries and about 115 MB of engine; these are well above that.
     fn default() -> Self {
         Limits { max_entries: 200_000, max_total_bytes: 4 * 1024 * 1024 * 1024 }
     }
@@ -180,10 +142,6 @@ pub struct Summary {
 }
 
 /// Check `path` against every refusal, without writing anything.
-///
-/// Worth having on its own: the archive can be judged before a single byte of
-/// it is extracted, and every rule below is then reachable from a test with a
-/// handmade zip and no network.
 pub fn inspect(path: &Path, limits: Limits) -> Result<Summary, Refusal> {
     let file =
         std::fs::File::open(path).map_err(|e| Refusal::Io { path: path.display().to_string(), why: e.to_string() })?;
@@ -212,15 +170,9 @@ pub fn inspect(path: &Path, limits: Limits) -> Result<Summary, Refusal> {
 
 /// Whether `apk` holds `wanted`, without taking anything out of it.
 ///
-/// The two-APK question, asked rather than assumed: `base.apk` has no
-/// `lib/x86_64/libroblox.so` on a split build and does have one on a universal
-/// build, and there is no way to tell which kind of build arrived except by
-/// looking. [`crate::install`] asks this before it swaps anything into place, so
-/// "the wrong half was downloaded" is a refusal rather than a client that fails
-/// to start.
-///
-/// [`inspect`] runs first here as well. An archive that breaks one of ADR-014's
-/// rules is not an archive to answer questions about.
+/// A split build's `base.apk` has no `lib/x86_64/libroblox.so` and a universal build's does, so
+/// [`crate::install`] asks before swapping anything into place and refuses the wrong half.
+/// [`inspect`] runs first.
 pub fn holds(apk: &Path, wanted: &str) -> Result<bool, Refusal> {
     holds_with(apk, wanted, Limits::default())
 }
@@ -237,14 +189,9 @@ pub fn holds_with(apk: &Path, wanted: &str, limits: Limits) -> Result<bool, Refu
 
 /// Take one named entry out of `apk` and write it into `into`.
 ///
-/// Everything in [`inspect`] runs first, over the whole archive. Taking the one
-/// file and ignoring what the rest of the archive is doing would be reading the
-/// refusals as being about the extraction rather than about the archive.
-///
-/// The output is written to a `.partial` sibling and renamed, because a launch
-/// interrupted halfway leaves a 40 MB file that looks exactly like a complete
-/// one to an `is_file` check, and the next launch would hand the loader a
-/// truncated engine. `rename` within one directory is atomic.
+/// [`inspect`] runs first over the whole archive. The output is written to a `.partial` sibling
+/// and renamed, because an interrupted write otherwise leaves a truncated engine that passes
+/// `is_file` and gets loaded.
 pub fn extract(apk: &Path, wanted: &str, into: &Path) -> Result<PathBuf, Refusal> {
     extract_with(apk, wanted, into, Limits::default())
 }
@@ -262,10 +209,8 @@ pub fn extract_with(apk: &Path, wanted: &str, into: &Path, limits: Limits) -> Re
         entries: summary.entries,
     })?;
 
-    // Checked again on the entry actually being written, rather than trusted
-    // from the pass above. `by_name` is a second lookup, and a check that
-    // happened on a different lookup of a different index is a check on
-    // something else.
+    // Checked again on the entry actually written: `by_name` is a second lookup, so the pass
+    // above may have checked something else.
     check_path(entry.name())?;
     check_mode(entry.name(), entry.unix_mode())?;
 
@@ -299,12 +244,8 @@ pub fn extract_with(apk: &Path, wanted: &str, into: &Path, limits: Limits) -> Re
     Ok(target)
 }
 
-/// A path with no `..`, not absolute, and landing inside its destination once
-/// normalised.
-///
-/// The third is redundant given the first two and is kept anyway; it is the
-/// check that still holds if somebody later decides a `..` in the middle of a
-/// path is harmless because it cancels out.
+/// A path with no `..`, not absolute, and inside its destination once normalised. The third is
+/// redundant and kept for whoever decides a cancelling `..` is harmless.
 fn check_path(name: &str) -> Result<(), Refusal> {
     if name.is_empty() {
         return Err(Refusal::EmptyPath);
@@ -334,10 +275,8 @@ fn check_path(name: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Whether `path` stays inside `root`, lexically.
-///
-/// Lexically on purpose: `canonicalize` would answer a question about files
-/// that do not exist yet, and would follow a symlink to do it.
+/// Whether `path` stays inside `root`, lexically: `canonicalize` cannot answer for files that do
+/// not exist yet, and would follow a symlink.
 fn within(root: &Path, path: &Path) -> bool {
     let mut normalised = PathBuf::new();
     for c in path.components() {
@@ -363,14 +302,9 @@ const S_IFDIR: u32 = 0o040_000;
 const S_IFCHR: u32 = 0o020_000;
 const S_IFIFO: u32 = 0o010_000;
 
-/// An entry is a regular file or a directory, carries no setuid or setgid bit,
-/// and nothing else is accepted.
-///
-/// `None` — the producer wrote no Unix attributes — is a regular file, because
-/// that is what most zip writers produce and there is no other reading
-/// available. It is the concession ADR-014 predicted when it said zip's mode
-/// bits are populated inconsistently, and it is the reason a zip can only ever
-/// be checked for what it *claims*.
+/// An entry is a regular file or a directory with no setuid or setgid bit; nothing else is
+/// accepted. `None` (no Unix attributes) is a regular file, so a zip can only be checked for what
+/// it claims.
 fn check_mode(name: &str, mode: Option<u32>) -> Result<(), Refusal> {
     let Some(mode) = mode else { return Ok(()) };
     if mode & 0o6000 != 0 {
@@ -390,12 +324,9 @@ fn check_mode(name: &str, mode: Option<u32>) -> Result<(), Refusal> {
     }
 }
 
-/// Copy at most `budget` bytes, refusing rather than truncating.
-///
-/// The central directory already said how big this entry is and that was
-/// checked, so this only fires when the header lied — which is the whole reason
-/// there are two caps. Truncating instead would hand the loader an engine that
-/// is quietly not the one in the archive.
+/// Copy at most `budget` bytes, refusing rather than truncating. The declared size was already
+/// checked, so this fires only when the header lied, and truncating would hand the loader an
+/// engine quietly unlike the one in the archive.
 fn copy_capped(from: &mut impl Read, to: &mut impl Write, budget: u64) -> Result<u64, Refusal> {
     let mut buf = vec![0u8; 256 * 1024];
     let mut total = 0u64;
@@ -416,15 +347,9 @@ fn copy_capped(from: &mut impl Read, to: &mut impl Write, budget: u64) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch;
     use std::io::Cursor;
     use zip::write::SimpleFileOptions;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-update-apk-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     /// An ordinary, honest APK-shaped archive.
     fn good_apk() -> Vec<u8> {
@@ -442,19 +367,11 @@ mod tests {
         w.finish().unwrap().into_inner()
     }
 
-    /// Overwrite the first central-directory record's external attributes.
+    /// Overwrite the first central-directory record's external attributes (offset 38, the mode in
+    /// the high half).
     ///
-    /// `unix_permissions` masks a mode to `0o777` and `normalize` then ORs in
-    /// `S_IFREG`, so a setuid bit or a device node cannot be produced through
-    /// the writer at all — this crate's zip library refuses to write the
-    /// archives worth defending against. Patching the field a hostile producer
-    /// would set is what the fixture does instead, for exactly the reason
-    /// `cordial_plugins::unpack`'s tests patch a tar header by hand: building
-    /// the archive with a well-behaved library and then asserting the reader is
-    /// safe would be a test that could never fail.
-    ///
-    /// Offset 38 in a central-directory record is the four-byte external
-    /// attributes field, and a Unix producer puts the mode in its high half.
+    /// The zip writer masks modes to `0o777` and ORs in `S_IFREG`, so it cannot produce a setuid
+    /// bit or a device node, and a fixture built through it could never fail.
     fn set_first_mode(zip: &mut [u8], mode: u32) {
         const CENTRAL: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
         let at =
@@ -576,11 +493,8 @@ mod tests {
 
     #[test]
     fn an_entry_with_no_unix_mode_is_a_file() {
-        // Most zip producers write no Unix attributes at all, so refusing this
-        // would refuse most real APKs. Stated as a test rather than left in a
-        // comment, because it is the one place this is weaker than the tar
-        // unpacker and somebody should have to change a test to make it weaker
-        // still.
+        // Refusing a mode-less entry would refuse most real APKs. A test, because it is the one
+        // place this is weaker than the tar unpacker.
         assert!(check_mode("classes.dex", None).is_ok());
         assert!(check_mode("classes.dex", Some(0o644)).is_ok());
     }
@@ -644,10 +558,7 @@ mod tests {
 
     #[test]
     fn a_hostile_entry_elsewhere_stops_the_engine_being_taken_out() {
-        // The archive holds a perfectly good engine and a symlink. Extracting
-        // the engine and ignoring the symlink is the "skip the entry I did not
-        // like" behaviour ADR-014 refuses, and this is the test that fails if
-        // `extract` stops calling `inspect`.
+        // A good engine and a symlink: fails if `extract` stops calling `inspect`.
         let apk = written(
             "mixed",
             &build(|w| {

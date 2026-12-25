@@ -1,11 +1,8 @@
 #pragma once
 
-/// The host's language and country, for every route the engine asks by.
-///
-/// There are four: `NativeLocaleJavaInterface`, `java.util.Locale`,
-/// `DeviceParams.country` and `AConfiguration`. Only the first followed the
-/// host, so on an `en_CA` machine the engine was told `en_ca` by one and `US` by
-/// the other three (#278).
+/// The host's language and country, for every route the engine asks by
+/// (`NativeLocaleJavaInterface`, `java.util.Locale`, `DeviceParams.country`,
+/// `AConfiguration`). They must agree (#278).
 
 #include <algorithm>
 #include <cctype>

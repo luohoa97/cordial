@@ -1,22 +1,10 @@
-//! Builds the `{soname -> {symbol -> address}}` tables handed to the linker.
+//! Builds the `{soname -> {symbol -> address}}` tables handed to the linker: each
+//! import resolves from the **host** (libm, libz, GLES/EGL) or a **stub**.
 //!
-//! Each of Roblox's imports resolves one of two ways:
-//!
-//! * **host** — the desktop already has a compatible implementation. True for
-//!   libm and libz (plain C, scalar and pointer arguments) and for GLES2/EGL
-//!   (Khronos-specified; Mesa implements the same contract).
-//! * **stub** — everything else, for now.
-//!
-//! `libc` is deliberately *not* resolved from the host by default. bionic and
-//! glibc disagree on `struct stat`, `pthread_mutex_t`, `DIR`, `FILE` and
-//! `sigset_t`, so passthrough would silently corrupt rather than work. Closing
-//! that gap is what a bionic shim is for; see docs/base-evaluation.md §4.
-//!
-//! That is a default for the *library*, not a verdict on every symbol in it. An
-//! individual entry point whose arguments are laid out identically in both
-//! libcs can be answered from the host safely, and five of them are: see
-//! `bionic::pthread`'s `once` for the ABI comparison that has to be done, per
-//! symbol and measured, before adding a sixth.
+//! `libc` is deliberately *not* resolved from the host by default: the libcs
+//! disagree on `struct stat`, `pthread_mutex_t`, `DIR`, `FILE` and `sigset_t`
+//! (docs/base-evaluation.md §4). Individual symbols laid out identically can be,
+//! after comparing the ABI per symbol (see `bionic::pthread`'s `once`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_char, c_int, c_void, CString};
@@ -61,26 +49,14 @@ const ANDROID_PREFIXES: &[(&str, &str)] = &[
     ("slCreateEngine", "libOpenSLES.so"),
 ];
 
-/// The soname FMOD's Android output looks for once
-/// `org.fmod.FMOD.supportsAAudio()` has said yes. Measured, not inferred: a
-/// run with `CORDIAL_TRACE_DLSYM=1` and `supportsAAudio()` answering true is
-/// what shows the `dlopen` happening at all — with it answering false, as it
-/// did before `native/aaudio.cpp` existed, the guest never asks for any audio
-/// library by any name.
+/// The soname FMOD `dlopen`s once `FMOD.supportsAAudio()` says yes.
 pub const AAUDIO_LIBRARY_NAME: &str = "libaaudio.so";
 
 /// libdl's surface, which the bionic linker answers itself.
 ///
-/// **These must never be resolved from the host, and the danger is specific.**
-/// glibc exports every one of them, so a host lookup succeeds and hands the
-/// guest *our* loader -- at which point the engine's `dlopen("libvulkan.so")`
-/// asks glibc for a library only the bionic linker knows about, and gets
-/// nothing, with no error that points anywhere near the cause.
-///
-/// `build.rs` skips the same names when it generates the stub table, so they
-/// have never been in `SYMBOLS`. The list is repeated here rather than shared
-/// because a build script cannot import from the crate it builds; if one
-/// changes, change both.
+/// **Never resolve these from the host**: glibc exports them all, and the engine's
+/// `dlopen` would then ask glibc for libraries only the bionic linker knows.
+/// `build.rs` skips the same names; change both.
 const LINKER_PROVIDED: &[&str] = &["dlopen", "dlsym", "dlclose", "dlerror", "dladdr", "dl_iterate_phdr", "dlvsym"];
 
 /// In `libroblox.so`'s `DT_NEEDED` but contributing no undefined symbols — they
@@ -145,10 +121,7 @@ pub struct SymbolTable {
     pub stats: BTreeMap<&'static str, Stats>,
     /// Host libraries that could not be opened; their symbols fell back to stubs.
     pub missing_host_libs: Vec<&'static str>,
-    /// Imports found in the engine that the generated stub table has never
-    /// heard of, and which the host answered anyway. Empty on a build the
-    /// checked-in symbol list is current for; non-empty is the interesting case
-    /// and worth printing.
+    /// Imports the stub table has never heard of that the host answered.
     pub beyond_stub_table: Vec<(String, &'static str)>,
     /// Imports nothing can answer. A strong one here means the load is about
     /// to fail, and this is the only place that says which symbol and why.
@@ -212,12 +185,8 @@ pub fn library_for(symbol: &str) -> &'static str {
     fallback_library(&classify(symbol))
 }
 
-/// Where a symbol resolves from, before any stub is considered.
-///
-/// `None` means nothing on this machine can answer it. For a symbol in the
-/// generated table that is what the stub is for; for one discovered in the
-/// library and absent from the table there is no stub, and `build` records it
-/// as unprovidable instead of inventing one.
+/// Where a symbol resolves from before any stub. `None` means nothing here can
+/// answer it.
 fn resolve(
     symbol: &str,
     class: &Class,
@@ -245,23 +214,15 @@ fn resolve(
 
 /// Build the full table.
 ///
-/// `host_libc` resolves libc symbols from the host as well. It is ABI-unsafe and
-/// exists to see how far execution gets, not to be correct.
-///
-/// `imports` is what the engine's own ELF says it needs, read by `crate::elf`, so
-/// that a new import the host has does not stop the client until somebody edits
-/// `docs/analysis/undefined-symbols.tsv` (issue #15). Anything in `imports` and
-/// not in `SYMBOLS` is resolved from the host on the same rules. What the host
-/// cannot answer is *not* given a stub: it goes in `unprovidable`, the load fails
-/// on it, and the log names it.
+/// `host_libc` resolves libc from the host too, which is ABI-unsafe and only for
+/// seeing how far execution gets. `imports` is the engine ELF's own list, so a
+/// new import the host has needs no edit to `undefined-symbols.tsv` (#15). One
+/// the host cannot answer goes in `unprovidable`, never a stub.
 pub fn build(host_libc: bool, imports: &crate::elf::Imports) -> SymbolTable {
     // (host soname, Android soname it stands in for)
     //
-    // libstdc++ and libgcc_s are here for one symbol: `__gxx_personality_v0`,
-    // the Itanium C++ ABI personality routine. Roblox imports it undefined and
-    // throws during static initialisation; with it stubbed the unwinder cannot
-    // find a handler, calls std::terminate, and the whole load aborts inside
-    // DT_INIT_ARRAY. The ABI is standard, so the host's is the right one.
+    // libstdc++ and libgcc_s are for `__gxx_personality_v0`: stubbed, a C++
+    // throw during static initialisation aborts the load.
     let candidates: &[(&'static str, &'static str)] = &[
         ("libm.so.6", "libm.so"),
         ("libz.so.1", "libz.so"),
@@ -307,11 +268,7 @@ pub fn build(host_libc: bool, imports: &crate::elf::Imports) -> SymbolTable {
         table.stats.entry(library).or_default().record(source);
     }
 
-    // Everything the engine imports that the generated table has never heard
-    // of. On a build the checked-in list is current for this loop does nothing;
-    // after a Roblox update it is the difference between the client starting
-    // and `cannot locate symbol` before any window appears. See `build`'s
-    // header and issue #15.
+    // Everything the engine imports that the stub table has never heard of (#15).
     let known: BTreeSet<&str> = SYMBOLS.iter().map(|(s, _)| *s).collect();
     for (symbol, binding) in imports {
         let name = symbol.as_str();
@@ -321,11 +278,7 @@ pub fn build(host_libc: bool, imports: &crate::elf::Imports) -> SymbolTable {
         let class = classify(name);
         match resolve(name, &class, &overrides, &host_libs, libc.as_ref()) {
             Some((library, address, source)) => {
-                // The table outlives every caller -- it is handed to the linker
-                // at startup and never rebuilt -- and the linker copies these
-                // names into `std::string` keys of its own anyway. Leaking is
-                // the honest way to say that, and it is bounded by how many
-                // imports a Roblox update adds, which has been one at a time.
+                // Leaked on purpose: the table lives as long as the process.
                 let leaked: &'static str = Box::leak(symbol.clone().into_boxed_str());
                 table.libraries.entry(library).or_default().push(Entry { symbol: leaked, address, source });
                 table.stats.entry(library).or_default().record(source);
@@ -350,13 +303,9 @@ pub fn build(host_libc: bool, imports: &crate::elf::Imports) -> SymbolTable {
         table.stats.entry(name).or_default();
     }
 
-    // Vulkan is `dlopen`ed, not linked — it contributes no undefined symbols to
-    // `libroblox.so` and so never reaches the per-symbol classification above.
-    // Register it as its own virtual library, exporting only
-    // `vkGetInstanceProcAddr`; everything else is fetched dynamically through
-    // it. See `android::vulkan`. When the host has no Vulkan at all, both
-    // sonames are left unregistered and Roblox's `dlopen` fails exactly as it
-    // does today — a clean fall-through to GLES.
+    // Vulkan is `dlopen`ed, so it is registered as its own virtual library
+    // exporting `vkGetInstanceProcAddr` (`android::vulkan`). With no host Vulkan
+    // it is left unregistered, and the engine falls through to GLES.
     match crate::android::vulkan::get_instance_proc_addr_symbol() {
         Some(addr) => {
             for name in crate::android::vulkan::LIBRARY_NAMES {
@@ -371,13 +320,8 @@ pub fn build(host_libc: bool, imports: &crate::elf::Imports) -> SymbolTable {
         None => table.missing_host_libs.push("libvulkan.so.1"),
     }
 
-    // mimalloc, the same shape as Vulkan above: `libroblox.so` contributes no
-    // undefined `mi_` symbols (nothing DT_NEEDS it), so it is never reached by
-    // the per-symbol classification loop and has to be registered as its own
-    // virtual library for whatever `dlopen`s it to find. See `mimalloc_lib`
-    // for why this links the real allocator rather than stubbing its option
-    // getters, and for what is and is not confirmed about whether the engine
-    // ever asks for it.
+    // mimalloc, the same shape: a virtual library for whatever `dlopen`s it
+    // (see `mimalloc_lib`).
     {
         let mimalloc = table.libraries.entry(crate::mimalloc_lib::LIBRARY_NAME).or_default();
         for (symbol, address) in crate::mimalloc_lib::overrides() {
@@ -386,20 +330,9 @@ pub fn build(host_libc: bool, imports: &crate::elf::Imports) -> SymbolTable {
         }
     }
 
-    // AAudio, and the same shape again: `libroblox.so` has no undefined
-    // `AAudio*` symbols, so nothing here is reached by the per-symbol loop
-    // above and the library has to be registered whole.
-    //
-    // **Registered unless `CORDIAL_AUDIO=java` asked otherwise.** This was off
-    // by default while nothing had been measured — an audio backend nobody has
-    // numbers for must not arrive with an update and take everyone's sound
-    // with it — and the numbers now exist in
-    // `docs/analysis/aaudio-contract.md`. Registering the library is still not
-    // on its own enough to route anything: `org.fmod.FMOD.supportsAAudio()`
-    // is the gate FMOD actually asks, and it answers false on a host with no
-    // PipeWire session whatever this does. The condition is read out of
-    // `native/aaudio.cpp` rather than from the environment here so that this
-    // and that predicate cannot disagree — see `bionic::aaudio_selected`.
+    // AAudio, likewise `dlopen`ed. Registered unless `CORDIAL_AUDIO=java`; FMOD
+    // still asks `supportsAAudio()` before using it. The condition comes from
+    // `bionic::aaudio_selected` so the two cannot disagree.
     if crate::bionic::aaudio_selected() {
         let aaudio = table.libraries.entry(AAUDIO_LIBRARY_NAME).or_default();
         for (symbol, address) in crate::bionic::aaudio_overrides() {
@@ -450,11 +383,9 @@ impl HostLib {
         if addr.is_null() {
             return None;
         }
-        // dlsym searches the handle's whole dependency chain, so asking libm for
-        // `memcpy` succeeds — glibc's libm.so.6 depends on libc.so.6. Accepting
-        // that would attribute 400-odd libc symbols to libm and, worse, silently
-        // resolve libc from the host when the caller did not ask for it. Confirm
-        // the *defining* object is the one we asked.
+        // `dlsym` searches dependencies, so asking libm for `memcpy` succeeds.
+        // Check the *defining* object, or libc would resolve from the host
+        // unasked.
         (self.defines(addr)).then_some(addr)
     }
 
@@ -539,11 +470,8 @@ mod tests {
         assert!(matches!(classify("pthread_create"), Class::Generic));
     }
 
-    /// Issue #15's acceptance test, in miniature: a symbol the host provides
-    /// that `docs/analysis/undefined-symbols.tsv` has never mentioned. `hypotl`
-    /// is the long-double sibling of the `hypotf` that actually stopped a
-    /// client loading in 2.734.0.917, and is not in the file -- checked, not
-    /// assumed, by the assertion below.
+    /// A symbol the host provides that `undefined-symbols.tsv` has never
+    /// mentioned still resolves (#15). The assertion below checks it is absent.
     #[test]
     fn a_host_symbol_absent_from_the_stub_table_still_resolves() {
         assert!(
@@ -623,11 +551,8 @@ mod tests {
         assert_eq!(table.unprovidable[0].binding, Binding::Weak);
     }
 
-    /// `pthread_once` and thread-specific data must resolve without
-    /// `--host-libc`, which is the whole point of implementing them: as stubs
-    /// they returned a success the caller could not survive, and the run died
-    /// with a SIGSEGV bearing no relation to the call. `build(false)` is the
-    /// bare `--lib-dir` configuration.
+    /// These must resolve without `--host-libc`: as stubs they returned success
+    /// the caller could not survive.
     #[test]
     fn thread_local_storage_resolves_without_host_libc() {
         let table = build(false, &Default::default());

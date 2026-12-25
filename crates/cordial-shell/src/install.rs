@@ -1,23 +1,18 @@
 //! Where the Roblox build is, and how a launch gets it.
 //!
-//! **A launch resolves to a store entry, or to an explicit developer override,
-//! and to nothing else** ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)):
+//! A launch resolves to a store entry or the developer override, and to nothing
+//! else
+//! ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)):
+//! `CORDIAL_APK` (extracted into the old single slot, never filed or updated),
+//! else the profile's pin (that entry or a refusal), else the newest complete,
+//! signature-recorded entry in the store. Sober's directory and a file chosen
+//! in Settings are imports, copied into the store
+//! (`cordial_update::provider::import`, [`crate::migration`]).
 //!
-//! 1. `CORDIAL_APK`, the developer override: extracted into the old single
-//!    slot, never filed, never updated, and labelled as such.
-//! 2. The profile's pin, if it has one: that entry, or a refusal.
-//! 3. **Latest**: the newest complete, signature-recorded entry in the store.
-//!
-//! Sober's directory and a file chosen in Settings are *imports*
-//! (`cordial_update::provider::import` and [`crate::migration`]): verified,
-//! copied into the store, and the original forgotten.
-//!
-//! **Detection is a filesystem check at each launch, never a remembered
-//! answer**, which goes stale when the user deletes the build.
-//!
-//! The override stamps the extracted engine with the APK it came from, or a new
-//! build would leave the old engine in place. [`cordial_update::cache`] owns
-//! that, writing the same stamp as `justfile`'s `client` recipe.
+//! Detection checks the filesystem at each launch; a remembered answer goes
+//! stale when the user deletes the build. The override's extracted engine is
+//! stamped with its APK ([`cordial_update::cache`], the same stamp `just
+//! client` writes), or a new build would leave the old engine in place.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -31,26 +26,16 @@ pub const LIBRARY: &str = "libroblox.so";
 /// store. Set by `just dev --apk <path>`.
 pub const APK_OVERRIDE: &str = "CORDIAL_APK";
 
-/// Its path inside whichever APK carries it.
-///
-/// Taken from `cordial-update` rather than declared again here. It was declared
-/// twice, privately, and two copies of one ABI string is how a port ends up
-/// half done: the crate that extracts the engine and the crate that looks for
-/// it would disagree, and nothing would say so.
+/// Its path inside whichever APK carries it. From `cordial-update`, so that the
+/// crate that extracts the engine and the one that looks for it cannot
+/// disagree.
 use cordial_update::apk::LIBRARY_IN_APK;
 
-/// The APK that used to be chosen in Settings.
-///
-/// **Legacy, and read exactly once.** It was a launch source that outranked
-/// everything else; it is now an import, so [`crate::migration`] files the
-/// named file in the store, pins every profile that had no pin to the result
-/// (somebody who chose a file meant that file) and clears this field. Nothing
-/// else reads it and nothing writes it: a Cordial that still found a value here
-/// after the migration would be a launch source by another name.
-///
-/// There used to be a second field, `lib_dir`, and it is gone on purpose. An
-/// existing `shell.json` that still carries `"lib_dir"` loads without
-/// complaint (serde skips keys it does not know), and the next save drops it.
+/// The APK that used to be chosen in Settings. Legacy, and read exactly once:
+/// [`crate::migration`] files it in the store, pins every profile that had no
+/// pin to the result and clears this field. Nothing else may read or write it,
+/// or it is a launch source again. An old `lib_dir` key in `shell.json` is
+/// skipped by serde and dropped at the next save.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RobloxInstall {
@@ -76,11 +61,8 @@ pub enum NotFound {
     Unusable(String),
 }
 
-/// Sober's copy of the official Android build, for the import.
-///
-/// Named rather than searched for, because the point is to be able to tell the
-/// user exactly where Cordial looked. It is another application's private
-/// directory, read by an import the user asked for and never written.
+/// Sober's copy of the official Android build, for the import. Another
+/// application's private directory, never written.
 pub fn sober_apk() -> PathBuf {
     sober_apk_under(&std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir))
 }
@@ -89,22 +71,18 @@ pub fn sober_apk() -> PathBuf {
 /// without a test having to write to `HOME`, which is process-wide and would
 /// interleave with every other test in this crate that reads it.
 fn sober_apk_under(home: &Path) -> PathBuf {
-    // Sober names this directory segment after the same Android ABI string
-    // `cordial_update::apk::HOST_ABI` spells on x86_64: "x86_64". Not verified
-    // for aarch64 -- Sober is a project this codebase may observe running but
-    // never inspect (AGENTS.md) -- so this is INFERRED from the x86_64 naming
-    // pattern, not confirmed against a real Sober install on ARM. See the same
-    // caveat in `cordial_update::provider::import`.
+    // Sober names this segment after the Android ABI, as
+    // `cordial_update::apk::HOST_ABI` does. INFERRED for aarch64, not confirmed
+    // against a Sober install on ARM; see `cordial_update::provider::import`.
     home.join(format!(
         ".var/app/org.vinegarhq.Sober/data/sober/packages/{}/com.roblox.client/base.apk",
         cordial_update::apk::HOST_ABI
     ))
 }
 
-/// Where Cordial keeps the engine it extracted for the override and for
-/// `just client`: the old single slot. Same path `just dev` uses, so the two
-/// never make each other re-extract 115 MB. A launch from the store does not
-/// read it.
+/// Where the engine extracted for the override and for `just client` is kept,
+/// the old single slot. Shared with `just dev` so neither re-extracts 115 MB. A
+/// launch from the store does not read it.
 pub fn engine_cache() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -122,12 +100,8 @@ pub fn override_apk() -> Option<PathBuf> {
     std::env::var_os(APK_OVERRIDE).map(PathBuf::from)
 }
 
-/// Why updates are off, or `None` when they are on.
-///
-/// The one case left: `CORDIAL_APK` names the build for this run, so a download
-/// would fill the store with a build the launch then declines to use -- a
-/// success that changes nothing, which is worse than a failure that says so.
-/// Everything else downloads into the store, and a profile on Latest follows it.
+/// Why updates are off, or `None` when they are on: with `CORDIAL_APK` set, a
+/// downloaded build would not be used.
 pub fn updates_blocked() -> Option<&'static str> {
     override_apk().map(|_| "CORDIAL_APK names the build for this run, so a download would not be used.")
 }
@@ -155,12 +129,9 @@ pub fn selected(profile_dir: Option<&Path>) -> Option<Entry> {
     found.cloned()
 }
 
-/// What a profile's choice comes to on this machine, as a build.
-///
-/// `CORDIAL_APK` first, then the profile's pin, else Latest. Every entry a
-/// launch may run has been checked for who signed it: filed by a route that
-/// verified it, or checked here once, now, for an entry that predates the
-/// records ([`cordial_update::store::ensure_verified`]).
+/// What a profile's choice comes to on this machine. `CORDIAL_APK` first, then
+/// the profile's pin, else Latest. Every entry a launch may run has had its
+/// signer checked ([`cordial_update::store::ensure_verified`]).
 pub fn resolve(profile_dir: &Path) -> Result<Build, NotFound> {
     if let Some(apk) = override_apk() {
         return locate_override(&apk);
@@ -175,15 +146,10 @@ pub fn resolve(profile_dir: &Path) -> Result<Build, NotFound> {
     pick(&entries, choice, &cordial_update::apk_signature::pinned())
 }
 
-/// [`resolve`]'s decision, over a given store listing and trusted set so it can
-/// be tested without a store.
-///
-/// **A recorded signer must still be one Cordial trusts.** The record was true
-/// when the entry was filed; the pinned set only ever grows (ADR-033), but a
-/// build of Cordial is free to ship a different one, and an entry signed by a
-/// certificate this build no longer pins is not run on the strength of an old
-/// answer. A pin to such an entry is refused naming the fingerprint, and Latest
-/// passes over it to the newest entry that is trusted.
+/// [`resolve`]'s decision over a given listing and trusted set, for tests. A
+/// recorded signer must still be one this build trusts (the pinned set,
+/// ADR-033): a pin to another is refused, naming the fingerprint, and Latest
+/// passes over it.
 fn pick(entries: &[Entry], choice: Choice<'_>, trusted: &[String]) -> Result<Build, NotFound> {
     let trusts = |fingerprint: &str| trusted.iter().any(|t| t.eq_ignore_ascii_case(fingerprint));
     if let Choice::Pinned(version) = choice {
@@ -218,14 +184,9 @@ fn pick(entries: &[Entry], choice: Choice<'_>, trusted: &[String]) -> Result<Bui
     }
 }
 
-/// Check, once, every entry that has no record of who signed it.
-///
-/// The first launch after ADR-054 meets entries the old Version page and the
-/// old updater filed without a record. Each is verified against the pinned
-/// certificates and the answer is written down, so this costs one pass over a
-/// build's archives (about half a second at 230 MB) once, on the main thread,
-/// the same trade the old launch made for its extraction. An entry that fails
-/// stays unrecorded and is never launched; the reason is said here.
+/// Check, once, every entry with no record of who signed it, and write the
+/// answer down. About half a second at 230 MB, on the main thread. An entry
+/// that fails stays unrecorded and is never launched.
 fn verify_store() {
     for (version, verdict) in store::ensure_verified(&store::root(), &cordial_update::apk_signature::pinned()) {
         match verdict {
@@ -237,19 +198,15 @@ fn verify_store() {
 
 // ---- the developer override ---------------------------------------------
 
-/// Establish that Roblox signed this archive, at most once per build.
+/// Establish that Roblox signed this archive, at most once per build. The
+/// `CORDIAL_APK` override is the one launch path reaching an archive nothing
+/// else verified (issue #51). A refusal says whether the file was changed or is
+/// intact and not Roblox's.
 ///
-/// Store entries were checked when filed; the `CORDIAL_APK` override is the one
-/// launch path that reaches an archive nothing else verified (issue #51).
-/// Recorded rather than repeated, because verifying digests the whole archive.
-/// A refusal says which failure it was: the file was changed, or it is intact
-/// and not Roblox's.
-///
-/// Returns the fingerprint when it had to verify, for [`locate_with`] to record
-/// once the engine directory has settled: recorded before an extraction replaces
-/// that directory, it would go into the build being replaced. It comes with the
-/// archive's stamp from *before* the digest, so what is recorded describes the
-/// bytes that were checked.
+/// When it had to verify, returns the fingerprint and the archive's stamp from
+/// before the digest, so the record describes the bytes checked.
+/// [`locate_with`] records it only once the engine directory has settled, or it
+/// would go into the build an extraction replaces.
 fn verified_once(apk: &Path, cache: &Path) -> Result<Option<(String, String)>, NotFound> {
     let pinned = cordial_update::apk_signature::pinned();
     if let Some(known) = cordial_update::cache::recorded_signer(cache, apk) {
@@ -274,19 +231,9 @@ pub fn locate_override(apk: &Path) -> Result<Build, NotFound> {
     locate_with(apk, verified_once)
 }
 
-/// [`locate_override`], with the signature check injected.
-///
-/// **The seam exists so the extraction tests remain testable.** They drive real
-/// behaviour worth keeping -- that a new Roblox build at the same path
-/// re-extracts, and that an unchanged one does not -- against archives built by
-/// `apk_holding`, which are plain zips. Gating unconditionally would make every
-/// one of them unrunnable, and the way out is not to fabricate a signed
-/// archive: `cordial_update::apk_signature`'s own tests explain that one
-/// signed by an invented key exercises the parser and proves nothing about
-/// whether Roblox's real build is accepted.
-///
-/// So tests inject a verifier that accepts, and a separate test drives the real
-/// entry point above to prove an unsigned archive is refused.
+/// [`locate_override`] with the signature check injected, so the extraction
+/// tests can use unsigned plain zips. A separate test drives the real entry
+/// point to prove that an unsigned archive is refused.
 fn locate_with(
     apk: &Path,
     verify: impl FnOnce(&Path, &Path) -> Result<Option<(String, String)>, NotFound>,
@@ -315,14 +262,10 @@ fn locate_verified(apk: PathBuf) -> Result<Build, NotFound> {
         }
     }
 
-    // The cache is the only location here whose contents Cordial put there, so
-    // it is the only one it can vouch for -- and only against the APK it was
-    // extracted from. An unstamped cache counts as stale.
-    //
-    // The stale engine is deliberately *not* deleted first. Extraction writes a
-    // temporary and renames over it, so there is nothing to clear, and deleting
-    // up front would leave a user with no engine at all if the extraction then
-    // failed.
+    // Only the cache holds what Cordial itself put there, and only for the APK
+    // it was extracted from, so an unstamped cache is stale. The stale engine
+    // is not deleted first: extraction renames over it, and a failed one must
+    // not leave the user with none.
     let cache = engine_cache();
     let stale = cache.join(LIBRARY).is_file() && !cordial_update::cache::is_current(&cache, &apk);
     if stale {
@@ -336,12 +279,9 @@ fn locate_verified(apk: PathBuf) -> Result<Build, NotFound> {
         return Ok(Build { apk, lib_dir: cache });
     }
 
-    // **Detached first, and not filed.** The cache path is a symlink into the
-    // store whenever an update has pointed it at a kept build, and extracting
-    // "into the cache" through it would write inside whichever build that is.
-    // `detach` breaks the link and leaves a real, empty directory. It does
-    // *not* key the outgoing engine into the store, which the launch used to
-    // do: the override is for one run and leaves no entry behind.
+    // Detach first: the cache path may be a symlink into the store, and
+    // extracting through it would write inside a kept build. The outgoing
+    // engine is not filed, because an override run leaves no store entry.
     if let Err(e) = store::detach(&cache) {
         return Err(NotFound::Unusable(format!("{}: {e}", cache.display())));
     }
@@ -394,14 +334,9 @@ fn engine_candidates(apk: &Path) -> Vec<PathBuf> {
     candidates
 }
 
-/// Pull [`LIBRARY_IN_APK`] (`lib/x86_64/libroblox.so` on x86-64,
-/// `lib/arm64-v8a/libroblox.so` on aarch64) out of the first archive that has
-/// it.
-///
-/// Written to a temporary name and renamed into place, because a launch
-/// interrupted halfway leaves a 40 MB file that looks exactly like a complete
-/// one to the `is_file` check above, and the next launch would then hand the
-/// loader a truncated engine. `rename` within one directory is atomic.
+/// Pull [`LIBRARY_IN_APK`] out of the first archive that has it. Written to a
+/// temporary name and renamed, or an interrupted launch would leave a truncated
+/// engine that passes the `is_file` check.
 fn extract_engine(apk: &Path, into: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
 
@@ -525,10 +460,8 @@ mod tests {
         assert!(matches!(pick(&entries, Choice::Latest, &trusted()), Err(NotFound::Unusable(_))));
     }
 
-    /// **The point of ADR-054, as a test.** Nothing but the store and
-    /// `CORDIAL_APK` is a launch source: with Sober's file in its real place
-    /// and a Settings APK saved, a launch still finds an empty store and says
-    /// so.
+    /// ADR-054 as a test: with Sober's file in place and a Settings APK saved,
+    /// a launch still finds an empty store.
     #[test]
     fn sober_and_a_saved_apk_are_not_launch_sources() {
         let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -624,10 +557,9 @@ mod tests {
 
     #[test]
     fn a_new_roblox_build_re_extracts_rather_than_running_the_old_engine() {
-        // The defect this fixes, end to end, on the override path. Presence
-        // alone was the whole test, so a new build left the OLD engine in the
-        // cache and Cordial ran it against the new APK's assets. Delete the
-        // `is_current` call in `locate_verified` and the second assertion fails.
+        // Presence alone must not count, or a new build runs the old engine.
+        // Without the `is_current` call in `locate_verified` the second
+        // assertion fails.
         let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
         std::env::remove_var(APK_OVERRIDE);
         let dir = scratch("restamp");
@@ -720,14 +652,9 @@ mod tests {
         assert!(err.contains("split_config"), "{err}");
     }
 
-    /// **The regression guard for issue #51**, reported by @kanqz: a build the
-    /// launcher was merely pointed at used to reach the loader without anything
-    /// asking whose signature was on it. On the override path that is still a
-    /// file somebody named, so the real entry point must refuse an unsigned one.
-    ///
-    /// It drives the real entry point rather than the seam, so deleting the
-    /// check fails here. `apk_holding` produces a plain zip with no signing
-    /// block, exactly the shape of a substituted APK.
+    /// Regression test for issue #51: a build the launcher was merely pointed
+    /// at must have its signature checked. Drives the real entry point, so
+    /// deleting the check fails here.
     #[test]
     fn an_unsigned_override_is_refused_by_the_real_entry_point() {
         let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());

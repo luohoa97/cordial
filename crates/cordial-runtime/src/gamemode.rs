@@ -1,17 +1,9 @@
-//! Feral Interactive's GameMode, asked for over D-Bus.
+//! Feral Interactive's GameMode, asked for over D-Bus
+//! (`com.feralinteractive.GameMode`, `RegisterGame(pid)`).
 //!
-//! `gamemoded` owns `com.feralinteractive.GameMode` on the session bus and takes
-//! `RegisterGame(i pid)` / `UnregisterGame(i pid)`; there is nothing to link or
-//! `LD_PRELOAD`. While registered it puts the CPU governor and GPU in their
-//! performance profiles, raises priority and inhibits the screensaver, which
-//! matters for a controller player.
-//!
-//! **Absence is the ordinary case and must not fail a launch.** Every failure is
-//! reported in one line and stepped over.
-//!
-//! On by default, as Sober does. `CORDIAL_GAMEMODE=0` turns it off, which is the
-//! control. It lives here rather than in `bin/load/` so a live `settings.set` can
-//! reach it (ADR-044): registration is per pid and can be withdrawn at any time.
+//! **Absence is the ordinary case and must not fail a launch.** On by default, as
+//! Sober does; `CORDIAL_GAMEMODE=0` turns it off. It lives here rather than in
+//! `bin/load/` so a live `settings.set` can reach it (ADR-044).
 
 use std::sync::mpsc;
 use std::sync::Mutex;
@@ -20,29 +12,20 @@ use std::time::Duration;
 const SERVICE: &str = "com.feralinteractive.GameMode";
 const OBJECT: &str = "/com/feralinteractive/GameMode";
 
-/// How long a live change waits for gamemoded's answer before reporting that it
-/// is still waiting. The launcher gives up on a request after two seconds and a
-/// connection serves one request at a time, so a daemon that hangs must not hold
-/// it.
+/// How long a live change waits before reporting it is still waiting: the
+/// launcher gives up on a request after two seconds.
 const LIVE_WAIT: Duration = Duration::from_millis(1500);
 
-/// Held for the life of the process rather than opened per call. Not because
-/// `RegisterGame` needs it -- it registers a pid, and gamemoded watches that
-/// pid rather than this connection -- but because [`unregister`] runs during
-/// teardown, and opening a bus connection is the wrong thing to be doing at
-/// the point where the engine's own destructors are already known to be unsafe
-/// to run.
+/// Held for the process so that [`unregister`] need not open a bus connection
+/// during teardown.
 static CONNECTION: std::sync::OnceLock<Option<zbus::blocking::Connection>> = std::sync::OnceLock::new();
 
 fn connection() -> Option<&'static zbus::blocking::Connection> {
     CONNECTION.get_or_init(|| zbus::blocking::Connection::session().ok()).as_ref()
 }
 
-/// `RegisterGame`/`UnregisterGame` both answer `0` for success and a negative
-/// number for a refusal, so the reply has to be read rather than just checked
-/// for not being a D-Bus error -- gamemoded returns `-1` for a pid it will not
-/// accept and `-2` for one already registered, over a perfectly successful
-/// method call.
+/// gamemoded answers a successful method call with `-1` (pid refused) or `-2`
+/// (already registered), so read the reply.
 fn call_daemon(method: &str) -> Result<i32, String> {
     let conn = connection().ok_or_else(|| "no session bus".to_string())?;
     let pid = std::process::id() as i32;
@@ -66,10 +49,8 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State { enabled: None, registered: false, started: false });
 
-/// The state above is process-global, so every test that changes it -- here and
-/// in `live_settings`, which reaches it through the socket handler -- takes this
-/// one lock. Two locks, one per test module, let the two modules' tests overlap
-/// and fail each other, which is what a whole-suite run did the first time.
+/// The state is process-global, so every test that changes it, here and in
+/// `live_settings`, takes this one lock.
 #[cfg(test)]
 pub(crate) static TEST_GUARD: Mutex<()> = Mutex::new(());
 
@@ -86,11 +67,9 @@ fn enabled_for(v: Option<&str>) -> bool {
     !matches!(v.map(str::trim), Some("0" | "off" | "false" | "no"))
 }
 
-/// Ask gamemoded for what `want` says, if that is not already so. One place, so
-/// that startup, teardown and a live change cannot disagree about what "asked"
-/// means. `call` is the daemon, swapped for a fake in tests.
-///
-/// Returns what to say about it, or `None` when nothing was needed.
+/// Ask gamemoded for what `want` says, if not already so: the one place for
+/// startup, teardown and live changes. `call` is faked in tests. Returns what to
+/// say, or `None`.
 fn reconcile(
     st: &mut State,
     want: bool,
@@ -169,10 +148,8 @@ pub fn register() {
     reconcile(&mut st, true, &call_daemon, &print);
 }
 
-/// Teardown: withdraw the registration if there is one. gamemoded would notice
-/// the process was gone on its own -- it reaps clients whose pid has vanished --
-/// but that is a poll, so leaving it implicit means the governor stays raised
-/// for however long the sweep takes after a session ends.
+/// Teardown: withdraw the registration now, rather than leaving the governor
+/// raised until gamemoded's poll notices the pid is gone.
 pub fn unregister() {
     let mut st = state();
     // `enabled` is left alone: this is the process ending, not a choice.
@@ -191,15 +168,11 @@ pub fn registered() -> bool {
     state().registered
 }
 
-/// A live change. Records the wish and, once startup registration has run,
-/// makes the matching request to gamemoded. The note is for the shell and is
-/// `None` when the answer is simply yes.
+/// A live change. Records the wish and, once startup registration has run, tells
+/// gamemoded. Returns a note for the shell, `None` for a plain yes.
 ///
-/// The call is made on its own thread and waited for briefly, because
-/// `call_method` blocks for as long as the daemon takes and the socket that
-/// called this serves one peer at a time. If the daemon has not answered by
-/// [`LIVE_WAIT`] the reply says the request is still in flight rather than
-/// claiming a result; the outcome is printed to the client log when it lands.
+/// Called on its own thread and waited for only [`LIVE_WAIT`], since the calling
+/// socket serves one peer at a time.
 pub fn set_enabled(on: bool) -> Option<String> {
     set_enabled_with(on, call_daemon, LIVE_WAIT)
 }
@@ -400,10 +373,8 @@ mod tests {
         reply.body().deserialize::<i32>().map_err(|e| e.to_string())
     }
 
-    /// The live path against the session's real `gamemoded`, asked about
-    /// afterwards through a different call so the test does not mark its own
-    /// homework. Ignored because it needs the daemon, and because registering
-    /// raises the machine's CPU governor for the second or two it lasts.
+    /// Against the real `gamemoded`, checked through a different call. Briefly
+    /// raises the CPU governor.
     #[test]
     #[ignore = "needs gamemoded on the session bus; briefly raises the CPU governor"]
     fn against_the_real_daemon_a_live_change_registers_and_withdraws_this_process() {

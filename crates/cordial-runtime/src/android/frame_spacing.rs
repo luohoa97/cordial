@@ -1,14 +1,12 @@
 //! `CORDIAL_FRAME_SPACING=<ms>`: hold a frame that is ready early until its slot.
-//!
 //! The engine finishes frames a millisecond or so either side of an even beat,
-//! and Cordial sent each one the moment it was ready. This follows that beat
-//! and sends on it. Off by default, because an even frame is a later one: about
-//! half the value in delay. ADR-086 has the measurements and the alternatives.
+//! and this sends them on the beat. Off by default, because an even frame is a
+//! later one, by about half the value. ADR-086 has the measurements.
 //!
-//! The wait is on the thread that presents. Another thread would need every
-//! queue submit, acquire and wait-idle locked against it, and the engine sleeps
-//! there anyway while it keeps up with its own frame limit. When it does not
-//! keep up, the wait costs about a tenth of the frame rate.
+//! The wait is on the thread that presents: another thread would need every queue
+//! submit, acquire and wait-idle locked against it. When the engine is not
+//! keeping up with its frame limit, the wait costs about a tenth of the frame
+//! rate.
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};

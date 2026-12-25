@@ -133,6 +133,11 @@ a pure function with tests; the delivery is the same native a real mouse move
 uses. `CORDIAL_NO_GAME_SEED=1` or `gameseed off` on the control socket turns it
 off, which is how the table above had a control inside one session.
 
+The seed follows what the engine was told at startup, so a touchscreen plugged
+in later must not update Cordial's record: when it did, the seed stopped hovering
+while the engine went on waiting, and Bee Swarm Simulator stayed on
+"Loading..." in 3 of 3 joins.
+
 The first schedule on the branch (once a second, from the load) was run and
 fixed four of seven AI Town joins, which is why it was replaced with the
 hand-driven one that fixed five of five.

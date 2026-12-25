@@ -1,15 +1,9 @@
-//! `AConfiguration_*` — the device configuration the engine reads at startup.
+//! `AConfiguration_*`, the device configuration the engine reads at startup.
 //!
-//! This is the other half of "Roblox thinks you're mobile". `DeviceStaticParams`
-//! (see `native/android_classes.cpp`) is what the engine's own code consults;
-//! `AConfiguration` is what the Android framework would have told it. They have
-//! to agree, or the engine gets a phone's screen from one and a desktop from the
-//! other.
-//!
-//! The values here decide UI scale. Android picks layouts from screen size in
-//! density-independent pixels, and a wrong answer does not fail — it produces a
-//! client whose buttons are the wrong size, which is much harder to trace back
-//! than a crash.
+//! It must agree with `DeviceStaticParams` (`native/android_classes.cpp`), which
+//! the engine's own code consults, or the engine gets a phone's screen from one
+//! and a desktop from the other. The values decide UI scale, and a wrong one does
+//! not fail: the buttons are simply the wrong size.
 
 use cordial_linker_sys::game_activity::host_locale;
 use std::ffi::{c_char, c_void};
@@ -33,11 +27,8 @@ impl Default for Config {
     fn default() -> Self {
         let (language, country) = host_locale(None);
         Config {
-            // Android's density-independent pixel is 1/160 inch. A 1280x720
-            // window on a typical desktop is roughly its own size in dp, because
-            // desktop density is close to mdpi — unlike a phone, where the two
-            // differ by 2-4x. Reporting the window size directly is therefore
-            // both simplest and closest to correct.
+            // A dp is 1/160 inch, and desktop density is close to mdpi, so the
+            // window size is roughly its size in dp.
             screen_width_dp: 1280,
             screen_height_dp: 720,
             // Anything above 720dp wide is XLARGE to Android. A desktop window is

@@ -1,44 +1,17 @@
-//! Bridging Roblox's accessibility tree to AT-SPI, so Orca and other Linux
-//! screen readers can read it.
+//! Republishes Roblox's accessibility tree on AT-SPI, for Orca and other Linux
+//! screen readers. `native/accessibility.cpp` mirrors the engine's
+//! `android.view.accessibility.*` calls into a registry
+//! (`cordial_linker_sys::accessibility`), and this module serves that registry
+//! as `org.a11y.atspi.*` objects. The mirror is empty on real builds, because
+//! Roblox exposes no accessibility tree on Android (measurements in that file).
 //!
-//! ## What this answers, and what it does not
+//! It speaks D-Bus through `zbus` rather than GTK's bridge because the engine's
+//! canvas is a bare `wl_surface`, with no widget to make accessible.
 //!
-//! `native/accessibility.cpp` implements the `android.view.accessibility.*`
-//! surface and mirrors whatever the engine puts there into a registry
-//! (`cordial_linker_sys::accessibility`). This module turns that registry into
-//! `org.a11y.atspi.*` objects on the accessibility bus.
-//!
-//! **The mirror is empty on real builds**: that file records, measured four ways,
-//! that Roblox exposes no accessibility tree on Android. This module republishes
-//! whatever the mirror contains, including nothing. What *is* verified, against a
-//! live AT-SPI bus, is the D-Bus signatures below, the `GetState` bit-packing
-//! (`au` as `[low32, high32]`, bit N = `AtspiStateType` ordinal N) and the
-//! `AtspiRole`/`AtspiStateType` ordinals, read from
-//! `at-spi-2.0/atspi/atspi-constants.h` and cross-checked against a running GTK4
-//! application.
-//!
-//! ## Why a hand-rolled D-Bus bridge and not GTK's
-//!
-//! The engine's canvas is a bare `wl_surface`, not a GTK widget, so there is
-//! nothing to implement `GtkAccessible` on, short of rewriting the render window
-//! or running an invisible widget just to host it. `zbus` speaks
-//! `org.a11y.atspi` directly, which is what GTK's bridge does underneath.
-//!
-//! ## Shape of the bridge
-//!
-//! One D-Bus object per accessible node, each a real (path, interface)
-//! registration on `zbus`'s `ObjectServer`: `org.a11y.atspi.Accessible` (every
-//! node), `Component` (bounds) and `Action`, plus one `Application` object at
-//! `/org/a11y/atspi/accessible/root`, which is `Embed`-ed into the desktop's
-//! accessible tree so Cordial shows up at all.
-//!
-//! **The tree is flat.** `AccessibilityNodeInfo` has no object-to-object child API
-//! (see `native/accessibility.cpp`), so every node is a direct child of the
-//! "Cordial" application.
-//!
-//! **`Action::DoAction` always returns `false`.** Android delivers an invoked
-//! action through `AccessibilityNodeProvider.performAction`, which nothing here
-//! constructs, so reporting success would be a stub that lies.
+//! The tree is flat: `AccessibilityNodeInfo` has no child API, so every node is
+//! a direct child of the one "Cordial" application. `Action::DoAction` always
+//! returns `false`, because nothing here constructs Android's
+//! `performAction` route and reporting success would be a stub that lies.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -50,13 +23,9 @@ use zbus::blocking::Connection;
 use zbus::interface;
 use zbus::zvariant::OwnedObjectPath;
 
-/// `AtspiRole` ordinals this bridge uses, read directly from
-/// `/usr/include/at-spi-2.0/atspi/atspi-constants.h` (`AtspiRole`) rather
-/// than guessed — the numeric value is what travels over D-Bus as `GetRole`'s
-/// `u` return, and a wrong one does not error, it just makes a client
-/// mislabel the object (confirmed empirically: a live GTK4 frame's
-/// `GetRole()` returned `23`, which is `ATSPI_ROLE_FRAME`'s position in that
-/// enum, counting from `ATSPI_ROLE_INVALID = 0`).
+/// `AtspiRole` ordinals from `at-spi2-core`'s `atspi-constants.h`, counting from
+/// `ATSPI_ROLE_INVALID = 0`. A wrong one raises no error, the client just
+/// mislabels the object.
 mod role {
     pub const PUSH_BUTTON: u32 = 43;
     pub const CHECK_BOX: u32 = 7;
@@ -117,17 +86,10 @@ fn state_words(bits: u32) -> [u32; 2] {
     [(w & 0xFFFF_FFFF) as u32, (w >> 32) as u32]
 }
 
-/// A best-effort guess at role from Roblox's own class-name string, which is
-/// whatever `setClassName` was called with — Cordial has no reflection into
-/// the engine's own widget taxonomy, so this is pattern-matching on
-/// substrings a Roblox `GuiObject` subclass name might plausibly contain
-/// (`TextButton`, `ImageLabel`, and so on are real Roblox class names; this
-/// has not been checked against what an Android accessibility bridge inside
-/// the engine would actually report, which could easily be something else
-/// entirely, e.g. Android-style class names). Getting this wrong makes Orca
-/// announce the wrong role, not fail — a soft, recoverable inaccuracy, not
-/// the kind of silent wrong-answer AGENTS.md rules out for a call that can
-/// instead simply fail.
+/// A guess at the role from whatever `setClassName` was given, matching
+/// substrings of Roblox class names (`TextButton`, `ImageLabel`). Unchecked
+/// against what the engine would really report. A wrong guess only makes Orca
+/// announce the wrong role.
 fn guess_role(class_name: &str, password: bool) -> u32 {
     let c = class_name.to_ascii_lowercase();
     if password || c.contains("password") {
@@ -193,18 +155,14 @@ fn node_path(id: u32) -> OwnedObjectPath {
 }
 
 const ROOT_PATH: &str = "/org/a11y/atspi/accessible/root";
-/// AT-SPI's own placeholder for "no such object" — what an app with no
-/// embedding parent yet reports for `Parent`, matching what a live,
-/// not-yet-embedded GTK4 application was observed reporting for the same
-/// property.
+/// AT-SPI's placeholder for "no such object", what `Parent` reports before an
+/// application is embedded.
 const NULL_REF: (&str, &str) = ("", "/org/a11y/atspi/null");
 
 // --------------------------------------------------------------- Root object
 
-/// Shared with the poll loop, which is the only other place child ids ever
-/// change — the object registered on `zbus`'s `ObjectServer` is never
-/// replaced, only this list mutated in place, so `Parent`/`GetChildren`
-/// answer live without a re-registration on every tick.
+/// Shared with the poll loop. The root object is never re-registered, only this
+/// list is mutated, so `GetChildren` answers live.
 type ChildIds = Arc<Mutex<Vec<u32>>>;
 
 struct RootAccessible {
@@ -340,11 +298,8 @@ impl RootApplication {
 
 // --------------------------------------------------------------- Node objects
 //
-// Plain owned data, no interior mutability: a node's D-Bus objects are torn
-// down and rebuilt whenever the poll loop sees its generation change, rather
-// than mutated in place the way the root's child list is. Simpler, and
-// correct for how often an accessibility tree actually changes relative to a
-// render frame — this is not on the render path.
+// Plain owned data: the poll loop tears a node's objects down and rebuilds them
+// when its contents change, rather than mutating them in place.
 
 struct NodeAccessible {
     bus_name: String,
@@ -452,11 +407,8 @@ impl NodeComponent {
     }
     #[zbus(name = "GetExtents")]
     fn get_extents(&self, _coord_type: u32) -> (i32, i32, i32, i32) {
-        // Reported as given by `setBoundsInScreen`, which on Android really
-        // is screen-absolute — but Cordial has no accessor this change was
-        // allowed to add one to confirm the game window's own screen
-        // position through (see the file header comment on why
-        // `window.rs`/`wayland.rs` were out of scope), so treat this as
+        // As given to `setBoundsInScreen`, screen-absolute on Android. Nothing
+        // confirms where the game window is on screen, so treat these as
         // relative to the game surface's own origin until that is checked.
         (self.left, self.top, self.right - self.left, self.bottom - self.top)
     }
@@ -477,10 +429,8 @@ struct NodeAction {
 }
 
 fn action_name(id: i32) -> &'static str {
-    // The legacy `AccessibilityNodeInfo.ACTION_*` integers this file's own
-    // `AccessibilityAction::standard` in `native/accessibility.cpp` uses —
-    // kept in sync with that list by hand; see that file's comment on where
-    // the values themselves come from.
+    // Android's `AccessibilityNodeInfo.ACTION_*` integers, kept in step by hand
+    // with `AccessibilityAction::standard` in `native/accessibility.cpp`.
     match id {
         0x00000001 => "focus",
         0x00000002 => "clear-focus",
@@ -533,11 +483,9 @@ impl NodeAction {
 
 // ------------------------------------------------------------------ the loop
 
-/// Start the bridge on its own thread. Fire-and-forget: a failure to reach
-/// the accessibility bus is reported once (see `run`'s own logging) and the
-/// process carries on with `AccessibilityManager.isEnabled()` answering
-/// `false`, exactly as if no screen reader were present — never a stub that
-/// claims success it did not have.
+/// Start the bridge on its own thread. If the accessibility bus cannot be
+/// reached it says so once and `AccessibilityManager.isEnabled()` answers
+/// `false`, as with no screen reader.
 pub fn start() {
     std::thread::spawn(run);
 }
@@ -558,11 +506,8 @@ fn run() {
             poll_loop(conn, children);
         }
         Err(e) => {
-            // Not fatal, and not silent: this is the honest "no AT-SPI here"
-            // state `AccessibilityManager.isEnabled()` should answer `false`
-            // for, but a bridge that never even tried would look identical
-            // from inside the engine, so it prints once, at the volume the
-            // rest of this tree's own diagnostics use, rather than aborting.
+            // Not fatal. Logged once so a failed bridge does not look like one
+            // that was never tried.
             tracing::info!(target: "accessibility", "could not reach the AT-SPI bus: {e}");
             ffi::set_bridge_connected(false);
         }
@@ -589,15 +534,11 @@ fn connect() -> Result<(Connection, ChildIds), String> {
         .at(ROOT_PATH, RootApplication { id: Mutex::new(-1) })
         .map_err(|e| format!("could not register the root Application object: {e}"))?;
 
-    // Announce presence to the desktop's own accessible tree. Without it
-    // Cordial's objects answer a direct D-Bus call, but nothing tells Orca or
-    // `busctl --user tree org.a11y.atspi.Registry` that Cordial exists.
-    //
-    // `Embed`'s signature is `Embed(in (so) plug, out (so) socket)`: *one*
-    // struct-typed argument. Sending `&(bus_name, ROOT_PATH)` encodes two
-    // arguments of signature `ss`, and the registry then does not reply at all
-    // (`NoReply: Remote peer disconnected`). So wrap in a one-element tuple,
-    // and use `OwnedObjectPath` so the path half is `o` rather than `s`.
+    // Without this Cordial's objects answer direct calls but neither Orca nor
+    // the registry's tree knows it exists. `Embed(in (so) plug, out (so) socket)`
+    // takes one struct argument: sending `&(bus_name, ROOT_PATH)` encodes two
+    // and the registry never replies (`NoReply`). Hence the one-element tuple,
+    // and `OwnedObjectPath` so the path encodes as `o` rather than `s`.
     let root_path = OwnedObjectPath::try_from(ROOT_PATH).expect("a fixed valid path");
     let embed_result = conn.call_method(
         Some("org.a11y.atspi.Registry"),
@@ -609,10 +550,8 @@ fn connect() -> Result<(Connection, ChildIds), String> {
     match embed_result {
         Ok(_) => {}
         Err(e) => {
-            // Non-fatal: the objects are still reachable directly, which is
-            // enough to test the bridge itself (see the accompanying
-            // report's verification section) even if the desktop's own
-            // tree does not list Cordial as an application.
+            // Non-fatal: the objects are still reachable directly, though the
+            // desktop's tree will not list Cordial.
             tracing::warn!(target: "accessibility", "Registry.Embed failed (objects are still reachable directly): {e}");
         }
     }
@@ -706,10 +645,8 @@ fn poll_loop(conn: Connection, children: ChildIds) {
             *children.lock().expect("not poisoned") = nodes.iter().map(|n| n.id).collect();
         }
 
-        // Announcements (`AccessibilityManager.sendAccessibilityEvent`) are
-        // drained every tick regardless of the node generation — an
-        // announcement is a point-in-time event, not standing state, so it
-        // has no generation counter of its own to gate on.
+        // Announcements are drained every tick: an event is not standing state,
+        // so there is no generation counter to gate on.
         while let Some((event_type, class_name, text)) = ffi::next_event() {
             tracing::debug!(
                 target: "accessibility",
@@ -727,38 +664,22 @@ fn poll_loop(conn: Connection, children: ChildIds) {
 mod tests {
     use super::*;
 
-    /// Whether there is a reachable AT-SPI bus at all in this environment —
-    /// same bar `notify.rs`'s own tests set for "no session bus": the honest
-    /// thing an automated test can check here is that a real bus round-trips
-    /// correctly, not that one exists to round-trip with. CI and minimal
-    /// containers commonly have neither a session bus nor `at-spi2-core`
-    /// running.
-    ///
-    /// It connects rather than only asking for the address, because the
-    /// launcher goes on answering `GetAddress` after its socket file has been
-    /// replaced by a second `at-spi-bus-launcher` that has since exited. That
-    /// failed a package build's `check()` with `Connection refused`.
+    /// Whether a real AT-SPI bus is reachable; CI and containers often have
+    /// none. It connects rather than only asking for the address, because the
+    /// launcher keeps answering `GetAddress` after a second, since exited,
+    /// `at-spi-bus-launcher` has replaced its socket file, and tests then fail
+    /// with `Connection refused`.
     fn have_a11y_bus() -> bool {
         a11y_bus_address().is_ok_and(|a| ConnectionBuilder::address(a.as_str()).and_then(|b| b.build()).is_ok())
     }
 
-    /// `role_name` and `state_words` are the two places a typo in an
-    /// AT-SPI ordinal (see this file's header comment on where those come
-    /// from) would silently mislabel every node forever rather than fail —
-    /// worth a plain assertion independent of whether a bus is reachable at
-    /// all.
+    /// A wrong AT-SPI ordinal or bit silently mislabels every node, so these are
+    /// asserted whether or not a bus is reachable.
     #[test]
     fn state_words_pack_bits_the_way_a_live_at_spi_provider_was_observed_to() {
-        // A live GTK4 frame's own `GetState()`, read while writing this
-        // bridge (see the file header comment), packed
-        // `SENSITIVE(24) | SHOWING(25) | VISIBLE(30)` as word0 = 0x43000000
-        // — that trio is exactly what `VISIBLE_TO_USER` contributes here
-        // (`SHOWING`+`VISIBLE`) plus the `SENSITIVE` half of `ENABLED`.
-        // `ENABLED` also sets its own bit (8, `0x100`), which the frame
-        // example did not exercise (a frame is not itself "enabled" the way
-        // a control is) — this asserts against the actual seeded-node output
-        // confirmed via `accessibility_probe`/`gdbus`, not a value carried
-        // over unchanged from the frame example.
+        // `GetState` packs `au` as `[low32, high32]`, bit N being
+        // `AtspiStateType` ordinal N. `VISIBLE_TO_USER` is SHOWING(25) and
+        // VISIBLE(30); `ENABLED` is its own bit 8 plus SENSITIVE(24).
         let [w0, w1] = state_words(ffi::state_bit::ENABLED | ffi::state_bit::VISIBLE_TO_USER);
         assert_eq!(w0, 0x4300_0100);
         assert_eq!(w1, 0);
@@ -766,22 +687,15 @@ mod tests {
 
     #[test]
     fn guess_role_prefers_the_more_specific_match() {
-        // A word like "textbox" would match both the `edit`-ish branch and
-        // the later `label`/`text` branch if checked in the wrong order;
-        // this pins the order down so a future reordering fails loudly
-        // rather than quietly relabelling every text field as a label.
+        // "textbox" would also match the later `label`/`text` branch, so this
+        // pins the order of the checks.
         assert_eq!(guess_role("Roblox.TextBox", false), role::ENTRY);
         assert_eq!(guess_role("Roblox.TextLabel", false), role::LABEL);
         assert_eq!(guess_role("Roblox.TextButton", false), role::PUSH_BUTTON);
     }
 
-    /// The one test in this module that needs a real bus: registers the
-    /// root objects and calls the real `Socket.Embed`, then reads them back
-    /// as an independent client would, over the connection this process
-    /// itself just made — the same round trip `busctl`/`gdbus` performed
-    /// externally while this bridge was being written (see
-    /// `docs/analysis/log-platform.md`'s accessibility section for that session's own
-    /// evidence), kept here as regression coverage rather than a one-off.
+    /// Registers the root objects, calls the real `Socket.Embed`, then reads
+    /// them back over the bus as a client would.
     #[test]
     fn connecting_registers_a_root_object_a_real_at_spi_client_can_read() {
         if !have_a11y_bus() {

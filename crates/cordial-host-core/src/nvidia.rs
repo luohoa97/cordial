@@ -1,27 +1,16 @@
 //! What Cordial does only when the GPU is NVIDIA's.
 //!
-//! **None of this has been run against a real NVIDIA driver by this project**:
-//! there is no such hardware on the development machine, and two users' runs
-//! are known only by what they reported. Behaviour here is either an
-//! *observation* about the host that is true on any hardware, or a *reaction to
-//! a reported failure*, labelled `INFERRED` because nothing shows it fixes the
-//! failure here. `docs/analysis/nvidia-support.md` has the reports and
-//! `docs/adr/ADR-046-nvidia-is-gated-on-the-vendor-id.md` the rule.
+//! This project has no NVIDIA hardware, so behaviour here is either true of any
+//! host or a reaction to a reported failure, labelled `INFERRED` where nothing
+//! shows it fixes it. See `docs/analysis/nvidia-support.md` and
+//! `docs/adr/ADR-046-nvidia-is-gated-on-the-vendor-id.md`.
 //!
-//! ## The gate
+//! The gate is the rendering device's `vendorID`, never "an NVIDIA kernel module
+//! is loaded": a hybrid laptop has the module and may render on the other GPU.
+//! `CORDIAL_FORCE_GPU_VENDOR` changes what the gate says, and nothing the engine
+//! sees, to exercise this path on other hardware.
 //!
-//! The runtime reads the device's `vendorID` from
-//! `vkGetPhysicalDeviceProperties`, never "an NVIDIA kernel module is loaded":
-//! a hybrid laptop has the module and may render on the other GPU. The module
-//! is consulted only where the question is about it (does a Flatpak carry the
-//! matching userspace driver).
-//!
-//! `CORDIAL_FORCE_GPU_VENDOR` exercises the NVIDIA path on other hardware. It
-//! changes what the gate says and nothing the engine sees; off by default and
-//! set by no packaging script.
-//!
-//! This module is pure on purpose. The unsafe Vulkan calls that feed it live in
-//! `cordial-runtime`.
+//! No Vulkan calls here: the unsafe ones that feed this are in `cordial-runtime`.
 
 use std::path::Path;
 
@@ -32,11 +21,9 @@ pub const VENDOR_ID: u32 = 0x10DE;
 /// The environment variable that overrides the gate. Test-only.
 pub const FORCE_VENDOR_ENV: &str = "CORDIAL_FORCE_GPU_VENDOR";
 
-/// Test-only: make the first N calls to the host's
-/// `vkGetPhysicalDeviceSurfacePresentModesKHR` fail with `VK_ERROR_UNKNOWN`, so
-/// the retry in [`retry`] can be watched recovering on a machine whose driver
-/// never fails it. It proves the retry works. It proves nothing about whether a
-/// retry cures the real failure.
+/// Test-only: make the first N present-modes queries fail with
+/// `VK_ERROR_UNKNOWN`, to watch [`retry`] recover. It says nothing about whether
+/// a retry cures the real failure.
 pub const FAIL_PRESENT_MODES_ENV: &str = "CORDIAL_TEST_FAIL_PRESENT_MODES";
 
 /// Where the maintainers' write-up lives, for the hints this module prints.
@@ -52,12 +39,9 @@ pub fn is_nvidia(vendor_id: u32) -> bool {
 /// `VkPhysicalDeviceProperties.driverVersion`.
 ///
 /// **Not `VK_MAKE_VERSION`**: 10 bits of major, 8 of minor, 8 of patch, 6 of
-/// tail (as `vulkaninfo` decodes it). Roblox's log prints it 10/10/12, so its
-/// `550.652.64` is really `550.163.01`.
-///
-/// **The minor wraps at 256** (535.309.01 does not fit), so only the major can
-/// be trusted. The advisory keys on it alone, and the kernel module's version
-/// from `/proc` is printed beside this one as authoritative.
+/// tail. Roblox's log prints it 10/10/12, so its `550.652.64` is really
+/// `550.163.01`. The minor wraps at 256 (535.309.01 does not fit), so only the
+/// major is trusted: the advisory keys on it alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DriverVersion {
     pub major: u32,
@@ -98,13 +82,12 @@ impl DriverVersion {
 }
 
 /// Driver series reported to crash Roblox's Vulkan renderer at the first
-/// render-target resize: Sober #2180 and others, on 535.x and 550.x
-/// (`docs/analysis/nvidia-support.md`).
+/// render-target resize (Sober #2180 and others, see
+/// `docs/analysis/nvidia-support.md`).
 ///
-/// **Not established**: that Cordial hits the same crash (nobody has run it on
-/// these drivers), or that every 535 and 550 release does (550.107.02 and
-/// 550.120 worked on earlier Roblox builds). So this warns, it does not refuse.
-/// `INFERRED` that it applies here.
+/// `INFERRED` that it applies to Cordial, which nobody has run on these drivers,
+/// and not every 535 or 550 release is known to do it. So this warns and does
+/// not refuse.
 pub fn driver_advisory(major: u32) -> Option<&'static str> {
     match major {
         535 | 550 => Some(
@@ -186,12 +169,10 @@ pub fn gate(real_vendor_id: u32, real_packed_driver: u32, over: Option<VendorOve
 
 /// The one line the client prints for the device it renders on.
 ///
-/// **It is a contract with [`crash_hint`].** The launcher decides whether to
-/// speak about NVIDIA by reading this line out of the client's own output, so
-/// the hint is gated on the same fact the runtime gated on -- the device's
-/// vendor id -- and not on a guess made in a different process about which GPU
-/// the client ended up using. Both sides go through this function and
-/// [`vendor_from_identity_line`] so they cannot drift apart.
+/// **A contract with [`crash_hint`]**, which reads it back through
+/// [`vendor_from_identity_line`]: the launcher then speaks about NVIDIA only if
+/// the runtime gated on it, rather than guessing in another process which GPU was
+/// used.
 pub fn identity_line(name: &str, real_vendor_id: u32, device_id: u32, g: &Gate) -> String {
     let mut line = format!("physical device \"{name}\" vendor 0x{real_vendor_id:04x} device 0x{device_id:04x}");
     if g.overridden {
@@ -229,24 +210,16 @@ pub const ADVISORY_MARKER: &str = "NVIDIA advisory:";
 /// The line the client prints when the present-modes retry gave up.
 pub const PRESENT_MODES_GAVE_UP_MARKER: &str = "NVIDIA present-modes query still failing";
 
-/// What the engine itself prints when that same call fails, from Sober #171 and
-/// #289 (`[FLog::Graphics] VULKAN ERROR: vkGetPhysicalDeviceSurfacePresentModesKHR(...)
-/// returned -13`). It is the engine's macro, not Sober's, which matters: it means
-/// the call being retried is one the engine makes, at `Vulkan: creating
-/// framebuffer`, and that a Cordial log carries the same line whether or not the
-/// retry ran.
+/// What the engine itself prints when that same call fails (Sober #171, #289),
+/// so a Cordial log carries it too when the failure reaches the engine.
 pub const PRESENT_MODES_ENGINE_ERROR: &str = "VULKAN ERROR: vkGetPhysicalDeviceSurfacePresentModesKHR";
 
 // ------------------------------------------------------------------- retry
 
-/// `VK_ERROR_UNKNOWN`, `VK_ERROR_INITIALIZATION_FAILED`, `VK_ERROR_SURFACE_LOST_KHR`.
-///
-/// The three codes reported for `vkGetPhysicalDeviceSurfacePresentModesKHR`
-/// failing on hybrid NVIDIA laptops: `-13` in the 2024 reports (Sober #289),
-/// `VK_ERROR_UNKNOWN` in 2025-26 (#1040, #1041, #1332, #1955), and
-/// `INITIALIZATION_FAILED`/`SURFACE_LOST` on the neighbouring WSI calls (#95,
-/// #315). Out-of-memory and device-lost are not retried: a retry cannot help
-/// either and the second would only delay a real failure.
+/// `VK_ERROR_UNKNOWN`, `VK_ERROR_INITIALIZATION_FAILED`,
+/// `VK_ERROR_SURFACE_LOST_KHR`: reported for the present-modes query on hybrid
+/// NVIDIA laptops and its neighbouring WSI calls. Out-of-memory and device-lost
+/// are left alone: a retry cannot help and would only delay a real failure.
 pub fn retryable_present_modes_error(rc: i32) -> bool {
     matches!(rc, -13 | -3 | -1_000_000_000)
 }
@@ -265,12 +238,10 @@ pub struct Retried {
 
 /// Call `call`; while it returns a retryable error, wait and call again.
 ///
-/// On some hybrid laptops under Wayland the first present-modes query of a
-/// boot fails until something else has run on the GPU
-/// (`docs/analysis/nvidia-support.md`). A dGPU still waking is the likely cause
-/// and is `INFERRED`. If it is anything else this costs under two seconds on a
-/// path that was going to crash anyway. It never runs when the call succeeds,
-/// and the caller only uses it when the gate says NVIDIA.
+/// On some hybrid laptops under Wayland the first present-modes query of a boot
+/// fails until something else has run on the GPU
+/// (`docs/analysis/nvidia-support.md`). A dGPU still waking is `INFERRED` as the
+/// cause. The caller only uses this when the gate says NVIDIA.
 ///
 /// Generic over the sleep so a test can watch the schedule without waiting.
 pub fn retry(mut call: impl FnMut() -> i32, mut sleep: impl FnMut(u64), retryable: impl Fn(i32) -> bool) -> Retried {
@@ -349,14 +320,9 @@ pub fn extension_ref(version: &str) -> String {
     format!("org.freedesktop.Platform.GL.nvidia-{}", dashed(version))
 }
 
-/// Where a Flatpak sandbox mounts its GL extensions.
-///
-/// The runtime declares `[Extension org.freedesktop.Platform.GL]` with
-/// `directory = lib/x86_64-linux-gnu/GL` and `subdirectories = true`
-/// (`flatpak info --show-metadata org.freedesktop.Platform//25.08`, read on the
-/// development machine), so `org.freedesktop.Platform.GL.nvidia-550-163-01`
-/// appears as a directory named `nvidia-550-163-01` under it, beside `default`
-/// for Mesa.
+/// Where a Flatpak sandbox mounts its GL extensions. The runtime declares the
+/// extension point with `subdirectories = true`, so `GL.nvidia-550-163-01` shows
+/// up as a directory `nvidia-550-163-01` here, beside `default` for Mesa.
 pub const SANDBOX_GL_DIR: &str = "/usr/lib/x86_64-linux-gnu/GL";
 
 /// The driver versions the sandbox carries, read off directory names like
@@ -421,16 +387,12 @@ pub fn flatpak_gl_here() -> FlatpakGl {
 }
 
 impl FlatpakGl {
-    /// What to tell the user when there is something to tell, and nothing when
-    /// there is not.
+    /// What to tell the user, or `None` when there is nothing to tell.
     ///
-    /// Confirmed as a failure class by several Sober contributors (#880, #343,
-    /// #1388, #1517: the host and Flatpak drivers "need to be in sync") and by a
-    /// dozen reporters who fixed it with `flatpak update`; Flatpak's own
-    /// documentation says the extension must match the kernel module exactly.
-    /// **Whether this text appears in a real Flatpak on a real mismatch is
-    /// `INFERRED`**: the mount layout was read from the runtime's metadata, not
-    /// from an NVIDIA machine.
+    /// Sober users hit this mismatch often and fixed it with `flatpak update`
+    /// (`docs/analysis/nvidia-support.md`). **That this text appears on a real
+    /// mismatch is `INFERRED`**: the mount layout was read from the runtime's
+    /// metadata, not from an NVIDIA machine.
     pub fn advice(&self) -> Option<String> {
         match self {
             FlatpakGl::Missing { host } | FlatpakGl::Different { host, .. } => Some(format!(
@@ -473,16 +435,12 @@ pub fn graphics_line_for(host: Option<&str>, flatpak: &FlatpakGl) -> String {
 
 // -------------------------------------------------------------- crash hints
 
-/// A sentence for the launcher's crash page, when the client's own output makes
-/// one warranted.
+/// A sentence for the launcher's crash page, when the client's output warrants one.
 ///
-/// **Gated on the client's identity line, so it stays silent for everyone whose
-/// renderer was not NVIDIA's**, however many NVIDIA-shaped words appear in the
-/// log. Each signature is a line the client or the engine printed, not an
-/// inference made here: [`ADVISORY_MARKER`] and [`PRESENT_MODES_GAVE_UP_MARKER`]
-/// are Cordial's own, and `RBXCRASH: OutOfMemory` is the engine's (reported
-/// verbatim by Sober's users on NVIDIA). `INFERRED` that a given crash is the
-/// cause named; the wording says "may".
+/// **Gated on the client's identity line**, so NVIDIA-shaped words elsewhere in a
+/// log say nothing about another renderer. Each signature is a line Cordial or
+/// the engine printed. `INFERRED` that a given crash has the cause named, hence
+/// "may".
 pub fn crash_hint(output: &str) -> Option<String> {
     let vendor = output.lines().find_map(vendor_from_identity_line)?;
     if !is_nvidia(vendor) {
@@ -530,9 +488,8 @@ mod tests {
     }
 
     /// The engine log prints NVIDIA's bits with the standard 10/10/12 ruler.
-    /// These three pairs are reporter-stated in the Sober corpus (the log's
-    /// figure, then the version the reporter named), and recovering the second
-    /// from the first is the whole reason this decode exists.
+    /// These pairs (the log's figure, then the version the reporter named) come
+    /// from the Sober corpus.
     #[test]
     fn the_engine_logs_misread_versions_decode_to_what_reporters_named() {
         // The engine's split: major<<22 | minor<<12 | patch.

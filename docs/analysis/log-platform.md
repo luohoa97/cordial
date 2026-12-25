@@ -1326,6 +1326,13 @@ dropped. They now say so by name, at the first drop and then at each power of
 ten — once would be indistinguishable from the normal startup race against
 `initializeNativeCode`, and per event would bury the log.
 
+**Which key path the engine reads, settled 2026-08-19.** Run alone against a
+real session, `nativePassKeyEvent` works and AGDK's `onKeyDownNative` does
+nothing. With both on, a client started without keyboard focus
+(`tools/join-run.sh`) delivered only `SPACE`. AGDK delivery is therefore off
+unless `CORDIAL_AGDK_KEY=1`. The only-`D` cause was the code vocabulary, see
+ADR-028.
+
 **Resizing the window reflows the interface into many small items — and density
 is not the fix**
 

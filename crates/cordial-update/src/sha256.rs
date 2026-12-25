@@ -1,14 +1,6 @@
-//! A `sha256:` content hash, spelled the way ADR-014 spells one.
-//!
-//! Deliberately the same text form as `cordial_plugins::registry::ContentHash`
-//! — `sha256:` followed by 64 lower-case hex digits — and deliberately not that
-//! type. `ContentHash::of` takes a slice, which for a plugin archive is a few
-//! hundred kilobytes and for an APK is 115 MB resident before the first check
-//! can happen. This one is fed a block at a time by [`crate::download`] as the
-//! bytes come off the socket, so nothing is ever held whole.
-//!
-//! If the two ever have to interoperate, they agree on the text: parse one,
-//! print the other.
+//! A `sha256:` content hash, spelled as ADR-014 and `cordial_plugins::registry::ContentHash`
+//! spell it (`sha256:` and 64 lower-case hex digits), so the two agree on text. Not that type,
+//! because `ContentHash::of` takes a slice and an APK is 115 MB; this one is fed block by block.
 
 use sha2::{Digest, Sha256};
 use std::fmt;

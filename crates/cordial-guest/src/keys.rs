@@ -1,26 +1,21 @@
-//! `pthread_key_*` as bionic implements them, with `pthread_getspecific`
-//! and `pthread_setspecific` run as guest code.
+//! `pthread_key_*` as bionic implements them, with `pthread_getspecific` and
+//! `pthread_setspecific` run as guest code.
 //!
 //! In game the engine calls `pthread_getspecific` about five million times a
-//! second -- its `thread_local`s go through emutls, which has no other way to
-//! find a thread's block -- and as a stub each call cost a translator exit,
-//! a host dispatch and a glibc call (M7, docs/vr/dynarmic-design.md §9.8).
-//! bionic's own implementation is a table lookup through TPIDR_EL0, so this
-//! is that lookup, in arm64, in Cordial's stub page: no SVC, and nothing the
-//! engine executes is changed.
+//! second (its `thread_local`s go through emutls), too often to pay a translator
+//! exit each time. So it is bionic's table lookup through TPIDR_EL0, in arm64,
+//! in the stub page (`docs/vr/dynarmic-design.md` §9.8). Nothing the engine
+//! executes is changed.
 //!
-//! The data structures are bionic's (`libc/bionic/pthread_key.cpp`): a
-//! process-wide map of `{seq, destructor}` per key, where bit 0 of `seq` says
-//! the key is in use and every create or delete advances it; and per thread,
-//! `{seq, data}` per key, where a value counts only while its `seq` matches
-//! the map's. So a deleted and re-created key reads as null in every thread
-//! without anyone visiting them. Keys are bionic's too, index | 1 << 31, and
-//! there are `PTHREAD_KEYS_MAX` of them. The per-thread table sits in the
-//! guest thread's TLS block, after bionic's slots, at `KEY_DATA_WORD`.
+//! The data is bionic's (`libc/bionic/pthread_key.cpp`): a process-wide map of
+//! `{seq, destructor}` per key, where bit 0 of `seq` means in use and every
+//! create or delete advances it, and per thread `{seq, data}`, where a value
+//! counts only while its `seq` matches. So a deleted and re-created key reads as
+//! null everywhere without visiting any thread. Keys are index | 1 << 31, and
+//! the per-thread table sits in the guest TLS block at `KEY_DATA_WORD`.
 //!
-//! Destructors run at guest thread exit, `key_clean_all`, as bionic's
-//! `pthread_key_clean_all` runs them: up to four rounds, each value cleared
-//! before its destructor is called.
+//! At guest thread exit `key_clean_all` runs destructors as bionic does: up to
+//! four rounds, each value cleared before its destructor is called.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

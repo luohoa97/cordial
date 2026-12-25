@@ -1,15 +1,15 @@
-// ALSA, a host backend (ADR-023). PipeWire and PulseAudio call this process to
-// fill a buffer; **ALSA hands over nothing**, only a device whose write blocks
-// when full. So this backend owns a writer thread, the only thing that touches the
-// device once open. Three rules:
+// ALSA, a host backend (ADR-023). **ALSA hands over nothing**, only a device
+// whose write blocks when full, so this backend owns a writer thread, the only
+// thing that touches the device once open. Three rules:
 //
-// - **Report what was granted, not what was asked.** ALSA's `_near` setters change the value, and the engine reads rate and channels back (docs/analysis/aaudio-contract.md).
-// - **The burst is the real period size**, since FMOD sizes itself from `getFramesPerBurst`.
-// - **No mutex on `snd_pcm_t*`.** The writer owns the handle for its whole life; `close` asks it to stop with an atomic, joins, and only then frees. A shared mutex here is an AB-BA deadlock.
+// Report what was granted, not asked: the `_near` setters change the value and
+// the engine reads it back (docs/analysis/aaudio-contract.md). The burst is the
+// real period size, since FMOD sizes itself from `getFramesPerBurst`. **No mutex
+// on `snd_pcm_t*`**: `close` stops the writer with an atomic, joins, then frees;
+// a shared mutex is an AB-BA deadlock.
 //
 // An empty `CORDIAL_AUDIO_SINK` does not follow the default sink here: ALSA
-// resolves `default` once, at `snd_pcm_open`. A PipeWire `node.name` is not a PCM
-// name either.
+// resolves `default` once. A PipeWire `node.name` is not a PCM name either.
 
 #include "pipewire_backend.h"
 #include "cordial_log.h"
@@ -29,11 +29,8 @@
 namespace cordial::audio {
 namespace {
 
-/// Everything this file calls in `libasound`, resolved once.
-///
-/// Spelled out rather than macro-generated so a missing symbol names itself
-/// instead of failing as a null call -- the same reason `pulse_backend.cpp`
-/// does it this way.
+/// Everything this file calls in `libasound`, resolved once. Spelled out, so a
+/// missing symbol names itself.
 struct Alsa {
     int (*open)(snd_pcm_t**, const char*, snd_pcm_stream_t, int);
     int (*close)(snd_pcm_t*);
@@ -149,23 +146,17 @@ private:
 
 /// The whole backend, on one thread that owns the device.
 ///
-/// `snd_pcm_writei` blocking when the device is full *is* the pacing: there is
-/// no callback to wait for and no sleep to tune, which is why this loop has
-/// neither. The realtime rule from `pipewire_backend.h` applies to everything
-/// reachable from the `fill_` call below, exactly as it does inside PipeWire's
-/// `process()` -- no lock, no allocation, no logging on that path. The buffer
-/// is sized once in `open` for that reason.
+/// `snd_pcm_writei` blocking on a full device *is* the pacing. The realtime rule
+/// from `pipewire_backend.h` applies to everything reached from `fill_`: no
+/// lock, allocation or logging, hence the buffer sized once in `open`.
 void AlsaStream::writer() {
     const Alsa* a = alsa();
     while (!quit_.load(std::memory_order_relaxed)) {
         const uint32_t frames = period_;
         if (running_.load(std::memory_order_relaxed) && fill_) {
             if (!fill_(buffer_.data(), frames, user_)) {
-                // The engine asked to stop being pulled. Silence from here
-                // rather than a teardown, for the same reason `set_running`
-                // does: this may be reached from inside the engine's own
-                // callback, and tearing the device down underneath it would be
-                // the deadlock this file's header is about.
+                // The engine asked to stop being pulled. Silence, not teardown:
+                // this may be inside its own callback, where teardown deadlocks.
                 running_.store(false, std::memory_order_relaxed);
             }
         } else {
@@ -174,11 +165,9 @@ void AlsaStream::writer() {
         }
         snd_pcm_sframes_t wrote = a->writei(pcm_, buffer_.data(), frames);
         if (wrote < 0) {
-            // **Recover rather than give up.** An underrun is ordinary on a
-            // desktop -- the scheduler was late once -- and a backend that
-            // stops on the first one is a backend that stops. `snd_pcm_recover`
-            // handles EPIPE and ESTRPIPE and returns the error untouched when
-            // it is neither, which is the only case worth reporting.
+            // **Recover rather than give up**: an underrun is ordinary.
+            // `snd_pcm_recover` handles EPIPE and ESTRPIPE and returns anything
+            // else untouched.
             int err = a->recover(pcm_, static_cast<int>(wrote), 1 /* silent */);
             if (err < 0) {
                 cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -289,11 +278,8 @@ void AlsaStream::close() {
 } // namespace
 
 bool alsa_available() {
-    // Opening and closing a PCM is the only thing that proves a device is
-    // there, and ADR-023 requires a probe this trustworthy because
-    // `supportsAAudio()` is a one-way door: a backend that says yes and then
-    // cannot open leaves the session silent with no fallback. It is not free
-    // and it can fail transiently, which is exactly why it is cached.
+    // Only opening a PCM proves a device is there, and `supportsAAudio()` is a
+    // one-way door (ADR-023). It can fail transiently, hence cached.
     static const bool ok = [] {
         const Alsa* a = alsa();
         if (!a) return false;

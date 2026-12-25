@@ -1,7 +1,6 @@
-//! Translating a kept build's Metal shaders when it is installed, so the first
-//! game does not do it. Rosemary does the work (`rosemary shaders`); this only
-//! says where to point it and never lets a failure reach the install, because
-//! the shaders are translated at use anyway.
+//! Translating a kept build's Metal shaders at install, so the first game does not have to.
+//! Rosemary does the work (`rosemary shaders`); a failure never reaches the install, because
+//! shaders are translated at use anyway.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -44,10 +43,8 @@ fn command(rosemary: &Path) -> Command {
 
 /// Run `rosemary shaders` on `app` and return its one-line summary.
 ///
-/// Rosemary is asked for the command first. One without it (0.5.31) takes
-/// `shaders` for a program to run, which makes a prefix in
-/// `~/.local/share/rosemary` and opens a dialog asking to download the Darwin
-/// base. `help` does neither.
+/// Rosemary is asked for the command first with `help`: one without it (0.5.31) takes `shaders`
+/// for a program to run, which makes a prefix and opens a download dialog.
 pub fn pretranslate(rosemary: &Path, app: &Path) -> Result<String, String> {
     let could_not_run = |e| format!("could not run {}: {e}", rosemary.display());
     if !command(rosemary).args(["help", "shaders"]).status().map_err(could_not_run)?.success() {

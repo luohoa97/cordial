@@ -117,7 +117,7 @@ if (raw === "") {
   );
 }
 
-// `{values: {...}}` is what `plugin_host.rs`'s `flags.set` requires; it refuses
+// `{values: {...}}` is what `cordial-plugin-host`'s `flags.set` requires; it refuses
 // anything else with "flags.set needs a values object".
 const set = await call("flags.set", {
   values: group === null ? {} : { DFIntCanHideGuiGroupId: group },

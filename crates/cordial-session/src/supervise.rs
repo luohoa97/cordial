@@ -54,11 +54,9 @@ pub struct Summary {
     pub exit_record: PathBuf,
 }
 
-/// Copy a child's stream to our own stdout, prefixed, keeping a tail.
-///
-/// A line the runtime logged itself goes as it came: it already says when and
-/// how loud it was, and the launcher's redaction looks for its target right
-/// after the stamp (ADR-075).
+/// Copy a child's stream to our stdout, prefixed, keeping a tail. A line the
+/// runtime logged itself goes unchanged, as the launcher's redaction looks for
+/// its target right after the stamp (ADR-075).
 fn capture(
     name: &'static str,
     stream: impl std::io::Read + Send + 'static,
@@ -124,10 +122,8 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     // The runtime's own session directory, which the session makes so the
     // runtime need not know a launcher exists (`CORDIAL_SESSION_DIR`).
     let relay = Relay::new(cfg.expect_id.clone().unwrap_or_default());
-    // The launcher ends a client with a signal to the process it spawned, and
-    // that process is this one now. Left to the default action it would die and
-    // leave the runtime running with nobody supervising it, so the signal is
-    // turned into the same stop a `lifecycle.stop` makes.
+    // The launcher signals the process it spawned, which is this one, so turn
+    // the signal into a stop rather than leaving the runtime unsupervised.
     for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP] {
         let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
         if signal_hook::flag::register(sig, flag.clone()).is_ok() {
@@ -208,11 +204,9 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
                 o.on_event = forward.clone();
                 o
             };
-            // Stops retrying once the runtime has ended. With `|| false` a
-            // runtime that died before it ever listened kept this thread, and
-            // so the session and the profile lock it holds, alive for the whole
-            // `connect_within`: the launcher saw a game that would not finish
-            // ending and no crash page until the minute was up.
+            // Stop retrying once the runtime has ended, or a runtime that died
+            // before listening holds the session and profile lock for the whole
+            // `connect_within`, delaying the crash page.
             let opened = link::open_with_retry(&dir.dir, make, within, Duration::from_millis(200), || {
                 ended.load(std::sync::atomic::Ordering::SeqCst)
             });
@@ -247,10 +241,9 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         })
     };
 
-    // Polled rather than waited on, so a stop from the launcher is noticed.
-    // The runtime is asked through the protocol, or with SIGTERM when there is
-    // no link, and killed if it has not gone [`STOP_GRACE`] later. The signal
-    // goes through the system `kill`: this crate has no unsafe code (ADR-036).
+    // Polled so a stop is noticed. The runtime is asked through the protocol, or
+    // with SIGTERM with no link, and killed after [`STOP_GRACE`]. The system
+    // `kill` because this crate has no unsafe code (ADR-036).
     let mut asked_at: Option<std::time::Instant> = None;
     let status = loop {
         if let Some(status) = child.try_wait()? {

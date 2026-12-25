@@ -1,28 +1,22 @@
 //! Stamping the extracted engine with the APK it came from.
 //!
-//! `~/.cache/cordial/lib/x86_64` holds `libroblox.so` (usually a symlink into the keyed store,
-//! [`crate::store`], ADR-033; the stamp travels with the entry). **Presence alone must never be the
-//! test**: a new Roblox build would leave the old engine running against the new APK's assets, a
+//! `~/.cache/cordial/lib/x86_64` holds `libroblox.so`, usually a symlink into the keyed store
+//! ([`crate::store`], ADR-033), where the stamp travels with the entry. **Presence alone must never
+//! be the test:** a new build would leave the old engine running against the new APK's assets, a
 //! silent mismatch that does not look like a caching problem.
 //!
-//! The stamp is **the same string `justfile`'s `client` recipe writes**:
+//! The stamp is the string `justfile`'s `client` recipe writes, with no trailing newline:
 //!
 //! ```text
 //! stamp="$cache/.from"
 //! want="$(stat -c '%s %Y %n' "$apk")"
 //! ```
 //!
-//! Size, mtime in seconds, path, single spaces, no trailing newline. The two share one cache
-//! directory, and differing formats would make each see the other's stamp as a change and
-//! re-extract 115 MB in turn. A relative `--apk` path stamps differently from the shell's absolute
-//! one, which costs one extra extraction, the safe direction.
-//!
-//! **The mtime is not read off the extracted file:** zip preserves the archive's stored timestamp,
-//! so a freshly extracted engine is dated somewhere in 1981.
-//!
-//! Size and mtime rather than a hash of the APK: hashing 115 MB costs about half a second of every
-//! cold start to catch only a deliberately forged timestamp. [`crate::download`] hashes what it
-//! fetched, which is where a hash protects something.
+//! The two share the directory, and differing formats would make each re-extract 115 MB in turn.
+//! A relative `--apk` stamps differently, which costs one extraction.
+//! The extracted file's mtime cannot be used: zip preserves the stored timestamp, around 1981.
+//! Size and mtime rather than a hash, which would add half a second to every cold start to catch
+//! only a forged timestamp.
 
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -31,30 +25,18 @@ use std::time::UNIX_EPOCH;
 /// mistaken for something the loader wants, and the same name `justfile` uses.
 pub const STAMP: &str = ".from";
 
-/// The Roblox version, beside the engine it describes.
-///
-/// Declared rather than spelled out at each use, because `cordial_update::store`
-/// keys a directory on the same fact and the two must not drift: a store entry
-/// named for one version with a `.version` file naming another is a build that
-/// lies about itself in whichever direction the reader happens to look.
+/// The Roblox version, beside the engine it describes. A constant because `store` keys a
+/// directory on the same fact and the two must not drift.
 pub const VERSION: &str = ".version";
 
 /// The signing certificate the APK was verified against, beside the engine it describes.
 ///
-/// Verifying means digesting the whole archive, so it happens where a build enters the store and
-/// the answer is written here rather than rechecked on every launch.
-///
-/// Absent means "nobody checked", which is different from "checked and refused" (that never gets
-/// this far). Without it, a build from Settings, `CORDIAL_APK` or Sober's directory sat in the
-/// store indistinguishable from checked ones (issue #51).
+/// Verifying digests the whole archive, so it happens where a build enters and not on every
+/// launch. Absent means "nobody checked", not "refused" (which never gets this far).
 pub const SIGNER: &str = ".signer";
 
-/// What the cache should be stamped with for this APK, or `None` if the APK
-/// cannot be looked at.
-///
-/// `None` is not "unchanged". [`is_current`] treats it as a mismatch, because a
-/// build that cannot be stat'd is a build nothing should be claiming to have
-/// extracted from.
+/// What the cache should be stamped with for this APK, or `None` if the APK cannot be looked at.
+/// [`is_current`] treats `None` as a mismatch, not as unchanged.
 pub fn stamp_for(apk: &Path) -> Option<String> {
     let meta = std::fs::metadata(apk).ok()?;
     let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
@@ -66,12 +48,8 @@ pub fn stamp_of(cache_dir: &Path) -> Option<String> {
     std::fs::read_to_string(cache_dir.join(STAMP)).ok()
 }
 
-/// Whether what is in `cache_dir` came from `apk` as it is right now.
-///
-/// An unstamped cache is **not** current. Every cache extracted before this
-/// existed is unstamped, so this re-extracts once for everybody who upgrades —
-/// which is 0.6 s on the machine this was measured on, once, and is the correct
-/// answer for a directory whose provenance genuinely is unknown.
+/// Whether what is in `cache_dir` came from `apk` as it is now. An unstamped cache is not current:
+/// its provenance is unknown.
 pub fn is_current(cache_dir: &Path, apk: &Path) -> bool {
     match (stamp_of(cache_dir), stamp_for(apk)) {
         (Some(have), Some(want)) => have == want,
@@ -79,10 +57,8 @@ pub fn is_current(cache_dir: &Path, apk: &Path) -> bool {
     }
 }
 
-/// Record that what is in `cache_dir` came from `apk`.
-///
-/// Called after the extraction has landed, never before: a stamp written first
-/// and an extraction that then failed would claim a cache that is not there.
+/// Record that what is in `cache_dir` came from `apk`. Only after the extraction has landed, or a
+/// failed one would leave a stamp claiming it.
 pub fn write_stamp(cache_dir: &Path, apk: &Path) -> std::io::Result<()> {
     let want = stamp_for(apk).ok_or_else(|| {
         std::io::Error::new(
@@ -94,13 +70,8 @@ pub fn write_stamp(cache_dir: &Path, apk: &Path) -> std::io::Result<()> {
     std::fs::write(cache_dir.join(STAMP), want)
 }
 
-/// The Roblox version an extracted engine is known to be, if Cordial fetched it
-/// and therefore knows.
-///
-/// `None` is the ordinary case today and is honest: an APK the user obtained
-/// themselves — through Sober, or by hand — carries no version Cordial can read
-/// without parsing Android's binary manifest, and guessing one would put a
-/// number in front of the user that nothing established.
+/// The Roblox version of an extracted engine, if one was recorded. `None` rather than a guess, so
+/// no number nothing established is shown.
 pub fn recorded_version(cache_dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(cache_dir.join(VERSION)).ok()?;
     let trimmed = text.trim();
@@ -113,15 +84,12 @@ pub fn record_version(cache_dir: &Path, version: &str) -> std::io::Result<()> {
     std::fs::write(cache_dir.join(VERSION), version.trim())
 }
 
-/// The signing certificate `apk` was verified against, if it was, as it is right now.
+/// The signing certificate `apk` was verified against, if it was, as it is right now. `None` means
+/// nobody checked this archive.
 ///
-/// `None` means nobody checked this archive, not that a check failed: a build that fails
-/// verification is refused rather than recorded.
-///
-/// **The record names the archive it vouches for, by the same size, mtime and path [`is_current`]
-/// uses.** A bare fingerprint would vouch for whatever file is at that path next launch, such as a
-/// replaced `CORDIAL_APK` or Sober's copy swapped underneath (issue #51). A record with no second
-/// line vouches for nothing and costs one verification to replace.
+/// The record names the archive by the stamp [`is_current`] uses, because a bare fingerprint
+/// would vouch for whatever sits at that path next launch, such as a replaced `CORDIAL_APK`
+/// (issue #51). A record with no second line vouches for nothing.
 pub fn recorded_signer(cache_dir: &Path, apk: &Path) -> Option<String> {
     let text = std::fs::read_to_string(cache_dir.join(SIGNER)).ok()?;
     let mut lines = text.lines();
@@ -131,12 +99,8 @@ pub fn recorded_signer(cache_dir: &Path, apk: &Path) -> Option<String> {
     (matches && !fingerprint.is_empty()).then(|| fingerprint.to_string())
 }
 
-/// Record the certificate `apk` verified against, so the next launch of the
-/// same archive can read the answer instead of digesting it again.
-///
-/// Lowercase hex, matching [`crate::apk_signature::Signer::certificate_sha256`]
-/// and the pinned list, so a reader comparing the two is comparing like with
-/// like rather than discovering a case difference at the worst moment.
+/// Record the certificate `apk` verified against, so the next launch need not digest it again.
+/// Lowercase hex, as [`crate::apk_signature::Signer::certificate_sha256`] and the pinned list are.
 pub fn record_signer(cache_dir: &Path, fingerprint: &str, apk: &Path) -> std::io::Result<()> {
     let stamp = stamp_for(apk).ok_or_else(|| {
         std::io::Error::new(
@@ -147,13 +111,8 @@ pub fn record_signer(cache_dir: &Path, fingerprint: &str, apk: &Path) -> std::io
     record_signer_stamped(cache_dir, fingerprint, &stamp)
 }
 
-/// [`record_signer`], with the archive's [`stamp_for`] taken by the caller
-/// before it verified.
-///
-/// For a caller with work between verifying and recording: a stamp taken at
-/// record time would vouch for a file replaced in between, which is exactly
-/// the archive that was never checked. Taken first, a replacement makes the
-/// stamp stale and the next launch verifies again.
+/// [`record_signer`], with the archive's [`stamp_for`] taken by the caller **before** it
+/// verified: a stamp taken at record time would vouch for a file replaced in between.
 pub fn record_signer_stamped(cache_dir: &Path, fingerprint: &str, stamp: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
     std::fs::write(cache_dir.join(SIGNER), format!("{}\n{stamp}\n", fingerprint.trim().to_ascii_lowercase()))
@@ -162,14 +121,7 @@ pub fn record_signer_stamped(cache_dir: &Path, fingerprint: &str, stamp: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-update-cache-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::scratch;
 
     #[test]
     fn the_stamp_is_the_string_the_justfile_writes() {

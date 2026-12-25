@@ -1,30 +1,21 @@
-//! `ALooper_*` — the per-thread event loop the engine polls.
+//! `ALooper_*`: the per-thread event loop the engine polls.
 //!
-//! `GameActivity`'s native side runs a loop that calls `ALooper_pollOnce` and
-//! dispatches whatever comes back: input, lifecycle, and whatever file
-//! descriptors the app registered. It is not optional and it cannot be faked —
-//! a stub that returns immediately turns the engine's main loop into a busy spin,
-//! and one that never returns hangs it.
-//!
-//! Android's implementation is epoll plus an eventfd for wakeups, which is
-//! exactly what is available here.
+//! `GameActivity`'s native side dispatches input, lifecycle and registered
+//! descriptors from `ALooper_pollOnce`. It cannot be faked: a stub that returns
+//! at once makes the engine's main loop spin, and one that never returns hangs
+//! it. Android builds it on epoll and an eventfd, and so does this.
 
 use std::cell::RefCell;
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-/// How many times the engine has polled. A game thread that is alive and waiting
-/// for work shows up here; one that never started does not.
+/// Calls to `pollOnce`, counted only under `CORDIAL_INSTR`.
 pub static POLLS: AtomicU64 = AtomicU64::new(0);
 
-/// Set when Cordial itself asked the engine to join a place, so the join
-/// watchdog below knows there is something to wait for.
-///
-/// Only Cordial-initiated joins are watched -- `--join-url`, and the shell's
-/// Play button, which passes one. A join the user starts from inside the app
-/// shell is invisible here, and claiming to watch it would be worse than not
-/// watching it.
+/// Set when Cordial itself asked for a join (`--join-url`, the shell's Play
+/// button), so the join watchdog has something to wait for. A join started
+/// inside the app shell is invisible here.
 pub static JOIN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// Record that a join was asked for. Called once, before the pump starts.
@@ -32,14 +23,10 @@ pub fn note_join_requested() {
     JOIN_REQUESTED.store(true, Ordering::Relaxed);
 }
 
-/// How long a Cordial-initiated join may take before it is reported as not
-/// having completed.
-///
-/// Sixty seconds because a join is not one operation: a server has to be
-/// allocated, the place has to download, and on a slow connection that is
-/// legitimately long. A watchdog that cries at fifteen seconds trains people to
-/// ignore it, which is worse than not having one. `CORDIAL_JOIN_TIMEOUT`
-/// overrides it in seconds for anyone testing the message itself.
+/// How long a Cordial-initiated join may take before it is reported. A server
+/// has to be allocated and the place downloaded, so it is generous: a watchdog
+/// that cries early gets ignored. `CORDIAL_JOIN_TIMEOUT` overrides it, in
+/// seconds.
 fn join_timeout() -> std::time::Duration {
     static SECS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     std::time::Duration::from_secs(*SECS.get_or_init(|| {
@@ -47,45 +34,26 @@ fn join_timeout() -> std::time::Duration {
     }))
 }
 
-/// How long an "infinite" `ALooper_pollOnce` is actually allowed to sleep.
-///
-/// Android's contract for a negative timeout is to block until something
-/// arrives, and honouring that literally let a lost wakeup freeze a client for
-/// good: the engine's looper thread sat in `epoll_wait(-1)` with the present
-/// count fixed and no lock held anywhere. A ceiling does not fix the race; it
-/// turns a permanently dead window into one late frame, and `BLOCK_EXPIRED`
-/// makes the rate countable. 50 ms matches `pump`'s own cadence.
+/// The longest an "infinite" `pollOnce` actually sleeps. Honouring -1 literally
+/// let a lost wakeup freeze a client for good in `epoll_wait(-1)`; the ceiling
+/// turns that into one late frame. 50 ms matches `pump`'s own cadence.
 const BLOCK_CEILING_MS: c_int = 50;
 
-/// Infinite waits that hit `BLOCK_CEILING_MS` with no event to report.
-///
-/// **This is not the same as a lost wakeup and must not be read as one.** An
-/// idle looper with genuinely nothing to do expires here every 50 ms and is
-/// perfectly healthy, so the count climbs steadily on a working client. It is
-/// the number to difference against a control, not a fault counter.
+/// Infinite waits that hit `BLOCK_CEILING_MS`. Not a fault count: an idle looper
+/// expires here every 50 ms, so compare it against a control.
 pub static BLOCK_EXPIRED: AtomicU64 = AtomicU64::new(0);
 
-/// Who is polling, with what timeout, and what `epoll_wait` hands back.
+/// Who is polling, with what timeout, and what `epoll_wait` hands back. A global
+/// count cannot tell the engine's own zero-timeout loop from a descriptor of
+/// ours that stays ready and is never drained.
 ///
-/// A single global count said ten million polls a second and could not say
-/// whose they were. Two explanations fit that number and they have opposite
-/// owners: the engine asking for a zero timeout in a loop of its own, which is
-/// the engine's design and not ours to change, or `epoll_wait` returning
-/// instantly because a descriptor is permanently ready and nothing drains it,
-/// which would be ours entirely. Only a breakdown by caller, by requested
-/// timeout, and by which descriptor came back separates them.
-///
-/// Per-thread slots, one writer each, so every counter below is a plain load
-/// and store rather than a locked read-modify-write. At ten million calls a
-/// second on one thread an atomic increment per field would be measuring the
-/// instrument rather than the engine.
+/// Each slot has one writer, so counters are plain loads and stores: a locked
+/// increment at ten million calls a second would measure the instrument.
 mod census {
     use super::{AtomicU64, Ordering};
 
-    /// Enough for every thread the engine has been seen to poll from, with
-    /// room to notice if a run ever exceeds it — `overflow` below counts the
-    /// calls that found no slot, so a full table reports itself rather than
-    /// silently dropping a caller.
+    /// Room for every thread seen polling; `OVERFLOW` counts calls that found
+    /// no slot.
     const SLOTS: usize = 24;
 
     #[repr(align(64))]
@@ -99,19 +67,17 @@ mod census {
         pub t_zero: AtomicU64,
         pub t_short: AtomicU64,
         pub t_long: AtomicU64,
-        /// `epoll_wait` reported nothing ready — the honest idle answer.
+        /// `epoll_wait` reported nothing ready.
         pub r_empty: AtomicU64,
         pub r_wake: AtomicU64,
         pub r_callback: AtomicU64,
         pub r_ident: AtomicU64,
-        /// A descriptor came back ready that no registration claims, so
-        /// `pollOnce` returns `POLL_TIMEOUT` without reading it. Level
-        /// triggered, so it is ready again immediately: this is the counter
-        /// that would prove the spin is ours.
+        /// A ready descriptor that no registration claims. It is level triggered and
+        /// nothing reads it, so this is what would prove a spin is ours.
         pub r_unclaimed: AtomicU64,
         pub last_unclaimed_fd: AtomicU64,
-        /// Nanoseconds spent inside `epoll_wait`, sampled every 1024th call so
-        /// the clock reads do not dominate what they measure.
+        /// Nanoseconds inside `epoll_wait`, sampled every 1024th call so the clock
+        /// reads do not dominate.
         pub ns: AtomicU64,
         pub ns_samples: AtomicU64,
         /// What the last report saw, so the pump can print a rate.
@@ -146,8 +112,7 @@ mod census {
     pub static SLOTS_TABLE: [Slot; SLOTS] = [FREE; SLOTS];
     pub static OVERFLOW: AtomicU64 = AtomicU64::new(0);
 
-    /// One writer per counter, so the read-modify-write does not need to be
-    /// atomic — only the visibility does, which `Relaxed` on both halves gives.
+    /// One writer per counter, so a separate load and store is enough.
     #[inline(always)]
     pub fn bump(c: &AtomicU64) {
         c.store(c.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
@@ -230,39 +195,23 @@ pub const POLL_CALLBACK: c_int = -2;
 pub const POLL_TIMEOUT: c_int = -3;
 pub const POLL_ERROR: c_int = -4;
 
-/// How long a zero-timeout poll that found nothing is allowed to answer from
-/// memory before going back to the kernel. Microseconds.
-///
-/// The engine calls `ALooper_pollOnce(0)` in a tight loop, which cost a whole
-/// core (`docs/analysis/startup-and-idle-cost.md`). mocktail's version returns
-/// `POLL_TIMEOUT` without looking (`stubs/libandroid_stub.cc`); Cordial cannot,
-/// because this looper carries the Wayland connection and the input descriptors,
-/// so the idea is taken and bounded: still look, just not a million times a
-/// second.
-///
-/// 250 microseconds is a thirtieth of a frame at 120 fps, and caps the syscalls
-/// at 4000 a second. Any poll that finds something clears the damper.
-///
-/// `CORDIAL_POLL_COALESCE_US=0` turns it off, which is the control.
+/// Microseconds an idle zero-timeout poll sleeps before looking again. The
+/// engine calls `ALooper_pollOnce(0)` in a tight loop that otherwise costs a
+/// whole core (`docs/analysis/startup-and-idle-cost.md`). It must still look,
+/// because this looper carries the Wayland connection and input descriptors.
+/// 250 is a thirtieth of a 120 fps frame and caps the syscalls at 4000 a
+/// second. `CORDIAL_POLL_COALESCE_US=0` turns it off, which is the control.
 const ZERO_TIMEOUT_COALESCE_US_DEFAULT: u64 = 250;
 
-/// Empty zero-timeout polls in a row before the loop is treated as idle.
-///
-/// High enough that a normal burst of polling during a frame is never slowed,
-/// low enough that an idle spin is caught within a fraction of a millisecond.
+/// Empty zero-timeout polls in a row before the loop counts as idle: high enough
+/// never to slow a burst during a frame, low enough to catch a spin within a
+/// fraction of a millisecond.
 const IDLE_SPIN_THRESHOLD: u64 = 64;
 
-/// Do not touch the poll loop until the engine has drawn this many frames.
-///
-/// The startup freeze (`docs/analysis/log-startup.md` §0) is a race, and the
-/// backoff below puts a 250µs sleep into a loop the engine runs millions of
-/// times a second while it is being decided. The backoff is very probably not
-/// the cause, because the freeze went on happening with this gate in place. The
-/// gate stays anyway: it costs one atomic load per poll, and **the core the
-/// backoff saves is burned during play while the race happens during startup**,
-/// so there is no reason for the two to touch.
-///
-/// `cordial_loopers` is where the poll rates come from.
+/// No backoff until this many frames have been presented. The core it saves is
+/// burned during play, while the startup freeze is a race during startup, so the
+/// two need not touch. The backoff is probably not the freeze's cause, which
+/// went on happening with this gate in place (`docs/analysis/log-startup.md`).
 const BACKOFF_AFTER_PRESENTS: u64 = 120;
 
 #[repr(C)]
@@ -286,7 +235,7 @@ fn zero_timeout_coalesce_ns() -> u64 {
     })
 }
 
-/// Zero-timeout polls answered from memory rather than from the kernel.
+/// Zero-timeout polls that slept first.
 pub static POLLS_COALESCED: AtomicU64 = AtomicU64::new(0);
 
 // Event bits.
@@ -302,20 +251,9 @@ const EPOLLHUP: u32 = 0x010;
 const EPOLL_CTL_ADD: c_int = 1;
 const EPOLL_CTL_DEL: c_int = 2;
 
-/// glibc's `struct epoll_event` is packed on x86_64 and nowhere else --
-/// `bits/epoll.h` `#define`s `__EPOLL_PACKED` to `__attribute__((packed))`
-/// there and leaves it undefined (so `sys/epoll.h`'s own `#ifndef` gives it
-/// an empty expansion) on every other architecture, aarch64 included.
-/// Confirmed by reading both headers directly rather than assuming: x86_64's
-/// `bits/epoll.h` has the `#define`, aarch64's does not. An unconditionally
-/// packed Rust definition made every event the kernel wrote land 4 bytes
-/// short of where this code read it back on aarch64 (12-byte packed layout
-/// assumed, 16-byte natural layout actual, `data` at offset 4 instead of 8)
-/// -- silently: the size and field order still matched, only the stride and
-/// offset were wrong, so `epoll_wait` returned success and every event
-/// decoded from garbage. That is what `a_readable_fd_is_reported_with_its_ident`
-/// and the two wake tests were catching, and it means the same was true of a
-/// real ARM64 client, not just the tests.
+/// glibc packs `struct epoll_event` on x86_64 only. Packing it everywhere
+/// compiles and links, but on aarch64 (16 bytes, `data` at offset 8) every
+/// event then decodes from garbage while `epoll_wait` still reports success.
 #[cfg_attr(target_arch = "x86_64", repr(C, packed))]
 #[cfg_attr(not(target_arch = "x86_64"), repr(C))]
 #[derive(Clone, Copy)]
@@ -343,73 +281,42 @@ struct Registration {
     data: *mut c_void,
 }
 
-/// Push whatever the watchdog just printed out of the buffer.
-///
 /// What to try when the engine stops presenting during startup, installed by
 /// whoever holds the library handle. See [`RECOVERY_MAX_PRESENTS`].
 pub static STARTUP_RECOVERY: OnceLock<Box<dyn Fn() -> Result<(), String> + Send + Sync>> = OnceLock::new();
 
-/// `CORDIAL_STARTUP_RETRY=1`: re-drive the app bridge when the engine stops
-/// during startup. **Off, and it must stay off.**
-///
-/// A recorded experiment, not a setting, like `CORDIAL_LOOPER_BLOCK`:
-/// `nativeAppBridgeStartLuaAppDM` **never returns** on a frozen client, so the
-/// pump thread joins the engine in being stuck and the window stops responding,
-/// which is strictly worse than the freeze. That a call blocks means the wedged
-/// thread holds something the app bridge needs, so the freeze is a lock and not
-/// a lost message (`docs/analysis/log-startup.md`).
+/// `CORDIAL_STARTUP_RETRY=1` re-drives the app bridge when the engine stops
+/// during startup. Off, and it must stay off: on a frozen client
+/// `nativeAppBridgeStartLuaAppDM` never returns, so the pump thread hangs too,
+/// which is worse than the freeze (`docs/analysis/log-startup.md`).
 fn startup_retry_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| matches!(std::env::var("CORDIAL_STARTUP_RETRY").as_deref(), Ok("1") | Ok("on")))
 }
 
-/// The most frames a client may have drawn and still be treated as stuck in
-/// startup rather than merely idle.
-///
-/// A frozen client presents between zero and five frames and then nothing, ever
-/// -- measured over fifty launches. A client that got past startup is at three
-/// hundred within seconds. Sixty is far above the first and far below the
-/// second, and the gap matters: **a window the user minimised also stops
-/// presenting**, and re-driving the app bridge underneath a client that has
-/// been running happily for an hour would be a much worse bug than the one this
-/// recovers from. Below sixty frames, no such client exists.
+/// The most frames a client may have drawn and still count as stuck in startup.
+/// A frozen one presents 0 to 5 and a started one passes 300 within seconds. The
+/// margin matters because a minimised window also stops presenting, and
+/// re-driving the app bridge under a healthy client would be far worse.
 const RECOVERY_MAX_PRESENTS: u64 = 60;
 
-/// Per-looper counters, kept separate from the looper itself so they can be
-/// read from another thread.
-///
-/// **This exists because a frozen client is a thread waiting for a message and
-/// there was no way to ask which message.** The engine's own thread sits in
-/// `ALooper_pollOnce`, and a backtrace cannot tell an empty looper nobody will
-/// ever wake from a busy one between events -- both are `epoll_wait`. The
-/// startup freeze (docs/analysis/log-startup.md §0) has been argued about for days from
-/// backtraces that could not distinguish those two states.
-///
-/// All atomics, and no borrow of the looper's `RefCell`, because the reader is
-/// the development control socket's thread and the writer is the looper's own.
+/// Per-looper counters, separate from the looper so the control socket's thread
+/// can read them: a backtrace shows `epoll_wait` both for a looper nobody will
+/// wake and for one idle between events. No borrow of the looper's `RefCell`.
 pub struct LooperStats {
-    /// The thread this looper was created on. Loopers are per-thread in
-    /// Android's contract and in ours, so this names the owner for good.
+    /// The thread this looper was created on. Loopers are per-thread, so this
+    /// names the owner for good.
     pub tid: i64,
-    /// Descriptors registered through `ALooper_addFd`, minus removals. **Zero
-    /// means nothing but `ALooper_wake` can ever make this poll return**, which
-    /// is the reading worth having.
+    /// Descriptors registered. Zero means only `ALooper_wake` can make the poll
+    /// return.
     pub registered: AtomicUsize,
-    /// **What is registered, not merely how many.** The count answers "can
-    /// anything but a wake return", which is the question that mattered while
-    /// the freeze was a mystery. The capture of 2026-08-26 moved it on: an
-    /// engine thread was found spinning on a looper with exactly one
-    /// registration, and the next question is which descriptor -- so the
-    /// census has to name it.
-    ///
-    /// `fd:ident:cb` per registration, rendered once here rather than held as
-    /// a structure, because this is read by a human through a socket and the
-    /// alternative is a second lock order between the registry and the census.
+    /// `fd:ident:cb` per registration, so the census can name a spinning
+    /// descriptor. Rendered on each add, which avoids a second lock order between
+    /// the registry and the census.
     pub registered_detail: Mutex<String>,
     pub polls: AtomicU64,
-    /// Polls that came back with something. The gap between this and `polls`
-    /// is how idle the looper is; the *time* since the last one is whether it
-    /// is stuck.
+    /// Polls that came back with something. Against `polls` this shows how idle
+    /// the looper is; the time since the last one, whether it is stuck.
     pub events: AtomicU64,
     pub wakes: AtomicU64,
     /// Milliseconds since the process's looper clock started, at the last poll
@@ -418,9 +325,8 @@ pub struct LooperStats {
     pub last_wake_ms: AtomicU64,
 }
 
-/// Every looper this process has made, so the control socket can report them
-/// all. Loopers are leaked for the thread's lifetime, so the references stay
-/// valid; only the statistics are shared, never the looper.
+/// Every looper made, for the control socket. Loopers are leaked, so the
+/// references stay valid; only the statistics are shared.
 pub static LOOPERS: Mutex<Vec<&'static LooperStats>> = Mutex::new(Vec::new());
 
 /// Milliseconds since the first looper was created. Started lazily so a run
@@ -437,20 +343,15 @@ pub struct Looper {
     wake: c_int,
     registrations: RefCell<Vec<Registration>>,
     refs: AtomicUsize,
-    /// How many zero-timeout polls in a row have come back with nothing.
-    ///
-    /// Drives the idle backoff; see [`ZERO_TIMEOUT_COALESCE_US_DEFAULT`].
-    /// Atomic rather than a `Cell` because `ALooper_wake` is explicitly a
-    /// cross-thread call -- waking a looper from another thread is the entire
-    /// point of it -- and that path resets this.
+    /// Empty zero-timeout polls in a row, which drives the idle backoff (see
+    /// [`ZERO_TIMEOUT_COALESCE_US_DEFAULT`]). Atomic because `ALooper_wake`
+    /// resets it from other threads.
     empty_zero_streak: AtomicU64,
 }
 
 thread_local! {
-    /// Android's loopers are per-thread and `ALooper_forThread` returns the
-    /// calling thread's, so the storage has to be thread-local too. Leaked on
-    /// first use: the engine holds the pointer for the thread's lifetime and
-    /// there is no point at which returning it would be safe.
+    /// Per-thread, as `ALooper_forThread` requires. Leaked on first use: the
+    /// engine holds the pointer for the thread's lifetime.
     static LOOPER: RefCell<Option<&'static Looper>> = const { RefCell::new(None) };
 }
 
@@ -521,24 +422,16 @@ fn epoll_to_looper_events(events: u32) -> c_int {
     out
 }
 
-/// Give the calling thread a looper.
-///
-/// Android's framework prepares one on the UI thread before any application
-/// code runs, so `ALooper_forThread` never returns null there. AGDK relies on
-/// that: `initializeNativeCode` calls `forThread` and bails out immediately if
-/// it gets null, returning a zero handle with nothing logged.
-///
-/// Cordial has no framework doing this, so the thread that drives the Activity
-/// has to prepare its own looper first. `forThread` itself stays faithful —
-/// creating on demand there would paper over a real "this thread has no looper"
-/// error somewhere else.
+/// Give the calling thread a looper, as Android's framework does on the UI
+/// thread: AGDK's `initializeNativeCode` silently returns a zero handle when
+/// `ALooper_forThread` is null. `forThread` does not create one on demand, which
+/// would hide a real missing looper elsewhere.
 pub fn prepare_for_current_thread() -> bool {
     Looper::prepare().is_some()
 }
 
-/// Set from the `SIGTERM`/`SIGINT` handler. The only thing a signal handler is
-/// allowed to touch here, and the only thing it needs to: the pump notices
-/// within one 50ms iteration and takes the same way out as a closed window.
+/// Set by the `SIGTERM`/`SIGINT` handler, and all it may touch. The pump notices
+/// within one iteration and leaves the way a closed window does.
 static SIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 const SIGINT: c_int = 2;
@@ -550,80 +443,50 @@ extern "C" {
     fn libc_exit(status: c_int) -> !;
 }
 
-/// Ask to shut down at the next iteration.
-///
-/// A second signal does not wait. Teardown drives five calls into the engine
-/// and then pumps for half a second, and if any of that hangs — which is a real
-/// possibility on a client that is already in trouble, and the reason somebody
-/// is sending signals at all — a person pressing Ctrl-C twice expects the
-/// process to go, not to be told politely that it is already going. `_exit` is
-/// async-signal-safe; nothing else attempted here would be.
+/// Ask to shut down at the next iteration. A second signal does not wait:
+/// teardown calls into the engine and may hang, and a second Ctrl-C should end
+/// the process. `_exit` is async-signal-safe.
 extern "C" fn on_terminating_signal(_sig: c_int) {
     if SIGNALLED.swap(true, Ordering::Relaxed) {
-        // SAFETY: `_exit` is async-signal-safe by specification, and this is
-        // the second signal — the polite path has already been tried.
+        // SAFETY: `_exit` is async-signal-safe, and the polite path was already
+        // tried on the first signal.
         unsafe { libc_exit(1) };
     }
 }
 
-/// `SIGTERM` and `SIGINT` end the run the same way closing the window does.
-///
-/// `SIGTERM` is what a plain `kill` sends, what systemd sends, and what the
-/// shell sends when it offers to close a client that is holding a profile. It
-/// used to kill the process outright, which is survivable — the kernel drops
-/// the `flock` on exit however the exit happens — but it also meant the engine
-/// never got its shutdown sequence, and Roblox has storage open. Converging on
-/// the same teardown as `--run` is what makes a terminated session flush what
-/// a timed-out one flushes.
+/// Make `SIGTERM` and `SIGINT` end the run as closing the window does, so a
+/// killed session still runs the engine's shutdown: Roblox has storage open.
 fn install_signal_handlers() {
-    // SAFETY: `signal` with a plain `extern "C" fn(c_int)` handler is the
-    // oldest interface in C; the handler below touches one atomic and, at
-    // worst, `_exit`.
+    // SAFETY: a plain `extern "C" fn(c_int)` handler that touches one atomic
+    // and, at worst, calls `_exit`.
     unsafe {
         signal(SIGTERM, on_terminating_signal as *const () as usize);
         signal(SIGINT, on_terminating_signal as *const () as usize);
     }
 }
 
-/// Whether anything has asked this run to end early — a closed window or a
-/// terminating signal. `--run` expiring is the third way and is the loop's own
-/// condition, so that all three arrive at the same teardown.
+/// Why the run should end early, if anything asked. `--run` expiring is the
+/// loop's own condition.
 fn asked_to_stop() -> Option<&'static str> {
     if SIGNALLED.load(Ordering::Relaxed) {
         return Some("a terminating signal");
     }
-    // `CORDIAL_NO_CLOSE_EXIT=1` — the control. With it set, closing the window
-    // leaves the process running exactly as it did before any of this existed,
-    // so a run that ends can be shown to have ended *because* of the close and
-    // not because the timer happened to be short. It is also the reason the
-    // signal branch above is not behind the same switch: a control that also
-    // disables `kill` is a trap.
+    // `CORDIAL_NO_CLOSE_EXIT=1` is the control for closing the window. It does
+    // not cover the signals above: a control that also disables `kill` is a
+    // trap.
     if !no_close_exit() && super::window_closed() {
         return Some("the window closing");
     }
-    // Deliberately not behind `no_close_exit`. That switch is the control for
-    // "did the *window* closing end this run", and something that asked to
-    // quit outright is a different question -- gating it on the same variable
-    // would make the control also disable an unrelated feature, which is the
-    // trap the comment above notes about the signal branch.
+    // Not behind `no_close_exit` either, for the same reason.
     if QUIT_REQUESTED.load(std::sync::atomic::Ordering::Acquire) {
         return Some("something asking the pump to stop");
     }
     None
 }
 
-/// Ask the pump to stop, from anywhere.
-///
-/// **Backend-agnostic on purpose.** `window_closed` is each backend's
-/// observation of the user closing the window -- GTK's toplevel going away on
-/// Wayland, `WM_DELETE_WINDOW` on X11 -- and `CORDIAL_NO_CLOSE_EXIT` gates it.
-/// Hanging close-on-leave off it would tie an unrelated setting to that
-/// control. This flag is the pump's own and works wherever the pump runs.
-///
-/// Sets a flag rather than exiting. `process::exit` from a caller's thread
-/// would drop the engine's cookie jar and storage mid-write; every other way
-/// out of this client returns through `stop_reason` and unwinds the same way,
-/// and so does this.
+/// Ask the pump to stop, from anywhere, on any backend. Not behind
+/// `CORDIAL_NO_CLOSE_EXIT`, and not `process::exit`, which would drop the
+/// engine's cookie jar and storage mid-write.
 pub fn request_quit() {
     QUIT_REQUESTED.store(true, std::sync::atomic::Ordering::Release);
 }
@@ -635,69 +498,45 @@ fn no_close_exit() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_CLOSE_EXIT").is_some())
 }
 
-/// Pump this thread's looper, as Android's UI thread does.
+/// Pump this thread's looper, as Android's UI thread does. AGDK registers its
+/// command and input pipes on the looper of the thread that called
+/// `initializeNativeCode`; without polling, "window ready" is never delivered
+/// and the engine never draws.
 ///
-/// AGDK registers its command and input pipes on the looper belonging to the
-/// thread that called `initializeNativeCode`, and expects that thread to keep
-/// polling. Sleeping instead means the engine's own messages, including the one
-/// that says the window is ready, are never delivered and it never draws.
-///
-/// `game_activity_handle`, when set, is also where host input joins this loop:
-/// each iteration drains the active display backend through
-/// `android::pump_input_events`, which never blocks, so the loop's timing is
-/// unchanged. `None` is for callers that never bring AGDK up, such as the
-/// app-bridge-only path driven by `CORDIAL_SKIP_AGDK`.
+/// With `game_activity_handle`, each iteration also drains host input without
+/// blocking. `None` is for callers that never bring AGDK up
+/// (`CORDIAL_SKIP_AGDK`).
 pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     install_signal_handlers();
-    // `--run 0` means no deadline at all: run until the window is closed or a
-    // signal arrives. That is what a person playing a game wants — a session
-    // should end when they end it, not when a number somebody picked runs out
-    // — and it is only safe to offer now that closing the window is a way out.
-    // A zero-length run was previously indistinguishable from an instant one,
-    // which is not a use anything had.
+    // `--run 0` means no deadline: until the window closes or a signal arrives.
     let deadline = (!duration.is_zero()).then(|| std::time::Instant::now() + duration);
 
-    // Watch the display connection alongside the engine's own descriptors, so
-    // a keypress or a click ends the wait immediately.
-    //
-    // Without this the loop drained input, then slept in `epoll_wait` for up to
-    // 50 ms regardless of what the user did — so an event arriving just after a
-    // drain waited out the whole timeout before anything saw it. That is up to
-    // 50 ms of latency added to every input, on top of the frame the engine
-    // then takes to act on it, and it is pure waiting rather than work.
-    //
-    // The 50 ms timeout stays, because it is what makes the loop notice
-    // `deadline`; it is now the idle period rather than the input period. It
-    // shortens to 8 ms only on Wayland, focused, and shortly after input (see
-    // `pump_poll_timeout_ms`). X11 reports no focus and has no userspace event
-    // queue for another thread to fill, so it keeps 50 ms throughout.
+    // Watch the display connection too, so input ends the wait at once instead
+    // of waiting out up to 50 ms. The timeout stays so the loop notices
+    // `deadline`; `pump_poll_timeout_ms` shortens it.
     let watching = game_activity_handle.is_some() && super::connection_fd().is_some_and(watch_input_fd);
     if watching {
         if let Some(l) = Looper::for_thread() {
             INPUT_PUMP_WAKE_FD.store(l.wake, Ordering::Release);
         }
     }
-    // The X11 editor's own connection, which is a second descriptor: GTK reads
-    // it, not the engine's Xlib. Without it a key typed into the editor waited
-    // out the pump's 50 ms idle timeout before anything saw it.
+    // The X11 editor has its own connection, read by GTK, so watch that as well.
     if watching {
         if let Some(fd) = super::x11_text::connection_fd() {
             let _ = watch_input_fd(fd);
         }
     }
 
-    // TEMPORARY INSTRUMENTATION -- not for commit.
+    // Measurement instrumentation, off unless `CORDIAL_INSTR` is set.
     let instr = std::env::var_os("CORDIAL_INSTR").is_some();
     let start = std::time::Instant::now();
     let mut tick = start;
     let (mut p0, mut q0, mut i0) = (0u64, 0u64, 0u64);
     let mut throttle = ThrottleWatch::default();
     let mut iters: u64 = 0;
-    // `CORDIAL_SCRIPT=60:fullscreen,90:windowed,120:motion-off` -- a timeline of
-    // things a human would otherwise have to do by hand, so that one launch
-    // covers what would otherwise be several. Fullscreen through
-    // `gtk_window_fullscreen` and pointer motion through Cordial's own input
-    // path are both allowed; nothing here goes near the compositor.
+    // `CORDIAL_SCRIPT=60:fullscreen,90:windowed,120:motion-off`: a timeline, run
+    // only under `CORDIAL_INSTR`, of things a human would otherwise do by hand.
+    // Nothing in it injects input at the compositor.
     let mut script: Vec<(f64, String)> = std::env::var("CORDIAL_SCRIPT")
         .unwrap_or_default()
         .split(',')
@@ -705,12 +544,6 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         .filter_map(|(t, a)| Some((t.trim().parse().ok()?, a.trim().to_string())))
         .collect();
     script.reverse();
-    // The focus state last handed to the engine, so a transition can be told
-    // from a repeat. Seeded `Some(true)` and not `None` because
-    // `cordial_game_activity_start` has already driven
-    // `onWindowFocusChangedNative(true)` inline by the time the pump runs --
-    // seeding `None` would send a duplicate `true` on the first tick of every
-    // launch.
     // Stall detection state; see the block that uses it, below.
     let mut stall_presents: u64 = 0;
     let mut stall_since = std::time::Instant::now();
@@ -719,55 +552,37 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     let mut heartbeat_presents: u64 = 0;
     let mut recovery_tried = false;
     let join_watch = JOIN_REQUESTED.load(Ordering::Relaxed);
-    // Hovers owed to the engine after each game loads; see `NewGameSeed` for
-    // the measurement that puts this here (#29).
+    // Hovers owed to the engine after each game loads; see `NewGameSeed` (#29).
     let mut game_seed = super::input::NewGameSeed::new();
     let join_started = std::time::Instant::now();
     let mut join_reported = false;
+    // Last focus state sent to the engine. Starts `Some(true)` because
+    // `cordial_game_activity_start` already sent
+    // `onWindowFocusChangedNative(true)`.
     let mut focus_reported: Option<bool> = Some(true);
-    // `focus-off`/`focus-on` -- see the override's own comment at the call site.
-    // Latched by the `redraw` script action and consumed in the pump below,
-    // where the AGDK handle is in scope. The action cannot call through
-    // directly from here for that reason alone.
+    // Latched by the `redraw` script action and sent below, where the AGDK
+    // handle is.
     let mut redraw_requested = false;
     let mut focus_override: Option<bool> = None;
-    // `visible-off`/`visible-on` -- the same override as `focus_override`, for
-    // the other half of the policy. See the call site.
+    // The same override for visibility.
     let mut visible_override: Option<bool> = None;
-    // `CORDIAL_THROTTLE=off` is also the control for every measurement of what
-    // this gate saves: it restores the unconditional keepalive in the same
-    // binary and the same session. **Re-read each tick** (one relaxed atomic
-    // load) because the shell can change it while the client runs, ADR-044;
-    // this used to be read once here, which would have made a live change do
-    // nothing while the setting page said it had applied.
+    // Re-read each tick, since the shell can change it while the client runs
+    // (ADR-044). `CORDIAL_THROTTLE=off` is the control for what the gate saves.
     let mut policy = super::input::throttle_policy();
     let mut motion = false;
-    // `touch-on`/`touch-off` and `look-on`/`look-off` isolate the two halves
-    // `motion-on` drives together, to find which one the idle throttle
-    // actually watches: `deliver_mouse`'s AGDK `onTouchEventNative` queue, or
-    // `pass_mouse_move`'s `NativeInputInterface.nativePassMouseMove`. Separate
-    // from `motion` rather than replacing it, so `motion-on` still means what
-    // every existing `CORDIAL_SCRIPT` in this codebase's history already
-    // assumes it means.
+    // `touch-*` and `look-*` drive the two halves of `motion-on` separately, to
+    // find which one the idle throttle watches.
     let mut motion_touch = false;
     let mut motion_look = false;
     let mut motion_ping = false;
-    // Set on `key-on`/`keyrepeat-on`, cleared on the matching `-off` — the
-    // down-time of the held key, so the `-off` arm can report the same
-    // `down_time_ms` the down event carried rather than inventing one.
+    // Down-time of the key held by `key-on`/`keyrepeat-on`, so `-off` reports it.
     let mut key_down_ms: Option<i64> = None;
-    // Whether `keyrepeat-on` is active — see the arm's own comment. Separate
-    // from `key_down_ms` because `key-on` needs the down-time held across
-    // ticks without resending anything, and this flag is what tells the
-    // per-tick block below to resend.
+    // `keyrepeat-on` resends that key every tick.
     let mut keyrepeat = false;
 
-    // Subscribe to the engine's `setClipboardText` before the first tick.
-    //
-    // Here rather than in `bin/load/` alongside the cookie and identity wiring
-    // because the message bus has to exist first, and by the time this function
-    // is reached the app bridge has started. Only when there is an engine to
-    // subscribe to: `pump` is also used by the GL probe, which has no bus.
+    // Subscribe to the engine's `setClipboardText`. Here because the message bus
+    // only exists once the app bridge has started; the GL probe also pumps and
+    // has none.
     if game_activity_handle.is_some() {
         super::clipboard::arm();
     }
@@ -780,9 +595,8 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         }
         iters += 1;
         super::freeze_watch::pump_tick();
-        // Everything this tick sends the engine is a JNI local reference. Android
-        // frees those when a native returns; nothing here does, so without this
-        // the process grew with every mouse move for as long as it ran.
+        // Each JNI call below creates local references that nothing else frees,
+        // so without this frame the process grows with every mouse move.
         let _locals = cordial_linker_sys::jni::local_frame();
         if instr {
             let t = start.elapsed().as_secs_f64();
@@ -792,31 +606,19 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 match action.as_str() {
                     "fullscreen" => super::backend_set_fullscreen(true),
                     "windowed" => super::backend_set_fullscreen(false),
-                    // `minimise`/`unminimise` ask GTK about Cordial's own
-                    // window -- the only honest way to make the compositor
-                    // change this window's visibility, since every route that
-                    // would click the real control injects at the compositor
-                    // and lands on the developer's session.
+                    // Asks GTK about Cordial's own window: clicking the real
+                    // control would mean injecting into the developer's session.
                     "minimise" => super::wayland::instr_set_minimised(true),
                     "unminimise" => super::wayland::instr_set_minimised(false),
                     "visible-off" => visible_override = Some(false),
                     "visible-on" => visible_override = Some(true),
                     "visible-real" => visible_override = None,
-                    // `redraw` sends one `onSurfaceRedrawNeededNative`, which nothing else
-                    // in this process sends at cold start: every other call site reacts to
-                    // something later (an Expose, a resize, a text edit, a paste).
-                    // mocktail's attested bring-up ends with this call before the engine
-                    // reaches steady rendering (`src/legacy/legacy_runtime.cc:31121`,
-                    // Apache-2.0, read there and not copied).
-                    //
-                    // The frozen shape it is aimed at: presents stop at exactly 1 while the
-                    // engine spins on its own command pipe, as if it drew one frame and never
-                    // got permission to draw the second.
-                    //
-                    // A script action rather than a switch because the timing is the
-                    // experiment: too early and the engine has no renderer, too late and it
-                    // has wedged. `CORDIAL_SCRIPT=2:redraw` and `0.5:redraw` are different
-                    // arms.
+                    // One `onSurfaceRedrawNeededNative`, which nothing else
+                    // sends at cold start (mocktail's bring-up does,
+                    // `src/legacy/legacy_runtime.cc`, Apache-2.0, read there and
+                    // not copied). Aimed at the freeze where presents stop at 1.
+                    // A script action because the timing matters: too early and
+                    // there is no renderer, too late and it has wedged.
                     "redraw" => redraw_requested = true,
                     "focus-off" => focus_override = Some(false),
                     "focus-on" => focus_override = Some(true),
@@ -827,30 +629,14 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     "touch-off" => motion_touch = false,
                     "look-on" => motion_look = true,
                     "look-off" => motion_look = false,
-                    // `ping-on`/`ping-off` — `pass_mouse_move` driven every
-                    // tick at a FIXED position, so after the first call every
-                    // delta is (0, 0). Answers whether the idle throttle needs
-                    // to see the camera actually move, or just needs the
-                    // interface call to keep landing — the difference between
-                    // a fix that is invisible (a zero-delta heartbeat while a
-                    // key is held) and one that is not (synthesising a real
-                    // camera nudge).
+                    // `pass_mouse_move` every tick at a fixed position, so deltas
+                    // are zero: does the idle throttle need the camera to move,
+                    // or only the call to keep landing?
                     "ping-on" => motion_ping = true,
                     "ping-off" => motion_ping = false,
-                    // `key-on`/`key-off` — a single down/up transition each,
-                    // matching a held movement key exactly as Wayland delivers
-                    // one today: `keyboard_repeat_info` in `wayland/keyboard.rs` is a
-                    // documented no-op, so a key held between the two script
-                    // lines produces exactly one `deliver_key`/`pass_key_event`
-                    // call on the way down and one on the way up, with nothing
-                    // in between — unlike `motion`, which redrives every tick.
-                    // This exists to answer one question `motion` cannot: does
-                    // the engine's idle throttle need a live *stream* of input
-                    // events, or is it satisfied once and stays satisfied while
-                    // a key is simply held down? A W/evdev-17/AKEYCODE-51 key
-                    // is used because it is the key `window.rs`/`wayland.rs`
-                    // both already map for "walk forward", so this is the
-                    // shape a real held-W matches, not a synthetic one.
+                    // One down (or up) event, as Wayland delivers a held key
+                    // today: does the throttle need a stream of input, or is a
+                    // held key enough? evdev 17 / AKEYCODE 51 is W.
                     "key-on" => {
                         if let Some(handle) = game_activity_handle {
                             let ms = (t * 1000.0) as i64;
@@ -867,15 +653,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                             super::input::pass_key_event(false, 17, 0);
                         }
                     }
-                    // `keyrepeat-on`/`keyrepeat-off` — throwaway probe, not a
-                    // real repeat implementation: while active this resends a
-                    // down event on every pump tick (`repeat_count` rising the
-                    // way `wl_keyboard`'s own `repeat_info` rate would drive
-                    // one), to answer one question before writing real repeat
-                    // handling — does *any* live key signal keep the throttle
-                    // off, or is the detector specifically watching pointer
-                    // events? See `key-on` above for the held-once case this
-                    // is contrasted against.
+                    // A probe, not real key repeat: a down event every tick, to
+                    // see whether any live key signal holds the throttle off or
+                    // only pointer events do.
                     "keyrepeat-on" => {
                         key_down_ms = Some((t * 1000.0) as i64);
                         keyrepeat = true;
@@ -888,32 +668,19 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                             super::input::pass_key_event(false, 17, 0);
                         }
                     }
-                    // The close button, without a button. This is how the
-                    // close-to-exit path is tested: `close` at t=10 should end
-                    // the process at t=10 whatever `--run` says, and with
-                    // `CORDIAL_NO_CLOSE_EXIT=1` set it should not.
+                    // The close button without a button.
+                    // `CORDIAL_NO_CLOSE_EXIT=1` should make it a no-op.
                     "close" => super::backend_close_window(),
-                    // `block:12` -- hold this thread, and only this one, for
-                    // twelve seconds, which is the freeze `freeze_watch` exists
-                    // to describe. SIGSTOP stops the watcher as well.
+                    // Hold only this thread, which is the freeze `freeze_watch`
+                    // describes. SIGSTOP would stop the watcher too.
                     _ if action.starts_with("block:") => {
                         let secs = action["block:".len()..].parse().unwrap_or(0);
                         std::thread::sleep(std::time::Duration::from_secs(secs));
                     }
-                    // `click:640x382` and `type:hello` — a click and a
-                    // keystroke through Cordial's own input path, which is what
-                    // makes the text-entry experiments runnable at all. Every
-                    // previous attempt at them stalled on "this needs a
-                    // keystroke and no Wayland-safe automation here can supply
-                    // one"; nothing about that rule was ever about Cordial's
-                    // own window, which is not a window anything has to be
-                    // injected into. See `input::script_click`.
-                    //
-                    // `x` separates the two coordinates rather than a comma
-                    // because a comma already separates entries in the
-                    // timeline, and `25:click:640,382` silently became a click
-                    // at (640, 0) — the engine drew its cursor at the top of
-                    // the window, which is how it was noticed.
+                    // A click and a keystroke through Cordial's own input path
+                    // (see `input::script_click`). Coordinates are `640x382`: a
+                    // comma separates timeline entries, so `click:640,382`
+                    // silently clicks at (640, 0).
                     _ if action.starts_with("click:") => {
                         if let Some(handle) = game_activity_handle {
                             let mut it = action["click:".len()..].split(&[',', 'x'][..]);
@@ -929,14 +696,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                             tracing::info!(target: "instr", "typed {n}/{} characters into a focused box", text.chars().count());
                         }
                     }
-                    // `paste` and `copy:some text` — the two halves of the
-                    // clipboard bridge, driven without a compositor and without
-                    // an account. `paste` is what Ctrl+V will call once a key
-                    // handler is bound to it; `copy:` publishes a
-                    // `setClipboardText` on the engine's own message bus, which
-                    // is the message a copy inside an experience sends. See
-                    // `super::clipboard`, and note what `publish_probe` does not
-                    // establish.
+                    // `paste` and `copy:text`, the two halves of the clipboard
+                    // bridge. See `super::clipboard`, and what `publish_probe`
+                    // does not establish.
                     "paste" => {
                         if let Some(handle) = game_activity_handle {
                             match super::clipboard::paste_into_engine(handle) {
@@ -956,9 +718,8 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 }
             }
             if motion {
-                // Wiggle the pointer inside the canvas through Cordial's own
-                // input path. No compositor is involved, so nothing can reach
-                // the developer's own session -- see docs/analysis/working-notes.md's rule.
+                // Wiggle the pointer through Cordial's own input path, never the
+                // compositor (`docs/analysis/working-notes.md`).
                 if let Some(handle) = game_activity_handle {
                     let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
                     let ms = (t * 1000.0) as i64;
@@ -978,18 +739,15 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 super::input::pass_mouse_move(x, y);
             }
             if motion_ping {
-                // Fixed position; see `ping-on`'s own comment. `pass_mouse_move` and
-                // not `pass_mouse_move_delta`, so that the last position Cordial
-                // remembers is the one the engine was just told.
+                // `pass_mouse_move`, not `_delta`, so Cordial's last position
+                // stays what the engine was told.
                 if game_activity_handle.is_some() {
                     super::input::pass_mouse_move(640.0, 360.0);
                 }
             }
             if keyrepeat {
-                // A down event on every tick, `repeat_count` rising with it —
-                // the shape `wl_keyboard.repeat_info`'s rate would produce, not
-                // one this file claims is the real cadence. See
-                // `keyrepeat-on`'s own comment for what this is testing.
+                // `repeat_count` rising at 33 ms steps: the shape of a repeat,
+                // not a claim about the real cadence.
                 if let (Some(handle), Some(down_ms)) = (game_activity_handle, key_down_ms) {
                     let ms = (t * 1000.0) as i64;
                     let repeat = ((ms - down_ms) / 33).max(0) as i32;
@@ -998,22 +756,12 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 }
             }
         }
-        // **A present count in the log, every thirty seconds, always.**
-        //
-        // The stall detector below catches presents stopping *dead*. Without this,
-        // a log of a client that froze some other way is indistinguishable from
-        // one left sitting in a menu, and by the time anybody reads a report the
-        // live `cordial_info` count is gone.
-        //
-        // The numbers to read it by: about 1800 in thirty seconds is a client
-        // drawing at 60/s with input; about 30 is the engine's idle throttle,
-        // which holds exactly 1.0/s and is *healthy*; 0 is stopped. The line names
-        // the rate because reading the middle one as a freeze is easy.
-        //
-        // Unconditional for the same reason the stall detector is: this happens
-        // when nobody was measuring. Two lines a minute.
+        // A present count every 30 s, always: freezes happen when nobody is
+        // measuring, and `freeze_watch` only catches presents stopping dead.
+        // About 1800 is 60/s with input, about 30 is the engine's healthy idle
+        // throttle, 0 is stopped.
         if heartbeat_at.elapsed() >= std::time::Duration::from_secs(30) {
-            // An XR engine never presents, and its line said "nothing was drawn".
+            // An XR engine never presents, so count its frames too.
             let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed) + xr_frames();
             let secs = heartbeat_at.elapsed().as_secs_f64();
             let drawn = now.saturating_sub(heartbeat_presents);
@@ -1032,32 +780,19 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             heartbeat_presents = now;
         }
 
-        // The engine going quiet is reported by `freeze_watch`, from a thread
-        // that keeps running when this one does not. What is left here is the
-        // retry, which has to be made from this thread.
+        // `freeze_watch` reports a quiet engine from its own thread; only the
+        // retry has to run on this one.
         {
             let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
             if now != stall_presents {
                 stall_presents = now;
                 stall_since = std::time::Instant::now();
             }
-            // **Ask the app bridge to start the Lua app again.**
-            //
-            // The startup freeze (`docs/analysis/log-startup.md` §0) leaves the
-            // engine's own thread parked in `ALooper_pollOnce` having logged `Lua app
-            // running status has been updated to true`. A healthy run starts the Lua
-            // app *twice* and a frozen one once, seen from outside as `app ready:
-            // PlatformAccountRouter` appearing once. So the missing step is the second
-            // `initializeLuaAppWithLoggedInUser`, requested the platform's own way,
-            // with `nativeAppBridgeStartLuaAppDM`.
-            //
-            // **This is a recovery, not a cause.** Nothing here knows why the engine
-            // did not do it itself. It is gated so tightly that no client which ever
-            // drew a frame properly can reach it, and it says so in the log when it
-            // fires, so a run that needed it is never mistaken for one that did not.
-            // Cached: this is evaluated on every pump iteration, millions a
-            // second, and an uncached `var_os` is a scan of the environment
-            // under its lock each time.
+            // Ask the app bridge to start the Lua app again: a client caught by
+            // the startup freeze started it once where a healthy run starts it
+            // twice (`docs/analysis/log-startup.md`). A recovery, not a cause,
+            // gated so that a client which drew properly cannot reach it.
+            // The debug flag is cached because this runs on every iteration.
             static RECOVERY_DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             if *RECOVERY_DEBUG.get_or_init(|| std::env::var_os("CORDIAL_RECOVERY_DEBUG").is_some())
                 && stall_since.elapsed().as_millis() % 5000 < 40
@@ -1082,11 +817,8 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                          CORDIAL_STARTUP_RETRY is on, so asking the app bridge to start the Lua \
                          app again. Expect this to be the last line: the call does not return."
                     );
-                    // **Before the call, not after.** If the retry itself never
-                    // returns -- it goes into an engine that has already stopped
-                    // making progress -- then the announcement is the only
-                    // evidence there will be, and a buffered one dies with the
-                    // process.
+                    // The warning goes before the call: if this never returns,
+                    // it is the only evidence.
                     match retry() {
                         Ok(()) => tracing::info!(target: "looper", "app bridge retried"),
                         Err(e) => tracing::warn!(target: "looper", "app bridge retry failed: {e}"),
@@ -1100,18 +832,10 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 }
             }
         }
-        // The join watchdog. A join Cordial started and the engine never
-        // completed is otherwise invisible: the pump keeps running, the window
-        // keeps presenting whatever it was already showing, and the user is
-        // left watching a screen that never changes. The present watchdog above
-        // says nothing about it, because presents are healthy throughout.
-        //
-        // **It reports that the join has not completed, not that it failed**,
-        // and the difference is not pedantry. Sixty seconds on a slow
-        // connection is a join still in progress, and a line saying "failed"
-        // would be a claim this code cannot support -- the same shape of lie as
-        // a stub returning success. Whoever reads it can tell the difference;
-        // this can only report what it waited for.
+        // A join Cordial started and the engine never completed is otherwise
+        // invisible: presents stay healthy while the screen never changes. It
+        // reports "not yet complete", never "failed", which a timeout cannot
+        // support.
         if join_watch
             && !join_reported
             && cordial_linker_sys::game_activity::games_loaded() == 0
@@ -1158,9 +882,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             ) {
                 tracing::info!(target: "instr", "t={:5.1}s {line}", start.elapsed().as_secs_f64());
             }
-            // Who is doing the polling the line above only counts. See
-            // `census`: the global rate cannot tell the engine's own zero-timeout
-            // loop from an undrained descriptor of ours.
+            // Per-thread breakdown of the poll rate above; see `census`.
             for line in census::report(dt).lines() {
                 tracing::info!(target: "instr", "{line}");
             }
@@ -1170,17 +892,14 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         }
         if let Some(handle) = game_activity_handle {
             super::pump_input_events(handle);
-            // Whatever the development control socket has queued, applied on
-            // this thread for the same reason `CORDIAL_SCRIPT`'s actions are:
-            // the engine's input natives have only ever been called from the
-            // pump, and a socket handler is not the place to find out whether
-            // they mind. A no-op unless `CORDIAL_DEV_CONTROL` was set.
+            // Applied on the pump thread, the only one that has ever called the
+            // engine's input natives. A no-op unless `CORDIAL_DEV_CONTROL` is
+            // set.
             crate::devctl::apply_queued(handle);
-            // On this thread, with the other input natives: a new game's
-            // DataModel has seen no input, and the movement controls it binds
-            // at spawn depend on that. `NewGameSeed::due` is a plain counter
-            // compare on every tick, and says yes four times a second for a few
-            // seconds around each join.
+            // A new game's DataModel has seen no input, and the movement controls
+            // it binds at spawn depend on some. `due` is a cheap counter
+            // compare, true four times a second for a few seconds around each
+            // join.
             match game_seed.due(
                 cordial_linker_sys::game_activity::experience_starts()
                     .wrapping_add(cordial_linker_sys::game_activity::games_loaded()),
@@ -1191,19 +910,11 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     super::input::seed_pointer_for_new_game(due == super::input::SeedDue::First);
                 }
             }
-            // Tell the engine when the user has switched away, and when they
-            // have come back. Without this Roblox believes it is always
-            // focused and renders at full rate behind whatever the user
-            // switched to.
-            //
-            // Only on a genuine transition: `window_focus` crosses into the
-            // engine through JNI and Android only sends this on a change.
-            // `None` from the backend means "not known" and leaves the last
-            // reported state alone; see `backend_focused`.
-            //
-            // `CORDIAL_SCRIPT=...,60:focus-off,120:focus-on` overrides the
-            // *report* and nothing else, so both states can be compared inside
-            // one run without synthesising input at the compositor.
+            // Tell the engine when focus changes, or Roblox renders at full rate
+            // behind whatever the user switched to. Transitions only, as on
+            // Android; `None` means unknown and keeps the last report.
+            // `focus-off`/`focus-on` override the report alone, to compare both
+            // states in one run.
             if redraw_requested {
                 redraw_requested = false;
                 super::input::deliver_surface_redraw(handle);
@@ -1235,19 +946,12 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     focus_reported = Some(now);
                 }
             }
-            // See `input::idle_keepalive`'s own comment: the engine's idle
-            // throttle answers to `nativePassMouseMove` landing, not to a key
-            // being held, so a player walking without touching the mouse gets
-            // throttled mid-play unless something keeps sending that call.
-            //
-            // Gated, because the background is precisely where the engine's
-            // throttle is wanted, and `wl_keyboard.leave` delivers no key-up,
-            // so a key held across a focus change stays in `KEYS_HELD` for the
-            // rest of the run.
-            //
-            // What counts as "the background" is the user's to choose and
-            // defaults to "not visible" rather than "not focused"; see
-            // `input::ThrottleWhen`.
+            // The engine's idle throttle answers to `nativePassMouseMove`, not to
+            // a held key, so a player walking without touching the mouse would be
+            // throttled (`input::idle_keepalive`). Gated because the throttle is
+            // wanted in the background, and `wl_keyboard.leave` sends no key-up,
+            // so a held key stays in `KEYS_HELD`. What counts as background is
+            // `input::ThrottleWhen`, by default "not visible".
             let visible = match visible_override {
                 Some(v) => Some(v),
                 None => super::backend_visible(),
@@ -1257,26 +961,15 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             if super::input::keepalive_wanted(policy, observed, visible) {
                 super::input::idle_keepalive();
             }
-            // Gamepads, from the host's joydev nodes. **On unless
-            // `CORDIAL_GAMEPAD=0`**, and a single `OnceLock` read when it is
-            // off. This comment said "off unless `CORDIAL_GAMEPAD=1`" for one
-            // commit after the default flipped; `android::gamepad`'s module
-            // comment carries why it flipped and what is still unverified.
-            //
-            // Not inside the `keepalive_wanted` branch above it: that gate is
-            // about whether Cordial should defeat the engine's idle throttle,
-            // which is a separate question from whether a pad's input should
-            // reach the engine at all. Backgrounding the window should slow the
-            // game down, not drop a button press.
+            // Gamepads, from the host's joydev nodes, on unless
+            // `CORDIAL_GAMEPAD=0`. Outside the keepalive gate: backgrounding
+            // should not drop a button press.
             super::gamepad::poll();
         } else {
             super::pump_window_only();
-            // The control socket under `--app-bridge`, with 0 for the handle.
-            // It was only ever drained in the arm above, so a `click` or
-            // `text` sent to a VR client queued and never ran, and nothing
-            // could focus or type into a box there. 0 is the same "no
-            // activity" every AGDK entry point already refuses by name; the
-            // plain JNI natives each verb also drives do not take one.
+            // The control socket under `--app-bridge`, with handle 0, which AGDK
+            // entry points refuse by name; the plain JNI natives each verb also
+            // drives need none.
             crate::devctl::apply_queued(0);
         }
         let wayland = super::backend_is_wayland();
@@ -1288,9 +981,8 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             wayland && super::input::recently_active(PUMP_ACTIVE_WINDOW),
         );
         if poll_timeout > 0 && watching {
-            // Publish "about to sleep" first and look again second, so a render
-            // thread that queues events between the check above and the sleep
-            // either sees the flag and wakes us, or its events are seen here.
+            // Publish "about to sleep" and then look again, so events a render
+            // thread queues in between are either seen here or wake us.
             INPUT_PUMP_WAITING.store(true, Ordering::Release);
             if super::backend_has_pending_events() {
                 INPUT_PUMP_WAITING.store(false, Ordering::Release);
@@ -1298,60 +990,41 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             }
         }
         if poll_timeout == 0 {
-            // A zero-timeout poll here is real work (events to dispatch), not
-            // the engine spinning on an empty queue, so it must not count
-            // toward `looper_poll_once`'s idle-spin backoff.
+            // Real work, not the engine spinning, so it must not count toward the
+            // idle backoff.
             if let Some(l) = Looper::for_thread() {
                 l.empty_zero_streak.store(0, Ordering::Relaxed);
             }
         }
         looper_poll_once(poll_timeout, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
         INPUT_PUMP_WAITING.store(false, Ordering::Release);
-        // The engine's cookie jar is memory-only, so somebody has to write it
-        // down. Driven from here rather than from the engine's own `Set-Cookie`
-        // callback because that callback arrives on the engine's HTTP thread
-        // and reading the jar back from inside it would re-enter the engine on
-        // its own thread. Cheap when nothing has changed: one relaxed load.
+        // The engine's cookie jar is memory-only. Flushed from here, not from its
+        // `Set-Cookie` callback, which would re-enter the engine on its HTTP
+        // thread.
         crate::cookies::flush_if_dirty();
 
-        // What the engine's own log says it is doing. Here rather than in the
-        // input branch above for the same reason as the cookie flush: it is
-        // housekeeping that must keep happening while the window is in the
-        // background, and it is cheap when nothing has changed -- one
-        // `read_dir` a second, and between those a metadata read that usually
-        // finds the file no longer than it was.
+        // The engine's own log, polled here so it carries on in the background.
         crate::game_log::poll();
 
-        // A deep link waiting for the app shell to exist, here for the same
-        // reason and on the same thread: `APP_READY` arrives on the engine's
-        // own thread, and publishing back into the engine from inside its own
-        // callback would re-enter it. One acquire load when no link is waiting,
-        // which is every ordinary launch.
+        // A deep link waiting for the app shell, on this thread because
+        // `APP_READY` arrives on the engine's, and publishing from its callback
+        // would re-enter it.
         crate::deeplink::tick();
 
-        // A `Game.launch` the app shell published, answered from this thread
-        // for the same reason: the bus delivered it on the engine's own.
+        // A `Game.launch` from the app shell, likewise answered off the engine's
+        // thread.
         crate::game_launch::tick();
 
-        // Text the engine asked to have put on the clipboard, for the third
-        // time the same reason: the engine publishes on whichever thread the
-        // copy happened on, and GDK may only be touched from the thread that
-        // ran `gtk_init`, which is this one.
+        // Clipboard text from the engine: GDK may only be touched from the thread
+        // that ran `gtk_init`, which is this one.
         super::clipboard::pump_pending();
     }
 
     drop(freeze_watch);
 
-    // Clean teardown, however the run ended: the timer expiring, the window
-    // closing, or a terminating signal. One shutdown sequence for all three,
-    // because falling straight through to `_exit(0)` gives the engine no
-    // chance to flush the flag cache and telemetry it writes on the way down.
-    //
-    // The last cookie flush goes *before* that descent: the jar lives in the
-    // engine, and after `terminateNativeCode` there is nothing left to read it
-    // out of. Unconditional rather than dirty-gated, because the engine only
-    // notifies on `Set-Cookie` and a restored, unchanged session would
-    // otherwise not be written back.
+    // One teardown however the run ended, so the engine can flush its flag cache
+    // and telemetry. Cookies first, while the jar can still be read, and
+    // unconditionally: a restored, unchanged session never marks it dirty.
     INPUT_PUMP_WAITING.store(false, Ordering::Release);
     INPUT_PUMP_WAKE_FD.store(-1, Ordering::Release);
     crate::cookies::flush("teardown");
@@ -1386,23 +1059,13 @@ pub fn wake_input_pump_if_pending() {
     }
 }
 
-/// How long [`pump`]'s main looper may sleep in `epoll_wait` before checking the
-/// display backend again.
-///
-/// On Wayland, `wl_display` is shared with Mesa's WSI on the render thread. When
-/// WSI calls `wl_display_read_events`, pointer and keyboard packets that arrived
-/// with its frame events move from the kernel socket into `libwayland`'s
-/// userspace queue, where `epoll_wait` cannot see them:
-/// - If events are already waiting in userspace, return `0` so they dispatch
-///   immediately.
-/// - On Wayland, while focused and within [`PUMP_ACTIVE_WINDOW`] of the last
-///   mouse move or key, cap the sleep at 8 ms (under half a 60 Hz frame), so a
-///   socket read that [`wake_input_pump_if_pending`] does not cover (EGL's
-///   `eglSwapBuffers`, for one) cannot freeze cursor or camera motion for more
-///   than a frame.
-/// - Everywhere else keep 50 ms. X11 never reports focus, so "focused" cannot be
-///   told from "in the background" there, and it has no userspace queue for
-///   another thread to fill.
+/// The main looper's sleep ceiling in [`pump`]. `wl_display` is shared with
+/// Mesa's WSI on the render thread, whose reads move input into libwayland's
+/// queue where `epoll_wait` cannot see it. So: 0 if events are already queued;
+/// 8 ms on a focused Wayland window within [`PUMP_ACTIVE_WINDOW`] of input, for
+/// reads [`wake_input_pump_if_pending`] misses (`eglSwapBuffers`), or when the
+/// connection is not watched; otherwise 50 ms, since X11 reports no focus and
+/// has no such queue.
 fn pump_poll_timeout_ms(
     watching: bool,
     has_pending_display_events: bool,
@@ -1426,58 +1089,34 @@ fn pump_poll_timeout_ms(
 /// How long after the last mouse move or key the pump keeps its 8 ms ceiling.
 const PUMP_ACTIVE_WINDOW: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// The ordered names driving `teardown`, pulled out as a constant so the
-/// sequence itself — not just that *something* runs — is checkable by a test
-/// without a live `GameActivity` handle. `onWindowFocusChangedNative` is not
-/// in this list: it takes a `bool` the other four don't, so it is driven by
-/// its own dedicated call (`game_activity::window_focus`) rather than
-/// `game_activity::lifecycle`'s by-name lookup.
+/// `teardown`'s by-name lifecycle calls, a constant so a test can check the
+/// order. `onWindowFocusChangedNative` takes a `bool`, so it is called apart.
 const TEARDOWN_LIFECYCLE_SEQUENCE: [&str; 4] =
     ["onPauseNative", "onSurfaceDestroyedNative", "onStopNative", "terminateNativeCode"];
 
-/// Android's own shutdown order: `onWindowFocusChangedNative(false)` ->
-/// `onPauseNative` -> `onSurfaceDestroyedNative` -> `onStopNative` ->
-/// `terminateNativeCode`. Driven synchronously and back-to-back, the same way
-/// `cordial_game_activity_start` drives the mirror-image bring-up sequence
-/// with no pumping in between.
-///
-/// `terminateNativeCode` is not exported like `initializeNativeCode` — it is
-/// one of the 24 natives AGDK registers dynamically during
-/// `initializeNativeCode`, looked up by name exactly like
-/// `onPauseNative`/`onStopNative`/`onSurfaceDestroyedNative` (see
-/// `game_activity.cpp`'s own doc comment on `cordial_game_activity_lifecycle`
-/// for how that was established — `nm -D` on the shipping `libroblox.so`
-/// exports only `initializeNativeCode` by that naming scheme).
+/// Android's shutdown order: focus lost, pause, surface destroyed, stop,
+/// `terminateNativeCode`, back to back as `cordial_game_activity_start` does
+/// bring-up. `terminateNativeCode` is not exported: AGDK registers it
+/// dynamically, so it is looked up by name like the others
+/// (`game_activity.cpp`).
 fn teardown(handle: i64) {
     use cordial_linker_sys::game_activity;
 
     fn step(name: &str, result: Result<Option<()>, String>) {
         match result {
             Ok(Some(())) => super::trace(format_args!("{name}")),
-            // Not registered — a native that never resolved is worth a
-            // trace line during teardown even with tracing off elsewhere,
-            // since it is the difference between "the engine did not flush"
-            // and "Cordial never asked it to".
+            // A native that never resolved is logged even with tracing off: "the
+            // engine did not flush" and "Cordial never asked" differ.
             Ok(None) => tracing::warn!(target: "looper", "{name}: not registered"),
             Err(e) => tracing::warn!(target: "looper", "{name} failed: {e}"),
         }
     }
 
-    // **A watchdog, because the engine's own teardown can wait for ever.**
-    // Issue #52: on X11 the main thread was parked in `pthread_cond_wait`
-    // inside the engine's lifecycle callback, on a condition nothing was going
-    // to signal, and the signal handler only asks this loop to stop, so only
-    // SIGKILL ended it.
-    //
-    // Nothing is lost by cutting it short: the cookie jar was written just
-    // before this call, and the profile lock and descriptors are the kernel's
-    // to release. The watchdog is a separate thread because the stuck one
-    // cannot time itself out, and it stands down as soon as the sequence
-    // returns.
-    //
-    // **It exits with `TEARDOWN_TIMEOUT_EXIT`, not zero**, so that a launcher,
-    // a script or a bug report can tell a cut-off client from one that shut
-    // down. Nothing else here returns 124.
+    // The engine's own teardown can wait for ever (issue #52), so a separate
+    // thread bounds it. Cutting it short loses nothing: cookies were just
+    // written, and the kernel releases the profile lock. It exits with
+    // `TEARDOWN_TIMEOUT_EXIT` so a cut-off client can be told from one that
+    // shut down.
     let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let finished = finished.clone();
@@ -1500,17 +1139,9 @@ fn teardown(handle: i64) {
                 unsafe { _exit(TEARDOWN_TIMEOUT_EXIT) }
             });
         });
-        // **A failed spawn has to be loud, because it silences the bound.** The
-        // core of a client that froze inside this sequence on 2026-10-03 and
-        // stayed frozen for 47 minutes held no `teardown-watchdog` thread at
-        // all -- 64 thread stacks, none of them in `watch_teardown` -- so
-        // nothing was timing the sequence out, and the `ok()` that used to
-        // answer here is the one place a reason could disappear without a
-        // word. Every log line and the exit status still promised a bound that
-        // was not there. Whether the spawn failed or the thread died is
-        // INFERRED and not established; what is measured is that the bound was
-        // absent while this text claimed it. When this fires, say plainly that
-        // a stuck sequence now needs a signal or a kill.
+        // A failed spawn removes the bound, so it has to be loud: a client once
+        // stayed frozen here with no watchdog thread
+        // (`docs/analysis/nvidia-support.md`).
         if let Err(e) = watchdog {
             tracing::warn!(
                 target: "looper",
@@ -1526,25 +1157,17 @@ fn teardown(handle: i64) {
     }
     finished.store(true, std::sync::atomic::Ordering::Release);
 
-    // A brief grace period. The engine's flag-cache/telemetry writes this
-    // chain triggers are not guaranteed to be finished by the time
-    // `terminateNativeCode` returns to this thread — at least some of that
-    // work is plausibly posted to another thread — and pumping a little
-    // longer here is what separates a clean write from a log that just stops
-    // mid-sentence when the process exits immediately after making these
-    // calls. Bounded, not indefinite: teardown must not hang the process it
-    // is trying to end cleanly.
+    // Grace period: some of the flag-cache and telemetry writes are probably
+    // posted to other threads (INFERRED), so keep pumping briefly, but bounded.
     let grace = std::time::Instant::now() + std::time::Duration::from_millis(500);
     while std::time::Instant::now() < grace {
         looper_poll_once(50, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
     }
 }
 
-/// How long the engine's shutdown sequence gets before the watchdog in
-/// [`teardown`] ends the process. Ten seconds: a healthy sequence returns in
-/// well under one, including the grace period, and somebody who closed the
-/// window is not going to wait longer than this before reaching for a kill.
-/// `CORDIAL_TEARDOWN_TIMEOUT_S` changes it, for investigating a slow teardown.
+/// How long the engine's shutdown gets before [`teardown`]'s watchdog ends the
+/// process. A healthy one takes well under a second.
+/// `CORDIAL_TEARDOWN_TIMEOUT_S` changes it.
 fn teardown_limit() -> std::time::Duration {
     let secs = std::env::var("CORDIAL_TEARDOWN_TIMEOUT_S")
         .ok()
@@ -1590,19 +1213,9 @@ fn watch_input_fd(fd: c_int) -> bool {
     if rc != 0 {
         return false;
     }
-    // Registered as well as watched, and the reason is the instrument rather
-    // than the behaviour. Adding the descriptor to epoll alone left `pollOnce`
-    // unable to find a registration for it, so it counted the return as
-    // `unclaimed` -- 829 of them in a 60 s run, naming fd 26. `unclaimed` is
-    // the census's name for the expensive bug it exists to catch: a descriptor
-    // that keeps reporting ready and that nothing ever drains, which turns any
-    // zero-timeout caller into a spin. This descriptor is not that. It is the
-    // display connection, and GTK drains it inside `pump_input_events` one call
-    // later in the same loop iteration.
-    //
-    // A false positive in the one instrument built to catch real blackholes
-    // costs more than it saves, and this one already cost a session's worth of
-    // suspicion. Claiming the registration makes the count mean what it says.
+    // Registered as well as watched, or the census counts every wake from it as
+    // `unclaimed`, its signal for a descriptor nothing drains. GTK drains this
+    // one.
     {
         let mut regs = l.registrations.borrow_mut();
         regs.push(Registration { fd, ident: IDENT_DISPLAY_CONNECTION, callback: None, data: std::ptr::null_mut() });
@@ -1616,11 +1229,8 @@ fn watch_input_fd(fd: c_int) -> bool {
     true
 }
 
-/// The ident `pollOnce` reports for the display connection registered by
-/// [`watch_input_fd`]. Distinctive rather than meaningful: nothing reads it.
-/// The pump calls `pollOnce` with three null out-parameters and ignores the
-/// return, and the engine's own thread has its own looper and its own epoll, so
-/// this ident is never visible to Roblox.
+/// The ident for the display connection. Nothing reads it: the pump ignores the
+/// return, and Roblox's threads have their own loopers.
 const IDENT_DISPLAY_CONNECTION: c_int = 0x436f_7264;
 
 // ------------------------------------------------------------------- the API
@@ -1648,10 +1258,8 @@ extern "C" fn looper_acquire(looper: *mut c_void) {
 }
 
 extern "C" fn looper_release(looper: *mut c_void) {
-    // The count is tracked but never acted on: the looper is thread-local and
-    // leaked, so dropping to zero would mean freeing something the thread may
-    // still poll. Android's own loopers outlive their refcount reaching zero in
-    // the same way.
+    // Tracked but never acted on: the looper is leaked, because the thread may
+    // still poll it.
     if let Some(l) = as_looper(looper) {
         l.refs.fetch_sub(1, Ordering::Relaxed);
     }
@@ -1665,12 +1273,9 @@ extern "C" fn looper_add_fd(
     callback: Option<extern "C" fn(c_int, c_int, *mut c_void) -> c_int>,
     data: *mut c_void,
 ) -> c_int {
-    // Unconditionally, on the same argument the display backend and the Vulkan
-    // present mode are printed on: this is once per registration for the life
-    // of the process, and "which descriptors does the engine expect to hear
-    // from" is exactly what a report about a starved or spinning loop needs.
-    // The census can then be read against it -- an ident that never comes back
-    // is a descriptor the engine is waiting on and Cordial never feeds.
+    // Always logged: once per registration, and "which descriptors does the
+    // engine expect to hear from" is what a report of a starved or spinning loop
+    // needs.
     tracing::debug!(
         target: "looper",
         "ALooper_addFd(fd={fd}, ident={ident}, events={events}, callback={})",
@@ -1679,8 +1284,7 @@ extern "C" fn looper_add_fd(
     let Some(l) = as_looper(looper) else {
         return -1;
     };
-    // A descriptor that was not being watched a moment ago is new state; the
-    // backoff's belief that nothing is happening predates it.
+    // A new descriptor resets the backoff.
     l.empty_zero_streak.store(0, Ordering::Relaxed);
 
     let mut epoll_events = 0;
@@ -1737,16 +1341,8 @@ extern "C" fn looper_wake(looper: *mut c_void) {
     let Some(l) = as_looper(looper) else {
         return;
     };
-    // **Flush the busy-poll damper before the write, not after.**
-    //
-    // The damper lets a zero-timeout poll answer "nothing happened" from
-    // memory for a few hundred microseconds. A wake is precisely the event
-    // that makes that answer wrong, so the remembered emptiness has to go --
-    // otherwise waking a looper could be ignored for the rest of the window,
-    // which would turn a latency optimisation into dropped wakeups.
-    //
-    // Cleared first so there is no instant where the eventfd is readable and
-    // this side still believes nothing has happened.
+    // Reset the backoff streak before the write, so the poll this wakes never
+    // sleeps first.
     l.empty_zero_streak.store(0, Ordering::Relaxed);
     l.stats.wakes.fetch_add(1, Ordering::Relaxed);
     l.stats.last_wake_ms.store(clock_ms(), Ordering::Relaxed);
@@ -1755,13 +1351,8 @@ extern "C" fn looper_wake(looper: *mut c_void) {
     unsafe { write(l.wake, &one as *const u64 as *const c_void, 8) };
 }
 
-/// Restore the literal Android contract: a negative timeout blocks forever.
-///
-/// This exists to be the control. A clamp that is never compared against the
-/// unclamped behaviour is a change nobody can attribute, and this repository
-/// has four "fixes" that measured nothing because no control was run in the
-/// same session. Set `CORDIAL_LOOPER_BLOCK=1` to reproduce the freeze on
-/// demand and confirm the ceiling is what stopped it.
+/// `CORDIAL_LOOPER_BLOCK=1` restores the literal Android contract, a negative
+/// timeout blocking for ever. It is the control for [`BLOCK_CEILING_MS`].
 fn block_forever() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
@@ -1806,21 +1397,15 @@ extern "C" fn looper_poll_once(
         census::bump(&census::OVERFLOW);
     }
 
-    // Clamped rather than passed through; see BLOCK_CEILING_MS. The census above
-    // deliberately classifies on the *requested* timeout, so `t_block` still
-    // counts what the engine asked for rather than what it got.
+    // See `BLOCK_CEILING_MS`. The census above classifies the requested timeout,
+    // not this one.
     let requested_block = timeout_millis < 0;
     let effective_timeout = if requested_block && !block_forever() { BLOCK_CEILING_MS } else { timeout_millis };
 
-    // **The idle backoff.** Only the zero-timeout case, which is the one the
-    // engine spins on.
-    //
-    // Making each call cheaper does not help: answering from a remembered
-    // timestamp only moved the pegged thread from `epoll_wait` to
-    // `clock_gettime`. **The loop has no blocking point and free-runs.** So
-    // once the poll has come back empty enough times in a row, sleep briefly
-    // before looking again. Any poll that finds something, and any wake,
-    // resets the streak, so a burst of real events is never slowed.
+    // The idle backoff, only for the zero timeout the engine spins on. Making
+    // each call cheaper does not help, since the loop free-runs
+    // (`docs/analysis/startup-and-idle-cost.md`): once enough polls in a row are
+    // empty, sleep before looking. Any event or wake resets the streak.
     let backoff_ns = zero_timeout_coalesce_ns();
     if timeout_millis == 0
         && backoff_ns > 0
@@ -1835,9 +1420,7 @@ extern "C" fn looper_poll_once(
     }
 
     let mut events = [EpollEvent { events: 0, data: 0 }; 16];
-    // Time the syscall on one call in 1024. Timing every call would cost two
-    // clock reads against a syscall that turns out to take about as long as
-    // one, which is the classic way to measure the instrument.
+    // Time one call in 1024: two clock reads cost about as much as the syscall.
     let timed = seat.is_some_and(|s| s.calls.load(Ordering::Relaxed) % 1024 == 0);
     let t0 = timed.then(std::time::Instant::now);
     // SAFETY: `events` is a live array of the length passed.
@@ -1854,9 +1437,7 @@ extern "C" fn looper_poll_once(
         }
         return POLL_ERROR;
     }
-    // Remember an empty zero-timeout poll so the next few can be answered
-    // without the kernel; forget it the moment anything is actually ready, so
-    // input in flight is never delayed by the damper.
+    // Count empty zero-timeout polls for the backoff; anything ready resets it.
     if timeout_millis == 0 {
         if n == 0 {
             l.empty_zero_streak.fetch_add(1, Ordering::Relaxed);
@@ -1875,13 +1456,8 @@ extern "C" fn looper_poll_once(
         if requested_block {
             BLOCK_EXPIRED.fetch_add(1, Ordering::Relaxed);
         }
-        // POLL_TIMEOUT even though the caller asked for no timeout, and the
-        // alternative was worse: returning POLL_WAKE would claim a wake that
-        // nobody performed, which is the shape of stub this project refuses to
-        // write. A caller that asked for -1 is not expecting POLL_TIMEOUT, but
-        // it is a value the same code path already handles for every finite
-        // timeout, whereas a fabricated wake sends it looking for work that is
-        // not there.
+        // `POLL_TIMEOUT` even for a -1 timeout: `POLL_WAKE` would claim a wake
+        // nobody performed and send the caller looking for work.
         return POLL_TIMEOUT;
     }
 
@@ -1914,9 +1490,8 @@ extern "C" fn looper_poll_once(
         let looper_events = epoll_to_looper_events(ev.events);
 
         if let Some(cb) = callback {
-            // The registration is not borrowed across this call: a callback is
-            // entitled to add or remove descriptors, and holding the borrow would
-            // panic when it did.
+            // The registration is not borrowed across this call: a callback may
+            // add or remove descriptors.
             if cb(fd, looper_events, data) == 0 {
                 looper_remove_fd(l as *const Looper as *mut c_void, fd);
             }
@@ -1973,19 +1548,11 @@ fn xr_frames() -> u64 {
     0
 }
 
-/// The periodic health line.
-///
-/// The frame-interval distribution rides on it because a mean cannot answer
-/// "does it stutter": a report of persistent micro-stutter arrived carrying
-/// only `34.2/s` from this line, which is a count over thirty seconds and is
-/// the same number for an even 8 ms cadence and for pairs of frames 16 ms
-/// apart. `frame_pacing` has kept the interval distribution since 2026-08-25,
-/// but it was reachable only over the development socket, so no user's log
-/// could carry it. The suffix is dropped, not zeroed, until enough frames have
-/// gone out for a percentile to mean anything.
-///
-/// The distribution covers the last 1024 frames and `hitches` covers all of them
-/// since the previous line, so a stutter early in the window is still counted.
+/// The periodic health line. It carries the frame-interval distribution because a
+/// mean cannot show stutter: 34/s reads the same for even pacing and for uneven
+/// pairs. The suffix is left out, not zeroed, until there are enough frames. The
+/// distribution covers the last 1024 frames; `hitches` covers all since the
+/// previous line.
 fn health_line(drawn: u64, secs: f64, total: u64, pacing: Option<&str>, hitches: Option<&str>) -> String {
     format!(
         "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}{}",
@@ -1996,16 +1563,11 @@ fn health_line(drawn: u64, secs: f64, total: u64, pacing: Option<&str>, hitches:
     )
 }
 
-/// Says when the engine's idle throttle engages and releases (#240).
-///
-/// Scored on the measured present rate and not on a timer since the last mouse
-/// move. The collapse comes about thirteen seconds into an idle launch but
-/// within about a second of a steady stream of moves stopping
-/// ([`super::input::idle_keepalive`]), so a timer would print times that never
-/// happened.
-///
-/// That the rate fell *because* of the throttle is `INFERRED`: the engine does
-/// not say so. The line carries the rate and the gap so a reader can judge.
+/// Says when the engine's idle throttle engages and releases (#240). Scored on
+/// the present rate, not a timer since the last mouse move: the collapse takes
+/// about 13 s in an idle launch but about 1 s after steady moves stop
+/// ([`super::input::idle_keepalive`]). That the throttle caused the drop is
+/// `INFERRED`, so the line carries the rate and the gap.
 #[derive(Default)]
 struct ThrottleWatch {
     engaged: bool,
@@ -2070,8 +1632,7 @@ impl ThrottleWatch {
 
 #[cfg(test)]
 mod tests {
-    // Only the tests close a descriptor, so the binding lives with them rather
-    // than in the module's extern block, where it read as dead code.
+    // Only the tests close a descriptor, so the binding lives here.
     extern "C" {
         fn close(fd: c_int) -> c_int;
     }
@@ -2084,9 +1645,8 @@ mod tests {
         let hitches = "hitches over50ms=3 over100ms=1 worst=212.0ms idle_gaps=0";
         let line = health_line(1061, 31.0, 1061, Some(pacing), Some(hitches));
         assert_eq!(line, format!("[cordial] health: 1061 presents in 31s (34.2/s), 1061 total; {pacing}; {hitches}"));
-        // Before 32 frames have gone out there is nothing honest to add, and the
-        // line must stay exactly what it was so existing readers of it do not
-        // break.
+        // Before 32 frames there is nothing to add, and the line stays as existing
+        // readers know it.
         assert_eq!(
             health_line(0, 30.0, 0, None, None),
             "[cordial] health: 0 presents in 30s (0.0/s), 0 total -- nothing was drawn"
@@ -2142,14 +1702,7 @@ mod tests {
 
     #[test]
     fn epoll_event_matches_glibcs_own_layout_for_this_architecture() {
-        // 12 bytes packed on x86_64 (bits/epoll.h defines __EPOLL_PACKED to
-        // __attribute__((packed))); 16 bytes naturally aligned everywhere
-        // else, aarch64 included (that header leaves __EPOLL_PACKED
-        // undefined there, so sys/epoll.h's own #ifndef gives it an empty
-        // expansion). Getting this wrong does not fail to compile or to
-        // link -- it reads every event at the wrong offset and stride, which
-        // is what silently broke this looper on aarch64 before this test
-        // existed.
+        // Wrong packing compiles and links but decodes garbage; see `EpollEvent`.
         #[cfg(target_arch = "x86_64")]
         assert_eq!(std::mem::size_of::<EpollEvent>(), 12);
         #[cfg(not(target_arch = "x86_64"))]
@@ -2158,17 +1711,9 @@ mod tests {
 
     #[test]
     fn an_infinite_poll_returns_instead_of_blocking_forever() {
-        // The regression this guards is a frozen window, so the assertion has to
-        // be that the call *comes back at all*. Two clients were caught on
-        // 2026-08-23 parked in `epoll_wait(-1)` with their present counts
-        // stopped dead -- one after 2198 frames, one after 1 -- and the thing
-        // that made that unrecoverable rather than a hiccup was the absence of
-        // any ceiling here.
-        //
-        // Nothing is registered on this looper and nobody calls `looper_wake`,
-        // so a request to block forever has, genuinely, nothing to wait for.
-        // Before BLOCK_CEILING_MS this test would hang the suite rather than
-        // fail it.
+        // Guards a frozen window, so the point is that the call comes back at
+        // all: nothing is registered and nobody wakes it. Without
+        // `BLOCK_CEILING_MS` this hangs the suite.
         let looper = looper_prepare(0);
         assert!(!looper.is_null());
 
@@ -2178,8 +1723,7 @@ mod tests {
         let waited = start.elapsed();
 
         assert_eq!(r, POLL_TIMEOUT, "an expired infinite wait reports a timeout, not a fabricated wake");
-        // Generous upper bound: the point is "bounded", not "precisely 50 ms",
-        // and a loaded CI box should not turn a real fix into a flaky test.
+        // Generous: the point is "bounded", not "50 ms", and CI is loaded.
         assert!(
             waited < std::time::Duration::from_secs(5),
             "an infinite poll blocked for {waited:?}, so the ceiling is not being applied"
@@ -2193,10 +1737,8 @@ mod tests {
 
     #[test]
     fn a_woken_infinite_poll_still_reports_a_wake_rather_than_the_ceiling() {
-        // The other half, and the one that would catch a clamp applied too
-        // eagerly: a genuine wake must still come back as POLL_WAKE well inside
-        // the ceiling. Without this, "returns POLL_TIMEOUT promptly" could be
-        // satisfied by a poll that had stopped listening altogether.
+        // Catches a clamp applied too eagerly: a real wake must still be
+        // `POLL_WAKE`, or a poll that stopped listening would pass the test above.
         let looper = looper_prepare(0);
         assert!(!looper.is_null());
 
@@ -2213,11 +1755,7 @@ mod tests {
 
     #[test]
     fn teardown_lifecycle_sequence_matches_androids_shutdown_order() {
-        // Regression guard on the ordering itself, not just that `teardown`
-        // calls something: onPause before onSurfaceDestroyed before onStop
-        // before terminateNativeCode is the order the report specifies
-        // Android actually uses, and a reorder here would be a real (if
-        // subtle) behaviour change even though every step still ran.
+        // Guards the order itself, which every step still running would not.
         assert_eq!(
             TEARDOWN_LIFECYCLE_SEQUENCE,
             ["onPauseNative", "onSurfaceDestroyedNative", "onStopNative", "terminateNativeCode"]
@@ -2226,11 +1764,8 @@ mod tests {
 
     #[test]
     fn teardown_returns_within_its_grace_period_with_no_native_handle() {
-        // A test process links no libroblox.so and starts no JavaVM, so every
-        // `game_activity::*` call `teardown` makes fails immediately (see
-        // `process_env`'s null-VM check) and this exercises only the bounded
-        // grace-period loop. Regression guard: that loop must be bounded
-        // rather than spin forever if the engine's natives never resolve.
+        // No libroblox.so or JavaVM here, so every native call fails at once and
+        // only the grace loop runs, which must be bounded.
         let looper = looper_prepare(0);
         assert!(!looper.is_null());
         let start = std::time::Instant::now();
@@ -2241,10 +1776,8 @@ mod tests {
         );
     }
 
-    /// The watchdog must fire when the sequence never returns, and must not
-    /// when it does. The second is the one that matters to everybody whose
-    /// exit is ordinary: a watchdog that fires anyway turns every clean
-    /// shutdown into status 124.
+    /// The watchdog must fire when the sequence never returns and not when it
+    /// does, or every clean shutdown becomes status 124.
     #[test]
     fn the_teardown_watchdog_fires_only_when_the_sequence_does_not_return() {
         use std::sync::atomic::{AtomicBool, Ordering};

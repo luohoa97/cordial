@@ -1,16 +1,11 @@
 //! BC1 and BC3 block encoders, for ETC2 textures re-encoded on drivers without
-//! ETC2 (issue #292, ADR-049).
+//! ETC2 (issue #292, ADR-049). Decoding to RGBA8 costs eight times the video
+//! memory of the texture as sent (four with alpha), while BC1 and BC3 blocks are
+//! the same size as the ETC2 blocks they replace.
 //!
-//! Decoding ETC2 to RGBA8 costs eight times the video memory of the texture as
-//! sent, four with alpha. BC1 and BC3 blocks are the same size as the ETC2
-//! blocks they replace, so a re-encoded texture costs what Roblox meant it to.
-//!
-//! The encoder is the classic principal-axis fit with one least-squares
-//! refinement, plus exact tables for single-colour blocks. That last part is
-//! not optional polish: a flat area quantised straight to 5:6:5 bands visibly,
-//! and Roblox textures are full of flat areas. Quality is bounded by a
-//! re-encode of an already lossy texture; it is not a substitute for a real
-//! offline BC compressor.
+//! A principal-axis fit with one least-squares refinement, plus exact tables for
+//! single-colour blocks: a flat area quantised straight to 5:6:5 bands visibly,
+//! and Roblox textures are full of them.
 
 use std::sync::OnceLock;
 
@@ -99,11 +94,11 @@ fn principal_endpoints(px: &Px, mask: u16) -> ([f32; 3], [f32; 3]) {
     // One integer pass for the sums; the covariance below is n times the
     // true one, which has the same principal axis.
     let (mut n, mut sum, mut sq) = (0i32, [0i32; 3], [0i32; 6]);
-    for i in 0..16 {
+    for (i, p) in px.iter().enumerate() {
         if mask & (1 << i) == 0 {
             continue;
         }
-        let c = [i32::from(px[i][0]), i32::from(px[i][1]), i32::from(px[i][2])];
+        let c = [i32::from(p[0]), i32::from(p[1]), i32::from(p[2])];
         n += 1;
         sum = [sum[0] + c[0], sum[1] + c[1], sum[2] + c[2]];
         sq[0] += c[0] * c[0];
@@ -138,11 +133,11 @@ fn principal_endpoints(px: &Px, mask: u16) -> ([f32; 3], [f32; 3]) {
     }
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     let (mut lo_i, mut hi_i) = (0, 0);
-    for i in 0..16 {
+    for (i, p) in px.iter().enumerate() {
         if mask & (1 << i) == 0 {
             continue;
         }
-        let t = f32::from(px[i][0]) * axis[0] + f32::from(px[i][1]) * axis[1] + f32::from(px[i][2]) * axis[2];
+        let t = f32::from(p[0]) * axis[0] + f32::from(p[1]) * axis[1] + f32::from(p[2]) * axis[2];
         if t < lo {
             (lo, lo_i) = (t, i);
         }
@@ -230,9 +225,9 @@ pub fn bc1(px: &Px, punchthrough: bool) -> [u8; 8] {
             std::mem::swap(&mut c0, &mut c1);
         }
         let (mut idx, _) = pick(px, opaque, &palette(c0, c1, false), 3);
-        for i in 0..16 {
+        for (i, v) in idx.iter_mut().enumerate() {
             if transparent & (1 << i) != 0 {
-                idx[i] = 3;
+                *v = 3;
             }
         }
         return pack(c0, c1, &idx);
@@ -441,15 +436,15 @@ mod tests {
                     let mut out = decode_bc1(&colour, bb == 16);
                     if bb == 16 {
                         let a = decode_bc4(&blk[..8].try_into().unwrap());
-                        for i in 0..16 {
-                            out[i][3] = a[i];
+                        for (texel, alpha) in out.iter_mut().zip(a) {
+                            texel[3] = alpha;
                         }
                     }
-                    for i in 0..16 {
+                    for (i, texel) in out.iter().enumerate() {
                         let o = ((by * 4 + i / 4) * w + bx * 4 + i % 4) * 4;
                         let channels = if fmt == EtcFormat::Rgb8 { 3 } else { 4 };
                         for j in 0..channels {
-                            let d = f64::from(rgba[o + j]) - f64::from(out[i][j]);
+                            let d = f64::from(rgba[o + j]) - f64::from(texel[j]);
                             sse += d * d;
                             n += 1.0;
                         }

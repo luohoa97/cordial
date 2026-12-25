@@ -1,10 +1,8 @@
-//! The one log subscriber, and the one filter, `CORDIAL_LOG` (ADR-075).
-//!
-//! Every Cordial program (the launcher, both runtimes, `cordial-session`) calls [`init`]
-//! first thing. A line is
-//! `2026-12-21T13:37:52.580-05:00  INFO audio: message` on stderr: the stamp
-//! `native/liblog.cpp` used to write and the launcher's session file writes,
-//! so [`already_stamped`] lets it through the launcher's pump untouched.
+//! The one log subscriber and the one filter, `CORDIAL_LOG` (ADR-075). Every
+//! Cordial program calls [`init`] first. A line is
+//! `2026-12-21T13:37:52.580-05:00  INFO audio: message` on stderr, the stamp the
+//! launcher's session file writes, so [`already_stamped`] lets it through the
+//! launcher's pump untouched.
 
 // `localtime_r`, the one call here with no safe wrapper (ADR-036).
 #![allow(unsafe_code)]
@@ -15,9 +13,8 @@ use tracing_subscriber::filter::{filter_fn, LevelFilter};
 use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-/// The filter when `CORDIAL_LOG` is unset. `engine=debug` keeps the engine's
-/// DEBUG lines, which `liblog`'s default printed: two of them are the proof
-/// that the flag provider registered (see the comment on `level_of` in
+/// The filter when `CORDIAL_LOG` is unset. `engine=debug` keeps two DEBUG lines
+/// that prove the flag provider registered (see `level_of` in
 /// `native/liblog.cpp`).
 pub const DEFAULT_FILTER: &str = "info,engine=debug";
 
@@ -49,12 +46,9 @@ const REMOVED: &[(&str, &str)] = &[
     ("CORDIAL_LOG_LEVEL", "engine=<level>"),
 ];
 
-/// Local wall-clock as RFC 3339 with milliseconds and the UTC offset,
-/// `2026-12-21T14:03:22.123-05:00`.
-///
-/// `localtime_r` rather than `tracing-subscriber`'s `LocalTime`: that needs
-/// the `time` crate's local offset, which it refuses to report in a
-/// multi-threaded process.
+/// Local wall-clock as RFC 3339 with milliseconds and offset. `localtime_r`,
+/// because `tracing-subscriber`'s `LocalTime` gets no offset in a multi-threaded
+/// process.
 pub fn stamp() -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let t = now.as_secs() as libc::time_t;
@@ -102,13 +96,9 @@ impl FormatTime for LocalClock {
     }
 }
 
-/// Stderr that never reports a failed write.
-///
-/// A client's stderr is a pipe the launcher reads, and a launcher that crashed
-/// or was killed leaves it broken. `tracing-subscriber` answers a failed write
-/// with `eprintln!`, which panics on the same pipe, and the game aborted at its
-/// next log line. Closing the launcher's window is not this case: ADR-031 holds
-/// the launcher open while a client runs.
+/// Stderr that never reports a failed write. It is a pipe the launcher reads,
+/// and a dead launcher leaves it broken: `tracing-subscriber` then `eprintln!`s,
+/// which panics on the same pipe and aborts the game.
 struct Stderr;
 
 impl Write for Stderr {
@@ -136,14 +126,9 @@ fn discard_stderr() {
     }
 }
 
-/// The filter `CORDIAL_LOG=wanted` means.
-///
-/// Directives that only name targets are added to [`DEFAULT_FILTER`], so
-/// `input=trace` traces input and keeps everything else as it was. Bare
-/// `EnvFilter` semantics would turn everything else off, warnings included,
-/// which is not what anybody asking for more input detail means. A spec that
-/// names a bare level (`warn`, `off`, `debug,audio=trace`) is in charge of the
-/// default and replaces it whole, as `RUST_LOG` does.
+/// The filter `CORDIAL_LOG=wanted` means. Target-only directives are added to
+/// [`DEFAULT_FILTER`], so `input=trace` keeps everything else, warnings included.
+/// A spec with a bare level (`warn`, `debug,audio=trace`) replaces it whole.
 fn filter_spec(wanted: &str) -> String {
     if wanted.split(',').any(|d| d.trim().parse::<LevelFilter>().is_ok()) {
         wanted.to_string()
@@ -152,12 +137,9 @@ fn filter_spec(wanted: &str) -> String {
     }
 }
 
-/// What no filter turns on. At trace the HTTP client writes out every request as
-/// it was sent, with the saved login in it, and whole addresses, with what
-/// somebody searched for. Its DEBUG lines leave both out.
-///
-/// Not a directive added to the filter: a longer target in `CORDIAL_LOG` would
-/// win over that.
+/// What no filter turns on: at trace the HTTP client writes out requests with
+/// the saved login, and whole addresses. Not a filter directive, because a
+/// longer target in `CORDIAL_LOG` would override one.
 fn may_log(line: &tracing::Metadata<'_>) -> bool {
     *line.level() != tracing::Level::TRACE || !line.target().starts_with("ureq")
 }
@@ -173,12 +155,9 @@ pub fn active_filter() -> String {
 type Reload = Box<dyn Fn(EnvFilter) -> Result<(), String> + Send + Sync>;
 static RELOAD: std::sync::OnceLock<Reload> = std::sync::OnceLock::new();
 
-/// Change the filter of this running process. `wanted` means what it would in
-/// `CORDIAL_LOG`, and replaces that rather than adding to it; empty goes back
-/// to [`DEFAULT_FILTER`].
-///
-/// `linker::*`, `param_reads` and `audio` at trace are the exception: they
-/// decide at startup what to install, so only `CORDIAL_LOG` turns them on.
+/// Change the filter of this process, replacing `CORDIAL_LOG`; empty means
+/// [`DEFAULT_FILTER`]. `linker::*`, `param_reads` and `audio` at trace decide at
+/// startup what to install, so only `CORDIAL_LOG` turns those on.
 pub fn set_filter(wanted: &str) -> Result<(), String> {
     let spec = if wanted.trim().is_empty() { DEFAULT_FILTER.to_string() } else { filter_spec(wanted) };
     let filter = EnvFilter::try_new(&spec).map_err(|e| e.to_string())?;
@@ -188,14 +167,12 @@ pub fn set_filter(wanted: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Install the subscriber, reading `CORDIAL_LOG`. Call once, before anything
-/// logs; a second call does nothing. In the launcher, call it after
-/// `session_log::install`, so colour is decided on the teed stream and no
-/// escape codes reach the session file.
+/// Install the subscriber from `CORDIAL_LOG`. Call once, before anything logs;
+/// a second call does nothing. In the launcher, after `session_log::install`, so
+/// no colour codes reach the session file.
 ///
-/// `warn_removed` names any variable ADR-075 removed that is still set. Only
-/// `cordial-run` passes it: the launcher hands its environment to the client,
-/// so both saying it printed every warning twice.
+/// `warn_removed` names removed variables (ADR-075) still set. Only
+/// `cordial-run` passes it, or the launcher and client would both warn.
 pub fn init(warn_removed: bool) {
     let wanted = std::env::var("CORDIAL_LOG").ok().filter(|v| !v.trim().is_empty());
     let mut spec = wanted.as_deref().map_or_else(|| DEFAULT_FILTER.to_string(), filter_spec);
@@ -230,12 +207,9 @@ pub fn init(warn_removed: bool) {
     }
 }
 
-/// Follow a panic's message with its backtrace, which otherwise takes a second
-/// run with `RUST_BACKTRACE=1` that a user reporting a crash never makes. With
-/// that variable set, to anything, Rust's own hook does what it asks.
-///
-/// Written directly, not through the subscriber: a panic inside a log call
-/// would be dropped by it, and `CORDIAL_LOG=off` would hide the rest.
+/// Follow a panic's message with its backtrace, unless `RUST_BACKTRACE` is set.
+/// Written directly, since the subscriber would drop a panic raised inside a log
+/// call and `CORDIAL_LOG=off` would hide it.
 fn backtrace_on_panic() {
     if std::env::var_os("RUST_BACKTRACE").is_some() {
         return;

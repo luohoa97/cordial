@@ -1,11 +1,6 @@
 //! Runtime events in, plugin core events out (ADR-026, `cordial.runtime/1`).
-//!
-//! The Android runtime publishes core events itself from the engine's log, and
-//! mirrors some of them to the launcher. Here the direction is reversed: the
-//! runtime speaks the protocol and the session turns what it hears into the
-//! events plugins subscribe to. The payload shapes are the ones
-//! `cordial-runtime`'s `game_log` publishes, so a plugin written against
-//! Android reads Rosemary's the same way.
+//! The payload shapes are those `cordial-runtime`'s `game_log` publishes, so a
+//! plugin written for Android reads Rosemary the same way.
 
 use cordial_plugins::core_events as core;
 use cordial_plugins::state::SessionState;
@@ -127,7 +122,7 @@ mod tests {
         let t = Tracker::default();
         core_event_for(&t, &ev(names::GAME_JOINED, json!({ "place_id": 1, "at": 1000 })));
         core_event_for(&t, &ev(names::GAME_LEFT, json!({ "at": 2000 })));
-        assert!(!t.state().in_game());
+        assert_eq!(t.state().place_id, None);
     }
 
     #[test]

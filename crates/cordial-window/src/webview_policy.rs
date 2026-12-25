@@ -1,36 +1,20 @@
-//! What the in-experience web window is allowed to load, and what it is allowed
-//! to talk to the engine about.
+//! What the in-experience web window may load, and which pages may talk to the
+//! engine.
 //!
 //! Derived from mocktail's `webview_helper_policy.cc`, Copyright 2026
-//! komaruworld, Apache-2.0 — see `NOTICE` and `third_party/mocktail-webview/`.
-//! Rewritten in Rust against `glib::Uri` rather than translated line by line,
-//! and the two rules below are theirs. Apache-2.0 section 4(b): this file is a
-//! modified derivation and says so here.
+//! komaruworld, Apache-2.0; see `NOTICE` and `third_party/mocktail-webview/`.
+//! Apache-2.0 section 4(b): this file is a modified derivation, rewritten in Rust
+//! against `glib::Uri`, and the two rules below are theirs.
 //!
-//! ## Why this is a separate module with no WebKit in it
+//! They are separate. May a page be loaded (HTTPS, a real host, the default
+//! port, no userinfo)? May it use the privileged bridge (loadable *and* a Roblox
+//! host)? A payment or identity provider renders and must not be able to ask the
+//! engine for anything. The userinfo rule matters because
+//! `https://www.roblox.com@evil.example/` reads as Roblox and its host is
+//! `evil.example`.
 //!
-//! Because it is the part that has to be right: if it is wrong, a page the user
-//! did not expect sends commands to the Roblox process and nobody notices. Free
-//! of WebKit, it is tested without a browser, display or headers.
-//!
-//! `glib` comes through `gtk4`'s re-export, so there is one set of GObject type
-//! registrations in the process.
-//!
-//! ## The two rules
-//!
-//! Separate on purpose:
-//!
-//! 1. **May this be loaded at all?** HTTPS, a real host, the default port, and
-//!    *no userinfo component*.
-//! 2. **May this page use the privileged bridge?** Only if rule 1 passed *and*
-//!    the host is Roblox's.
-//!
-//! Passing the first and failing the second is the common case: a payment or
-//! identity provider should render and not be able to ask the engine for
-//! anything.
-//!
-//! The userinfo clause matters: `https://www.roblox.com@evil.example/` has host
-//! `evil.example` and reads as Roblox.
+//! No WebKit here, so the part that has to be right is tested without a browser.
+//! `glib` comes through `gtk4`'s re-export, so GObject types are registered once.
 
 /// The domain whose pages may use the privileged bridge.
 const ROBLOX_ROOT: &str = "roblox.com";
@@ -49,21 +33,16 @@ pub struct UriPolicy {
 }
 
 impl UriPolicy {
-    /// The refusal every failure path returns.
-    ///
-    /// A single constructor so that adding a field cannot leave one early return
-    /// quietly defaulting it to permissive.
+    /// The refusal every failure path returns, so a new field cannot default to
+    /// permissive on one early return.
     fn refused() -> Self {
         UriPolicy { allowed: false, privileged_bridge_allowed: false, scheme: "invalid".into(), host: "none".into() }
     }
 }
 
-/// Whether `host` is `roblox.com` or a subdomain of it.
-///
-/// The boundary check is the whole function. A plain "ends with roblox.com"
-/// accepts `notroblox.com` and `myroblox.com`, which anyone can register, and
-/// which would then be handed the bridge. Either the host *is* the root, or the
-/// character before the suffix is a dot.
+/// Whether `host` is `roblox.com` or a subdomain. The dot check matters: a bare
+/// suffix test would hand the bridge to `notroblox.com`, which anyone can
+/// register.
 fn is_roblox_host(host: &str) -> bool {
     let Some(rest) = host.len().checked_sub(ROBLOX_ROOT.len()).map(|i| (i, &host[i..])) else {
         return false;
@@ -77,15 +56,10 @@ fn is_roblox_host(host: &str) -> bool {
 
 /// Decide what `uri` may do.
 ///
-/// Two inert `about:` documents a page creates for itself may load, optionally
-/// with a query or fragment, and are never privileged: `about:blank` and
-/// `about:srcdoc` (an inline `<iframe srcdoc>`). Neither fetches anything and
-/// both take their creator's origin. Every other `about:` address is refused.
-/// The bridge shim is injected into the top frame only (`register_bridge` in
-/// `webview.rs`), and these are not privileged at the top either.
-///
-/// Refusing these forms broke the sign-in security check
-/// (`docs/analysis/webview-surface.md` section 12).
+/// `about:blank` and `about:srcdoc` (with any query or fragment) may load but are
+/// never privileged: they fetch nothing and take their creator's origin. Every
+/// other `about:` address is refused. Refusing these two broke the sign-in
+/// security check (`docs/analysis/webview-surface.md` section 12).
 pub fn evaluate(uri: &str) -> UriPolicy {
     let inert_about = ["about:blank", "about:srcdoc"]
         .iter()
@@ -107,10 +81,8 @@ pub fn evaluate(uri: &str) -> UriPolicy {
     let host = parsed.host().map(|h| h.to_string()).unwrap_or_default();
     let port = parsed.port();
 
-    // Every clause is a separate way to be dangerous, so they are listed rather
-    // than folded together: not HTTPS at all; no host to judge; a userinfo
-    // component making the address misread; a non-default port, which on this
-    // path means somebody is aiming the window somewhere unusual.
+    // Separate dangers: not HTTPS, no host to judge, userinfo that makes the
+    // address misread, or a non-default port.
     let allowed = scheme.eq_ignore_ascii_case("https")
         && !host.is_empty()
         && parsed.userinfo().is_none()
@@ -124,12 +96,9 @@ pub fn evaluate(uri: &str) -> UriPolicy {
     }
 }
 
-/// The largest bridge message that will be accepted, in bytes.
-///
-/// mocktail's figure, kept. A cap is needed because the page chooses the length
-/// and the engine does not; without one, a hostile or merely broken page can
-/// make the client allocate until it dies. 64 KiB is far above any real command
-/// and far below anything that matters.
+/// The largest bridge message accepted, in bytes (mocktail's figure). The page
+/// chooses the length, so without a cap it could make the client allocate until
+/// it dies.
 pub const MAX_BRIDGE_COMMAND_BYTES: usize = 64 * 1024;
 
 /// Whether a bridge message from a page is acceptable in principle.
@@ -146,15 +115,10 @@ pub fn bridge_message_acceptable(policy: &UriPolicy, len: usize) -> Result<(), &
     Ok(())
 }
 
-/// The path of `uri` for a log line: no query, no fragment, and any segment
-/// that is not a short plain word replaced by `<id>`.
-///
-/// A web-view address can carry a one-time ticket in its query
-/// (`docs/analysis/webview-surface.md` section 4), and a path segment can be an
-/// identifier nobody wants in a log somebody pastes into an issue. The
-/// segments that are left (`captcha`, `app`, `login`) are what says which page
-/// the engine asked for, which is the part a bug report needs (#83 had the host
-/// and nothing else).
+/// The path of `uri` for a log line: no query or fragment, and any segment that
+/// is not a short plain word replaced by `<id>`, since either can carry a ticket
+/// or an identifier (`docs/analysis/webview-surface.md` section 4). What is left
+/// says which page was asked for.
 pub fn loggable_path(uri: &str) -> String {
     let Ok(parsed) = gtk4::glib::Uri::parse(uri, gtk4::glib::UriFlags::NONE) else {
         return "(unparseable)".into();
@@ -178,12 +142,8 @@ pub fn loggable_path(uri: &str) -> String {
 }
 
 /// Name a hybrid-bridge command for a log line: `Module.function`, with the
-/// feature in brackets for `Navigation.navigateToFeature`, which is the
-/// command the sign-in checks speak and whose feature says which one.
-///
-/// Names only, never `params`: the parameters are whatever the page and the
-/// engine are mid-conversation about. `None` when the command is not a hybrid
-/// command or a name is not a plain identifier.
+/// feature for `Navigation.navigateToFeature`. Names only, never `params`.
+/// `None` when it is not a hybrid command.
 pub fn describe_command(command: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(command).ok()?;
     let object = value.as_object()?;

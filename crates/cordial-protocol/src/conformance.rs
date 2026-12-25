@@ -1,19 +1,14 @@
-//! Shared conformance cases: line vectors, and a harness either side can run
-//! against a peer over any `Read`/`Write` pair. Behind the `conformance`
-//! feature.
+//! Shared conformance cases, behind the `conformance` feature: line vectors, and
+//! a harness either side can run against a peer over any `Read`/`Write` pair.
+//! A launcher author runs [`run_against_runtime`], a runtime author
+//! [`run_against_launcher`], and both run [`run_vectors`] on their decoder. The
+//! vectors are plain files (`vectors/accept.jsonl`, `vectors/reject.jsonl`) so
+//! other languages can read them.
 //!
-//! **One set of cases, both directions.** A launcher author runs
-//! [`run_against_runtime`] against a runtime under test; a runtime author runs
-//! [`run_against_launcher`] against a launcher. Both sides run [`run_vectors`]
-//! on their own decoder. The vectors are plain files (`vectors/accept.jsonl`
-//! and `vectors/reject.jsonl`, one JSON object per line) so an implementation in
-//! another language can read them without this crate.
-//!
-//! The harness talks through a [`Link`], a boxed reader and writer, so the same
-//! cases cover the codec in-process ([`duplex`]) and the transport over a Unix
-//! socket ([`Link::unix`]). **Give the link a read timeout.** The harness has
-//! no clock of its own: a read that times out is how "no reply" is observed, and
-//! without one a silent peer hangs the run.
+//! The harness talks through a [`Link`], covering the codec in-process
+//! ([`duplex`]) and a Unix socket ([`Link::unix`]). **Give the link a read
+//! timeout**: a read that times out is how "no reply" is observed, and without
+//! one a silent peer hangs the run.
 
 use crate::error::Code;
 use crate::frame::{decode_line, encode_line, DecodeError, Event, Frame, Reply, Request};
@@ -452,10 +447,8 @@ impl Conn {
         }
     }
 
-    /// Wait for the peer to close, ignoring events on the way. It gets three
-    /// read timeouts to do it: closing is asynchronous, and a peer that has
-    /// decided to close may still be inside a read of its own. A connection that
-    /// is still open after that was never going to close.
+    /// Wait for the peer to close, ignoring events. It gets three read timeouts,
+    /// since closing is asynchronous.
     fn expect_closed(&mut self) -> Result<(), String> {
         let mut silent = 0;
         for _ in 0..64 {
@@ -895,10 +888,8 @@ pub fn run_against_launcher(launch: &mut dyn FnMut() -> io::Result<Link>, opts: 
     // Hostile lines after a good handshake. Not a frame: the connection closes.
     // A frame that is well-formed but out of range: dropped, connection kept.
     for r in reject_vectors() {
-        // Version 1 defines no runtime-to-launcher request, so what a launcher
-        // does with a well-formed one is not specified; only events are tried
-        // on the "dropped and counted" side. Anything that is not a frame at
-        // all closes the connection whatever it looked like.
+        // Version 1 defines no runtime-to-launcher request, so only events are
+        // tried as "dropped and counted". A non-frame must close the connection.
         let is_event = matches!(decode_line(&r.line), Ok(Frame::Event(_)) | Err(DecodeError::Limit(_)))
             && r.line.contains("\"ev\"");
         if !r.closes_connection() && !is_event {

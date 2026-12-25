@@ -3,24 +3,20 @@
 //
 // The idea, and the shape of the answer, are adapted from Nightcap
 // (https://github.com/CoderDayton/nightcap, commit 1632681), a fork of Mocktail,
-// both Apache-2.0. Nightcap found that with nothing answering, libjnivm's
-// invented method returned null, the server never received a reply, and some
-// experiences dropped the session with error 319. The implementation here is
-// written for Cordial's hook API and is not a copy. See NOTICE.
+// both Apache-2.0. Nightcap found that unanswered, libjnivm returned null, the
+// server got no reply and some experiences dropped the session with error 319.
+// The implementation is written for Cordial's hook API and is not a copy. See
+// NOTICE.
 //
-// INFERRED, not observed in a Cordial run: that the class name and the
-// `([B)[B` descriptor are what this build of the engine asks for, and that a
-// null reply is what produces 319 here. Both come from Nightcap's source; no
-// Cordial trace or class dump mentions the class yet.
+// INFERRED, from Nightcap's source and not observed in a Cordial run: the class
+// name, the `([B)[B` descriptor, and that null produces 319 here.
 //
 // **What is answered, and what is deliberately not.** A desktop has no Android
-// Keystore, so the truthful reply is "no attestation available", with the error
-// text a device lacking one would give. Cordial never builds a certificate
-// chain or a token: that would be an answer claiming hardware that does not
-// exist, which is the stub-that-lies AGENTS.md forbids, and it is the line
-// between answering an API and defeating a check. The reply is [1, 0, text]:
-// status byte 1, attestation-available byte 0, then the message. A device with
-// a keystore answers [1, 1, chain] instead.
+// Keystore, so the reply is "no attestation available" with the error text such
+// a device gives: [1, 0, text] (status 1, available 0), where one with a
+// keystore answers [1, 1, chain]. Cordial never builds a certificate chain or
+// token: that would claim hardware that does not exist, a stub that lies, and is
+// the line between answering an API and defeating a check.
 
 #include "quote_interface.h"
 

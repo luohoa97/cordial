@@ -1,14 +1,12 @@
 // Does the ALSA backend open, get pulled and produce sound? Standalone, because
-// the engine does not open audio on every launch, so a silent client run
-// distinguishes nothing.
+// the engine does not open audio on every launch.
 //
-// **`default` is not hardware**: under PipeWire it is PipeWire's ALSA plugin, so a
-// pass does not prove a real device is driven. For that use `hw:0,0`, after taking
-// the card from the session (ADR-023).
+// **`default` is not hardware**: under PipeWire it is PipeWire's ALSA plugin.
+// For a real device use `hw:0,0`, after taking the card from the session
+// (ADR-023).
 //
-// It plays a quiet 440 Hz tone. `getXRunCount` reads zero on a perfect stream and
-// on one underrunning every cycle; a frame count climbing at the sample rate is
-// the evidence.
+// It plays a quiet 440 Hz tone. `getXRunCount` reads zero even when underrunning
+// every cycle; a frame count climbing at the sample rate is the evidence.
 //
 // Build and run by hand; needs a live PulseAudio server (`pipewire-pulse` will
 // do):

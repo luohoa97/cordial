@@ -1,16 +1,11 @@
-//! The bounded event queue a runtime puts between its engine threads and the
-//! socket (spec section 2).
+//! The bounded event queue between a runtime's engine threads and the socket
+//! (spec section 2). **A launcher that stops reading must never stall the
+//! engine**, so a producer never blocks: at capacity the newest event is dropped
+//! and counted, and `events.dropped {count}` goes out ahead of the next event
+//! that gets through.
 //!
-//! **A launcher that stops reading must never stall the engine.** Events are
-//! produced on engine threads; if the socket's send buffer fills, a queue that
-//! blocks would block the engine with it. This one never blocks a producer: at
-//! capacity the *newest* event is dropped and counted, and the count goes out
-//! as `events.dropped {count}` ahead of the next event that does get through,
-//! so the launcher learns it missed something instead of seeing a clean stream.
-//!
-//! The counter `n` is assigned when an event leaves the queue, not when it
-//! enters, so a dropped event consumes no number and the launcher's `n` runs
-//! without gaps. The loss is reported by `events.dropped` and not inferred.
+//! The counter `n` is assigned when an event leaves the queue, so the launcher
+//! sees no gaps.
 
 use crate::frame::Event;
 use serde_json::{json, Value};
@@ -94,11 +89,8 @@ impl EventQueue {
         Self::take(&mut inner)
     }
 
-    /// A number for an event that does not go through the queue, so it takes its
-    /// place in the same sequence. `bye` is the case: it goes straight to a
-    /// controller that is being replaced, not to the one the pump writes to, and
-    /// a counter that went backwards across it would look like a fault to a
-    /// launcher checking `n`.
+    /// A number for an event that bypasses the queue (`bye`, sent straight to a
+    /// controller being replaced), so `n` never goes backwards.
     pub fn take_number(&self) -> u64 {
         let mut inner = self.lock();
         let n = inner.next_n;

@@ -12,14 +12,9 @@ use super::{
     PASS_MOUSE_BUTTON, PASS_MOUSE_MOVE, PASS_MOUSE_WHEEL,
 };
 
-/// `nativePassMouseButton`'s own button index, which is not Android's bitmask.
-///
-/// 0 for the left button is established: clicking Roblox's interface works. The other
-/// two are `INFERRED` from Roblox's `Enum.UserInputType`, where `MouseButton1`/`2`/`3`
-/// are left, right and middle.
-///
-/// `None` is a button the GameActivity path can represent and this interface has no
-/// established ordinal for. A wrong one would not be silent: a side button would act as
+/// `nativePassMouseButton`'s own button index, not Android's bitmask. 0 for left
+/// is established; 1 and 2 are `INFERRED` from `Enum.UserInputType`. `None` is a
+/// button with no known ordinal here: a wrong one would make a side button act as
 /// a primary click.
 pub fn roblox_mouse_button(android_button: i32) -> Option<i32> {
     match android_button {
@@ -31,12 +26,9 @@ pub fn roblox_mouse_button(android_button: i32) -> Option<i32> {
     }
 }
 
-/// Deliver one mouse event through AGDK's `onTouchEventNative`.
-///
-/// The `MotionEvent` it builds reports `SOURCE_MOUSE`/`TOOL_TYPE_MOUSE`. Fingers go to
-/// [`touch_down`](super::touch::touch_down) and friends, and reach the same native
-/// through [`cordial_linker_sys::game_activity::touch_multi`]. On a phone the APK's own
-/// Java decides which is which; here these two functions do.
+/// Deliver one mouse event through AGDK's `onTouchEventNative`, reporting
+/// `SOURCE_MOUSE`/`TOOL_TYPE_MOUSE`. Fingers go to
+/// [`touch_down`](super::touch::touch_down) and friends.
 #[allow(clippy::too_many_arguments)]
 pub fn deliver_mouse(
     handle: i64,
@@ -75,14 +67,11 @@ pub fn deliver_mouse(
     }
 }
 
-/// The AGDK `MotionEvent`s one mouse button press or release produces, as `(action,
-/// button_state, action_button)` in delivery order.
-///
-/// `ACTION_DOWN` starts a gesture and `ACTION_UP` ends it, and a second button does
-/// neither. Sending the full pair for every button tells the engine a held left button
-/// came up when the right one is released.
-///
-/// `held_before` is the mask before this change; `button` is the one changing.
+/// The AGDK `MotionEvent`s one button press or release produces, as `(action,
+/// button_state, action_button)` in order. Only the first button down and the
+/// last up send `ACTION_DOWN`/`ACTION_UP`, or releasing the right button would
+/// tell the engine a held left one came up. `held_before` is the mask before
+/// this change.
 pub fn mouse_button_events(press: bool, held_before: i32, button: i32) -> Vec<(i32, i32, i32)> {
     if press {
         let after = held_before | button;
@@ -149,13 +138,9 @@ pub fn set_mouse_lock_native(native: *mut c_void) {
 /// tests Cordial's reaction to the engine's answer, not the engine.
 pub static FAKE_ENGINE_LOCK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Whether the engine currently wants the pointer locked to the centre of the
-/// window: first person, shift lock, or anything else that turns the camera with
-/// the mouse rather than with a cursor.
-///
-/// `None` means Cordial does not know: the native is not exported, is not resolved
-/// yet, or has failed. It is not a polite `false`. What the engine was seen to
-/// answer, and when, is in ADR-080.
+/// Whether the engine wants the pointer locked to the window centre (first
+/// person, shift lock). `None` means unknown (native missing or failed), not
+/// `false`. What the engine was seen to answer is in ADR-080.
 pub fn engine_wants_pointer_lock() -> Option<bool> {
     match FAKE_ENGINE_LOCK.load(std::sync::atomic::Ordering::Relaxed) {
         1 => return Some(false),
@@ -238,11 +223,8 @@ impl MouseMotion {
         (position != NO_MOUSE_POSITION).then(|| unpack_mouse_position(position))
     }
 
-    /// Forget where the pointer was and any movement still waiting. For when the
-    /// pointer enters or leaves the canvas and when a lock is taken or released.
-    ///
-    /// Without it the next move would carry the distance from the old position, and a
-    /// delta is what turns the camera, so the view would snap round.
+    /// Forget the last position and pending movement, on enter, leave, lock and
+    /// unlock. Otherwise the next delta spans the gap and the camera snaps.
     pub fn reset(&self) {
         self.last.store(NO_MOUSE_POSITION, Ordering::Release);
         self.forget_pending();
@@ -265,11 +247,8 @@ impl MouseMotion {
         }
     }
 
-    /// Add one accelerated relative sample to what is waiting for the next absolute
-    /// report.
-    ///
-    /// Summed, because a fast mouse can put several samples between two absolute
-    /// reports.
+    /// Add an accelerated relative sample to what waits for the next absolute
+    /// report; a fast mouse can put several between two.
     pub fn accumulate(&self, dx: f32, dy: f32) {
         let previous = self.pending.load(Ordering::Acquire);
         let (px, py) = if previous == NO_MOUSE_POSITION { (0.0, 0.0) } else { unpack_mouse_position(previous) };
@@ -300,12 +279,10 @@ impl MouseMotion {
         (previous != NO_MOUSE_POSITION).then(|| unpack_mouse_position(previous))
     }
 
-    /// Send relative motion that no `wl_pointer.motion` has drained within
-    /// `max_age_ms`, as when an unlocked pointer is pinned against a screen edge.
-    /// Leaves the last position alone, so the next absolute report keeps its baseline.
-    ///
-    /// If a sample that trailed a motion is followed by relative-only ones it is
-    /// flushed with them, which sends that one sample twice.
+    /// Send relative motion that no `wl_pointer.motion` drained within
+    /// `max_age_ms`, as when an unlocked pointer is pinned at a screen edge. The
+    /// last position is left, so the next report keeps its baseline. A sample
+    /// that trailed a motion and is flushed with later ones is sent twice.
     pub fn flush_stale(&self, x: f32, y: f32, max_age_ms: u64) -> bool {
         let since_ms = self.pending_since_ms.load(Ordering::Acquire);
         let now_ms = super::looper::clock_ms().saturating_add(1);
@@ -328,12 +305,9 @@ fn unpack_mouse_position(position: u64) -> (f32, f32) {
     (f32::from_bits((position >> 32) as u32), f32::from_bits(position as u32))
 }
 
-/// Where the pointer last reported itself to the engine, kept when it leaves the
-/// canvas, unlike [`MouseMotion`]'s.
-///
-/// [`NewGameSeed`](super::throttle::NewGameSeed) asks whether there has ever been a
-/// pointer here and roughly where. A player who clicked Play and moved off the window
-/// still has a mouse.
+/// Where the pointer last was, kept when it leaves the canvas, for
+/// [`NewGameSeed`](super::throttle::NewGameSeed): a player who clicked Play and
+/// moved off the window still has a mouse.
 pub(super) static POINTER_SEEN_AT: AtomicU64 = AtomicU64::new(NO_MOUSE_POSITION);
 
 pub(super) fn pointer_seen_at() -> Option<(f32, f32)> {

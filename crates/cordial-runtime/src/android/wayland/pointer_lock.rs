@@ -25,12 +25,9 @@ use super::protocol::{
 use super::relative::{LOCKED_POINTER_LISTENER, RELATIVE_POINTER_LISTENER};
 use super::{current, WaylandWindow};
 
-/// Whether this tick's lock is the engine's to recentre. `toplevel_lock` is
-/// [`constrain_toplevel`](WaylandWindow::constrain_toplevel).
-///
-/// A right-button drag Cordial started itself is not the engine's: recentring under it
-/// would snap the camera to the middle of the canvas every tick. If the engine had the
-/// lock before the drag, or shift went down during it, the engine does own it.
+/// Whether this tick's lock is the engine's to recentre. A right-button drag
+/// Cordial started is not, or the camera would snap to the middle every tick,
+/// unless the engine held the lock before it or shift went down during it.
 fn engine_owns_lock(
     toplevel_lock: bool,
     engine_wants: bool,
@@ -41,15 +38,10 @@ fn engine_owns_lock(
     toplevel_lock && engine_wants && (!dragging || wanted_before_drag || shift_during_drag)
 }
 
-/// Where to tell the compositor the cursor should reappear when a lock is given back,
-/// in the coordinates of the surface the lock was on.
-///
-/// The engine's pointer is in canvas coordinates, and the canvas sits below the header
-/// bar. A toplevel lock's hint without that offset makes the cursor jump up by the
-/// bar's height after every drag (ADR-060).
-///
-/// `canvas_pointer` is the engine's pointer, already recentred by the caller when the
-/// engine owned the lock.
+/// Where the cursor should reappear when a lock is given back, in the locked
+/// surface's coordinates. A toplevel lock needs the header bar's `offset` added,
+/// or the cursor jumps up after every drag (ADR-060). `canvas_pointer` is already
+/// recentred if the engine owned the lock.
 fn release_hint(toplevel: bool, canvas_pointer: (f32, f32), offset: (i32, i32)) -> (f32, f32) {
     if toplevel {
         (canvas_pointer.0 + offset.0 as f32, canvas_pointer.1 + offset.1 as f32)
@@ -58,14 +50,11 @@ fn release_hint(toplevel: bool, canvas_pointer: (f32, f32), offset: (i32, i32)) 
     }
 }
 
-/// Whether releasing the lock sends an extra `wl_surface.commit` on the parent to
-/// deliver the cursor hint now.
-///
-/// Never while the stacking gate is waiting for GTK's frame
-/// ([ADR-047](../../../../../docs/adr/ADR-047-the-canvas-is-lowered-only-under-a-presented-frame.md)):
-/// the gate would take our commit for GTK's. Focusing the chat box in shift lock does
-/// both in one tick. The hint then rides on GTK's own next commit; `INFERRED`, not
-/// observed.
+/// Whether releasing the lock commits the parent to deliver the cursor hint now.
+/// Never while the stacking gate waits for GTK's frame
+/// ([ADR-047](../../../../../docs/adr/ADR-047-the-canvas-is-lowered-only-under-a-presented-frame.md)),
+/// which would take our commit for GTK's (chat focus in shift lock does both in
+/// one tick). `INFERRED` that the hint then rides GTK's commit.
 fn release_commits_parent(owned: bool, gate_arming: bool) -> bool {
     owned && !gate_arming
 }
@@ -88,26 +77,17 @@ fn drag_takes_the_lock(
     !no_drag_lock && drag_lock_usable && camera_button_held && owns_pointer
 }
 
-/// Whether another button is held under a camera button, on a compositor that takes
-/// every held button away when a lock moves pointer focus.
-///
-/// [`DragHold`](super::drag_hold::DragHold) finds the real release of a camera button
-/// only, so on Hyprland a left button held under a right drag would be reported as
-/// released the moment the lock activated. A chord therefore takes no drag lock there
-/// (ADR-060); the camera turns on a free cursor and the held button stays held.
-///
-/// Only taking the lock is refused. Dropping one mid-drag would be the same focus
-/// change.
+/// Whether another button is held under a camera button where a lock moving
+/// focus releases every held button (Hyprland). [`DragHold`](super::drag_hold::DragHold)
+/// recovers only the camera button, so a chord takes no drag lock (ADR-060). Only
+/// taking the lock is refused; dropping one mid-drag moves focus too.
 fn chord_defeats_drag_lock(lock_moves_focus: bool, held: i32) -> bool {
     lock_moves_focus && held & !CAMERA_BUTTONS != 0
 }
 
-/// Whether a held camera button may ask for the pointer lock on this compositor.
-///
-/// Always, except on Hyprland without a version-5 pointer: Hyprland never reports the
-/// button coming up once the lock is active, and only a frame can show it (see
-/// [`DragHold`](super::drag_hold::DragHold)), so the drag would last until the next
-/// click. `CORDIAL_DRAG_LOCK=0` turns the drag lock off on Hyprland.
+/// Whether a held camera button may ask for the lock. Not on Hyprland without a
+/// version-5 pointer, where the button coming up is never reported and the drag
+/// would last until the next click. `CORDIAL_DRAG_LOCK=0` turns it off there.
 fn drag_lock_usable() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     let allowed =
@@ -145,13 +125,9 @@ pub(super) fn no_drag_lock() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_DRAG_LOCK").is_some())
 }
 
-/// `CORDIAL_FORCE_POINTER_LOCK=1`: ask for the lock with no button held and whatever
-/// the engine says, so that the requests go on the wire without a human holding a
-/// button.
-///
-/// **Do not set this on a session you are using.** It takes the cursor as soon as the
-/// pointer is over the canvas, and the only ways back are moving focus away or ending
-/// the process. It is meant for a nested headless compositor.
+/// `CORDIAL_FORCE_POINTER_LOCK=1`: ask for the lock with no button held, to get
+/// the requests on the wire. **Only in a nested headless compositor**: it takes
+/// the cursor, and only moving focus or ending the process gets it back.
 fn force_pointer_lock() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -169,13 +145,11 @@ fn force_pointer_lock() -> bool {
 }
 
 impl WaylandWindow {
-    /// One relative movement while the pointer is captured. The absolute position stays
-    /// where the lock caught it, because a locked cursor is not moving.
+    /// One relative movement while captured; the absolute position stays put.
     ///
-    /// `INFERRED`, and the whole path rests on it: that `nativePassMouseMove`'s last
-    /// two floats are the delta and that the camera turns on them. If a captured camera
-    /// does not turn, doubt this first; `CORDIAL_LOG=input::mouse=trace` prints every
-    /// argument.
+    /// `INFERRED`: that `nativePassMouseMove`'s last two floats are the delta. If
+    /// a captured camera does not turn, doubt this first
+    /// (`CORDIAL_LOG=input::mouse=trace`).
     pub(super) fn dispatch_relative_motion(&self, dx: f32, dy: f32) {
         let (x, y) = self.pointer_position();
         // Not also `deliver_mouse`: AGDK's touch path carries only an absolute
@@ -183,15 +157,10 @@ impl WaylandWindow {
         super::input::pass_mouse_move_delta(x, y, dx, dy);
     }
 
-    /// Whether a lock Cordial holds has been deactivated long enough to treat as gone
-    /// rather than paused.
-    ///
-    /// Only while the pointer is over the canvas: a deactivation with it elsewhere is
-    /// the compositor doing its job, and asking again would destroy and create a lock
-    /// every second.
-    ///
-    /// `INFERRED`, from the protocol: a `persistent` lock may be deactivated and
-    /// nothing obliges the compositor to reactivate it. Not observed.
+    /// Whether a lock Cordial holds has been deactivated long enough to count as
+    /// gone. Only over the canvas, else a lock would be remade every second.
+    /// `INFERRED`: nothing obliges a compositor to reactivate a `persistent`
+    /// lock.
     fn lock_went_dead(&self) -> bool {
         if LOCK.active() || !LOCK.on_canvas() {
             return false;
@@ -202,11 +171,10 @@ impl WaylandWindow {
             .is_some_and(|at| at.elapsed() > std::time::Duration::from_secs(1))
     }
 
-    /// Whether this lock request is on the surface this Hyprland ignores.
-    ///
-    /// 0.56 answers only on the toplevel and 0.57 only on the canvas, at once in
-    /// both cases, so 200 ms of silence over the canvas is the answer. It stops
-    /// at the first `locked` of the run, and a surface the user named is kept.
+    /// Whether this request is on the surface this Hyprland ignores. 0.56 answers
+    /// only on the toplevel and 0.57 only on the canvas, at once, so 200 ms of
+    /// silence is the answer. Stops at the first `locked`; a surface the user
+    /// named is kept.
     fn lock_wants_the_other_surface(&self) -> bool {
         static CHOSEN: OnceLock<bool> = OnceLock::new();
         let chosen = *CHOSEN.get_or_init(|| {
@@ -231,13 +199,10 @@ impl WaylandWindow {
     }
 
     pub(super) fn sync_pointer_lock_inner(&self, force: bool) {
-        // Two independent reasons to capture: the engine's own request, which covers
-        // first person, and a camera button held down, which is Cordial's policy.
-        //
-        // The engine is asked before the `no_pointer_lock` gate, so a control run still
-        // traces what would have happened. Its answer is reused for one frame, because
-        // pump ticks come at the mouse's full rate, unless a button edge or the
-        // right-drag latch needs a fresh one.
+        // Capture for the engine's request (first person) or a held camera button
+        // (Cordial's policy). The engine is asked before the `no_pointer_lock`
+        // gate, so a control run still traces it, and the answer is reused for a
+        // frame as pump ticks come at the mouse's rate.
         const LOCK_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
         let bypass_cache = force
             || super::input::FAKE_ENGINE_LOCK.load(Ordering::Relaxed) != 0
@@ -275,12 +240,9 @@ impl WaylandWindow {
             return;
         }
 
-        // While the window is not focused, decide nothing. The lock is `persistent`, so
-        // the compositor pauses it on focus loss and restores it afterwards. Alt-tab
-        // also makes the engine stop asking, and releasing here would destroy the
-        // object the compositor is about to restore.
-        //
-        // `Some(false)` only: `None` is a backend that does not track focus.
+        // Unfocused, decide nothing: the compositor pauses a `persistent` lock and
+        // restores it, and releasing would destroy what it is about to restore.
+        // `Some(false)` only, `None` being a backend that does not track focus.
         if self.host.0.focused() == Some(false) {
             return;
         }
@@ -298,11 +260,9 @@ impl WaylandWindow {
         );
         let asked = engine_wants || dragging || force_pointer_lock();
 
-        // Something of Cordial's in front of the canvas takes the cursor back, whatever
-        // the engine wants. The engine cannot see a dialog and goes on asking, and a
-        // locked cursor cannot reach one. `INFERRED` that this is all of the reported
-        // "cursor stays in the game" bug: it has not been run against a live
-        // verification dialog.
+        // Cordial's own UI in front takes the cursor back: the engine cannot see a
+        // dialog, and a locked cursor cannot reach one. `INFERRED` as the whole of
+        // "cursor stays in the game".
         let asked = asked && !cordial_ui_in_front(self);
 
         // No second opinion about the engine's answer while the window has focus, and
@@ -392,19 +352,16 @@ impl WaylandWindow {
 
     /// Whether to constrain the GTK toplevel rather than the engine's subsurface.
     ///
-    /// A lock activates only on a surface the compositor thinks has the pointer, and
-    /// compositors disagree about which that is. KWin activates one on a subsurface and
-    /// still lets the cursor leave it (KDE bug 463088). sway activates one only on the
-    /// surface with keyboard focus, which is the toplevel (#413). Hyprland up to 0.56 answers
-    /// only on the toplevel, and from 0.57 only on the canvas; the version cannot be
-    /// read from inside a Flatpak, so it starts on the canvas and
+    /// Compositors disagree on which surface has the pointer. KWin activates a
+    /// lock on a subsurface and still lets the cursor leave (KDE bug 463088).
+    /// sway activates only on the keyboard-focused toplevel (#413). Hyprland up
+    /// to 0.56 answers only on the toplevel and from 0.57 only on the canvas, and
+    /// Flatpak hides the version, so it starts on the canvas and
     /// [`lock_wants_the_other_surface`](WaylandWindow::lock_wants_the_other_surface)
-    /// moves it. Everywhere else the subsurface has the pointer, and a lock on the
-    /// toplevel is granted and never activates.
+    /// moves it. Elsewhere a toplevel lock is granted and never activates.
     ///
-    /// This also gates what a toplevel lock needs besides the constraint: the canvas in
-    /// the toplevel's input region, recentring the engine's pointer, and the commit on
-    /// release.
+    /// A toplevel lock also needs the canvas in the toplevel's input region, a
+    /// recentred engine pointer and a commit on release.
     pub(super) fn constrain_toplevel() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| {
@@ -423,13 +380,9 @@ impl WaylandWindow {
         }) ^ LOCK.surface_switched()
     }
 
-    /// Listen to relative motion from GDK's `wl_pointer`, once GDK has one. Until
-    /// then nothing is captured: a lock with no relative motion is a camera that
-    /// does not turn.
-    ///
-    /// Tried on every pump and not from `open::seat_capabilities`, because GDK
-    /// hears of a new mouse through its own `wl_seat`, and nothing says which of
-    /// the two is told first.
+    /// Listen to relative motion from GDK's `wl_pointer`, once GDK has one; a
+    /// lock without it is a camera that does not turn. Tried on every pump,
+    /// because GDK hears of a new mouse on its own `wl_seat`, in no known order.
     pub(super) fn bind_relative_pointer(&self) {
         if self.relative_pointer_manager.is_null()
             || self.pointer.load(Ordering::Relaxed).is_null()
@@ -484,13 +437,12 @@ impl WaylandWindow {
         if !slot.is_null() {
             return;
         }
-        // GDK's pointer, not Cordial's own: a lock taken with Cordial's can be
-        // acknowledged while the real cursor, which GDK owns, stays free. Asked for
-        // each time, because GDK destroys it when the mouse goes. The surface
-        // is `constrain_toplevel`'s choice, and a wrong one silently does nothing;
-        // `CORDIAL_POINTER_LOCK_SURFACE=toplevel|canvas` overrules it. KWin also
-        // activates a toplevel lock only inside the toplevel's input region, so `open`
-        // keeps the canvas in it there.
+        // GDK's pointer, not ours: a lock on ours can be acknowledged while the
+        // real cursor stays free. Looked up each time, as GDK destroys it with the
+        // mouse. A wrong surface silently does nothing;
+        // `CORDIAL_POINTER_LOCK_SURFACE=toplevel|canvas` overrules. KWin activates
+        // a toplevel lock only inside the toplevel's input region, which `open`
+        // arranges.
         let on_toplevel = Self::constrain_toplevel();
         let target = if on_toplevel { self.parent_surface } else { self.surface };
         // SAFETY: `pointer_constraints` and `parent_surface` are live proxies,
@@ -532,10 +484,8 @@ impl WaylandWindow {
         }
     }
 
-    /// Give the pointer back, and put the cursor where the engine's cursor was.
-    ///
-    /// The hint is sent before the destroy, because it applies when the lock is lifted.
-    /// Without it the cursor reappears where the lock was taken.
+    /// Give the pointer back with the cursor where the engine's was. The hint goes
+    /// before the destroy, since it applies when the lock lifts.
     pub(super) fn release_pointer(&self) {
         LOCK.set_requested(false);
         let mut slot = self.locked_pointer.lock().unwrap_or_else(|e| e.into_inner());
@@ -587,12 +537,10 @@ impl WaylandWindow {
     }
 }
 
-/// Every input to the pointer-lock decision, for the control socket. A screenshot
-/// cannot see a compositor's pointer constraint, so this is the only readback there is.
-///
-/// `engine` is the engine's own answer before the right-drag latch is applied, so a
-/// caller can see the two disagree. `requested` is Cordial's decision and `confirmed`
-/// is the compositor's.
+/// Every input to the pointer-lock decision, for the control socket, since a
+/// screenshot cannot show a pointer constraint. `engine` is the answer before the
+/// right-drag latch; `requested` is Cordial's decision, `confirmed` the
+/// compositor's.
 pub(crate) fn pointer_lock_report() -> String {
     // This runs on the control socket's thread, so both answers are the pump's.
     let engine = match current().and_then(|w| (*w.engine_lock_poll.lock().unwrap_or_else(|e| e.into_inner()))?.1) {

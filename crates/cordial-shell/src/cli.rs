@@ -1,28 +1,18 @@
-//! The command line that starts a game with nobody at the keyboard.
+//! The command line that starts a game with nobody at the keyboard (ADR-058).
 //!
-//! [ADR-058](../../../docs/adr/ADR-058-partydeck-and-gamescope.md) is why this
-//! exists. A launcher that runs several copies of a game at once -- PartyDeck is
-//! the one this was written for -- can pass each copy an argument vector and a
-//! working directory and nothing else. It cannot press the Play button, and it
-//! cannot forward the second copy to the first, which is what a `GApplication`
-//! with a fixed id does with every later invocation. So the shell takes
-//! its instructions from `argv` and, when they are an instruction to *play*,
-//! stops being a launcher:
+//! A launcher running several copies of a game, such as PartyDeck, can pass
+//! each only arguments and a working directory, and a `GApplication` with a
+//! fixed id forwards every later invocation to the first. So an instruction to
+//! play makes the shell stop being a launcher:
 //!
 //! ```text
 //! cordial --profile P2 --play --place-id 1818 --fullscreen --set present_mode=fifo
 //! ```
 //!
-//! **What is parsed here is what a process was told, and nothing about the
-//! machine.** The grammar is a pure function over the arguments so each rule has
-//! a test that needs no display, the shape `deep_link::accept` and `flag_import`
-//! already take.
-//!
-//! Nothing a game was asked to do is written back. `--profile` and `--set` apply
-//! to this process only and `shell_config::save` is a no-op under them
-//! ([`crate::shell_config::hold_unsaved`]): a second instance that picked profile
-//! `P2` for a session must not leave `P2` in the user's `shell.json` as the
-//! profile their next ordinary launch runs.
+//! Parsing is a pure function of the arguments, so it is testable without a
+//! display. Nothing given here is written back: `--profile` and `--set` apply
+//! to this process only ([`crate::shell_config::hold_unsaved`]), or a second
+//! instance's `P2` would become the profile of the next ordinary launch.
 
 use std::sync::OnceLock;
 
@@ -46,24 +36,17 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Whether this invocation is a game of its own rather than a request to the
-    /// launcher that may already be open.
-    ///
-    /// **This is what decides single-instance behaviour**, and it is deliberately
-    /// the *presence* of an instruction rather than the profile differing from
-    /// the one a running launcher has: the shell cannot ask a process it has not
-    /// forwarded to, and "run this profile" is meaningless as a request to
-    /// somebody else's window. A bare `cordial` or one that carries only a link
-    /// is still forwarded, which is how a click on the website reaches the
-    /// launcher that is open.
+    /// Whether this invocation is a game of its own rather than a request to a
+    /// launcher already open. The presence of an instruction decides it, since
+    /// the shell cannot ask a process it has not forwarded to. A bare `cordial`
+    /// or one with only a link is still forwarded.
     pub fn is_instance(&self) -> bool {
         self.play || self.profile.is_some()
     }
 
     /// The link `--place-id` stands for, in the one shape the engine has been
-    /// measured to act on. See `cordial_runtime::deeplink`: a `roblox-player:`
-    /// link is translated into exactly this, and a `placeId` on its own starts a
-    /// new server rather than joining one.
+    /// measured to act on; a `placeId` on its own starts a new server instead
+    /// of joining one (`cordial_runtime::deeplink`).
     pub fn place_link(&self) -> Option<String> {
         self.place_id.map(|id| format!("roblox://experiences/start?placeId={id}"))
     }
@@ -85,12 +68,9 @@ pub const HELP: &str = "  --profile NAME  Run this profile in this window only, 
                   saved. An unknown KEY lists the valid ones.
 ";
 
-/// Read the arguments after the program name.
-///
-/// Anything this does not recognise that begins with `-` is an error rather than
-/// being handed on as a link, because the alternative is `--palay` being
-/// reported as "ignoring the scheme" by a process that then opens a launcher the
-/// caller never wanted to see.
+/// Read the arguments after the program name. An unknown `-` argument is an
+/// error and not a link, so that `--palay` does not open a launcher the caller
+/// never wanted.
 pub fn parse(args: &[String]) -> Result<Cli, String> {
     let mut cli = Cli::default();
     let mut it = args.iter();

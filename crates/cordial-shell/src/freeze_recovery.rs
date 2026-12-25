@@ -1,20 +1,16 @@
 //! Recognising the signed-in startup freeze (#92) from the engine's own log,
-//! and deciding how many times to restart it.
+//! and deciding how often to restart.
 //!
-//! The frozen client logs `Forcing finalize` and then waits for a task nothing
-//! posts: no more output, no CPU, no exit. Healthy runs log `[Graphics]
-//! RenderView destroyed[1]` just before that line and frozen ones never do, and
-//! `~UgcExperienceController` follows a healthy one within about a tenth of a
-//! second (`docs/analysis/startup-freeze-capture.md`), so five seconds is a
-//! wide margin.
+//! A frozen client logs `Forcing finalize` and then nothing: no output, no CPU,
+//! no exit. A healthy run logs `[Graphics] RenderView destroyed[1]` before that
+//! line, and `~UgcExperienceController` within about 0.1 s after it
+//! (`docs/analysis/startup-freeze-capture.md`), so five seconds is a wide
+//! margin. Nothing is hooked: the engine writes this file into a directory
+//! Cordial made. The reader repeats `cordial_runtime::game_log`, whose crate
+//! depends on this one.
 //!
-//! Nothing is injected or hooked: the engine writes this file into a directory
-//! Cordial made. The reader repeats the idea of `cordial_runtime::game_log`,
-//! whose crate depends on this one.
-//!
-//! **This restarts a client; it does not fix the race.** The cause is still
-//! INFERRED (see the analysis note), and a recovery that works says nothing
-//! about whether the race is lost less often.
+//! Restarting does not fix the race, whose cause is still INFERRED, and a
+//! recovery says nothing about how often it is lost.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -35,11 +31,9 @@ const CONTROLLER_DESTROYED: &str = "~UgcExperienceController";
 /// How long a finalize may go without its destructor before it is called stuck.
 pub const FROZEN_AFTER: Duration = Duration::from_secs(5);
 
-/// How many times one press of Play is restarted before the shell gives up.
-/// Two, so a press makes at most three attempts. The freeze was one signed-in
-/// start in eight on the day it was measured; if starts were independent, which
-/// nobody has checked, three in a row would be about one in five hundred, and a
-/// fourth attempt would be a user watching a loop.
+/// Restarts per press of Play before giving up, so at most three attempts. How
+/// often a start freezes varied from none to most of them by setup
+/// (`docs/analysis/startup-freeze-capture.md`), so three can still all freeze.
 pub const MAX_RESTARTS: u32 = 2;
 
 /// How long the shell keeps reading a new client's log before it stops looking.
@@ -61,12 +55,9 @@ pub enum Scan {
     Healthy,
 }
 
-/// Read the log text so far.
-///
-/// Only the first `Forcing finalize` decides. A session that plays a game and
-/// leaves logs another one at teardown, with the render view long since
-/// released; that must not be able to turn a healthy session frozen, and a
-/// frozen one never gets that far.
+/// Read the log so far. Only the first `Forcing finalize` decides: a played
+/// session logs another at teardown, with the render view long released, and
+/// must not turn frozen.
 pub fn scan(log: &str) -> Scan {
     let mut render_view_released = false;
     let mut finalizing = false;
@@ -98,13 +89,10 @@ pub enum Verdict {
     Frozen,
 }
 
-/// Turns successive [`Scan`]s into a verdict, because "no destructor yet" only
-/// means frozen once it has been true for [`FROZEN_AFTER`].
-///
-/// `now` is time since the watch began, measured by the caller; this holds no
-/// clock so the five seconds can be tested without waiting for them. A
-/// decision, once made, stays made: a client declared frozen is being stopped
-/// and must not be un-declared by a destructor line that arrives while it dies.
+/// Turns successive [`Scan`]s into a verdict, since "no destructor yet" means
+/// frozen only after [`FROZEN_AFTER`]. `now` is time since the watch began, so
+/// tests need not wait. A decision stays made: a client being stopped must not
+/// be un-declared by a destructor line printed as it dies.
 #[derive(Debug, Default)]
 pub struct Watch {
     finalizing_since: Option<Duration>,
@@ -180,11 +168,9 @@ pub fn enabled(no_restart: Option<&str>) -> bool {
     !matches!(no_restart, Some("1") | Some("true") | Some("yes"))
 }
 
-/// Where the engine writes its logs for this profile.
-///
-/// The same layout `cordial_runtime::profile::engine_data` builds from the
-/// client's side, including its `CORDIAL_FILES_DIR` override, which the client
-/// inherits from the shell's environment.
+/// Where the engine writes its logs for this profile, matching
+/// `cordial_runtime::profile::engine_data`, including `CORDIAL_FILES_DIR`,
+/// which the client inherits.
 pub fn logs_dir(profile_dir: &Path, build: crate::profile::Build) -> PathBuf {
     std::env::var_os("CORDIAL_FILES_DIR")
         .map(PathBuf::from)
@@ -192,12 +178,9 @@ pub fn logs_dir(profile_dir: &Path, build: crate::profile::Build) -> PathBuf {
         .join("files/appData/logs")
 }
 
-/// The newest `*.log` in `dir` written at or after `since`.
-///
-/// The `since` is what stops a relaunch reading the log of the client it just
-/// stopped: that file is the newest in the directory and is, by construction,
-/// the frozen shape, so without it every restart would be judged frozen on the
-/// first poll.
+/// The newest `*.log` in `dir` written at or after `since`. Without `since`, a
+/// relaunch would read the frozen log of the client it just stopped and be
+/// judged frozen at once.
 fn newest_log_since(dir: &Path, since: SystemTime) -> Option<PathBuf> {
     let mut best: Option<(SystemTime, PathBuf)> = None;
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
@@ -220,12 +203,9 @@ fn newest_log_since(dir: &Path, since: SystemTime) -> Option<PathBuf> {
 /// healthy one a few thousand; the cap is for a log that is not either.
 const READ_CAP: u64 = 8 * 1024 * 1024;
 
-/// Debug builds only: read this file instead of the engine's log.
-///
-/// A freeze is one signed-in start in eight and a test of the supervision path
-/// cannot wait for one, so a debug shell takes the log from a file that a test
-/// writes the frozen shape into. It is compiled out of release builds so a
-/// shipped shell has no way to be told a client is frozen when it is not.
+/// Debug builds only: read this file instead of the engine's log, so tests can
+/// produce a freeze. Compiled out of release builds, so a shipped shell cannot
+/// be told a client is frozen when it is not.
 #[cfg(debug_assertions)]
 fn test_log() -> Option<PathBuf> {
     std::env::var_os("CORDIAL_FREEZE_TEST_LOG").map(PathBuf::from)
@@ -273,10 +253,9 @@ impl Supervisor {
     }
 }
 
-/// Ask a client the shell started to exit, `SIGTERM` first.
-///
-/// Refuses a pid that is not `cordial-run`, next to the `kill` rather than at
-/// the call site, for the same reason `profile::Holder::ask_to_stop` does.
+/// Ask a client the shell started to exit, with `SIGTERM`. Refuses a pid that
+/// is not `cordial-run`, next to the `kill` rather than at the call site, as
+/// `profile::Holder::ask_to_stop` does.
 pub fn terminate(pid: u32) -> Result<(), String> {
     signal(pid, libc::SIGTERM)
 }

@@ -276,10 +276,8 @@ fn m1_qsort_nested_three_levels_matches_native() {
     println!("M1 nested qsort/strlen: 1000/1000 identical to native; Jits on this thread: {}", thread_jit_count());
 }
 
-/// Design §3.1's fixed mapping, spelled as a type list for the same builder:
-/// x0..x7 as integers (x6, x7 onto the SysV stack), v0..v7, then the one
-/// guest stack word this call has, appended after x6 and x7. Given the right
-/// stack-word count, which is the most a descriptor could add to it.
+/// Design §3.1's fixed mapping as a type list: x0..x7 as integers, v0..v7, then
+/// this call's one guest stack word.
 const FIXED: [Ty; 17] = {
     let mut t = [Ty::I64; 17];
     let mut i = 8;
