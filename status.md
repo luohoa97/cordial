@@ -76,7 +76,10 @@ continues in the older notes they link.
   text from the crash page. A start that freezes is restarted by itself, up to
   twice.
 - **The "press and hold" check when signing in may not respond**, mostly on
-  NVIDIA. Use quick login, or sign in on Cordial (rosemary).
+  NVIDIA, or may keep asking you to try again. Use quick login, or sign in on
+  Cordial (rosemary). To report it, close the check first, then use **Report a
+  Problem → Save logs…** and add the file to an issue. It says how each press
+  went and whether the check was completed.
 - **Roblox's web windows do not open on X11**, including inside gamescope. That
   covers some sign-in checks and pages such as Marketplace. Sign in once from a
   Wayland session.
