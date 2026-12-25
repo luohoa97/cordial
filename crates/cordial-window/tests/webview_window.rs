@@ -27,6 +27,70 @@ fn ask(page: &webkit6::WebView, script: &str) -> String {
     answer.expect("the page never answered")
 }
 
+/// Keeps the text of every log line.
+struct Lines(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl tracing::Subscriber for Lines {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Message<'a>(&'a mut String);
+        impl tracing::field::Visit for Message<'_> {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    *self.0 = format!("{value:?}");
+                }
+            }
+        }
+        let mut line = String::new();
+        event.record(&mut Message(&mut line));
+        self.0.lock().unwrap().push(line);
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// WebKit's own setting for this prints nothing for a session kept in memory,
+/// and said nothing about it.
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn web_windows_log_the_console_when_asked_to() {
+    std::env::set_var("CORDIAL_WEBVIEW_CONSOLE_LOG", "1");
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    tracing::subscriber::set_global_default(Lines(lines.clone())).expect("the only subscriber");
+    adw::init().unwrap();
+    let window = gtk4::Window::new();
+    window.present();
+    let request = cordial_window::webview::WindowRequest { url: "about:blank".into(), ..Default::default() };
+    let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows about:blank");
+    page_in(&dialog).load_html(
+        r#"<meta http-equiv="Content-Security-Policy" content="img-src 'none'"><body>
+        <script>console.log("first", { answer: 42 }); console.error("two\nlines"); Promise.reject(new Error("rejected"));</script>
+        <script>missing();</script>
+        <iframe srcdoc="<script>console.warn('from a frame')</script>"></iframe>
+        <img src="https://www.roblox.com/x.png">"#,
+        Some("https://www.roblox.com/"),
+    );
+    for wanted in [
+        r#""log at www.roblox.com: first {\"answer\":42}""#,
+        r#""error at www.roblox.com: two\nlines""#,
+        r#""unhandled rejection at www.roblox.com: Error: rejected"#,
+        r#""uncaught at www.roblox.com: ReferenceError"#,
+        r#""warn at about:: from a frame""#,
+        r#""refused by the page's policy at www.roblox.com: img-src https://www.roblox.com/x.png""#,
+    ] {
+        let said = || lines.lock().unwrap().iter().any(|line| line.contains(wanted));
+        run(5, said);
+        assert!(said(), "no {wanted} in {:#?}", lines.lock().unwrap());
+    }
+}
+
 /// Close a web window, and fail if it or its page is still there afterwards.
 fn close_and_expect_freed(dialog: adw::Dialog, what: &str) {
     let view = page_in(&dialog);
