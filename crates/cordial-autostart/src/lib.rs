@@ -106,8 +106,11 @@ pub fn quote(word: &str) -> String {
     out
 }
 
-/// The autostart file's text.
+/// The autostart file's text. `exec` is a command line as [`quote`] makes it;
+/// its backslashes are doubled here because the file's string escapes are undone
+/// before the quoting is read.
 pub fn entry_text(exec: &str) -> String {
+    let exec = exec.replace('\\', "\\\\");
     format!(
         "[Desktop Entry]\nType=Application\nName=Cordial\nComment=Opens Cordial when you log in\n\
          Exec={exec}\nIcon=io.github.luohoa97.Cordial\nTerminal=false\nNoDisplay=true\n\
