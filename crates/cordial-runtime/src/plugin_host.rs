@@ -36,8 +36,9 @@ impl HostEnv for AndroidEnv {
         crate::game_log::session_state()
     }
 
-    fn register_overlay(&self, id: &str, dir: PathBuf) {
+    fn register_overlay(&self, id: &str, dir: PathBuf) -> Result<(), String> {
         crate::android::asset::register_plugin_root(id, dir);
+        Ok(())
     }
 
     fn unregister_overlay(&self, id: &str) {
@@ -111,7 +112,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("textures")).unwrap();
         std::fs::write(dir.join("textures/wood.png"), b"fake texture bytes").unwrap();
 
-        AndroidEnv.register_overlay("themer", dir.clone());
+        AndroidEnv.register_overlay("themer", dir.clone()).unwrap();
         assert_eq!(crate::android::asset::explain("textures/wood.png"), Some("plugin:themer".to_string()));
 
         AndroidEnv.unregister_overlay("themer");

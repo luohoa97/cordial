@@ -322,8 +322,10 @@ pub fn register_static_overlays() -> usize {
             if !overlay.is_dir() {
                 continue;
             }
-            env().register_overlay(&id, overlay);
-            registered += 1;
+            match env().register_overlay(&id, overlay) {
+                Ok(()) => registered += 1,
+                Err(e) => tracing::warn!(target: "plugin", "{id}: overlay/ not applied: {e}"),
+            }
         }
     }
     registered

@@ -162,7 +162,7 @@ impl Capability {
                 "Replace Roblox's own textures, sounds, fonts and models with files it supplies. \
                  Nothing is written into Roblox's files and removing the plugin puts the originals \
                  back. Replacing a model can change more than appearance, and Cordial does not \
-                 check which is which."
+                 check which is which. It does not work with the macOS client."
             }
             Capability::SettingsRead => "Read what it previously saved for itself. Its own data only.",
             Capability::SettingsWrite => {

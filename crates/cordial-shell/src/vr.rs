@@ -261,9 +261,9 @@ pub fn resolve(setting: Option<&str>, places: &Places) -> Chosen {
     }
 }
 
-/// Whether a WiVRn server is running, by its process name in `/proc`: the
-/// same way `profile::a_client_is_running` asks about `cordial-run`, and for
-/// the same reason -- a record kept here could be stale, `/proc` cannot.
+/// Whether a WiVRn server is running, by its process name in `/proc`. As in
+/// `profile::a_client_is_running`, a record kept here could be stale and `/proc`
+/// cannot.
 pub fn wivrn_server_running() -> bool {
     process_running_in(Path::new("/proc"), "wivrn-server")
 }

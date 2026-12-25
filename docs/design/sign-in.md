@@ -984,7 +984,7 @@ received it, printed it in full, and dropped it. **Printing it in full was also
 a privacy defect** — a real person's username and user id went to stderr on
 every sign-in — and that line now reports the payload's size and nothing else.
 
-`DID_LOG_OUT` and `LUA_UNAUTHORIZED_LOG_OUT` clear the stored identity.
+`DID_LOG_OUT` and `LUA_UNAUTHORIZED_LOG_OUT` clear the stored identity and cookies.
 `DID_SIGN_UP` and `DID_SWITCH_ACCOUNT` are routed through the same parse.
 **Those four are INFERRED**: they are strings in `libroblox.so` next to
 `DID_LOG_IN`, `POST_PURCHASE` and `UNREAD_COUNT`, and none has been observed

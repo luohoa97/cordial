@@ -63,12 +63,26 @@ impl HostEnv for SessionEnv {
         self.tracker.state()
     }
 
-    /// Nothing to overlay on this runtime, so `assets.override` answers `ok` and
-    /// nothing happens: `cordial-rosemary` offers no `assets.overlay.set`.
-    fn register_overlay(&self, _id: &str, _dir: PathBuf) {}
+    /// Refused: `cordial-rosemary` offers no `assets.overlay.set`, and only the
+    /// user's own overlay folder is staged, before launch (`mac_stage`).
+    fn register_overlay(&self, _id: &str, _dir: PathBuf) -> Result<(), String> {
+        Err("the macOS client cannot replace assets from a plugin, so nothing was registered".to_string())
+    }
     fn unregister_overlay(&self, _id: &str) {}
 
     /// Nothing mirrors: the launcher's own channel to the runtime is the
     /// protocol this session consumes, so there is no second one to feed.
     fn mirror_core_event(&self, _name: &str, _payload: &serde_json::Value) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_asset_overlay_is_refused_rather_than_accepted_and_dropped() {
+        let env = SessionEnv::new(PathBuf::new(), Arc::new(Tracker::default()));
+        let why = env.register_overlay("themer", PathBuf::from("overlay")).expect_err("nothing would serve it");
+        assert!(why.contains("nothing was registered"), "{why}");
+    }
 }
