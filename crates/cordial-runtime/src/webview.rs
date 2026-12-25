@@ -711,10 +711,10 @@ extern "C" fn on_open_window(json: *const c_char) {
             );
             match PRESENTER.get() {
                 Some(present) => present(request),
+                // Only between `arm` and `set_presenter` in the loader.
                 None => tracing::warn!(
                     target: "webview",
-                    "no presenter installed; nothing will render this window. See \
-                     `set_presenter`'s doc in this module for the one remaining call site."
+                    "openWindow arrived before a presenter was installed; the window is dropped"
                 ),
             }
         }
