@@ -105,15 +105,24 @@ pub(super) fn sign_in_with(
     }
     // A keyring login leaves nothing in the profile. If no client ever started
     // there and the keyring were locked next time, it would pass for unused.
+    let marker = dir.join(SIGNED_IN_HERE);
+    let first = !marker.exists();
     if store == Store::Keyring {
-        std::fs::write(dir.join(SIGNED_IN_HERE), "")?;
+        std::fs::write(&marker, "")?;
     }
     let kept = save_both(store, dir, login, ask);
     if kept.is_err() {
+        let mut gone = true;
         for kind in [Kind::Cookies, Kind::Identity] {
             if let Err(e) = erase_with(store, dir, kind, ask) {
+                gone = false;
                 tracing::warn!(target: "secrets", "{}: half a sign-in could not be removed ({e})", kind.name());
             }
+        }
+        // Nothing was kept, so the profile is as unused as it was. With the marker
+        // left, a second try while the keyring is locked would be refused.
+        if store == Store::Keyring && first && gone {
+            let _ = std::fs::remove_file(&marker);
         }
     }
     kept
