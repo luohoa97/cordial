@@ -53,9 +53,9 @@ without one still loads, so nothing written before this existed stopped working
 — but a plugin cannot be published or depended upon without it.
 
 `dependencies` names **other Cordial plugins**, by id. It is not npm's field
-under another roof: if you also need a JavaScript package, that is your
-`deno.json`'s business and Cordial neither reads nor validates it. One key
-cannot honestly mean both, and you may well need both.
+under another roof. A JavaScript package has to be bundled into your module:
+Cordial starts Deno without `deno.json`, npm or remote imports, and refuses a
+plugin that imports a file from outside its own folder.
 
 A requirement is written in one of exactly two forms, and a bare version is
 refused:
