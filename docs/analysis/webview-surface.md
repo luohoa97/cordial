@@ -762,6 +762,12 @@ nothing is added to the page.
   page's own bridge messages, which only arrive with the native-bridge
   User-Agent (section 10).
 
+A sign-in check that was shown or invalidated, had a press of a second or more
+and was never completed also puts a bar under the game when its window closes,
+naming Quick Sign-in. Not for a window opened signed in, and not after clicks
+only. Tried in a signed-out client against a stand-in page sending the same
+bridge messages, never against a real refusal.
+
 Measured on WebKitGTK 2.54.6 against a local stand-in for the page, with a frame
 from another host: requests from the frame and `navigator.sendBeacon` are both
 seen. Not tried against a real check.

@@ -367,7 +367,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // for the bridge is wherever it ended up rather than where it started.
     install_navigation_policy(&view);
     install_nav_probe(&view);
-    install_window_report(&view);
+    install_window_report(&view, request.roblox_session_cookie.is_some());
 
     // `window.open()` and `target="_blank"` build nothing unless `create` is
     // answered. `Clone::clone(parent)`, because `parent.clone()` would copy
@@ -1179,6 +1179,7 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
 #[derive(Default)]
 struct WindowReport {
     opened: Option<std::time::Instant>,
+    signed_in: bool,
     presses: u32,
     releases: u32,
     holds: u32,
@@ -1238,6 +1239,16 @@ impl WindowReport {
 /// in two minutes, which nothing in it said.
 static CHECKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Set when a window closes on a sign-in check that refused a real hold.
+static SIGN_IN_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the web window that just closed held a sign-in check that never let
+/// a person through although they held its button. Says so once. For a `closed`
+/// handler connected after [`open`] returned, which runs after its own.
+pub fn take_sign_in_refused() -> bool {
+    SIGN_IN_REFUSED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 thread_local! {
     // ponytail: one report per process, which is one window at a time in
     // practice (`CURRENT_DIALOG`); a second `open` before the first closes
@@ -1294,9 +1305,10 @@ fn host_of(uri: &str) -> String {
 }
 
 /// Start [`WindowReport`] for `view`, and wire the observers that fill it.
-fn install_window_report(view: &webkit6::WebView) {
+fn install_window_report(view: &webkit6::WebView, signed_in: bool) {
     REPORT.with(|r| {
-        *r.borrow_mut() = Some(WindowReport { opened: Some(std::time::Instant::now()), ..Default::default() })
+        *r.borrow_mut() =
+            Some(WindowReport { opened: Some(std::time::Instant::now()), signed_in, ..Default::default() })
     });
 
     // At realize, because the GTK renderer is chosen with the window.
@@ -1464,7 +1476,14 @@ fn finish_window_report() {
         (None, 0) => "responsive throughout".into(),
         (None, n) => format!("stopped responding {n} time(s)"),
     };
-    let check = check_outcome(&r.bridge, r.presses).map(|outcome| {
+    let check = check_outcome(&r.bridge);
+    // Signed in already, a check guards something else and there is no sign-in
+    // to find another way round.
+    if !r.signed_in && check.is_some_and(|c| c.refused_a_hold(r.longest_hold)) {
+        SIGN_IN_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    let check = check.map(|outcome| {
+        let outcome = outcome.describe(r.presses);
         let nth = CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let mut providers = Counts::new();
         r.hosts.iter().filter_map(|(host, _)| check_provider(host)).for_each(|p| bump(&mut providers, p.into()));

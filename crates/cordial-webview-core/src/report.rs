@@ -96,6 +96,9 @@ impl Refusals {
     }
 }
 
+/// A press at least this long is someone holding a button, not a click.
+const HELD: Duration = Duration::from_secs(1);
+
 /// One press, from the moment it reached the view until the next one.
 pub struct Hold {
     pub number: u32,
@@ -115,10 +118,7 @@ pub struct Hold {
 impl Hold {
     /// Clicks are only counted. A press that was cut short is told in full.
     pub fn worth_a_line(&self) -> bool {
-        self.length >= Duration::from_secs(1)
-            || self.lost_focus
-            || self.left_view
-            || self.ended.is_some_and(|how| how != "released")
+        self.length >= HELD || self.lost_focus || self.left_view || self.ended.is_some_and(|how| how != "released")
     }
 
     pub fn describe(&self) -> String {
@@ -138,22 +138,49 @@ impl Hold {
     }
 }
 
+/// The last step of a security check that the page told the app about.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Check {
+    Started,
+    Shown,
+    Invalidated,
+    Completed,
+}
+
 /// How a security check ended, from the names of the bridge messages the page
 /// sent. `None` when the page never mentioned one.
-pub fn check_outcome(bridge: &[(String, u32)], presses: u32) -> Option<String> {
+pub fn check_outcome(bridge: &[(String, u32)]) -> Option<Check> {
     let said = |name: &str| bridge.iter().any(|(k, _)| k.contains(name));
     if !said("(challenge") && !said("(Captcha") {
         return None;
     }
     Some(if said("(challengeCompleted)") || said("(CaptchaSuccess)") {
-        format!("completed, presses {presses}")
+        Check::Completed
     } else if said("(challengeInvalidated)") {
-        format!("invalidated by the page, never completed, presses {presses}")
+        Check::Invalidated
     } else if said("(challengeDisplayed)") || said("(CaptchaShown)") {
-        format!("shown, never completed, presses {presses}")
+        Check::Shown
     } else {
-        "started, never shown".into()
+        Check::Started
     })
+}
+
+impl Check {
+    pub fn describe(self, presses: u32) -> String {
+        match self {
+            Check::Completed => format!("completed, presses {presses}"),
+            Check::Invalidated => format!("invalidated by the page, never completed, presses {presses}"),
+            Check::Shown => format!("shown, never completed, presses {presses}"),
+            Check::Started => "started, never shown".into(),
+        }
+    }
+
+    /// Whether whoever closed the window held the check's button and was still
+    /// not let through, and so may want another way to sign in. A click is not
+    /// enough: closing a pop-up on the page is one too.
+    pub fn refused_a_hold(self, longest_hold: Duration) -> bool {
+        matches!(self, Check::Shown | Check::Invalidated) && longest_hold >= HELD
+    }
 }
 
 #[cfg(test)]
@@ -212,7 +239,7 @@ mod tests {
     fn the_outcome_follows_the_last_step_the_page_reported() {
         let step = |names: &[&str]| {
             let bridge: Vec<String> = names.iter().map(|n| format!("Navigation.navigateToFeature({n})")).collect();
-            check_outcome(&counts(&bridge.iter().map(String::as_str).collect::<Vec<_>>()), 2)
+            check_outcome(&counts(&bridge.iter().map(String::as_str).collect::<Vec<_>>())).map(|c| c.describe(2))
         };
         assert_eq!(step(&[]), None);
         assert_eq!(step(&["Home"]), None);
@@ -226,6 +253,19 @@ mod tests {
         );
         assert_eq!(step(&["challengeDisplayed", "challengeCompleted"]).as_deref(), Some("completed, presses 2"));
         assert_eq!(step(&["CaptchaShown", "CaptchaSuccess"]).as_deref(), Some("completed, presses 2"));
+    }
+
+    #[test]
+    fn only_a_hold_that_a_shown_check_refused_asks_for_a_hint() {
+        let held = Duration::from_secs(8);
+        for (check, hint) in
+            [(Check::Started, false), (Check::Shown, true), (Check::Invalidated, true), (Check::Completed, false)]
+        {
+            assert_eq!(check.refused_a_hold(held), hint, "{check:?}");
+            // Closed without a press, or after no more than a click.
+            assert!(!check.refused_a_hold(Duration::ZERO), "{check:?}");
+            assert!(!check.refused_a_hold(Duration::from_millis(300)), "{check:?}");
+        }
     }
 
     #[test]

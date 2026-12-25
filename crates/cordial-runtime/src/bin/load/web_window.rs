@@ -1,5 +1,11 @@
 //! Where the engine's `openWindow` goes: an in-app web view, or the browser.
 
+/// Said under the login screen after a check refused someone who held its button.
+/// It must not promise that the other way works: it can ask for a check too.
+#[cfg(feature = "webview")]
+const SIGN_IN_REFUSED: &str = "Roblox's check did not let you through. You can try Quick Sign-in on the login screen, \
+     with a device where you are already signed in.";
+
 /// Install what an `openWindow` message is handed to. Called from the GTK thread;
 /// the engine publishes from its own, so each closure hops back.
 #[cfg(feature = "webview")]
@@ -33,6 +39,10 @@ pub(crate) fn install_webview_presenter() {
                     dialog.connect_closed(move |_| {
                         host.webview_dialog_closed();
                         cordial_runtime::webview::report_window_closed();
+                        if cordial_window::webview::take_sign_in_refused() {
+                            tracing::info!(target: "webview", "the check was not passed; naming Quick Sign-in in the game window");
+                            host.notice(SIGN_IN_REFUSED);
+                        }
                     });
                 }
                 None => tracing::warn!(
