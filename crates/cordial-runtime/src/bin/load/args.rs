@@ -125,11 +125,13 @@ env:
                                      window manager for fullscreen
   CORDIAL_COMPOSITOR_BYPASS=1        X11: set _NET_WM_BYPASS_COMPOSITOR
                                      while fullscreen (off by default)
-  CORDIAL_RESOLUTION=<w>x<h>         render resolution (default 1280x720);
+  CORDIAL_RESOLUTION=<w>x<h>         window size before the display's scale is
+                                     applied (default 1280x720);
                                      CORDIAL_FULLSCREEN overrides it
   CORDIAL_DPI_SCALE=<f>              UI density Roblox lays out against, in
                                      physical pixels per dp. Defaults to the
-                                     Wayland output's scale (1.0 on X11)
+                                     Wayland output's scale, or on X11 to the
+                                     desktop's Xft.dpi over 96
   CORDIAL_RENDER_SCALE=<f>|<n>%      Wayland: pixels rendered per logical
                                      pixel, or a percentage of the output's own
                                      scale, which is what Settings sends.
