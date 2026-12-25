@@ -204,6 +204,15 @@ fn chat_channels_and_session_narration_are_replaced_whole() {
 }
 
 #[test]
+fn chat_on_dynamic_and_synced_channels_is_withheld_too() {
+    let r = redactor();
+    for channel in ["[DFLog::TextChatFiltering]", "[DFLog::FilterAndTranslateChatMessage]", "[SFLog::Chat]"] {
+        let line = format!("12:00:00.000 {channel} my address is 1 Main St");
+        assert_eq!(r.redact_line(&line), format!("12:00:00.000 {channel} (message withheld)"));
+    }
+}
+
+#[test]
 fn the_machine_owner_and_profile_names_are_not_in_paths() {
     let r = redactor();
     let out = r.redact_line(
