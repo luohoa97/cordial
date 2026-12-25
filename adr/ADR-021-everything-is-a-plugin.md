@@ -299,6 +299,8 @@ because the session was short. **Stale is a defect; unrequested is an
 observation**, and the report says so in those terms rather than presenting a
 count.
 
+`CORDIAL_COUNT_GL` lists unrequested files at the end of a run.
+
 Unrequested carries an honest caveat that is stated wherever it is shown: a
 60-second launch that never joins an experience will call almost everything
 unrequested. It is a strong signal after a real session and a misleading one

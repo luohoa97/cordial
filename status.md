@@ -21,7 +21,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Loading `libroblox.so` natively | Works | The engine is extracted once and reused; only a new Roblox build re-extracts |
 | App shell | Works | Reaches `APP_READY (Landing)` |
 | Rendering | Works | Vulkan, or OpenGL ES where the compositor cannot show Vulkan ([ADR-061](/adr/ADR-061-vulkan-is-withheld-where-the-compositor-has-no-dmabuf)); on Wayland and X11 |
-| High-resolution displays | Works | On a scaled Wayland desktop Roblox draws at your screen's full resolution, since 0.37.0. If games got slower, lower [Render scale](/settings#render-scale) |
+| High-resolution displays | Works | On a scaled Wayland desktop Roblox draws at your screen's full resolution, since 0.37.0. On X11 it follows [`Xft.dpi`](/fastflags#if-the-interface-looks-coarse). If games got slower, lower [Render scale](/settings#render-scale) |
 | Networking and HTTPS | Works | |
 | Loading into an experience | Works | World, avatar and UI render, signed in. Also from a game's Servers list and into a private server |
 | Search and join from the launcher | Works | By name, game link or place ID, and the last games you played ([Join a game from the launcher](/join-box)) |

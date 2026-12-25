@@ -221,15 +221,11 @@ A HiDPI display means more pixels to draw: four times as many at 200% (about thr
 
 Roblox reads the interface size once, at launch. If you drag the window to a display with a different scale, the interface changes size until you restart Cordial.
 
-X11 has no display scale to follow, so raise the resolution and the interface density together. For a direct `cordial-run` launch:
+On X11 Cordial follows the scale your desktop publishes as `Xft.dpi`, where 96 is 100% and 192 is 200%. To see yours, run `xrdb -query | grep Xft.dpi`. If your desktop sets none, add `Xft.dpi: 192` to `~/.Xresources`, run `xrdb -merge ~/.Xresources` and restart Cordial. X11 has one scale for all monitors.
 
-```bash
-CORDIAL_MONITOR=1 CORDIAL_RESOLUTION=1920x1200 CORDIAL_DPI_SCALE=1.75 \
-cordial-run --lib-dir /path/to/lib/x86_64 --apk /path/to/base.apk \
-  --host-libc --game-activity --run 30
-```
+If you use X11 programs on a Wayland desktop that enlarges them itself, `Xft.dpi` stays at 96 and the game is blurry. Run Cordial on Wayland there.
 
-`CORDIAL_DPI_SCALE` works on Wayland too. On its own it makes the interface larger, not sharper.
+`CORDIAL_DPI_SCALE` overrides the interface size on both. On its own it makes the interface larger, not sharper.
 
 ## If edges look jagged
 
