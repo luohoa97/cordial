@@ -21,9 +21,10 @@
    Plugins and FastFlags. Report was the one page that was not a setting.
    The entry points are the main menu's "Report a Problem", the About dialog,
    and the launcher notice.
-4. **The launcher shows a notice when the game will open on X11.** An
-   `AdwBanner`: "X11 support is buggy. If something goes wrong, try Wayland."
-   with a Report a Problem button. "Will open on X11" is the loader's own rule,
+4. **The launcher shows a notice when the game will open on X11.** A warning
+   icon in the header bar, whose tooltip says X11 support is buggy and which
+   opens Report a Problem. Until 2026-12-24 it was an `AdwBanner`, which took a
+   row of the window on every start. "Will open on X11" is the loader's own rule,
    `cordial_runtime::android::backend()`: `CORDIAL_X11` set, or no
    `WAYLAND_DISPLAY`. `x11_notice::uses_x11` repeats it over the same two
    variables, and the two must be changed together. (Since the doctor states

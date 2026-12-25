@@ -301,11 +301,6 @@ pub fn build(
     // Above the page rather than inside it, so a queued join reads as about the
     // window.
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    // Above the join banner: it is about the whole session and standing, where
-    // a queued join is about one click. Not revealed on Wayland, so the
-    // launcher there is unchanged.
-    let x11_notice = crate::x11_notice::build(crate::x11_notice::running_on_x11());
-    body.append(&x11_notice);
     body.append(join.banner());
     body.append(&page);
     toasts.set_child(Some(&body));
@@ -331,13 +326,14 @@ pub fn build(
     let host = HostWindow::new(&cordial_shell::host_window::title(), initial_width, initial_height, &toasts);
 
     host.header().pack_end(&primary_menu_button());
+    host.header().pack_end(&crate::x11_notice::build(crate::x11_notice::running_on_x11()));
     // The profile, at the start of the header bar, opposite the menu: the
     // context the window is acting in, rather than an action on it.
     host.header().pack_start(&profile_button);
     // The page says the version. The window's real title keeps the commit too,
     // for the task switcher and for a bug report.
     host.header().set_show_title(false);
-    let refresh_profile_row = follow_header_bar(&host, &page, x11_notice, join.banner().clone(), refresh_profile_row);
+    let refresh_profile_row = follow_header_bar(&host, &page, join.banner().clone(), refresh_profile_row);
 
     let window = host.window().clone().downcast::<adw::Window>().expect("the launcher draws its own bar");
     // `HostWindow` is deliberately application-less — the runtime has no
@@ -459,12 +455,11 @@ fn primary_menu_button() -> gtk::MenuButton {
 }
 
 /// Put the page under the header bar when its layout asks for that, and keep it
-/// there as banners and the bar come and go. Returns `refresh_profile_row` with
+/// there as the join banner and the bar come and go. Returns `refresh_profile_row` with
 /// the same re-check added to it.
 fn follow_header_bar(
     host: &HostWindow,
     page: &crate::landing::Page,
-    x11_notice: adw::Banner,
     join_banner: adw::Banner,
     refresh_profile_row: Rc<dyn Fn()>,
 ) -> Rc<dyn Fn()> {
@@ -473,12 +468,12 @@ fn follow_header_bar(
     // The page also hears here of a waiting link, which changes what its Play does.
     host.header().add_css_class("launcher-bar");
     let under_the_bar: Rc<dyn Fn()> = {
-        let (toolbar, page, banners) = (host.toolbar().clone(), page.clone(), [x11_notice, join_banner.clone()]);
+        let (toolbar, page, banner) = (host.toolbar().clone(), page.clone(), join_banner.clone());
         Rc::new(move || {
-            let under = page.goes_under_the_bar() && !banners.iter().any(|banner| banner.is_revealed());
+            let under = page.goes_under_the_bar() && !banner.is_revealed();
             toolbar.set_extend_content_to_top_edge(under);
             page.set_top(if under { toolbar.top_bar_height() } else { 0 });
-            page.set_link_waiting(banners[1].is_revealed());
+            page.set_link_waiting(banner.is_revealed());
         })
     };
     under_the_bar();

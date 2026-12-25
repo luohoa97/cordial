@@ -5,18 +5,14 @@
 //! `GDK_BACKEND=x11` over Wayland still runs the game on Wayland. [`uses_x11`]
 //! applies the loader's rule.
 
-use libadwaita as adw;
-use libadwaita::prelude::*;
+use gtk4 as gtk;
+use gtk4::prelude::*;
 
-/// The action the banner's button and the primary menu share.
+/// The action the notice and the primary menu share.
 pub const REPORT_ACTION: &str = "win.report";
 
-/// The message. Short: a banner is a strip above the launcher, not a page.
-pub const TEXT: &str = "X11 support is buggy. If something goes wrong, try Wayland.";
-
-/// The one control on the banner. It opens Cordial's own report screen, not a
-/// web page: the diagnostics block is what makes the report worth reading.
-pub const BUTTON: &str = "Report a Problem";
+/// The tooltip, which is also what a screen reader says.
+pub const TEXT: &str = "X11 support is buggy. If something goes wrong, try Wayland, or click to report a problem.";
 
 /// Whether the game will open on X11. Takes presence rather than reading the
 /// process-wide environment, so it can be tested.
@@ -32,31 +28,20 @@ pub fn running_on_x11() -> bool {
     uses_x11(std::env::var_os("CORDIAL_X11").is_some(), cordial_shell::gamescope::wayland_usable_here())
 }
 
-/// What the banner says, if anything, split from the widget to be tested
-/// without `gtk::init`.
-pub fn banner_text(x11: bool) -> Option<&'static str> {
-    x11.then_some(TEXT)
-}
-
-/// The banner, revealed only when `x11` is true. It is always built and takes
-/// no room while hidden, which keeps the launcher the same on Wayland.
-pub fn build(x11: bool) -> adw::Banner {
-    let banner = adw::Banner::new(banner_text(x11).unwrap_or(""));
-    banner.set_button_label(Some(BUTTON));
-    banner.set_action_name(Some(REPORT_ACTION));
-    banner.set_revealed(x11);
-    banner
+/// An icon for the header bar, shown only when `x11` is true. Not a banner: that
+/// took a row of the window on every start, for something there is often no way
+/// to change.
+pub fn build(x11: bool) -> gtk::Button {
+    let button = gtk::Button::from_icon_name("dialog-warning-symbolic");
+    button.set_tooltip_text(Some(TEXT));
+    button.set_action_name(Some(REPORT_ACTION));
+    button.set_visible(x11);
+    button
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_notice_shows_under_x11_and_only_there() {
-        assert_eq!(banner_text(true), Some(TEXT));
-        assert_eq!(banner_text(false), None);
-    }
 
     /// The button has to reach the same screen the menu does, so the action it
     /// names is the one `window.rs` registers. A rename that missed one side
@@ -64,6 +49,5 @@ mod tests {
     #[test]
     fn the_button_names_the_report_action() {
         assert_eq!(REPORT_ACTION, "win.report");
-        assert!(TEXT.len() < 80, "a banner is one line: {TEXT}");
     }
 }
