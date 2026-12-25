@@ -26,7 +26,7 @@ of them. `cordial-run --help` lists the translator's own beside the rest.
 |---|---|
 | `CORDIAL_NO_VK_LIVE=1` | Forwards a second destroy of an image view or swapchain to the driver; NVIDIA faults on it during a rejoin. |
 | `CORDIAL_XR_SWAPCHAIN_AS_ASKED=1` | Creates the eye swapchain in the engine's UNORM format instead of its sRGB twin (design §9.7). |
-| `CORDIAL_XR_PARALLEL_VIEWS=1` | Gives the engine two eyes with one orientation and the same vertical angles, as a Quest does, instead of the runtime's own. A diagnostic for a double image, off by default; not yet run on a headset. |
+| `CORDIAL_XR_PARALLEL_VIEWS=0` | Gives the engine the runtime's own two eyes. By default it gets them with one orientation and the same vertical angles, as a Quest does; without that a Steam Frame on SteamVR showed a double image ([#154](https://github.com/luohoa97/cordial/issues/154)). |
 | `CORDIAL_XR_HAPTIC_COALESCE=0` | Forwards every haptic call, including repeats of a vibration still playing. |
 | `CORDIAL_XR_HAPTIC_HOLD_MS=<n>` | Answers identical haptic repeats within `n` ms in the bridge; a diagnostic, off by default. |
 
