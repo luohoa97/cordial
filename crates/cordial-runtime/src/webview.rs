@@ -1266,7 +1266,10 @@ pub fn page_theme(app_storage: &str) -> &'static str {
 /// shim to ask.
 pub fn window_user_agent(native_bridge: bool, engine_ua: Option<String>, browser: &str) -> Option<String> {
     if !native_bridge {
-        return engine_ua;
+        // The `roblox-app` identity's is a bare app token, and a site that looks for
+        // a browser takes that for a crawler: the developer forum answers with its
+        // text-only page.
+        return engine_ua.map(|ua| if ua.starts_with("Mozilla/") { ua } else { format!("{browser} {ua}") });
     }
     match engine_ua.as_deref().and_then(|ua| native_bridge_user_agent(ua, browser)) {
         Some(ua) => {
@@ -1655,6 +1658,10 @@ mod tests {
         assert_eq!(window_user_agent(true, Some("no version".into()), BROWSER_UA).as_deref(), Some("no version"));
         assert_eq!(window_user_agent(true, None, BROWSER_UA), None);
         assert_eq!(window_user_agent(false, None, BROWSER_UA), None);
+        // An app token alone describes no browser.
+        let bare = "RobloxApp/2.738.1397(GlobalDist; Cordial)";
+        let page = window_user_agent(false, Some(bare.into()), BROWSER_UA);
+        assert_eq!(page, Some(format!("{BROWSER_UA} {bare}")));
     }
 
     /// The parser only knows what the engine wrote. Whether a window needs the
