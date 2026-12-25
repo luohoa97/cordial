@@ -39,7 +39,7 @@ Cordial prints the value it used at launch, once, the first time it sees a pad.
 
 ## If a stick or button does the wrong thing
 
-Cordial works out which stick and button is which from what the kernel says your pad has. A pad whose D-pad is four buttons rather than a hat (the AYN Odin pads) gets its D-pad, a pad with digital triggers is read correctly, and a four-axis pad (X, Y, Z, RZ) has its right stick on Z and RZ. A DualShock 4 on the older `hid-sony` driver is recognised by its ids and has its right stick on Z and RZ too.
+Cordial works out which stick and button is which from what the kernel says your pad has. A pad whose D-pad is four buttons rather than a hat (the AYN Odin pads) gets its D-pad, a pad with digital triggers is read correctly, and a four-axis pad (X, Y, Z, RZ) has its right stick on Z and RZ. Triggers a pad reports only as the accelerator and brake, as Xbox pads do over Bluetooth, are read as triggers (**INFERRED:** not tried on a pad). A DualShock 4 on the older `hid-sony` driver is recognised by its ids and has its right stick on Z and RZ too.
 
 If a stick is still on the wrong axis, you can say which axis is which for this run with `CORDIAL_GAMEPAD_AXES`, as `linux=android` pairs:
 

@@ -257,6 +257,10 @@ impl Layout {
             .map(|&c| match c {
                 ABS_Z if right_stick_on_z => Some(AXIS_Z),
                 ABS_RZ if right_stick_on_z => Some(AXIS_RZ),
+                // A pad with its triggers on Z and RZ may declare the pedals
+                // too, and two axes would overwrite each other's trigger.
+                ABS_GAS if !right_stick_on_z && abs.contains(&ABS_RZ) => None,
+                ABS_BRAKE if !right_stick_on_z && abs.contains(&ABS_Z) => None,
                 _ => abs_to_android(c),
             })
             .collect();
@@ -311,6 +315,8 @@ const ABS_Z: usize = 0x02;
 const ABS_RX: usize = 0x03;
 const ABS_RY: usize = 0x04;
 const ABS_RZ: usize = 0x05;
+const ABS_GAS: usize = 0x09;
+const ABS_BRAKE: usize = 0x0a;
 const ABS_HAT0X: usize = 0x10;
 const ABS_HAT0Y: usize = 0x11;
 const AXIS_X: i32 = 0;
@@ -388,6 +394,9 @@ fn abs_to_android(code: usize) -> Option<i32> {
         ABS_RX => AXIS_Z,
         ABS_RY => AXIS_RZ,
         ABS_RZ => AXIS_RTRIGGER,
+        // Where Xbox pads over Bluetooth put their triggers.
+        ABS_GAS => AXIS_RTRIGGER,
+        ABS_BRAKE => AXIS_LTRIGGER,
         ABS_HAT0X => AXIS_HAT_X,
         ABS_HAT0Y => AXIS_HAT_Y,
         _ => return None,
@@ -1421,6 +1430,22 @@ mod tests {
         let full = Layout::from_capabilities("", "3003f");
         assert_eq!(full.axes[2], Some(17));
         assert_eq!(full.axes[5], Some(18));
+    }
+
+    /// An Xbox Series pad over Bluetooth reports its triggers as the brake and
+    /// accelerator pedals, with the right stick on Z and RZ.
+    #[test]
+    fn triggers_reported_as_gas_and_brake_are_triggers() {
+        use super::Layout;
+        // X Y Z RZ, GAS, BRAKE and a hat: bits 0, 1, 2, 5, 9, 10, 16, 17.
+        let layout = Layout::from_capabilities("", "30627");
+        assert_eq!(layout.axes, [0, 1, 11, 14, 18, 17, 15, 16].map(Some), "GAS is the right trigger, BRAKE the left");
+        // With RX and RY the triggers are Z and RZ, and the pedals are left out.
+        let both = Layout::from_capabilities("", "3063f");
+        assert_eq!(
+            both.axes,
+            [Some(0), Some(1), Some(17), Some(11), Some(14), Some(18), None, None, Some(15), Some(16)]
+        );
     }
 
     /// The one table entry, and the version that decides which driver's layout
