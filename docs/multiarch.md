@@ -48,7 +48,7 @@ stops with a message that says so. Why:
 |---|---|---|
 | Raspberry Pi 5, Raspberry Pi OS (Debian 13), Mesa V3D | `.deb`, October 2026 | Signs in and plays a game with full 3D ([#123](https://github.com/luohoa97/cordial/issues/123)) |
 | The same Pi | AppImage 0.34.0 | Blank window on Wayland, no sign-in; not retried since the AppImage's web windows were fixed |
-| Nintendo Switch (Tegra X1), NVIDIA driver 32.7 | several, up to 0.34.0 | Joins games, then crashes inside NVIDIA's driver, often within seconds ([#71](https://github.com/luohoa97/cordial/issues/71), [#85](https://github.com/luohoa97/cordial/issues/85)) |
+| Nintendo Switch (Tegra X1), NVIDIA driver 32.7 | several, up to 0.34.0 | Joins games, then crashes inside NVIDIA's driver, often within seconds ([#71](https://github.com/luohoa97/cordial/issues/71), [#85](https://github.com/luohoa97/cordial/issues/85), [#485](https://github.com/luohoa97/cordial/issues/485)). Cordial now [works around it](nvidia.md#what-cordial-does-on-nvidia), not yet tried on a Switch |
 
 **What we have checked.** The code builds for aarch64, and the packaging,
 release and CI jobs have aarch64 legs. A real, Roblox-signed `arm64-v8a`
