@@ -217,27 +217,32 @@ pub(super) fn spawn_one(
         }
     };
     match PluginProc::spawn_with(&id, &entry, unpacked) {
-        Ok(mut proc) => {
+        Ok(proc) => {
             // Captured before `proc` moves into the serving thread below --
             // see `RunningPlugin::pid` for why the reconciler needs a bare
             // pid rather than a handle on `proc` itself.
             let pid = proc.pid();
 
-            // The handshake, so the plugin's first read of its configuration
-            // costs no round trip. Best effort.
-            let _ = proc.push(&settings::init_push(Some(store), &plugin.manifest.preferences, &id, &effective_granted));
-
             // Registered before the process goes to its thread, so another
             // plugin's `events.publish` cannot race it.
             shared.writers.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), proc.writer());
 
+            // The handshake, so the plugin's first read of its configuration
+            // costs no round trip. Best effort. It goes through the `Pump` and
+            // goes first: this is client start-up, and a direct write of a
+            // large settings document blocked it for as long as the plugin did
+            // not read its stdin.
+            let pump = Pump::start(proc.writer());
+            pump.offer(settings::init_push(Some(store), &plugin.manifest.preferences, &id, &effective_granted));
+
             // The core bus's end, registered now so a `client.launch` published
             // as soon as `start_all` returns finds it. A `Pump`, so the
             // publishing client thread never touches the pipe.
-            shared.listeners.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                id.clone(),
-                Listener { pump: Arc::new(Pump::start(proc.writer())), granted: effective_granted.clone() },
-            );
+            shared
+                .listeners
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id.clone(), Listener { pump: Arc::new(pump), granted: effective_granted.clone() });
 
             // The reconciler's own record, fingerprinted afresh because
             // `start_all` has no `Desired` to hand over.
