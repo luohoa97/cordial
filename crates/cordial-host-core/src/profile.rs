@@ -747,7 +747,7 @@ impl std::fmt::Display for RemoveError {
 /// profile's directory (`secrets::attributes`), so a token left behind would be
 /// inherited by a later profile at the same path. If an erase fails, nothing is
 /// deleted. A keyring that cannot be reached does not stop the deletion and is
-/// reported in [`Removed`].
+/// reported in [`Removed`], and the next profile of this name starts signed out.
 ///
 /// Refused while the profile is held. The directory is renamed aside before
 /// removal, so an interrupted deletion leaves no half-profile under the old
@@ -777,6 +777,10 @@ pub fn remove_with(
     for kind in [crate::secrets::Kind::Cookies, crate::secrets::Kind::Identity] {
         crate::secrets::erase(store, &dir, kind)
             .map_err(|e| RemoveError::Erase(format!("could not erase the saved {}: {e}", kind.name())))?;
+        if keyring_unreached.is_some() {
+            crate::secrets::owe_sign_out(&dir, kind)
+                .map_err(|e| RemoveError::Delete(format!("could not record the sign-out: {e}")))?;
+        }
     }
     // Outside the profile, and it shows what was played on it.
     if let Err(e) = crate::play_history::clear(&dir) {
@@ -985,6 +989,35 @@ mod tests {
         remove_with("again", file_store).unwrap();
         assert!(!root.join(".again.removing").exists());
         assert!(!list().contains(&"again".to_string()));
+    }
+
+    /// The item is keyed by the path, so a new profile of the same name is
+    /// asking the keyring for the deleted one's.
+    #[test]
+    fn a_profile_deleted_with_the_keyring_locked_does_not_hand_its_login_on() {
+        use crate::secrets::{Ask, Kind, Store};
+        let (_root, _g) = scratch("remove-locked");
+        create("again");
+        let locked = || (Store::File, Some("locked".to_string()));
+        assert!(remove_with("again", locked).unwrap().keyring_unreached.is_some());
+        create("again");
+        let dir = dir("again").unwrap();
+
+        // The next launch, unlocked, with the old items still there.
+        let removed = std::cell::Cell::new(0);
+        let keyring = |request| match request {
+            Ask::Read(_) => Ok(Some("the old login".to_string())),
+            Ask::Remove(_) => {
+                removed.set(removed.get() + 1);
+                Ok(None)
+            }
+            _ => Ok(None),
+        };
+        for kind in [Kind::Identity, Kind::Cookies] {
+            assert_eq!(crate::secrets::load_with(Store::Keyring, &dir, kind, &keyring), None);
+        }
+        assert_eq!(removed.get(), 2, "and the items go");
+        assert!(!dir.join("cookies").exists() && !dir.join("identity").exists());
     }
 
     /// **Needs a session bus and a Secret Service**, and writes one entry

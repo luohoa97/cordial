@@ -81,7 +81,7 @@ fn decode_keyring(stored: &str) -> Option<String> {
 // The service itself, on a thread of its own.
 // ---------------------------------------------------------------------------
 
-pub(super) enum Ask {
+pub(crate) enum Ask {
     /// Is there a service, and is its default collection open?
     Usable,
     Read(HashMap<String, String>),
@@ -98,7 +98,7 @@ pub(super) enum Ask {
 
 /// `Ok(Some(body))` for a read that found something, `Ok(None)` for one that did
 /// not and for every write, `Err` for a reason to report and carry on from.
-pub(super) type Answer = Result<Option<String>, String>;
+pub(crate) type Answer = Result<Option<String>, String>;
 type Request = (Ask, SyncSender<Answer>);
 type Worker = Mutex<Sender<Request>>;
 

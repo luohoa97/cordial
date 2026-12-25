@@ -335,6 +335,11 @@ file, and adopting it used to overwrite the signed-in item. A file without
 `.ROBLOSECURITY` is now discarded when the item has one. A sign-out still wins:
 the flush after it leaves the empty marker in place.
 
+**Deleting a profile with the keyring unreachable** leaves a
+`.<name>.signed-out-<kind>` file beside the profiles. A new profile of that name
+turns it into the marker above. A directory removed by hand leaves none, and its
+items are picked up again.
+
 **Keyed by the profile's full path, not its name.** Every agent and every test
 in this repository is told to run under its own `XDG_DATA_HOME`, and every one
 of those roots contains a profile called `default`. Keying on the name would let

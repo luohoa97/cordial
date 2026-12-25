@@ -14,7 +14,7 @@
 //! never a body. The body is an ordinary `String`, not scrubbed on drop.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod choice;
@@ -27,7 +27,8 @@ mod snapshot_tests;
 mod tests;
 
 use file::{read_bounded, read_file, shred, write_private, BoundedRead};
-use keyring::{ask, encode_keyring, read_keyring, read_keyring_with, service, Answer, Ask};
+pub(crate) use keyring::Ask;
+use keyring::{ask, encode_keyring, read_keyring, read_keyring_with, service, Answer};
 use migration::adopt_file;
 
 pub use choice::{change, overridden, requested, saved, Choice};
@@ -223,7 +224,30 @@ fn holds_session(kind: Kind, body: &str) -> bool {
             .any(|pair| pair.trim_start().strip_prefix(".ROBLOSECURITY=").is_some_and(|value| !value.is_empty()))
 }
 
-fn load_with(store: Store, dir: &Path, kind: Kind, ask: &dyn Fn(Ask) -> Answer) -> Option<String> {
+/// A sign-out owed to whichever profile is next made at `dir`, kept beside the
+/// directory because the directory is going.
+fn owed(dir: &Path, kind: Kind) -> PathBuf {
+    let profile = dir.file_name().unwrap_or_default().to_string_lossy();
+    dir.with_file_name(format!(".{profile}.signed-out-{}", kind.name()))
+}
+
+/// For a profile deleted while the keyring could not be reached. Its items are
+/// keyed by the path, so a new profile of that name would be handed them.
+pub(crate) fn owe_sign_out(dir: &Path, kind: Kind) -> std::io::Result<()> {
+    std::fs::File::create(owed(dir, kind)).map(drop)
+}
+
+/// Turn what is owed into the ordinary marker, once there is a profile to hold
+/// it. Before anything can have been saved there, so never over a new login.
+fn settle_owed(dir: &Path, kind: Kind) {
+    let owed = owed(dir, kind);
+    if owed.exists() && (dir.join(kind.name()).exists() || write_private(dir, kind.name(), "").is_ok()) {
+        let _ = std::fs::remove_file(owed);
+    }
+}
+
+pub(crate) fn load_with(store: Store, dir: &Path, kind: Kind, ask: &dyn Fn(Ask) -> Answer) -> Option<String> {
+    settle_owed(dir, kind);
     match store {
         // Neither read nor deleted: whoever asked for keyring-or-nothing asked
         // to be signed out, not to lose a file they may still want. Say it is
@@ -307,6 +331,7 @@ fn snapshot_with(
                 _ => Some(bytes),
             },
             BoundedRead::TooLarge => None,
+            BoundedRead::Unavailable if owed(request.profile_dir, request.kind).exists() => None,
             BoundedRead::Unavailable => {
                 let body = keyring_read(&attributes(request.profile_dir, request.kind)).ok()??;
                 (body.len() <= request.max_bytes).then(|| body.into_bytes())

@@ -14,7 +14,8 @@ use super::file::{read_file, shred, write_private};
 use super::keyring::{ask, encode_keyring, read_keyring, read_keyring_with, service, Answer, Ask};
 use super::migration::login_behind;
 use super::{
-    attributes, decide, is_marker, usable, Kind, Store, CALL_TIMEOUT, LOCAL_STORAGE_FILE, LOCAL_STORAGE_SCHEMA, SETTING,
+    attributes, decide, is_marker, settle_owed, usable, Kind, Store, CALL_TIMEOUT, LOCAL_STORAGE_FILE,
+    LOCAL_STORAGE_SCHEMA, SETTING,
 };
 
 const KINDS: [Kind; 2] = [Kind::Cookies, Kind::Identity];
@@ -107,6 +108,10 @@ pub(super) fn change_with(
     };
 
     for dir in profiles {
+        // Or a deleted profile's items would be copied into the new one's files.
+        for kind in KINDS {
+            settle_owed(dir, kind);
+        }
         let copied = match into {
             Store::Keyring => copy_to_keyring(dir, &service),
             _ => copy_to_files(dir),
