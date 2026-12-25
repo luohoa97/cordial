@@ -141,13 +141,18 @@ pub const SETTING: &str = "CORDIAL_SECRET_STORE";
 /// can change the choice while it runs.
 pub fn configured(fallback_file: &Path) -> Store {
     let (store, line) = decide(&requested(), fallback_file, usable);
-    // Asked for the keyring and not given it, so nothing will be saved.
-    if matches!(store, Store::None) {
+    if worth_a_warning(&requested(), store) {
         tracing::warn!(target: "secrets", "{line}");
     } else {
         tracing::info!(target: "secrets", "{line}");
     }
     store
+}
+
+/// Plaintext nobody asked for, or nothing kept at all. `file` by request is
+/// somebody's choice and not worth a warning at every launch.
+fn worth_a_warning(requested: &str, store: Store) -> bool {
+    store != Store::Keyring && requested != "file"
 }
 
 /// The choice, without the printing or the bus. The probe is a closure so that

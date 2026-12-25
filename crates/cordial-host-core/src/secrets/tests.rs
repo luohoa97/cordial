@@ -52,6 +52,18 @@ fn a_locked_keyring_is_the_ordinary_case_and_never_an_error() {
 }
 
 #[test]
+fn plaintext_nobody_asked_for_is_a_warning() {
+    let warns = |requested, probe: fn() -> Result<(), String>| {
+        worth_a_warning(requested, decide(requested, Path::new("/p/cookies"), probe).0)
+    };
+    assert!(warns("auto", locked), "a fallback to plaintext");
+    assert!(warns("nonsense", present), "a misspelled setting");
+    assert!(warns("keyring", locked), "nothing saved");
+    assert!(!warns("file", locked), "chosen");
+    assert!(!warns("auto", present));
+}
+
+#[test]
 fn nothing_here_can_stop_a_client_starting() {
     // The rule the whole module is built to, as an assertion: every
     // combination of setting and machine resolves to a store, and no
