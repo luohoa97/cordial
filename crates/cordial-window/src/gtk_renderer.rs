@@ -102,7 +102,7 @@ pub fn decide(user: Option<&str>, probed: &Result<Vec<Device>, Failure>) -> Deci
         Ok(devices) if devices.iter().any(nvidias_own_driver) => {
             let d = devices.iter().find(|d| nvidias_own_driver(d)).expect("just matched");
             // The driver's own spelling where it gives one: the packed number
-            // loses the leading zero of 620.70.06.
+            // wraps a minor of 256 or more.
             let version = d.driver_info.clone().unwrap_or_else(|| d.driver_version_text());
             Decision::CairoBesideNvidia(format!("{} is on NVIDIA's own driver ({version})", d.name))
         }

@@ -107,7 +107,7 @@ impl Device {
     pub fn driver_version_text(&self) -> String {
         let v = self.driver_version;
         if self.vendor_id == 0x10de {
-            format!("{}.{}.{}", v >> 22, (v >> 14) & 0xff, (v >> 6) & 0xff)
+            crate::nvidia::DriverVersion::from_packed(v).text()
         } else {
             format!("{}.{}.{}", v >> 22, (v >> 12) & 0x3ff, v & 0xfff)
         }
