@@ -45,6 +45,32 @@ class Text(unittest.TestCase):
             mcp.tool_text(Client(), {"text": "hello\nclick 1 1 1"})
 
 
+class TempFiles(unittest.TestCase):
+    def test_pasted_text_is_on_disk_for_the_client_and_gone_afterwards(self):
+        class Client:
+            def send(self, line, timeout):
+                self.path = line.split(" ", 1)[1]
+                self.read = pathlib.Path(self.path).read_text()
+                return "ok"
+
+        c = Client()
+        mcp.tool_paste(c, {"text": "one\ntwo"})
+        self.assertEqual(c.read, "one\ntwo")
+        self.assertFalse(os.path.exists(c.path))
+
+    def test_a_screenshot_goes_to_a_file_only_this_user_can_open(self):
+        class Client:
+            def send(self, line, timeout):
+                self.path = line.split(" ", 1)[1]
+                self.mode = os.stat(self.path).st_mode & 0o777
+                return "ok"
+
+        c = Client()
+        mcp.tool_screenshot(c, {"inline": False})
+        os.unlink(c.path)
+        self.assertEqual(c.mode, 0o600)
+
+
 class Pid(unittest.TestCase):
     def test_the_pid_is_the_kernels_and_not_what_the_client_says(self):
         with tempfile.TemporaryDirectory() as d, socket.socket(socket.AF_UNIX) as server:
