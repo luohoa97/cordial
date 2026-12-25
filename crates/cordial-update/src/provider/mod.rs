@@ -375,8 +375,8 @@ fn ensure_room(dir: &Path) -> Result<(), Unreachable> {
 /// instead of queueing behind a download the user cannot see. Released when the lock is dropped
 /// (see [`crate::store::Held`]).
 ///
-/// `rustix` and not `File::try_lock`, which needs Rust 1.89 where the workspace pins 1.75 for the
-/// Flatpak runtime ([ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md)).
+/// `rustix` rather than `File::try_lock`:
+/// [ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md).
 pub(crate) fn exclusive(path: &Path, busy: &str) -> Result<crate::store::Held, Unreachable> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);

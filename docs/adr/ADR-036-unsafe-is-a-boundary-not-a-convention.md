@@ -139,6 +139,11 @@ crate spelling out the negation itself.
 
 ## Why not `std::fs::File::try_lock`
 
+**Amendment, 2026-12-24: the reason below no longer holds.** The workspace now
+declares `rust-version = "1.92"`, because gtk4-rs 0.11 already needs it, so
+every build of Cordial has a `try_lock`. `rustix` stays since it works and is
+already a dependency. The text below is the reasoning as it stood.
+
 `std::fs::File::try_lock` does the same `flock(2)` with no extra dependency at
 all, and would have been the simpler fix. It stabilised in Rust 1.89. This
 workspace pins `rust-version = "1.75"` in the root `Cargo.toml`, deliberately:

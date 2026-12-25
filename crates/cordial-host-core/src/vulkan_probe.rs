@@ -277,8 +277,7 @@ pub fn enumerate_here() -> Result<Vec<Device>, Failure> {
         unsafe { get_proc(instance, c.as_ptr()) }
     };
 
-    // `c"..."` needs Rust 1.77 and the workspace floor is 1.75.
-    let app_name = CString::new("cordial doctor").expect("no NUL in a literal");
+    let app_name = c"cordial doctor";
     let app = ApplicationInfo {
         s_type: STRUCTURE_TYPE_APPLICATION_INFO,
         p_next: std::ptr::null(),
