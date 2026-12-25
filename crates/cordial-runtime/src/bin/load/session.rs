@@ -189,4 +189,14 @@ fn report_statistics() {
     for line in cordial_runtime::android::asset::shadow_report() {
         tracing::info!(target: "stats", "{line}");
     }
+    if let Ok(apk) = cordial_runtime::android::asset::apk_asset_names() {
+        for orphan in cordial_runtime::android::asset::unrequested(&apk) {
+            tracing::info!(
+                target: "stats",
+                "{}: {} was not asked for this run (not a fault: its screen may never have been opened)",
+                orphan.source.describe(),
+                orphan.name
+            );
+        }
+    }
 }

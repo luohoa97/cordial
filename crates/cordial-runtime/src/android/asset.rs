@@ -800,16 +800,16 @@ pub fn stale(apk: &BTreeSet<String>) -> Vec<Stale> {
     out
 }
 
-/// Overlay files the engine never asked for in this session. Weaker than
-/// [`stale`], and wherever it is shown that caveat must come with it: a run that
-/// never joins an experience leaves almost everything unrequested.
-pub fn unrequested() -> Vec<Stale> {
+/// Overlay files that `apk` has and the engine never asked for in this session.
+/// Weaker than [`stale`], and wherever it is shown that caveat must come with it:
+/// a run that never joins an experience leaves almost everything unrequested.
+pub fn unrequested(apk: &BTreeSet<String>) -> Vec<Stale> {
     let asked = requested();
     let index = index();
     let mut out: Vec<Stale> = index
         .files
         .iter()
-        .filter(|(name, _)| !asked.contains_key(*name))
+        .filter(|(name, _)| apk.contains(*name) && !asked.contains_key(*name))
         .map(|(name, r)| Stale { name: name.clone(), source: r.source.clone() })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1889,14 +1889,15 @@ mod overlay_tests {
         let overlay = scratch("unrequested-overlay");
         write(&overlay, "content/textures/asked.png", b"a");
         write(&overlay, "content/textures/never.png", b"b");
+        write(&overlay, "content/textures/gone.png", b"c");
         register_plugin_root("pack", overlay);
 
         let apk: BTreeSet<String> =
             ["content/textures/asked.png".to_string(), "content/textures/never.png".to_string()].into_iter().collect();
-        assert!(stale(&apk).is_empty(), "both names exist in the build, so neither is stale");
+        assert_eq!(stale(&apk).len(), 1, "gone.png is the only name the build lacks");
 
         record("content/textures/asked.png", Served::Overlay(OverlaySource::Plugin("pack".into())));
-        let quiet = unrequested();
+        let quiet = unrequested(&apk);
         assert_eq!(quiet.len(), 1);
         assert_eq!(quiet[0].name, "content/textures/never.png");
 
