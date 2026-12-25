@@ -215,11 +215,9 @@ pub fn resolve<'a>(index: &'a Index, wanted: &[Dependency]) -> Result<Plan<'a>, 
 fn order<'a>(chosen: &BTreeMap<String, &'a Entry>, roots: &BTreeSet<String>) -> Result<Vec<&'a Entry>, Refusal> {
     let mut marks: BTreeMap<&str, Mark> = BTreeMap::new();
     let mut out: Vec<&'a Entry> = Vec::new();
-    // Roots first so a plan reads in the order the user asked for things, then
-    // everything else, so a plugin reachable only from a cycle is still visited
-    // and still reported.
-    let start: Vec<&str> = roots.iter().map(|s| s.as_str()).chain(chosen.keys().map(|s| s.as_str())).collect();
-    for id in start {
+    // Only what the roots reach through the chosen versions. `chosen` can also
+    // hold a dependency of a version that was later rejected.
+    for id in roots {
         visit(id, chosen, &mut marks, &mut Vec::new(), &mut out)?;
     }
     Ok(out)
