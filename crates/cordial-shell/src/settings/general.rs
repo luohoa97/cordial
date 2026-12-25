@@ -630,7 +630,11 @@ fn build_graphics_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<Path
         .build();
     save_combo(&present, config, config_path, |c, i| c.present_mode = crate::shell_config::PresentMode::from_index(i));
     group.add(&present);
-    group.add(&super::frame_rate::build_row(cordial_shell::profile::dir(&config.borrow().profile).ok()));
+    let greyed = {
+        let config = config.clone();
+        move || crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary")
+    };
+    group.add(&super::frame_rate::build_row(cordial_shell::profile::dir(&config.borrow().profile).ok(), greyed));
 
     // Beside Frame pacing rather than under Performance: it decides what
     // Cordial tells the engine about the machine.

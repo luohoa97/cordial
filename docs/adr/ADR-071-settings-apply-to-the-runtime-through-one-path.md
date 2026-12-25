@@ -118,6 +118,17 @@ variables there as for any runtime
 ([#274](https://github.com/luohoa97/cordial/issues/274)). Its row is greyed out
 until it does, and "MangoHUD ... now apply" under Consequences is wrong for it.
 
+## Amendment 2026-12-25: the Frame rate row is greyed out
+
+The row came back on 2026-12-24 as a view of `DFIntTaskSchedulerTargetFps`, and
+did not grey out for Cordial (rosemary), because it is not a `shell.json` key and
+so is not in `settings_table`. Its reason sits in `settings/frame_rate.rs`.
+
+Measured on macOS build 0.751.0.7511605 with Rosemary 0.5.32, signed out on the
+landing page in a hidden KWin, one 32 s run each, counting `wl_surface.commit`:
+60 a second with no flag, with 30 and with 15. The client's log echoed the flag
+in both runs that had it. Not measured in a game, or for a value above 60.
+
 ## Reopen when
 
 A measurement shows a layer is not loaded by Rosemary, the client's leave line
