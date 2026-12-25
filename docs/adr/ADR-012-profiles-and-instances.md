@@ -340,6 +340,10 @@ the flush after it leaves the empty marker in place.
 turns it into the marker above. A directory removed by hand leaves none, and its
 items are picked up again.
 
+**A file a failed adoption left** would be adopted over a later save, so a save
+into the keyring removes it once the item reads back, and otherwise writes the
+newer body into it. A file holding a session is left alone by a signed-out save.
+
 **Keyed by the profile's full path, not its name.** Every agent and every test
 in this repository is told to run under its own `XDG_DATA_HOME`, and every one
 of those roots contains a profile called `default`. Keying on the name would let

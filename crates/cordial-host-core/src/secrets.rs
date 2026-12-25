@@ -356,15 +356,27 @@ fn save_with(store: Store, dir: &Path, kind: Kind, body: &str, ask: &dyn Fn(Ask)
         Store::File => write_private(dir, kind.name(), body),
         Store::Keyring => {
             let attrs = attributes(dir, kind);
-            ask(Ask::Write { attrs, label: kind.label(dir), body: encode_keyring(body) })
+            ask(Ask::Write { attrs: attrs.clone(), label: kind.label(dir), body: encode_keyring(body) })
                 .map_err(std::io::Error::other)?;
-            // A marker left by an earlier sign-out would take this login away at
-            // the next launch.
+            // The next launch takes a file here over the item just written. A
+            // sign-out's marker would remove it, and a file a failed adoption
+            // left would replace it.
             let file = dir.join(kind.name());
             if is_marker(&file) {
                 std::fs::remove_file(file)?;
+                return Ok(());
             }
-            Ok(())
+            match read_file(&file) {
+                None => Ok(()),
+                // Possibly the only copy of a login.
+                Some(old) if holds_session(kind, &old) && !holds_session(kind, body) => Ok(()),
+                Some(_) => match read_keyring_with(ask, &attrs) {
+                    Ok(Some(back)) if back == body => shred(&file),
+                    // Not destroyed on the service's word alone (`adopt_file`),
+                    // so it has to hold the newer body.
+                    _ => write_private(dir, kind.name(), body),
+                },
+            }
         }
     }
 }

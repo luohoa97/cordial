@@ -438,3 +438,35 @@ fn a_snapshot_looks_past_a_signed_out_jar_as_a_load_does() {
     let seen = snapshot_with(request, |_| Ok(Some(SIGNED_IN.to_string())));
     assert_eq!(seen.as_deref(), Some(SIGNED_IN.as_bytes()));
 }
+
+#[test]
+fn a_file_a_failed_adoption_left_does_not_undo_a_later_save() {
+    let dir = scratch("stale-file");
+    let fake = Fake::holding("old item");
+    let ask = |request| fake.ask(request);
+    std::fs::write(dir.join("identity"), "from the file").unwrap();
+    fake.locked.set(true);
+    assert_eq!(load_with(Store::Keyring, &dir, Kind::Identity, &ask).as_deref(), Some("from the file"));
+    fake.locked.set(false);
+    save_with(Store::Keyring, &dir, Kind::Identity, "newer login", &ask).unwrap();
+    assert!(!dir.join("identity").exists());
+    assert_eq!(load_with(Store::Keyring, &dir, Kind::Identity, &ask).as_deref(), Some("newer login"));
+}
+
+#[test]
+fn a_file_is_kept_current_while_the_keyring_will_not_hand_back_what_it_was_given() {
+    let dir = scratch("stale-unread");
+    std::fs::write(dir.join("identity"), "from the file").unwrap();
+    // Takes a write, hands back nothing.
+    save_with(Store::Keyring, &dir, Kind::Identity, "newer login", &|_| Ok(None)).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("identity")).unwrap(), "newer login");
+}
+
+#[test]
+fn a_signed_out_save_leaves_the_only_file_holding_a_session() {
+    let dir = scratch("stale-only-copy");
+    let fake = Fake::default();
+    std::fs::write(dir.join("cookies"), SIGNED_IN).unwrap();
+    save_with(Store::Keyring, &dir, Kind::Cookies, SIGNED_OUT, &|request| fake.ask(request)).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("cookies")).unwrap(), SIGNED_IN);
+}
