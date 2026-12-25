@@ -50,6 +50,12 @@ loaded, so a laptop that renders on its Intel or AMD chip is left alone
   `CORDIAL_FORCE_ETC_BC=1` uses BC on any card, `CORDIAL_NO_ETC_BC=1` never
   does. Measured on AMD with the same code path, not yet on NVIDIA. Why: [ADR-049](/adr/ADR-049-etc2-is-emulated-where-the-driver-lacks-it).
 
+- **Changes shaders slightly on driver 32, the Nintendo Switch's.** That driver
+  crashes on some of Roblox's shaders a few seconds into a game. Cordial removes
+  the "low precision is enough here" marks that trigger it, and the log says
+  `removing RelaxedPrecision from shaders`. Tested on NVIDIA's shader compiler
+  under emulation, not on a Switch yet. `CORDIAL_KEEP_RELAXED_PRECISION=1` turns
+  it off. Why: [ADR-046](/adr/ADR-046-nvidia-is-gated-on-the-vendor-id#driver-series-32-gets-shaders-without-relaxedprecision-2026-12-24).
 - **Draws its own window with GTK's software renderer (cairo)** on NVIDIA's
   driver. GTK's Vulkan renderer was crashing the client inside the driver,
   mostly at start and once on leaving a game. This covers the title bar, the
@@ -67,6 +73,7 @@ It does not switch the game's renderer, window system or GPU for you.
 | Game exits at start with `vkGetPhysicalDeviceSurfacePresentModesKHR failed` (two-GPU laptop) | Use the NVIDIA GPU once after boot before launching, see [Laptops with two GPUs](#laptops-with-two-gpus) |
 | Window will not appear, or the compositor drops it (Wayland) | `CORDIAL_X11=1` for the game. The cost: the embedded web windows do not attach on X11 |
 | No NVIDIA GPU found, or the integrated one is used and it runs slowly (Flatpak) | The sandbox's driver does not match yours, see [Flatpak](#flatpak) |
+| Game crashes a few seconds after joining on a Nintendo Switch | Update Cordial and stay on Vulkan: OpenGL ES crashes there too. If it still crashes, send the log |
 | `RBXCRASH: OutOfMemoryGraphics` some minutes into a big place | See [Out of graphics memory](#out-of-graphics-memory) |
 
 ### Drivers

@@ -30,7 +30,9 @@ What is built on that gate:
 - hints on the crash page;
 - three lines in `cordial --doctor` (`doctor::nvidia_checks`): the driver series,
   the Flatpak extension against the host module, and `nvidia-drm` modeset, each
-  run only for a Vulkan device whose vendor id is `0x10DE`.
+  run only for a Vulkan device whose vendor id is `0x10DE`;
+- since 2026-12-24, shaders without their `RelaxedPrecision` decorations on
+  driver series 32, the Nintendo Switch's (see below).
 
 `CORDIAL_FORCE_GPU_VENDOR` and `CORDIAL_TEST_FAIL_PRESENT_MODES` exist so that
 path can be run on a machine without NVIDIA hardware. They change what Cordial
@@ -71,9 +73,43 @@ was ending in a fatal error already and does not run on success. Neither can mak
 a working install worse. A default switch of renderer or window system can, and
 for everybody, on evidence this project cannot test.
 
+## Driver series 32 gets shaders without RelaxedPrecision (2026-12-24)
+
+The Switch's Tegra X1 driver, 32.7.x, crashes inside its shader compiler a few
+seconds into a game ([#485](https://github.com/luohoa97/cordial/issues/485);
+#71 and #85 look the same). It dereferences null on a GLSL `Pow` whose base is an
+arithmetic result decorated `RelaxedPrecision`, which is valid SPIR-V. So
+`vk_create_shader_module` passes that driver a copy of the shader without those
+decorations. They only permit lower precision, so removing them is always valid.
+
+Nobody on the project has a Switch. This was measured by running NVIDIA's own
+aarch64 `libnvidia-glvkspirv` under qemu on the Vulkan shaders of Roblox
+2.749.0.1427:
+
+| Shaders | Driver | As shipped | Decorations removed |
+|---|---|---|---|
+| all 1837 | 32.7.4 | 29 crash | none crash |
+| the 29 | 32.7.4 and 32.7.6 | 29 crash | none crash, all pass `spirv-val` |
+
+21 of the 29 crash at the address in the reporter's log.
+
+**This is a default, unlike the inferred changes this ADR keeps behind a switch,
+because the crash and its trigger are measured.** It reaches one driver series,
+on which games already crash. Not measured: anything on a real Switch, so that a
+game then keeps running is `INFERRED`, and so is any effect on frame rate.
+`CORDIAL_KEEP_RELAXED_PRECISION=1` turns it off, which is the control for a
+tester. The log says once that it is on.
+
+Every `RelaxedPrecision` goes, not only the ones under a `Pow`. Removing just
+those also stopped all 29 crashes, but needs the shader's data flow followed, and
+a later Roblox build could reach the same bug by a path that misses.
+
+ADR-001 is not involved: Cordial changes an argument of a Vulkan call it already
+answers, and touches neither the engine's memory nor the driver's.
+
 ## Consequences
 
-- Every NVIDIA behaviour is `INFERRED` until somebody with the hardware runs the
+- Every NVIDIA behaviour is `INFERRED` to help until somebody with the hardware runs the
   plan in [`docs/analysis/nvidia-support.md`](https://github.com/luohoa97/cordial/blob/main/docs/analysis/nvidia-support.md), and
   its comment says so. The claim "NVIDIA is supported" is not made anywhere;
   `docs/nvidia.md` opens by saying how little has been run on NVIDIA (two users'
