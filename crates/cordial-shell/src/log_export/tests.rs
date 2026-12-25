@@ -89,6 +89,15 @@ fn ids_and_names_get_one_placeholder_each_across_every_source() {
     assert_eq!(c, "welcome <username-1> (<user-id-1>) at https://users.roblox.com/v1/users/<user-id-1>/status");
 }
 
+/// `game_log.rs` once wrote this id after a bare "as", which no key names, so it
+/// reached the session file. Nothing has been learnt here, as on a first join.
+#[test]
+fn the_join_line_loses_its_user_id_and_keeps_its_place() {
+    let line = "2026-12-24T10:00:30.000-05:00  INFO game: joined place 1818 (universe 13058) user_id=1234567890";
+    let out = redactor().redact_line(line);
+    assert_eq!(out, line.replace("1234567890", "<user-id>"));
+}
+
 #[test]
 fn typed_text_is_withheld_but_its_length_is_kept() {
     let r = redactor();
