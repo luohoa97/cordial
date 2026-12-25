@@ -40,7 +40,8 @@ fn build_install_group(
         .description("Installing a plugin does not allow it to do anything. You choose that afterwards.")
         .build();
 
-    let row = adw::ActionRow::builder().title("Plugin archive (.tar.zst)").build();
+    // Its subtitle names files, plugins and errors.
+    let row = adw::ActionRow::builder().title("Plugin archive (.tar.zst)").use_markup(false).build();
     let button = suffix_button(&row, "Choose file…");
 
     let window = parent.as_ref().clone();
@@ -226,6 +227,8 @@ fn build_marketplace_entry_row(
     let row = adw::ActionRow::builder()
         .title(format!("{title} {}", entry.version))
         .subtitle(format!("{requests}{deps}"))
+        // The title is the registry's, and errors are written under it.
+        .use_markup(false)
         .build();
 
     let install = suffix_button(&row, "Install");
@@ -386,6 +389,7 @@ fn build_marketplace_groups(
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| "Not set".to_string()),
         )
+        .use_markup(false)
         .build();
     let choose = suffix_button(&dir_row, "Choose…");
     config_group.add(&dir_row);
@@ -422,6 +426,8 @@ fn build_marketplace_groups(
     let status_row = adw::ActionRow::builder()
         .title("Nothing checked yet")
         .subtitle("Press \"Check for plugins\" to fetch the index.")
+        // Where a refused key or index says why, naming files.
+        .use_markup(false)
         .build();
     let check = suffix_button(&status_row, "Check for plugins");
     config_group.add(&status_row);
@@ -617,5 +623,53 @@ mod tests {
         assert!(body.contains("starts switched off"), "{body}");
         assert!(!body.contains("run code"), "{body}");
         assert!(prompt.heading().contains("will be able to"), "{}", prompt.heading());
+    }
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn a_registry_title_and_index_folder_are_shown_as_written() {
+        adw::init().unwrap();
+        let dir = std::env::temp_dir().join(format!("cordial-R&D-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("index.json"),
+            format!(
+                r#"{{"format":1,"plugins":[{{"id":"p","name":"Tom & Jerry","version":"1.0.0","capabilities":["log"],
+                    "dependencies":{{}},"url":"https://x.invalid/p.tar.zst","hash":"sha256:{}"}}]}}"#,
+                "1".repeat(64)
+            ),
+        )
+        .unwrap();
+        let config =
+            Rc::new(RefCell::new(ShellConfig { marketplace_index_dir: Some(dir.clone()), ..Default::default() }));
+        let window = gtk::Window::new();
+        let dialog = adw::PreferencesDialog::new();
+        let installed = adw::PreferencesGroup::new();
+        let path = Rc::new(dir.join("shell.json"));
+        let (settings, listing) = build_marketplace_groups(&window, &dialog, config, path, &dir, None, &installed);
+        assert!(crate::shows(&settings, &dir.display().to_string()), "the index folder");
+
+        let titled = |from: &adw::PreferencesGroup, title: &str| {
+            crate::find(from, &|w| w.downcast_ref::<adw::ActionRow>().is_some_and(|r| r.title() == title))
+                .and_downcast::<adw::ActionRow>()
+        };
+        let check = crate::find(&settings, &|w| {
+            w.downcast_ref::<gtk::Button>().is_some_and(|b| b.label().as_deref() == Some("Check for plugins"))
+        });
+        let check = check.and_downcast::<gtk::Button>().unwrap();
+        check.emit_clicked();
+        assert!(crate::shows(&listing, "Tom & Jerry 1.0.0"), "the registry's title");
+
+        std::fs::remove_file(dir.join("index.json")).unwrap();
+        check.emit_clicked();
+        let status = titled(&settings, "Could not open the index").unwrap();
+        let why = status.subtitle().unwrap();
+        assert!(why.contains("R&D") && crate::shows(&status, &why), "why the index did not open: {why}");
+
+        let install = build_install_group(&window, &dialog, &dir, None, &installed);
+        let row = titled(&install, "Plugin archive (.tar.zst)").unwrap();
+        row.set_subtitle("Could not read /R&D/p.tar.zst");
+        assert!(crate::shows(&row, "Could not read /R&D/p.tar.zst"), "the chosen archive");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

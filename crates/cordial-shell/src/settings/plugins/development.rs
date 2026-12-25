@@ -42,7 +42,13 @@ pub(in crate::settings) fn add_developer_group(
     govern(master, &group);
 
     const PROMPT: &str = "Choose the folder containing that plugin's plugin.json";
-    let add = adw::ActionRow::builder().title("Add a plugin folder…").subtitle(PROMPT).activatable(true).build();
+    // The subtitle goes on to quote the folder that was chosen.
+    let add = adw::ActionRow::builder()
+        .title("Add a plugin folder…")
+        .subtitle(PROMPT)
+        .activatable(true)
+        .use_markup(false)
+        .build();
     {
         let config = config.clone();
         let config_path = config_path.clone();
@@ -152,6 +158,7 @@ pub(super) fn build_development_row(
             let action = adw::ActionRow::builder()
                 .title(&name)
                 .subtitle(cordial_shell::plugin_listing::dev_subtitle(&entry.dir, &reason))
+                .use_markup(false)
                 .build();
             action.add_suffix(&row_tag("Development", "accent"));
             (action.clone().upcast(), name)

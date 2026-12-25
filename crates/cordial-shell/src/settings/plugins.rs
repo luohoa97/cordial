@@ -312,6 +312,8 @@ fn build_plugin_row(
     let expander = adw::ExpanderRow::builder()
         .title(title.clone())
         .subtitle(plugin_row_subtitle(plugin, profile_dir, enabled, tier))
+        // The name is the author's and a development folder's path is shown.
+        .use_markup(false)
         .build();
 
     if let Some(warning) = profile_dir.and_then(|dir| failure_icon(dir, &id)) {
@@ -437,6 +439,8 @@ fn deno_group() -> adw::PreferencesGroup {
     let row = adw::ActionRow::builder()
         .title("Deno is not installed")
         .subtitle("Plugins are Deno programs. Cordial can fetch it, about 39 MB, once.")
+        // Its install errors and its path are written here.
+        .use_markup(false)
         .build();
     let button = suffix_button(&row, "Download");
     button.add_css_class("suggested-action");
@@ -758,5 +762,36 @@ mod tests {
         assert!(refused.starts_with(Capability::PresenceSet.consequence()));
         assert!(refused.contains("refused"), "{refused}");
         assert_ne!(plain, refused);
+    }
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn a_plugins_name_and_folder_are_shown_as_written() {
+        use cordial_shell::plugin_listing::{dev_subtitle, DevEntry, DevState};
+        adw::init().unwrap();
+        let dialog = adw::PreferencesDialog::new();
+        let group = adw::PreferencesGroup::new();
+        let nowhere = Path::new("/nonexistent");
+
+        let plugin = fixture(r#"{"id":"p","name":"Tom & Jerry","entry":"main.ts"}"#);
+        let row = build_plugin_row(&dialog, &plugin, None, nowhere, &group, Tier::User, None);
+        assert!(crate::shows(&row, "Tom & Jerry"), "the plugin's name");
+
+        let config = Rc::new(RefCell::new(ShellConfig::default()));
+        let path = Rc::new(PathBuf::from("/nonexistent/shell.json"));
+        let entry = DevEntry { dir: "/nonexistent/R&D".into(), state: DevState::Unusable("no <main>".into()) };
+        let row = development::build_development_row(&dialog, &config, &path, None, &entry, &group);
+        assert!(crate::shows(&row, "R&D"), "the folder's name");
+        assert!(crate::shows(&row, &dev_subtitle(&entry.dir, "Not loaded: no <main>")), "why it is not loaded");
+
+        let page = adw::PreferencesPage::new();
+        let window = gtk::Window::new();
+        development::add_developer_group(&window, &dialog, config, path, &page, &group, &adw::SwitchRow::new());
+        let add = crate::find(&page, &|w| {
+            w.downcast_ref::<adw::ActionRow>().is_some_and(|r| r.title() == "Add a plugin folder…")
+        });
+        let add = add.and_downcast::<adw::ActionRow>().unwrap();
+        add.set_subtitle("/nonexistent/R&D is already in the list.");
+        assert!(crate::shows(&add, "/nonexistent/R&D is already in the list."), "the folder just chosen");
     }
 }
