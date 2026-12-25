@@ -107,6 +107,7 @@ This table covers ADR-001 to ADR-055; later ones are in [`adr/`](adr/). Status i
 | [`design/rpm-repository.md`](design/rpm-repository.md) | The dnf repository: `$releasever` layout, the key, and why official Fedora is a different question |
 | [`design/pacman-repository.md`](design/pacman-repository.md) | The pacman repository: the key, Chaotic-AUR and the AUR as separate routes |
 | [`analysis/startup-order.md`](analysis/startup-order.md) | Every step `cordial-run` starts in, what it needs and what breaks if it moves |
+| [`analysis/traffic-recorder.md`](analysis/traffic-recorder.md) | Recording what Cordial or a browser sends to Roblox, without the secrets, and what such a recording cannot show |
 | [`analysis/macos-runtime.md`](analysis/macos-runtime.md) | Spike: how Mac O' Blox runs the macOS client, what Metal on Vulkan would cost, and the draft runtime spec. Read-only, nothing run |
 | [`analysis/runtime-protocol-review.md`](analysis/runtime-protocol-review.md) | Review of the draft runtime spec against the code, the Flatpak and crate recommendations, and the commit order for ADR-055. Read-only, nothing run |
 | [`analysis/desktop-integration-audit.md`](analysis/desktop-integration-audit.md) | What is already native-feeling about the `.desktop` entry, icons and deep links, and what is not |
