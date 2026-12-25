@@ -983,7 +983,7 @@ fn install_console_log(user_content: &webkit6::UserContentManager) {
     return JSON.stringify(value) || String(value);
   };
   const tell = (kind, values) => {
-    try { handler.postMessage(`${kind} at ${location.host || location.protocol}: ${values.map(words).join(" ").slice(0, 4096)}`); }
+    try { handler.postMessage(`${kind} at ${location.host || location.protocol}: ${values.map(words).join(" ")}`); }
     catch (_) { /* never the reason the page breaks */ }
   };
   for (const kind of ["debug", "log", "info", "warn", "error"]) {
@@ -997,9 +997,11 @@ fn install_console_log(user_content: &webkit6::UserContentManager) {
     if std::env::var_os("CORDIAL_WEBVIEW_CONSOLE_LOG").is_none() {
         return;
     }
-    // Quoted, so that a page cannot write a line of its own into the log.
+    // Quoted, so that a page cannot write a line of its own into the log, and cut
+    // here because a page can call the handler without the script.
     user_content.connect_script_message_received(Some(HANDLER), |_manager, value| {
-        tracing::info!(target: "webview", "page console (CORDIAL_WEBVIEW_CONSOLE_LOG=1): {:?}", value.to_str());
+        let said: String = value.to_str().chars().take(4096).collect();
+        tracing::info!(target: "webview", "page console (CORDIAL_WEBVIEW_CONSOLE_LOG=1): {said:?}");
     });
     if !user_content.register_script_message_handler(HANDLER, None) {
         tracing::warn!(target: "webview", "could not register the {HANDLER} diagnostic handler");
