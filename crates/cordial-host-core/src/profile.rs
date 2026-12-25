@@ -469,7 +469,9 @@ impl Error {
                  \n    cordial-run --profile <another-name> ...\n\n\
                  or a whole data root of its own, which is what this repository asks agents \
                  and test runs to do:\n\
-                 \n    XDG_DATA_HOME=~/.cache/cordial-<yours> cordial-run ...\n\n\
+                 \n    XDG_DATA_HOME=~/.cache/cordial-<yours>/data \\\n    \
+                 XDG_CACHE_HOME=~/.cache/cordial-<yours>/cache \\\n    \
+                 XDG_CONFIG_HOME=~/.cache/cordial-<yours>/config cordial-run ...\n\n\
                  To take this profile back instead, close the client holding it — named \
                  above, when Cordial could see which process that is.",
             ),
@@ -1255,7 +1257,9 @@ mod tests {
         assert!(text.starts_with("refused"), "{text}");
         assert!(text.contains("already open"), "{text}");
         assert!(text.contains(&format!("process {}", std::process::id())), "{text}");
-        assert!(text.contains("XDG_DATA_HOME"), "{text}");
+        for var in ["XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"] {
+            assert!(text.contains(var), "{text}");
+        }
         assert!(text.contains("--profile"), "{text}");
 
         let _ = child.wait();
