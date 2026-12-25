@@ -277,6 +277,12 @@ from the engine's; seeded, all three matched the engine's and still did ten
 seconds later. **This did not cure the "press and hold" check**, which failed
 once with the three cookies in place.
 
+Until the same day each window also had a jar of its own, so every page met a
+visitor it had never seen before. The windows of one run now share one jar, in
+memory. After another account has signed in, after a sign-out, or after a page
+has signed in by itself, the next window starts with an empty one
+(`cordial_runtime::web_cookies` decides).
+
 ## 5. What WebKitGTK answers directly, and what it does not
 
 Assessed against the WebKitGTK 6.0 API. Marked **INFERRED** throughout: none of

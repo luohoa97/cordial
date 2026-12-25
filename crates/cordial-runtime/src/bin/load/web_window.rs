@@ -23,6 +23,9 @@ pub(crate) fn install_webview_presenter() {
             // Read here and not in `on_open_window`, whose thread may not be safe to
             // block on a Secret Service round trip.
             let cookies = cordial_runtime::webview::roblox_cookies(&cordial_runtime::profile::active());
+            if cordial_runtime::web_cookies::belong_to_another(cookies.0.is_some()) {
+                cordial_window::webview::forget_cookies();
+            }
             let app_storage =
                 cordial_runtime::profile::engine_data().join("files/appData/LocalStorage/appStorage.json");
             let theme = cordial_runtime::webview::page_theme(&std::fs::read_to_string(app_storage).unwrap_or_default());

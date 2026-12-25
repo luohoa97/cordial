@@ -24,7 +24,8 @@ use libadwaita as adw;
 use libadwaita::glib;
 use webkit6::prelude::*;
 
-use crate::{webview_captcha, webview_policy};
+pub use crate::web_session::forget as forget_cookies;
+use crate::{web_session, webview_captcha, webview_policy};
 use cordial_webview_core::report::{bump, check_outcome, check_provider, counted, Counts, Hold, Refusals};
 
 /// The two message-handler names mocktail's bridge registers
@@ -297,48 +298,22 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
         return None;
     }
 
-    // Ephemeral: cookies stay in memory. ADR-012 keeps the session in the
-    // desktop secret service, and WebKit's own jar on disk would be a second
-    // copy of it. One profile per process, so no other window can share it.
-    let network_session = webkit6::NetworkSession::new_ephemeral();
-    if let Some(cookie_value) = &request.roblox_session_cookie {
-        if let Some(cookie_manager) = network_session.cookie_manager() {
-            let mut cookie = webkit6::soup::Cookie::new(".ROBLOSECURITY", cookie_value, ".roblox.com", "/", -1);
-            cookie.set_secure(true);
-            cookie.set_http_only(true);
-            // The callback reports failure only, and reports it as a fact
-            // with no value in it -- the one thing worth knowing here is
-            // whether the session made it into the view, never what it was.
-            cookie_manager.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, |result| {
-                if let Err(e) = result {
-                    tracing::warn!(target: "webview", "could not seed the session cookie: {e}");
-                }
-            });
-        }
-    }
-
-    if let Some(cookies) = network_session.cookie_manager() {
-        for &(name, ref value, http_only) in &request.device_cookies {
-            let mut cookie = webkit6::soup::Cookie::new(name, value, ".roblox.com", "/", -1);
-            cookie.set_secure(true);
-            cookie.set_http_only(http_only);
-            cookies.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, move |result| {
-                if let Err(e) = result {
-                    tracing::warn!(target: "webview", "could not seed the {name} cookie: {e}");
-                }
-            });
-        }
-    }
-
-    if let (Some(theme), Some(cookies)) = (request.theme, network_session.cookie_manager()) {
-        // Not `HttpOnly`: the page's own script is what reads it.
-        let mut cookie = webkit6::soup::Cookie::new("RBXThemeOverride", theme, ".roblox.com", "/", -1);
+    let network_session = web_session::session(request.roblox_session_cookie.as_deref());
+    let set = |name: &str, value: &str, http_only: bool| {
+        let mut cookie = webkit6::soup::Cookie::new(name, value, ".roblox.com", "/", -1);
         cookie.set_secure(true);
-        cookies.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, |result| {
-            if let Err(e) = result {
-                tracing::warn!(target: "webview", "could not set the page theme: {e}");
-            }
-        });
+        cookie.set_http_only(http_only);
+        web_session::add_cookie(&network_session, cookie);
+    };
+    if let Some(login) = &request.roblox_session_cookie {
+        set(".ROBLOSECURITY", login, true);
+    }
+    for &(name, ref value, http_only) in &request.device_cookies {
+        set(name, value, http_only);
+    }
+    if let Some(theme) = request.theme {
+        // Not `HttpOnly`: the page's own script is what reads it.
+        set("RBXThemeOverride", theme, false);
     }
 
     // Registered whatever `policy` said about the opening url: each message is
@@ -1468,7 +1443,9 @@ fn log_session(view: &webkit6::WebView) {
         on(native),
     );
     let Some(cookies) = session.cookie_manager() else { return };
+    let held = web_session::hold(&session);
     cookies.accept_policy(gtk4::gio::Cancellable::NONE, move |policy| {
+        let _held = held;
         let policy = policy.map(|p| format!("{p:?}")).unwrap_or_else(|e| format!("unknown ({e})"));
         tracing::info!(target: "webview", "session: cookies accepted {policy}, {rest}");
     });
