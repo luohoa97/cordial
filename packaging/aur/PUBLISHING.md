@@ -50,6 +50,11 @@ install fails until the checksum is updated. Release a new version instead.
 `cordial-git` needs no bump for a release. `pkgver()` works the version out
 when it is built. Touch it only when the recipe changes.
 
+It leaves out `check()` and debug info, and fetches its submodules in
+`prepare()`, so that it installs faster. Do not copy the first two to `cordial`:
+CI builds the release package from that recipe, and its debug package holds the
+only symbols for the binaries `cordial-bin` ships.
+
 If the recipe changes and the version does not, raise `pkgrel`.
 
 `publish-arch-packaging.yml` refuses a tag when `cordial`'s `pkgver` disagrees
