@@ -52,14 +52,14 @@ You cannot withdraw or update a notification. Cordial picks the portal id (`cord
 | Parameter | Type | Required | Notes |
 |---|---|---|---|
 | `client_id` | string | yes | A Discord application snowflake, ASCII digits only |
-| `details` | string | no | First line, at most 128 characters. An empty string shows no line. |
-| `state` | string | no | Second line, at most 128 characters. An empty string shows no line. |
+| `details` | string | no | First line, at most 128 characters. Under 2 shows no line. |
+| `state` | string | no | Second line, at most 128 characters. Under 2 shows no line. |
 | `start` | integer | no | Unix seconds. Alone it shows an elapsed counter. |
 | `end` | integer | no | Unix seconds. With `start` it shows a countdown. |
 | `large_image_key` | string | no | A key Cordial issued, not a URL. An empty string clears the picture. |
-| `large_text` | string | no | Hover text |
+| `large_text` | string | no | Hover text. Left out under 2 characters. |
 | `small_image_key` | string | no | As `large_image_key` |
-| `small_text` | string | no | Hover text |
+| `small_text` | string | no | Hover text. Left out under 2 characters. |
 | `place_id` | integer | no | The experience being played. Cordial turns it into buttons. |
 | `job_id` | string | no | The server instance, a UUID. Needed for a "Join server" button. |
 

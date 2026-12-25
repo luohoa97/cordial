@@ -102,13 +102,11 @@ impl PresencePayload {
 
     fn to_activity(&self) -> Value {
         let mut activity = serde_json::Map::new();
-        // An empty line is one the game cleared. An activity replaces the one before it, so
-        // leaving the line out shows nothing. Sent as `""` it is below the 2 characters Discord
-        // takes, and Discord refuses the whole activity (INFERRED from its documented limits).
-        if let Some(d) = self.details.as_deref().filter(|d| !d.is_empty()) {
+        // An activity replaces the one before it, so a line left out shows nothing.
+        if let Some(d) = long_enough(&self.details) {
             activity.insert("details".into(), json!(d));
         }
-        if let Some(s) = self.state.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(s) = long_enough(&self.state) {
             activity.insert("state".into(), json!(s));
         }
         if self.start.is_some() || self.end.is_some() {
@@ -130,13 +128,13 @@ impl PresencePayload {
             if let Some(url) = resolved_image(self.large_image_key.as_deref()) {
                 assets.insert("large_image".into(), json!(url));
             }
-            if let Some(v) = &self.large_text {
+            if let Some(v) = long_enough(&self.large_text) {
                 assets.insert("large_text".into(), json!(v));
             }
             if let Some(url) = resolved_image(self.small_image_key.as_deref()) {
                 assets.insert("small_image".into(), json!(url));
             }
-            if let Some(v) = &self.small_text {
+            if let Some(v) = long_enough(&self.small_text) {
                 assets.insert("small_text".into(), json!(v));
             }
             activity.insert("assets".into(), Value::Object(assets));
@@ -147,6 +145,13 @@ impl PresencePayload {
         activity.insert("buttons".into(), json!(buttons_for(self.place_id, self.job_id.as_deref())));
         Value::Object(activity)
     }
+}
+
+/// `text`, if Discord will take it. It wants 2 characters or more and refuses the whole activity
+/// for less (INFERRED: its documented limit and other clients' reports, not watched here). `""` is
+/// a line the game cleared.
+fn long_enough(text: &Option<String>) -> Option<&str> {
+    text.as_deref().filter(|t| t.chars().count() >= 2)
 }
 
 /// Pictures Cordial has resolved, by asset id. **A plugin names an id and never supplies a URL**:
@@ -536,6 +541,17 @@ mod tests {
         let activity = PresencePayload::parse(&payload).unwrap().to_activity();
         assert_eq!(activity["details"], "Round 3");
         assert!(activity.get("state").is_none(), "a cleared line must not be sent: {activity}");
+    }
+
+    #[test]
+    fn text_of_one_character_is_left_out_of_the_activity() {
+        let payload = json!({"client_id": snowflake(), "details": "5", "state": "ab", "large_text": "x",
+            "small_text": "y"});
+        let activity = PresencePayload::parse(&payload).unwrap().to_activity();
+        assert!(activity.get("details").is_none(), "{activity}");
+        assert_eq!(activity["state"], "ab");
+        assert!(activity["assets"]["large_text"].is_null(), "{activity}");
+        assert!(activity["assets"]["small_text"].is_null(), "{activity}");
     }
 
     /// Stands in for Discord: accepts one connection, answers the handshake and reports the
