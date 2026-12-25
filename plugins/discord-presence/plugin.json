@@ -1,7 +1,7 @@
 {
   "id": "discord-presence",
   "name": "Discord Presence",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "entry": "main.ts",
   "capabilities": [
     "lifecycle.read",
@@ -16,6 +16,37 @@
       "description": "Leave blank to appear as Cordial. To use your own name and icon instead, paste that application's ID from discord.com/developers/applications. Digits only, and it is not a secret.",
       "type": "text",
       "default": ""
+    },
+    {
+      "key": "details_template",
+      "title": "First line",
+      "description": "Your own text, blank for Cordial's. {experience} and {creator} are filled in; if one is not known, your text is not used. A game's own line wins. Applies from the next launch.",
+      "group": "Status text",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "state_template",
+      "title": "Second line",
+      "description": "As above, for the line under it. Cordial's is \"by {creator}\".",
+      "group": "Status text",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "small_text_template",
+      "title": "Small picture tooltip",
+      "description": "Only for a game that shows its own small picture and gives it no tooltip of its own.",
+      "group": "Status text",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "game_button",
+      "title": "Button for the game",
+      "description": "\"Join server\" or \"See game page\" under your status. \"Cordial on GitHub\" is always there. Applies from the next launch.",
+      "type": "bool",
+      "default": true
     }
   ]
 }

@@ -262,16 +262,34 @@ fn presence_payload() -> serde_json::Value {
     }
     // A Discord application asset, not a URL; see `ROBLOX_BADGE_KEY`.
     map.entry("small_image_key").or_insert_with(|| serde_json::json!(ROBLOX_BADGE_KEY));
-    map.entry("small_text").or_insert_with(|| serde_json::json!("Roblox"));
+    fill_lines(map, DEFAULTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref());
+    payload
+}
 
-    if let Some(details) = DEFAULTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        map.entry("details").or_insert_with(|| serde_json::json!(details.name));
-        map.entry("large_text").or_insert_with(|| serde_json::json!(details.name));
-        if !details.creator.is_empty() {
-            map.entry("state").or_insert_with(|| serde_json::json!(format!("by {}", details.creator)));
+/// Fill the lines the game left alone, and list them under `cordial` beside the experience's plain
+/// name and creator: a plugin with its own wording cannot otherwise tell Cordial's "by X" from the
+/// same words printed by the game. A line the game cleared is present as "", so it is left alone.
+fn fill_lines(map: &mut serde_json::Map<String, serde_json::Value>, details: Option<&crate::roblox_api::GameDetails>) {
+    let mut filled = Vec::new();
+    let mut fill = |key: &'static str, text: &str| {
+        if !map.contains_key(key) {
+            map.insert(key.into(), text.into());
+            filled.push(key);
+        }
+    };
+    let mut own = serde_json::Map::new();
+    fill("small_text", "Roblox");
+    if let Some(d) = details {
+        fill("details", &d.name);
+        fill("large_text", &d.name);
+        own.insert("experience".into(), d.name.as_str().into());
+        if !d.creator.is_empty() {
+            fill("state", &format!("by {}", d.creator));
+            own.insert("creator".into(), d.creator.as_str().into());
         }
     }
-    payload
+    own.insert("filled".into(), filled.into());
+    map.insert("cordial".into(), own.into());
 }
 
 /// Poll the log and act on whatever it said. Called every pump tick.
@@ -437,6 +455,29 @@ mod tests {
         assert_eq!(
             parse_line(line),
             Some(Event::Joining { job_id: "3182c122-8e1c-4f50-b0ac-6fb67ba0082f".into(), place_id: 17625359962 })
+        );
+    }
+
+    /// A plugin's template replaces only what `filled` names, so a line the game set or cleared
+    /// must not be in it.
+    #[test]
+    fn only_the_lines_the_game_left_alone_are_listed_as_cordials() {
+        let details = crate::roblox_api::GameDetails { name: "Obby".into(), creator: "Ann".into(), root_place: None };
+        let mut map = serde_json::json!({"details": "In the lobby", "state": ""}).as_object().unwrap().clone();
+        fill_lines(&mut map, Some(&details));
+        assert_eq!(
+            serde_json::Value::Object(map),
+            serde_json::json!({
+                "details": "In the lobby", "state": "", "large_text": "Obby", "small_text": "Roblox",
+                "cordial": {"experience": "Obby", "creator": "Ann", "filled": ["small_text", "large_text"]},
+            })
+        );
+
+        let mut unresolved = serde_json::Map::new();
+        fill_lines(&mut unresolved, None);
+        assert_eq!(
+            serde_json::Value::Object(unresolved),
+            serde_json::json!({"small_text": "Roblox", "cordial": {"filled": ["small_text"]}})
         );
     }
 
