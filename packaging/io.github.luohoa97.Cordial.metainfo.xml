@@ -77,6 +77,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.37.3" date="2026-12-25">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.3</url>
+      <description>
+        <p>
+          Clicks land where you point again on Wayland screens not set to 100% scale, and the camera no longer turns too fast there. Three more launcher layouts, Frame rate and Render scale settings, snow on Frostbite days, a game window that follows the desktop's scale on X11, a fix for Cordial (rosemary) closing after every Play, and many fixes to sign-in, VR, Settings and downloads.
+        </p>
+      </description>
+    </release>
     <release version="0.37.2" date="2026-12-23">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.2</url>
       <description>

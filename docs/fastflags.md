@@ -192,7 +192,7 @@ Look a channel up in [`docs/analysis/flog-channel-shapes.tsv`](https://github.co
 On Wayland there is nothing to set: Cordial renders at your display's scale, fractional ones included, and Roblox's interface stays the same size.
 
 > [!NOTE]
-> A HiDPI display means more pixels to draw: four times as many at 200% (about three times for the 3D world), about 1.6 times at 125%. If games run slower than you would like, lower **Settings → General → Graphics → Render scale** ([Render scale](settings.md#render-scale)).
+> A HiDPI display means more pixels to draw: four times as many at 200% (about three times for the 3D world), about 1.6 times at 125%. If games run slower than you would like, lower **Settings → General → Graphics → Render scale** ([Render scale](settings.md#render-scale)). It helps when your graphics card is the limit.
 
 `CORDIAL_RENDER_SCALE` does the same for Cordial started from a terminal. `75%` is a share of your screen's scale, like the setting. A bare number is pixels per logical pixel whatever the screen, so `1` on a 200% screen is half its resolution. The setting beats it, except at 100%.
 
