@@ -326,6 +326,10 @@ then delete the old copies, so a failure leaves what worked in place. It is
 refused while any profile has a client, which has already decided where it
 writes. A keyring that is locked or absent is neither read nor emptied.
 
+**A sign-out the keyring misses leaves an empty file** under the same name. It
+means signed out: nothing falls back past it, and the next launch that reaches
+the keyring removes the item and then the file.
+
 **Keyed by the profile's full path, not its name.** Every agent and every test
 in this repository is told to run under its own `XDG_DATA_HOME`, and every one
 of those roots contains a profile called `default`. Keying on the name would let

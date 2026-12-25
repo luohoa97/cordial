@@ -73,7 +73,7 @@ Every capability also has a second-person consequence sentence, which the instal
 A static file a plugin ships is not a request a process is making. It is what the plugin is, and installing and enabling it is the consent.
 
 - A plugin's own `flags.json` is read for every enabled plugin with no capability check. `flags.write` gates a *running* plugin rewriting that file through `flags.set`.
-- A plugin's own `overlay/` directory is registered for every enabled plugin with no capability check. `assets.override` gates a *running* plugin registering a directory at runtime. Without this a texture pack, which has no process, could not overlay anything. See [ADR-021](/adr/ADR-021-everything-is-a-plugin) and [ADR-010](/adr/ADR-010-plugin-asset-overlays).
+- A plugin's own `overlay/` directory is registered for every enabled plugin with no capability check. `assets.override` gates a *running* plugin registering a directory at runtime. Without this a texture pack, which has no process, could not overlay anything. Neither applies to the macOS client, where the method answers with an error. See [ADR-021](/adr/ADR-021-everything-is-a-plugin) and [ADR-010](/adr/ADR-010-plugin-asset-overlays).
 
 ## What a refusal looks like
 

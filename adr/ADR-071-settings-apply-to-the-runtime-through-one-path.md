@@ -88,8 +88,10 @@ checked, and GameMode has not been seen registered in a real session: inside a
 Flatpak the portal failed with `PIDFD_GET_PID_NAMESPACE ioctl failed` on a
 headless bus, so a failed portal now falls back to gamemoded directly.
 
-Not applied: plugin overlays registered while a
-game runs are not applied (staging happens before launch). The frame rate limit
+Not applied: any plugin overlay, whether a shipped
+`overlay/` folder or one registered while a game runs, since staging takes only
+the user's folder. `assets.override` answers with an error (2026-12-24; it used
+to answer that it had registered). The frame rate limit
 row was removed the same day (ADR-051).
 
 ## Amendment 2026-12-22: one entry per setting

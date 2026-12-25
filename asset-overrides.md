@@ -68,6 +68,10 @@ to share a texture or font pack: it needs no code, so it installs from
 permissions, and it can be switched on and off per profile like any other
 plugin.
 
+With [Cordial (rosemary)](/cordial-rosemary), the macOS client, only your own
+override folder is applied, and only its files under `content/`. A plugin's
+`overlay/` folder is not.
+
 ```text
 my-cursor-pack/
 ├── plugin.json
