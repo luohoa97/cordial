@@ -481,6 +481,9 @@ fn epoll_wait() -> Handler {
     Box::new(|c| {
         count("epoll_wait");
         let (epfd, out, max, timeout) = (c.x(0) as c_int, c.x(1) as *mut u8, c.x(2) as c_int, c.x(3) as c_int);
+        // The guest's number sizes a host buffer, and a failed allocation aborts. Fewer events than
+        // asked for is a valid answer: the rest come with the next call.
+        let max = max.min(4096);
         let mut buf = vec![HostEpollEvent::default(); max.max(1) as usize];
         // SAFETY: a buffer of `max` packed events; the kernel checks max.
         let r = unsafe { epoll_wait(epfd, buf.as_mut_ptr(), max, timeout) };
