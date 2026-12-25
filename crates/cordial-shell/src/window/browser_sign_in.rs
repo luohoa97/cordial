@@ -59,31 +59,70 @@ pub(super) fn question(offer: &Offer, in_use: bool) -> adw::AlertDialog {
 }
 
 /// The bar that says nobody is signed in on the chosen profile, with the way to
-/// change that.
+/// change that. Once the browser is open it says what is left to do there: the
+/// dialog that said so is gone by then, and a launcher that shows nothing looks as
+/// though the button did nothing.
 #[derive(Clone)]
 pub(super) struct SignedOutBar {
     banner: adw::Banner,
     /// The bar about a waiting link, which goes before this one.
     join: adw::Banner,
     nobody: Rc<Cell<bool>>,
+    /// The browser was opened to sign in, and no link has come from it yet.
+    waiting: Rc<Cell<bool>>,
     config: Rc<RefCell<ShellConfig>>,
+}
+
+fn show(banner: &adw::Banner, join: &adw::Banner, nobody: bool, waiting: bool) {
+    let (title, button) = if waiting {
+        ("In your browser, press Play on any game to finish signing in", "Cancel")
+    } else {
+        ("Nobody is signed in on this profile", START)
+    };
+    let revealed = (waiting || nobody) && !join.is_revealed();
+    // Not while it goes, or the old words flash past in the closing bar.
+    if revealed {
+        banner.set_title(title);
+        banner.set_button_label(Some(button));
+    }
+    banner.set_revealed(revealed);
 }
 
 impl SignedOutBar {
     pub(super) fn new(config: Rc<RefCell<ShellConfig>>, join: &adw::Banner) -> Self {
-        let banner = adw::Banner::builder()
-            .title("Nobody is signed in on this profile")
-            .button_label(START)
-            .action_name(ACTION)
-            .build();
-        let bar = SignedOutBar { banner, join: join.clone(), nobody: Rc::default(), config };
-        let weak = (bar.banner.downgrade(), bar.nobody.clone());
+        let bar = SignedOutBar {
+            banner: adw::Banner::new(""),
+            join: join.clone(),
+            nobody: Rc::default(),
+            waiting: Rc::default(),
+            config,
+        };
+        let (weak, nobody, waiting) = (bar.banner.downgrade(), bar.nobody.clone(), bar.waiting.clone());
         join.connect_revealed_notify(move |join| {
-            if let Some(banner) = weak.0.upgrade() {
-                banner.set_revealed(weak.1.get() && !join.is_revealed());
+            // Any link ends the wait: it is what the wait was for, or the user has
+            // moved on to something else.
+            if join.is_revealed() {
+                waiting.set(false);
+            }
+            if let Some(banner) = weak.upgrade() {
+                show(&banner, join, nobody.get(), waiting.get());
+            }
+        });
+        let (join, nobody, waiting) = (join.clone(), bar.nobody.clone(), bar.waiting.clone());
+        bar.banner.connect_button_clicked(move |banner| {
+            if waiting.replace(false) {
+                show(banner, &join, nobody.get(), false);
+            } else {
+                let _ = banner.activate_action(ACTION, None);
             }
         });
         bar
+    }
+
+    /// The browser is open: say what to do there until a link comes, or Cancel.
+    pub(super) fn wait_for_play(&self) {
+        self.waiting.set(true);
+        show(&self.banner, &self.join, self.nobody.get(), true);
     }
 
     pub(super) fn banner(&self) -> &adw::Banner {
@@ -106,7 +145,7 @@ impl SignedOutBar {
             };
             if bar.config.borrow().profile == chosen {
                 bar.nobody.set(nobody);
-                bar.banner.set_revealed(nobody && !bar.join.is_revealed());
+                show(&bar.banner, &bar.join, nobody, bar.waiting.get());
             }
         });
     }
@@ -117,8 +156,8 @@ pub(crate) const START: &str = "Sign In with Browser…";
 pub(crate) const ACTION: &str = "win.browser-sign-in";
 
 /// Say what to do in the browser, and open Roblox in it.
-pub(super) fn explain(window: &adw::Window) {
-    let window = window.clone();
+pub(super) fn explain(window: &adw::Window, bar: &SignedOutBar) {
+    let (window, bar) = (window.clone(), bar.clone());
     glib::spawn_future_local(async move {
         let in_flatpak = std::path::Path::new("/.flatpak-info").exists();
         let handler = gio::spawn_blocking(move || doctor::browser_handler(in_flatpak)).await;
@@ -139,10 +178,10 @@ pub(super) fn explain(window: &adw::Window) {
         if dialog.choose_future(Some(&window)).await != "open" {
             return;
         }
-        if let Err(e) = gtk::UriLauncher::new("https://www.roblox.com/").launch_future(Some(&window)).await {
-            if !e.matches(gtk::DialogError::Dismissed) {
-                super::alert(window.upcast_ref(), "Your browser could not be opened", e.message());
-            }
+        match gtk::UriLauncher::new("https://www.roblox.com/").launch_future(Some(&window)).await {
+            Ok(()) => bar.wait_for_play(),
+            Err(e) if e.matches(gtk::DialogError::Dismissed) => {}
+            Err(e) => super::alert(window.upcast_ref(), "Your browser could not be opened", e.message()),
         }
     });
 }

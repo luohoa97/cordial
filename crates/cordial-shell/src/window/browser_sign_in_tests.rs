@@ -179,3 +179,45 @@ fn the_bar_is_there_only_while_nobody_is_signed_in() {
     std::env::remove_var("CORDIAL_BROWSER_ACCOUNT_ROUTING");
     shell.window.close();
 }
+
+#[test]
+#[ignore = "requires a GTK display; run alone"]
+fn the_bar_says_to_press_play_until_a_link_comes() {
+    let (root, _env) = profiles();
+    // Somebody is signed in here, so only the wait can show the bar.
+    std::fs::create_dir_all(root.path().join("last-used")).unwrap();
+    std::fs::write(root.path().join("last-used/cookies"), ".roblox.com\t.ROBLOSECURITY=MADE-UP\n").unwrap();
+    let (shell, _launches, _config) = super::tests::fallback_shell();
+    let bar = SignedOutBar::new(shell.config.clone(), &shell.join.banner);
+    let says_play = || bar.banner().is_revealed() && bar.banner().title().contains("press Play");
+    let press = || bar.banner().emit_by_name::<()>("button-clicked", &[]);
+    assert!(!bar.banner().is_revealed());
+
+    bar.wait_for_play();
+    assert!(says_play());
+    // Looking again who is signed in does not end it.
+    bar.refresh();
+    let settled = Instant::now();
+    wait_for("the lookup", || settled.elapsed() > Duration::from_millis(500));
+    assert!(says_play());
+    press();
+    assert!(!bar.banner().is_revealed(), "Cancel ends it");
+
+    // The link ends it for good: Discard does not bring it back.
+    bar.wait_for_play();
+    shell.join.queue(LINK.into());
+    assert!(!bar.banner().is_revealed());
+    shell.join.clear();
+    assert!(!bar.banner().is_revealed());
+
+    // With nobody signed in, Cancel goes back to saying that.
+    std::fs::write(root.path().join("last-used/cookies"), "").unwrap();
+    bar.refresh();
+    wait_for("the bar", || bar.banner().is_revealed());
+    assert!(!says_play());
+    bar.wait_for_play();
+    assert!(says_play());
+    press();
+    assert!(bar.banner().is_revealed() && !says_play());
+    shell.window.close();
+}

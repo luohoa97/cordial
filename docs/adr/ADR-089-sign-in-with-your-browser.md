@@ -1,6 +1,6 @@
 # ADR-089: The browser's sign-in can become a profile's, if the user says so
 
-**Status:** accepted, 2026-12-25. Not yet confirmed with a real account.
+**Status:** accepted, 2026-12-25. Confirmed with one real account.
 **Supersedes:** one sentence of [ADR-035](ADR-035-browser-account-routing.md), "It is never copied into a saved profile".
 **Related:** [ADR-012](ADR-012-profiles-and-instances.md), [ADR-013](ADR-013-per-profile-configuration.md), [ADR-007](ADR-007-host-resources-are-brokered.md), [ADR-058](ADR-058-partydeck-and-gamescope.md)
 **User page:** [Profiles](../settings.md#sign-in-with-your-browser)
@@ -14,6 +14,9 @@ is kept and the link waits for a profile, as before.
 
 The launcher also says how to start this: a banner while nobody is signed in on the
 profile, and **Sign In with Browser…** in the profile menu. Both open roblox.com.
+Then the banner says to press Play in the browser, until a link comes or the user
+cancels. Without it the first person to try this saw Roblox's home page, a launcher
+that showed nothing, and took the button for broken.
 
 ## Why ADR-035's sentence goes
 
@@ -113,9 +116,13 @@ All with made-up accounts and local servers, on 0.37.3:
 - A page's own link, without a ticket, went from Chrome through `xdg-open` to a
   launcher already running, and a real click there answered it.
 
-Not known: whether Roblox accepts the session in the client, whether it lasts, and
-whether the client meets a check later. One try with a test account, on 2026-12-25,
-never got as far as Play: roblox.com showed its own "press and hold" check when signing
+- One real account, already signed in in Firefox on another computer, 2026-12-25:
+  after the yes the client started "as a signed-in user", showed Home and joined the
+  game of the link, with no check. On the same profile half a minute earlier it had
+  started "as nobody signed in".
+
+Not known: whether the session lasts, and whether the client meets a check later.
+One try with a test account, also on 2026-12-25, never got as far as Play: roblox.com showed its own "press and hold" check when signing
 in, in a new and automated Chrome profile. So the check is not only Cordial's, and
 this helps somebody who is already signed in in their browser more than somebody who
 is not.

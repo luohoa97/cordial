@@ -87,9 +87,10 @@ If you are signed in to Roblox in your browser, a profile can take that sign-in 
 Choose **Sign In with Browser…** in the profile menu, or on the bar at the top of the
 launcher while nobody is signed in. Sign in on roblox.com if you are not already.
 
-#### Press Play on any game
+#### Press Play on any game, in the browser
 
-Let the browser open the link with Cordial. If something else opens, **Report a
+A bar in the launcher says so until you do. Leave the launcher open, and let the
+browser open the link with Cordial. If something else opens, **Report a
 Problem** in the main menu shows what your Play button is set to and how to change it.
 
 #### Check the name and press Sign In
@@ -108,7 +109,7 @@ A profile where somebody is signed in is left alone: the account gets a new prof
 instead. If Roblox is open on the profile, close its window first.
 
 > [!NOTE]
-> New, and not yet confirmed with a real account. Roblox may still ask you to verify
+> New, and confirmed with one real account so far. Roblox may still ask you to verify
 > yourself, in the browser too.
 
 Why: [ADR-089](adr/ADR-089-sign-in-with-your-browser.md).

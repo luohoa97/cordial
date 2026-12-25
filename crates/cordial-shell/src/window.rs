@@ -389,7 +389,7 @@ pub fn build(
 
     let closed_action = gtk::gio::SimpleAction::new("game-closed", None);
     {
-        let page = page.clone();
+        let (page, signed_out) = (page.clone(), signed_out.clone());
         closed_action.connect_activate(move |_, _| {
             page.look_again();
             signed_out.refresh();
@@ -398,7 +398,7 @@ pub fn build(
     let sign_in_action = gtk::gio::SimpleAction::new("browser-sign-in", None);
     {
         let window = window.clone();
-        sign_in_action.connect_activate(move |_, _| browser_sign_in::explain(&window));
+        sign_in_action.connect_activate(move |_, _| browser_sign_in::explain(&window, &signed_out));
     }
 
     let actions = gtk::gio::SimpleActionGroup::new();
