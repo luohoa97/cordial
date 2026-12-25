@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use super::file::{read_file, shred};
-use super::keyring::{ask, encode_keyring, read_keyring, Ask};
-use super::{attributes, Kind, CALL_TIMEOUT};
+use super::keyring::{encode_keyring, read_keyring_with, Answer, Ask};
+use super::{attributes, Kind};
 
 /// Take a plaintext store into the service and destroy the file. Returns the
 /// body if there was one, even when the move failed, so that migrating never
@@ -12,14 +12,11 @@ use super::{attributes, Kind, CALL_TIMEOUT};
 /// `CreateItem` that returns an object path says the daemon accepted the call,
 /// not that the item can be read. The two bodies are compared in memory and
 /// never printed.
-pub(super) fn adopt_file(dir: &Path, kind: Kind) -> Option<String> {
+pub(super) fn adopt_file(dir: &Path, kind: Kind, ask: &dyn Fn(Ask) -> Answer) -> Option<String> {
     let path = dir.join(kind.name());
     let body = read_file(&path)?;
 
-    let write = ask(
-        Ask::Write { attrs: attributes(dir, kind), label: kind.label(dir), body: encode_keyring(&body) },
-        CALL_TIMEOUT,
-    );
+    let write = ask(Ask::Write { attrs: attributes(dir, kind), label: kind.label(dir), body: encode_keyring(&body) });
     if let Err(why) = write {
         tracing::warn!(
             target: "secrets",
@@ -31,7 +28,7 @@ pub(super) fn adopt_file(dir: &Path, kind: Kind) -> Option<String> {
         );
         return Some(body);
     }
-    match read_keyring(&attributes(dir, kind)) {
+    match read_keyring_with(ask, &attributes(dir, kind)) {
         Ok(Some(back)) if back == body => match shred(&path) {
             Ok(()) => {
                 tracing::info!(

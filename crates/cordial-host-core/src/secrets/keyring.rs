@@ -23,8 +23,18 @@ pub(super) fn wedged() -> bool {
     WEDGED.load(Ordering::Acquire)
 }
 
+/// The real service. A parameter wherever a test stands something else in, so
+/// that no unit test reaches anybody's keyring.
+pub(super) fn service(request: Ask) -> Answer {
+    ask(request, CALL_TIMEOUT)
+}
+
 pub(super) fn read_keyring(attrs: &HashMap<String, String>) -> Answer {
-    match ask(Ask::Read(attrs.clone()), CALL_TIMEOUT)? {
+    read_keyring_with(&service, attrs)
+}
+
+pub(super) fn read_keyring_with(ask: &dyn Fn(Ask) -> Answer, attrs: &HashMap<String, String>) -> Answer {
+    match ask(Ask::Read(attrs.clone()))? {
         Some(stored) if stored.starts_with(ENCODED_PREFIX) => {
             decode_keyring(&stored).map(Some).ok_or_else(|| "the stored session has an invalid encoding".to_string())
         }
@@ -88,7 +98,7 @@ pub(super) enum Ask {
 
 /// `Ok(Some(body))` for a read that found something, `Ok(None)` for one that did
 /// not and for every write, `Err` for a reason to report and carry on from.
-type Answer = Result<Option<String>, String>;
+pub(super) type Answer = Result<Option<String>, String>;
 type Request = (Ask, SyncSender<Answer>);
 type Worker = Mutex<Sender<Request>>;
 

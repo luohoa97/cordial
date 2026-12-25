@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 use super::file::{read_file, shred, write_private};
 use super::keyring::{ask, encode_keyring, read_keyring, Ask};
-use super::{attributes, decide, usable, Kind, Store, CALL_TIMEOUT, LOCAL_STORAGE_FILE, LOCAL_STORAGE_SCHEMA, SETTING};
+use super::{
+    attributes, decide, is_marker, usable, Kind, Store, CALL_TIMEOUT, LOCAL_STORAGE_FILE, LOCAL_STORAGE_SCHEMA, SETTING,
+};
 
 const KINDS: [Kind; 2] = [Kind::Cookies, Kind::Identity];
 
@@ -148,7 +150,8 @@ fn store_item(attrs: HashMap<String, String>, label: String, stored: String, pla
 
 fn copy_to_keyring(dir: &Path) -> Result<(), String> {
     for kind in KINDS {
-        if let Some(body) = read_file(&dir.join(kind.name())) {
+        // A sign-out's marker is not a body. `load` acts on it.
+        if let Some(body) = read_file(&dir.join(kind.name())).filter(|body| !body.is_empty()) {
             store_item(attributes(dir, kind), kind.label(dir), encode_keyring(&body), &body)?;
         }
     }
@@ -193,11 +196,11 @@ fn copy_to_files(dir: &Path) -> Result<(), String> {
     write_private(dir, LOCAL_STORAGE_FILE, &body).map_err(failed)
 }
 
-fn remove_old(dir: &Path, into: Store) -> Result<(), String> {
+pub(super) fn remove_old(dir: &Path, into: Store) -> Result<(), String> {
     if into == Store::Keyring {
         for name in KINDS.map(Kind::name).into_iter().chain([LOCAL_STORAGE_FILE]) {
             let file = dir.join(name);
-            if file.exists() {
+            if file.exists() && !is_marker(&file) {
                 shred(&file).map_err(|e| format!("{} could not be destroyed ({e})", file.display()))?;
             }
         }
