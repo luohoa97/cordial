@@ -16,11 +16,11 @@ pub(crate) fn install_webview_presenter() {
             };
             // Read here and not in `on_open_window`, whose thread may not be safe to
             // block on a Secret Service round trip.
-            let cookie = cordial_runtime::webview::roblox_session_cookie(&cordial_runtime::profile::active());
+            let cookies = cordial_runtime::webview::roblox_cookies(&cordial_runtime::profile::active());
             let app_storage =
                 cordial_runtime::profile::engine_data().join("files/appData/LocalStorage/appStorage.json");
             let theme = cordial_runtime::webview::page_theme(&std::fs::read_to_string(app_storage).unwrap_or_default());
-            let shell_request = cordial_runtime::webview::to_shell_request(&request, cookie, theme);
+            let shell_request = cordial_runtime::webview::to_shell_request(&request, cookies, theme);
             match cordial_window::webview::open(window.window(), &shell_request) {
                 Some(dialog) => {
                     tracing::debug!(target: "webview", "presented an openWindow request");
