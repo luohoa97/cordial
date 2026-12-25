@@ -1,7 +1,7 @@
 // Discord Presence — a first-party plugin, not a special case.
 //
 // It listens for client lifecycle events and keeps Discord Rich Presence in
-// step with them: presence.set on launch and ready, presence.clear on
+// step with them: presence.set on launch, presence.clear on
 // shutdown. It requests lifecycle.read and presence.set like any third-party
 // plugin would, and is granted them the same way — see ADR-006's "first-party
 // plugins are still plugins": nothing here is special-cased into core.
@@ -18,14 +18,9 @@
 // activity -- which is why it can live in a manifest and in a text field
 // rather than anywhere more careful.
 //
-// One honest limitation, stated rather than hidden: the lifecycle push's payload
-// is currently empty, because Cordial does not yet thread which
-// game or place is running through to the lifecycle push -- that lives in
-// cordial-runtime and this plugin was built without touching it. The
-// `details`/`state` text below is therefore generic ("Using Cordial") rather
-// than naming the game. `cordial_runtime::bloxstrap_rpc` now parses the
-// protocol games use to say what they are, so the missing piece is the core
-// event carrying it, not the parsing.
+// On its own the presence is "Playing Cordial" and an elapsed timer: the
+// lifecycle pushes name no game or place. Anything about the game comes from
+// the game itself, through BloxstrapRPC (`GAME_PRESENCE` below).
 
 // What a running experience asked for, through BloxstrapRPC. Cordial parses
 // the game's `print` output, folds the partial updates, and pushes the merged
