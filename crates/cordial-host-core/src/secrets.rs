@@ -355,10 +355,16 @@ pub fn save(store: Store, dir: &Path, kind: Kind, body: &str) -> std::io::Result
 fn save_with(store: Store, dir: &Path, kind: Kind, body: &str, ask: &dyn Fn(Ask) -> Answer) -> std::io::Result<()> {
     match store {
         Store::None => Ok(()),
-        // The flush that follows a sign-out has a signed-out jar, which would
-        // take the marker's place and with it the sign-out.
-        Store::File if is_marker(&dir.join(kind.name())) && !holds_session(kind, body) => Ok(()),
-        Store::File => write_private(dir, kind.name(), body),
+        Store::File => {
+            // A session leaving the file is a sign-out, announced or not: neither
+            // notification has been seen to fire, and the keyring may not know.
+            // The flush after a marker is signed out too, and keeps it.
+            let signed_out = !holds_session(kind, body)
+                && read_file(&dir.join(kind.name())).is_some_and(|old| old.is_empty() || holds_session(kind, &old));
+            write_private(dir, kind.name(), if signed_out { "" } else { body })
+        }
+        // No such rule here, and no refusing a signed-out jar over a signed-in
+        // item: without a sign-out event, this write may be all that records one.
         Store::Keyring => {
             let attrs = attributes(dir, kind);
             ask(Ask::Write { attrs: attrs.clone(), label: kind.label(dir), body: encode_keyring(body) })

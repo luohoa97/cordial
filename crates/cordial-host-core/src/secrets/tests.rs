@@ -482,3 +482,19 @@ fn a_signed_out_save_leaves_the_only_file_holding_a_session() {
     save_with(Store::Keyring, &dir, Kind::Cookies, SIGNED_OUT, &|request| fake.ask(request)).unwrap();
     assert_eq!(std::fs::read_to_string(dir.join("cookies")).unwrap(), SIGNED_IN);
 }
+
+/// Neither sign-out notification has been seen to fire, so the jar losing its
+/// session may be all there is.
+#[test]
+fn a_session_leaving_the_file_is_a_sign_out_without_any_event() {
+    let dir = scratch("guest-signout");
+    let fake = Fake::holding(SIGNED_IN);
+    let ask = |request| fake.ask(request);
+    save_with(Store::File, &dir, Kind::Cookies, SIGNED_IN, &ask).unwrap();
+    // Twice: the next flush must not put the signed-out jar over the marker.
+    for _flush in 0..2 {
+        save_with(Store::File, &dir, Kind::Cookies, SIGNED_OUT, &ask).unwrap();
+    }
+    assert_eq!(load_with(Store::Keyring, &dir, Kind::Cookies, &ask), None);
+    assert!(fake.item.borrow().is_none(), "the older login must not come back");
+}
