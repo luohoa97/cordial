@@ -350,4 +350,13 @@ mod tests {
         let got: Vec<String> = tail.lock().unwrap().iter().cloned().collect();
         assert_eq!(got, [log, format!("[runtime:err] {engine}"), "[runtime:err] rosemary: created a prefix".into()]);
     }
+
+    #[test]
+    fn a_line_that_is_not_utf_8_does_not_end_the_reading() {
+        let tail = std::sync::Arc::default();
+        let input = &b"before\r\ncaf\xe9\nafter\n"[..];
+        super::capture("runtime", input, std::sync::Arc::clone(&tail)).join().unwrap();
+        let got: Vec<String> = tail.lock().unwrap().iter().cloned().collect();
+        assert_eq!(got, ["[runtime] before", "[runtime] caf\u{fffd}", "[runtime] after"]);
+    }
 }

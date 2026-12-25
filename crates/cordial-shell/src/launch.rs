@@ -1371,6 +1371,25 @@ mod tests {
         assert_eq!(stop_clients(), 0);
     }
 
+    /// Text a game or a driver prints need not be UTF-8, and a game whose output
+    /// nobody reads any more ends at its next write.
+    #[test]
+    fn a_line_that_is_not_utf_8_does_not_end_the_reading() {
+        let tail = Tail::default();
+        pump(&b"before\r\ncaf\xe9\nafter\n"[..], tail.clone(), 1, false);
+        let lines = || -> Vec<String> {
+            let tail = tail.lock().unwrap();
+            tail.iter().map(|line| line.split_once(' ').unwrap().1.to_string()).collect()
+        };
+        for _ in 0..50 {
+            if lines().len() == 3 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(lines(), ["before", "caf\u{fffd}", "after"]);
+    }
+
     /// A wrapper that keeps the game as its child: `sh` waits on `sleep`, as a
     /// script without `exec` waits on `cordial-run`. Signalling the `sh` alone
     /// left the `sleep` running; the group reaches it.
