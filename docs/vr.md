@@ -136,8 +136,8 @@ flatpak override --user io.github.luohoa97.Cordial \
 - **Controller vibration** can buzz on and on with WiVRn 26.9. That is a bug in WiVRn's headset app, fixed in WiVRn's pull request #1131, which no release carries yet.
 - **Leaving a game** from the Roblox menu brings the menu back on Monado. The in-game Leave button has been exercised only partly.
 - **Joining a second game** after leaving one crashes when the runtime is Monado with its default in-process compositor, inside the graphics driver. It has not been tried on WiVRn, whose compositor runs in its own process.
-- **Double image:** on a Steam Frame with SteamVR, one eye's picture was reported higher than the other's ([#154](https://github.com/luohoa97/cordial/issues/154)). The cause is not known.
-- **Frame rate in game** is below the headset's refresh rate: 44 to 65 frames a second on Monado's simulated headset. On a Quest 3 over WiVRn, in a game made for VR, it looked mostly above 60 with occasional slight stutters; that was watched, not measured.
+- **Headsets whose lenses are angled apart**, such as the Valve Index, have not been tried. If you see a double image, start Cordial with `CORDIAL_XR_PARALLEL_VIEWS=0` and [report](#reporting-a-problem) whether it changes.
+- **Frame rate in game** is below the headset's refresh rate: 44 to 65 frames a second on Monado's simulated headset. On a Steam Frame set to 90 Hz, with a Ryzen 5 7600 and an RX 9070 XT, one game averaged 59 and 75 in two runs. On a Quest 3 over WiVRn, in a game made for VR, it looked mostly above 60 with occasional slight stutters; that was watched, not measured.
 - **No warning when your Quest build is too old.** See [When Roblox updates](#when-roblox-updates).
 - A session that stopped with MangoHud's overlay loaded into Monado was seen once. If VR crashes with `MANGOHUD=1` set, try without it.
 

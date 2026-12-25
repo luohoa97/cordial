@@ -503,7 +503,7 @@ fn observer(name: &str) -> Observer {
             }
         })),
         "xrLocateViews" => {
-            let parallel = std::env::var_os("CORDIAL_XR_PARALLEL_VIEWS").is_some_and(|v| v != "0");
+            let parallel = views::wanted_parallel();
             Observer {
                 before: None,
                 after: Some(Box::new(move |v, r| {
@@ -2146,10 +2146,11 @@ mod tests {
         assert_eq!(call(destroy, &[inst]), XR_SUCCESS);
     }
 
-    /// Issue 154: each eye's answer must reach the engine, and its submission the
-    /// runtime, bit for bit. The control gives both eyes the left's field of view.
+    /// Issue 154: the engine must get the level eyes, or the runtime's own when
+    /// run with `CORDIAL_XR_PARALLEL_VIEWS=0`, and its submission must reach the
+    /// runtime bit for bit. The control gives both eyes the left's field of view.
     #[test]
-    fn each_eye_reaches_the_runtime_unchanged() {
+    fn each_eye_reaches_the_runtime_as_given() {
         use views::{odd_eyes, View};
 
         #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2233,14 +2234,15 @@ mod tests {
             GOT.lock().unwrap().take().unwrap()
         };
 
-        let eyes = odd_eyes();
+        let located = odd_eyes();
+        let eyes = if views::wanted_parallel() { views::parallel(located).unwrap() } else { located };
         let want = |views: [View; 2]| Submitted {
             time: TIME,
             space: SPACE,
             eyes: [(0x5c, [0, 3, 2160, 2100], 0, views[0]), (0x5c, [8, 4, 2159, 2101], 1, views[1])],
         };
         let got = frame(0);
-        println!("runtime located:  {}", views::pair_text(&eyes));
+        println!("runtime located:  {}", views::pair_text(&located));
         println!("runtime received: {}", views::pair_text(&[got.eyes[0].3, got.eyes[1].3]));
         assert_eq!(got, want(eyes));
         assert_eq!(views::compared(TIME, SPACE, &eyes), "as the runtime located them");
