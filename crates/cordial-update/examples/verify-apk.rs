@@ -2,9 +2,8 @@
 //!
 //! `cargo run -p cordial-update --example verify-apk -- <path>`
 //!
-//! Written to be pointed at a real Roblox APK, because that is the only test
-//! that means anything here: a verifier that passes its own synthetic fixtures
-//! and rejects the genuine article is worse than no verifier.
+//! Point it at a real Roblox APK: a verifier that passes its own fixtures and rejects the genuine
+//! article is worse than none.
 fn main() {
     let Some(path) = std::env::args().nth(1) else {
         eprintln!("usage: verify-apk <path-to-apk>");

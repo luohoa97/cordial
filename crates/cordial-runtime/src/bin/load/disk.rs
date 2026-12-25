@@ -13,11 +13,8 @@ fn free_bytes(path: &std::path::Path) -> Option<u64> {
     String::from_utf8(out.stdout).ok()?.lines().nth(1)?.trim().parse::<u64>().ok().map(|kb| kb * 1024)
 }
 
-/// Say so when the disk is nearly full.
-///
-/// When Roblox cannot write its storage, logs or asset cache it does not report a disk
-/// error, it crashes or wedges somewhere unrelated. Before a launch there is still time
-/// to act; afterwards the only useful thing to say is that this is probably why.
+/// Say so when the disk is nearly full: Roblox reports no disk error, it crashes or
+/// wedges somewhere unrelated.
 pub(crate) fn report_disk(where_: &std::path::Path, when: DiskMoment) {
     let Some(free) = free_bytes(where_) else { return };
     if let Some(line) = disk_warning(free, when, where_) {

@@ -1,23 +1,13 @@
 //! The runtime's end of `cordial.runtime/1` (ADR-055, ADR-066,
-//! `docs/runtime-spec.md`), shared by every first-party runtime.
+//! `docs/runtime-spec.md`), shared by every first-party runtime. Engine knowledge
+//! stays behind [`Backend`], and no engine, GTK or native code is linked.
 //!
-//! This was `cordial-runtime/src/control.rs` until a second runtime needed the
-//! same server. Everything that knows about an engine stays behind [`Backend`];
-//! what is here is the socket, the handshake, the event queue and pump, the
-//! snapshot a late launcher asks for, and the rules about what a bad peer may
-//! and may not do to the process. It links no engine, no GTK and no native
-//! code, so a runtime that is not the Android one can depend on it without
-//! inheriting the AOSP linker.
-//!
-//! **Events never block an engine thread.** They go into [`EventQueue`], whose
-//! `push` takes a lock for a `VecDeque` operation and returns; a pump thread of
-//! this crate's own does the blocking write, with a timeout, so a launcher that
-//! stops reading costs a dropped connection and not a stalled engine.
-//!
-//! **Closing the socket does not stop the runtime**, and **a line that does not
-//! parse closes the connection, never the runtime** (spec sections 2 and 9).
-//! Nothing here can run anything, read a file on a peer's say-so or reach an
-//! engine: the verb set is closed (ADR-001, ADR-003).
+//! **Events never block an engine thread**: they go into [`EventQueue`], and a
+//! pump thread does the blocking write with a timeout, so a launcher that stops
+//! reading costs the connection. **Closing the socket does not stop the
+//! runtime**, and **a line that does not parse closes the connection, never the
+//! runtime** (spec sections 2 and 9). The verb set is closed (ADR-001,
+//! ADR-003).
 
 use cordial_protocol::msg::{self, caps, names, to_value, ClientIdent, Hello, HelloReply, LifecycleStop, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
@@ -58,10 +48,8 @@ const MAX_UNSHAKEN: usize = 8;
 
 // ---- what the runtime can do, behind a seam ---------------------------------
 
-/// What a connection asks of the process it is in. The seam exists so the
-/// protocol handling can be tested, and the conformance harness run against it,
-/// without applying a setting to the test process's globals or asking the test
-/// binary to quit.
+/// What a connection asks of its process, a seam so the protocol can be tested
+/// without applying settings to, or quitting, the test process.
 pub trait Backend: Send + Sync + 'static {
     /// Apply one setting. The `Some` is something worth telling the launcher
     /// that is not a failure.
@@ -312,10 +300,8 @@ impl Server {
         self.shared.controller().is_some()
     }
 
-    /// Say goodbye to the controller and take the session directory away. A
-    /// runtime that exits cleanly may send `bye` first and the launcher records
-    /// it (spec section 4); removing the directory is what stops the next
-    /// launch finding a socket nobody listens on.
+    /// Say goodbye to the controller and remove the session directory, so the
+    /// next launch finds no dead socket (spec section 4).
     pub fn shut_down(&self) {
         let controller = self.shared.controller().take();
         if let Some(c) = controller {
@@ -326,16 +312,13 @@ impl Server {
     }
 }
 
-/// A leftover session from a runtime that was killed. The profile lock the
-/// caller holds is what makes removing them safe: nobody else is running in this
-/// profile. Only directories named the way [`socket::session_id`] names them are
-/// touched, and never `keep`.
+/// Remove sessions left by killed runtimes, safe because the caller holds the
+/// profile lock. Only directories named like [`socket::session_id`], and never
+/// `keep`.
 fn remove_stale_siblings(keep: &Path) {
     let Some(runtime_dir) = keep.parent() else { return };
-    // Only inside a directory called `runtime`, which is where a launcher and
-    // this module both put sessions. `CORDIAL_SESSION_DIR` is trusted as a path
-    // the launcher chose, not as a licence to sweep whatever directory it
-    // happens to sit in.
+    // Only inside a directory called `runtime`: `CORDIAL_SESSION_DIR` is no
+    // licence to sweep whatever directory it sits in.
     if runtime_dir.file_name().and_then(|n| n.to_str()) != Some("runtime") {
         return;
     }
@@ -368,10 +351,9 @@ pub fn now_ms() -> u64 {
 
 // ---- the event pump ---------------------------------------------------------
 
-/// Drain the queue to the controller. With no controller attached the events are
-/// let go: the snapshot already holds what they said and a launcher that attaches
-/// asks `state.get`. They still use up their numbers, so the counter carries on
-/// across a reattach and never repeats.
+/// Drain the queue to the controller. With none attached, events are dropped
+/// (a late launcher asks `state.get`) but still use up numbers, so the counter
+/// never repeats.
 fn pump(shared: &Shared) {
     loop {
         let Some(event) = shared.queue.pop_timeout(Duration::from_secs(5)) else { continue };
@@ -458,10 +440,9 @@ fn serve_connection(shared: &Shared, backend: &dyn Backend, stream: UnixStream) 
         match frame {
             Frame::Request(req) => {
                 let (reply, handshook) = conn.handle(shared, backend, &req);
-                // Attached before the reply is written, with the writer held, so
-                // the pump cannot put an event ahead of the handshake's answer
-                // and a newer controller cannot be attached first and then
-                // replaced by this one: the old one would never be told.
+                // Attached before the reply, with the writer held, so the pump
+                // cannot get ahead of the handshake and a newer controller cannot
+                // be replaced by this one without being told.
                 let sent = {
                     let mut w = writer.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(live) = handshook {

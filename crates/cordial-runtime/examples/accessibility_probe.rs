@@ -1,18 +1,6 @@
-//! Exercises the AT-SPI bridge (`android::accessibility`) with synthetic
-//! nodes, with no Roblox APK or `libjnivm` involved at all.
-//!
-//! Why this exists: the bridge was written and this session had no Roblox
-//! APK available to observe what the engine actually populates (see
-//! `native/accessibility.cpp`'s and `android/accessibility.rs`'s own header
-//! comments). AGENTS.md's rule against reporting an unobserved result still
-//! applies to *this* half of the work — the AT-SPI-facing half does not need
-//! Roblox to be exercised for real, only real node data to look at, and this
-//! binary is the seed for it: three fake nodes (a button, a checkbox, a
-//! label), injected straight into the same C++ registry
-//! `AccessibilityNodeInfo`'s real hooks would have written to, via the
-//! `cordial_accessibility_test_seed_node` escape hatch that exists
-//! specifically for this. Nothing here should ever be mistaken for a claim
-//! about what Roblox does — see the printed banner below, which says so.
+//! Exercises the AT-SPI bridge (`android::accessibility`) with three synthetic
+//! nodes seeded via `cordial_accessibility_test_seed_node`, with no APK or
+//! libjnivm. It says nothing about what Roblox populates.
 //!
 //! Run it, then in another terminal:
 //!

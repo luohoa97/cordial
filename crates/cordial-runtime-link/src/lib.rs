@@ -1,33 +1,16 @@
 //! The launcher's end of `cordial.runtime/1` (ADR-055, `docs/runtime-spec.md`).
 //!
-//! One [`Link`] is one persistent connection to one running runtime. The
-//! runtime listens on `ctl.sock` in a session directory and the launcher
-//! connects, which is the way round that lets a launcher that was restarted
-//! find the same runtime again; [`Link::open`] is one attempt and the caller
-//! retries while the runtime loads, because that is the delivery rule ADR-044
-//! already used.
+//! One [`Link`] is one persistent connection to one runtime, which listens on
+//! `ctl.sock`, so a restarted launcher can find it again. [`Link::open`] is one
+//! attempt; the caller retries while the runtime loads (ADR-044).
 //!
-//! **Everything the runtime sends is bounded and validated here**, because the
-//! launcher is the trusted side and the runtime is a foreign process that may
-//! be hostile (spec section 2). Lines are read through the crate's bounded
-//! reader; a line that is not a frame closes the connection, a frame carrying an
-//! out-of-range value is dropped and counted and the connection stays, an
-//! event whose counter did not go up is dropped, and a handshake that names
-//! another major, or another runtime than the one that was spawned, is refused.
-//!
-//! **No reply is a failure.** A request that gets none within two seconds is
-//! reported as one and never as success, and an error reply carries the
-//! runtime's own code and detail up to whoever asked.
-//!
-//! **A runtime that exits is learned from the child's wait status**, not from
-//! here: a crashed process cannot report its own crash, and there is no
-//! `lifecycle.exit`. What this type learns is that the *connection* ended,
-//! which for a launcher whose window was closed or a runtime that was killed is
-//! the same observation and means different things, so the two are kept apart
+//! **Everything the runtime sends is bounded and validated here**, because it may
+//! be hostile (spec section 2): a non-frame closes the connection, an
+//! out-of-range value is dropped and counted, an event whose counter did not rise
+//! is dropped, and another major or runtime id is refused. **No reply is a
+//! failure**, never a success. A runtime's exit is learned from the child's wait
+//! status; this type only learns that the connection ended, which is kept apart
 //! ([`Link::alive`], [`Link::bye`]).
-//!
-//! GTK-free, so the whole of it is tested against the real server in
-//! `cordial-runtime` and against the conformance harness here.
 
 use cordial_protocol::msg::{self, caps, names, ClientIdent, Hello, HelloReply, Kind, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
@@ -45,10 +28,9 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The id the built-in runtime gives in its handshake. A manifest's `id` is what
-/// the launcher trusts, never the one a runtime claims while running (spec
-/// section 1); the built-in runtime has no manifest, so this constant is its
-/// manifest's `id`, held by both programs.
+/// The built-in runtime's handshake id. The launcher trusts a manifest's `id`
+/// (spec section 1), and the built-in runtime has no manifest, so both programs
+/// hold this.
 pub const BUILTIN_RUNTIME_ID: &str = "io.github.luohoa97.cordial.android";
 
 /// How long a request may go unanswered before it is a failure. The same two
@@ -76,12 +58,9 @@ pub struct SessionDir {
 }
 
 impl SessionDir {
-    /// Make a fresh session directory under `profile_dir`.
-    ///
-    /// **The caller must hold the profile's lock**, which is what makes it safe
-    /// to remove every other session directory first: with the lock held there
-    /// is no other runtime in this profile, so whatever is under `runtime/` was
-    /// left by one that was killed.
+    /// Make a fresh session directory under `profile_dir`. **The caller must hold
+    /// the profile's lock**, which makes it safe to remove every other session
+    /// directory first.
     pub fn create(profile_dir: &Path) -> std::io::Result<SessionDir> {
         let runtime_dir = profile_dir.join("runtime");
         remove_sessions(&runtime_dir);
@@ -382,14 +361,6 @@ impl Link {
     /// The runtime's state as the events since the link opened have folded it.
     pub fn snapshot(&self) -> msg::StateSnapshot {
         self.inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// Ask for the snapshot afresh, which is what to do after a gap.
-    pub fn refresh_snapshot(&self) -> Result<msg::StateSnapshot, String> {
-        let snap: msg::StateSnapshot =
-            msg::payload(&self.call(names::STATE_GET, msg::empty())?).map_err(|e| e.to_string())?;
-        *self.inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = snap.clone();
-        Ok(snap)
     }
 
     pub fn events_seen(&self) -> u64 {

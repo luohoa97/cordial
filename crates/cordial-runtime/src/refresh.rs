@@ -1,40 +1,22 @@
-//! What Cordial tells the engine about the display's refresh.
-//!
-//! The engine takes two things:
+//! What Cordial tells the engine about the display's refresh:
 //!
 //! ```text
 //! nativePassSupportedRefreshRates([F)V     every rate it may be asked to run at
 //! nativePassCurrentDisplayRefreshRate(F)V  the one in force now
 //! ```
 //!
-//! `bin/load/`'s `wire_refresh_rate` calls both, at startup and whenever GDK's
-//! monitor list changes, using the policy this module decides. In the one run
-//! that measured it (240 Hz, NVIDIA), telling the engine the rate changed
-//! nothing and the frame rate followed its scheduler target (ADR-044). The
-//! two-monitor path is `UNVERIFIED` pending a machine that has one.
+//! `bin/load/`'s `wire_refresh_rate` calls both at startup and on monitor changes.
+//! Telling the engine does not change its frame rate, which follows its scheduler
+//! target (ADR-044). The two-monitor path is `UNVERIFIED`.
 //!
-//! ## A window can be on two outputs at once, and Wayland means it
-//!
-//! `wl_surface.enter` fires once per output a surface overlaps, but
-//! `nativePassCurrentDisplayRefreshRate` takes one float. So the choice is made
-//! here rather than by whichever call site happens to run:
-//!
-//! * **Supported** is the union across every output the display has, not just the
-//!   ones the window is on, so the list does not shrink when the window crosses a
-//!   boundary.
-//! * **Current** is the rate of the output the window is *most* on
-//!   (`monitor_at_surface`).
-//!
-//! **Untested:** whether a window spanning a 60 Hz and a 144 Hz output actually
-//! presents at the rate GDK names. If it is paced by the slower one,
-//! `current_for` is the function to change.
+//! **Supported** is the union across every output, so it does not shrink as the
+//! window crosses a boundary; **current** is the output the window is most on.
+//! **Untested:** whether a window spanning two rates is paced by the one GDK
+//! names; if not, change `current_for`.
 
-/// The rate Cordial last told the engine is in force, in hundredths of a hertz
-/// so it fits an atomic. Zero is "never told". Read by `flags.rs`, which is
-/// the other half of the Display refresh choice: telling the engine the rate
-/// does not make it run at that rate (Roblox 2.742 stayed at 60 on a 120 Hz
-/// output with `nativePassCurrentDisplayRefreshRate 120` in the log), so the
-/// frame-rate layer has to ask for it.
+/// The rate last told to the engine, in hundredths of a hertz; zero is never.
+/// `flags.rs` reads it, because telling the engine the rate does not make it run
+/// at it: the frame-rate layer has to ask.
 static ANNOUNCED_CENTIHZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Records the rate just announced to the engine.
@@ -51,13 +33,8 @@ pub fn announced() -> Option<f32> {
     }
 }
 
-/// The engine's scheduler target for "follow the display", given the display's
-/// rate: the rate itself, rounded to a whole number, when it is above the 60
-/// the engine runs at on its own, and nothing otherwise.
-///
-/// Nothing at or below 60 because there is nothing to raise, and because
-/// 59.94 or 50 Hz outputs would otherwise be handed a cap that differs from
-/// the engine's own for no gain.
+/// The scheduler target for "follow the display": the rounded rate when above the
+/// engine's own 60, else nothing.
 pub fn target_fps_for(hz: Option<f32>) -> Option<u32> {
     let hz = hz.filter(|hz| plausible(*hz))?;
     let fps = hz.round() as u32;
@@ -73,10 +50,8 @@ pub struct Output {
     pub current: bool,
 }
 
-/// Rates below this are a bug in the source rather than a slow monitor.
-///
-/// GDK returns 0 for an output whose mode it does not know, and a zero told to
-/// the engine is not "unknown", it is "no frames". Dropped rather than passed on.
+/// Rates below this are a bug in the source: GDK says 0 for an unknown mode,
+/// which to the engine means no frames.
 const MIN_PLAUSIBLE_HZ: f32 = 20.0;
 
 /// Rates above this are not a display mode.
@@ -86,13 +61,8 @@ fn plausible(hz: f32) -> bool {
     hz.is_finite() && (MIN_PLAUSIBLE_HZ..=MAX_PLAUSIBLE_HZ).contains(&hz)
 }
 
-/// Every rate worth offering, ascending and without duplicates.
-///
-/// Deduplicated because two identical monitors are the common desk setup and
-/// handing the engine `[60.0, 60.0]` invites it to treat them as choices.
-/// Compared at a hundredth of a hertz: GDK's millihertz for a 59.94 mode comes
-/// back as 59940, and rounding to whole numbers would merge 59.94 with 60.0,
-/// which are genuinely different modes.
+/// Every rate worth offering, ascending and deduplicated at a hundredth of a
+/// hertz, which keeps 59.94 and 60 apart.
 pub fn supported_from(outputs: &[Output]) -> Vec<f32> {
     let mut rates: Vec<f32> = outputs.iter().map(|o| o.hz).filter(|hz| plausible(*hz)).collect();
     rates.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -100,11 +70,7 @@ pub fn supported_from(outputs: &[Output]) -> Vec<f32> {
     rates
 }
 
-/// The rate to report as in force.
-///
-/// `None` when nothing plausible is known, which the caller must treat as "say
-/// nothing" rather than as a number. Telling the engine 0 would be worse than
-/// the silence this module exists to end.
+/// The rate to report as in force. `None` means say nothing, never 0.
 pub fn current_for(outputs: &[Output]) -> Option<f32> {
     outputs
         .iter()
@@ -113,21 +79,13 @@ pub fn current_for(outputs: &[Output]) -> Option<f32> {
         .map(|o| o.hz)
 }
 
-/// GDK reports refresh in millihertz; the engine wants hertz.
-///
-/// Its own "unknown" is 0, which [`plausible`] then rejects — so an output whose
-/// mode GDK cannot read drops out rather than arriving as a stopped display.
+/// GDK reports millihertz; its unknown, 0, is rejected by [`plausible`].
 pub fn hz_from_millihertz(mhz: i32) -> f32 {
     mhz as f32 / 1000.0
 }
 
-/// Whether a change is worth telling the engine about.
-///
-/// Monitor notifications fire on far more than a rate change — a scale factor,
-/// a geometry nudge, a hotplug elsewhere — and re-announcing an unchanged rate
-/// makes the engine renegotiate for nothing. The comparison is the same
-/// hundredth-hertz one `supported_from` dedupes with, so a 59.94 output does not
-/// oscillate against 60.0.
+/// Whether a change is worth telling the engine about, since monitor
+/// notifications fire for much more than a rate change.
 pub fn worth_announcing(previous: Option<f32>, now: Option<f32>) -> bool {
     match (previous, now) {
         (Some(a), Some(b)) => (a - b).abs() >= 0.01,

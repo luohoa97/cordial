@@ -1,13 +1,9 @@
-//! Counts the graphics calls Roblox makes.
+//! Counts the graphics calls Roblox makes, to tell an engine that is drawing
+//! from a window the compositor paints by itself.
 //!
-//! "The engine took the surface" and "the engine is drawing" are different
-//! claims, and a window can look plausible while the compositor paints all of it.
-//! Counting the calls only a rendering engine makes settles it.
-//!
-//! These wrap the host's real functions and forward. **The host function must be
-//! resolved once, not inside the wrapper body**: resolving per call allocates,
-//! takes glibc's linker lock and walks the link map, so anything timed with the
-//! counters on would be timing the loader.
+//! The wrappers forward to the host's functions, which **must be resolved once,
+//! not inside the wrapper body**: resolving allocates and takes glibc's linker
+//! lock, so timings taken with the counters on would be timing the loader.
 
 use std::ffi::{c_void, CString};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,12 +31,9 @@ counters! {
     // Vulkan's counterpart to eglSwapBuffers. Without it the report reads all
     // zeros on a Vulkan session and looks exactly like "nothing rendered".
     QUEUE_PRESENT         => "vkQueuePresentKHR",
-    // The T3/NVIDIA-textures question from docs/analysis/mocktail-backlog.md ("detex: premise
-    // unproven") and docs/adr/ADR-042: whether the engine ever asks the host
-    // driver about a mobile compressed format at all, and whether any such
-    // query comes back with zero support. Incremented from
-    // `vulkan::vk_get_physical_device_format_properties`, never from a read of
-    // the binary or a guess.
+    // Whether the engine asks the host driver about mobile compressed formats,
+    // and gets no support (ADR-042). Counted in
+    // `vulkan::vk_get_physical_device_format_properties`.
     FORMAT_QUERY_ETC2        => "vkGetPhysicalDeviceFormatProperties(ETC2)",
     FORMAT_QUERY_ASTC        => "vkGetPhysicalDeviceFormatProperties(ASTC)",
     FORMAT_QUERY_BC          => "vkGetPhysicalDeviceFormatProperties(BC)",
@@ -53,10 +46,8 @@ counters! {
     ETC_UNHANDLED            => "ETC2/EAC emulation: unhandled calls (see trace)",
 }
 
-/// The host implementation behind `sym`, looked up.
-///
-/// Called once per wrapped symbol now rather than once per call; see
-/// [`forward!`] for the cache and the module doc for what it cost before.
+/// The host implementation behind `sym`. Called once per wrapped symbol, see
+/// `forward!`.
 fn host(sym: &str) -> *mut c_void {
     // libEGL and libGLESv2 are already loaded into the global scope by the
     // symbol table.
@@ -66,25 +57,17 @@ fn host(sym: &str) -> *mut c_void {
         .map_or(std::ptr::null_mut(), |p| p as *mut c_void)
 }
 
-/// Build a counting wrapper for `sym`, or `None` if the host lacks it.
-///
-/// The wrappers take and return `*mut c_void` uniformly and forward with the
-/// caller's registers untouched, which works because every counted entry point
-/// passes its arguments in integer registers. `glClearColor` takes floats and is
-/// deliberately not counted for that reason.
+/// Build a counting wrapper for `sym`, or `None` if the host lacks it. The
+/// wrappers forward `*mut c_void` arguments, which works only for integer
+/// register arguments, so `glClearColor` (floats) is not counted.
 macro_rules! forward {
     ($counter:ident, $sym:literal, ($($a:ident),*)) => {{
         extern "C" fn wrapper($($a: *mut c_void),*) -> *mut c_void {
             $counter.fetch_add(1, Ordering::Relaxed);
             type Fn_ = extern "C" fn($(replace!($a)),*) -> *mut c_void;
-            // **Resolved once per symbol, not once per call.** Each expansion
-            // of this macro gets its own static, so the cache is per wrapped
-            // function with no map and no lock.
-            //
-            // Relaxed is enough and the race is benign: two threads that arrive
-            // together both resolve the same name to the same address and both
-            // store it. There is no state to publish alongside the pointer, so
-            // there is nothing for an acquire to order against.
+            // One static per expansion, so one cache per wrapped function.
+            // Relaxed is enough: racing threads store the same address and
+            // nothing else is published with it.
             static CACHED: std::sync::atomic::AtomicPtr<c_void> =
                 std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
             let mut target = CACHED.load(Ordering::Relaxed);
@@ -118,15 +101,9 @@ extern "C" fn swap_buffers(a: *mut c_void, b: *mut c_void) -> *mut c_void {
     super::wayland::present_canvas(|| f(a, b))
 }
 
-// CORDIAL_SWAP_TIMES=1 prints a wall-clock timestamp and how long the real
-// eglSwapBuffers blocked, around every call. This is what found the ~1fps
-// GLES bug: it showed every swap blocking for 0.97-1.00s inside the host
-// call itself (see the comment on `egl_swap_interval` in window.rs), settling
-// "swaps are evenly spaced but each one blocks too long" against "swaps come
-// in a burst then the engine stalls" without needing lldb, which does not
-// break inside libroblox.so. Kept as a standing diagnostic — cheap when off,
-// and the next swap-pacing regression on some other host will want it again.
-// Not wired to any counter; purely stderr timing.
+// CORDIAL_SWAP_TIMES=1 prints a timestamp and how long each real
+// eglSwapBuffers blocked, to stderr. lldb cannot break inside libroblox.so, so
+// this is how swap pacing is seen.
 static SWAP_TRACE_T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 extern "C" fn swap_buffers_timed(a: *mut c_void, b: *mut c_void) -> *mut c_void {

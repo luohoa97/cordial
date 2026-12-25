@@ -1,20 +1,10 @@
-//! Display-server-independent input plumbing, shared by [`super::window`] (X11)
-//! and [`super::wayland`].
+//! Display-server-independent input, shared by [`super::window`] (X11) and
+//! [`super::wayland`].
 //!
-//! X11 delivers keysyms directly. Wayland delivers raw evdev keycodes plus an
-//! xkb keymap the client has to interpret itself — see ADR-011. Everything
-//! *below* that difference is identical: both backends end up with a keysym, a
-//! button number, or committed text, and from there the two paths converge.
-//! This module is that convergence point. It used to live inside `window.rs`,
-//! written for the only backend that existed; the text-entry state machine in
-//! particular (`TextField`, the caret arithmetic, the reseed-on-focus-change
-//! logic) took real iteration to get right — see the tests in `text` — and a
-//! second display backend is exactly the situation duplicating it would have
-//! caused a second, silently-diverging copy of the same bugs to be fixed twice.
-//!
-//! What stays behind in each backend is the part that is genuinely
-//! display-specific: opening a connection, reading its events, and turning
-//! them into the keysym/button/text vocabulary this module speaks.
+//! X11 delivers keysyms; Wayland delivers evdev keycodes and an xkb keymap the
+//! client interprets (ADR-011). Each backend turns its events into keysyms,
+//! button numbers and committed text, and everything below that lives here, so
+//! the text-entry state machine is not duplicated and left to diverge.
 use std::ffi::c_void;
 use std::sync::Mutex;
 
@@ -89,19 +79,13 @@ pub const META_ALT_ON: i32 = 2;
 pub const META_CTRL_ON: i32 = 0x1000;
 pub const META_CAPS_LOCK_ON: i32 = 0x100000;
 
-/// Say that a native the input path wanted is not there: at the first drop,
-/// and then at each power of ten.
+/// Say that a native the input path wanted is not there (an AGDK native not yet
+/// in the natives table, or an export the loader could not resolve), so that
+/// dropped input does not look like input never sent.
 ///
-/// "Not there" covers an AGDK native that `initializeNativeCode` has not put in
-/// the natives table, and a `NativeInputInterface`/`NativeGLInterface` export the
-/// loader could not resolve. Both mean an input event goes nowhere, and silence
-/// makes "the trace said nothing" indistinguishable from "the engine never
-/// received the key".
-///
-/// Once would look like a startup race and per event would bury the log; at
-/// decade boundaries a race prints one line and a native that never registers
-/// keeps coming back. Deliberately not behind `CORDIAL_ANDROID_TRACE`, because
-/// dropped input is not tracing.
+/// Logged at the first drop and then at each power of ten, so a startup race
+/// prints one line and a native that never registers keeps coming back. Not
+/// behind `CORDIAL_ANDROID_TRACE`: dropped input is not tracing.
 pub(crate) fn report_unregistered(name: &'static str) {
     crate::unimplemented::record(crate::unimplemented::Kind::NativeNotRegistered, name);
     static DROPPED: Mutex<Vec<(&'static str, u64)>> = Mutex::new(Vec::new());
@@ -151,12 +135,10 @@ pub fn deliver_surface_redraw(handle: i64) {
 
 // ------------------------------------------------------------ native passthrough
 //
-// The two `NativeInputInterface` natives Roblox's interface actually reads.
-//
-// Resolved once by the loader and stored here, because the input drain runs on
-// the looper thread and has no access to the loaded library. Null until set, in
-// which case only the AGDK path is driven — which is what shipped before, and
-// which the interface ignores.
+// The `NativeInputInterface` natives Roblox's interface actually reads. Resolved
+// by the loader and stored here because the input drain runs on the looper
+// thread, without the library. Null until set, leaving only the AGDK path, which
+// the interface ignores.
 static PASS_MOUSE_MOVE: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static PASS_MOUSE_BUTTON: std::sync::atomic::AtomicPtr<c_void> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
@@ -166,16 +148,12 @@ static PASS_TEXT: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::Atom
 /// `syncTextboxTextAndCursorPosition2`. Separate from `PASS_TEXT` because it is
 /// a different call at a different moment, not an alternative spelling of one.
 static SYNC_TEXTBOX: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-/// `nativeReturnPressedFromOnScreenKeyboard`. Stored on its own, like
-/// [`GET_TEXTBOX_INFO`], because a build that does not export it must still
-/// type: [`editor_consumes_enter`] then leaves a single-line box's Enter as the
-/// raw key it has always been, rather than withholding it for a call that
-/// cannot be made.
+/// `nativeReturnPressedFromOnScreenKeyboard`. If a build does not export it,
+/// [`editor_consumes_enter`] leaves a single-line box's Enter as a raw key.
 static RETURN_PRESSED: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 /// How many times [`return_pressed`] has been asked to speak for a box,
-/// synthetic ones included. devctl's `textbox` reports it, because "Enter did
-/// not also reach the engine as a key" and "Enter reached it once as an editor
-/// action" are the two halves of the claim and neither is visible in the text.
+/// synthetic ones included. devctl's `textbox` reports it, to show Enter arrived
+/// as one editor action and not also as a key.
 static RETURN_PRESSED_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn set_return_pressed_native(native: *mut c_void) {
@@ -196,9 +174,7 @@ static GET_MOUSE_LOCKED_CENTER: std::sync::atomic::AtomicPtr<c_void> =
 static KEYBOARD_REPORTED: Mutex<Option<u32>> = Mutex::new(None);
 
 /// `NativeGLInterface.nativeGetTextBoxInfo()`, the engine's own answer to where
-/// the focused box is. Read rather than written, like
-/// [`GET_MOUSE_LOCKED_CENTER`] and unlike everything above it, and resolved
-/// separately for the same reason.
+/// the focused box is.
 static GET_TEXTBOX_INFO: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 pub fn set_textbox_info_native(native: *mut c_void) {

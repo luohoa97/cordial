@@ -92,10 +92,9 @@ pub(crate) struct Playability {
 
 /// What Roblox says about `universes` for this account, or `None`.
 ///
-/// It judges the device by the User-Agent. For a computer it refuses the games
-/// made for phones, and for Android it refuses Phantom Forces, which does run
-/// here. Which of the two the client is taken for in a game is not established,
-/// so a game refused as one is asked for as the other (ADR-082).
+/// Roblox judges the device by the User-Agent: a computer is refused phone-only
+/// games and Android is refused Phantom Forces, which does run here. So a game
+/// refused as one is asked for as the other (ADR-082).
 pub(super) fn playability(cookie: &SessionCookie, universes: &[u64]) -> Option<Vec<Playability>> {
     playability_at(cookie, universes, "https://games.roblox.com/v1/games/multiget-playability-status")
 }

@@ -1,7 +1,6 @@
-//! Synthetic Mach-O files, built here, because no Roblox binary may be
-//! committed (AGENTS.md) and none can be downloaded where these run. They prove
-//! the parser and the page hashing against the layout Apple documents; they do
-//! not prove it against a real signed Roblox client, which has not been run.
+//! Synthetic Mach-O files, because no Roblox binary may be committed (AGENTS.md). They test the
+//! parser and page hashing against Apple's documented layout; the `#[ignore]`d `live_` tests check
+//! a real Player.
 
 use super::*;
 

@@ -8,12 +8,9 @@ use cordial_runtime::symtab;
 
 use crate::args::Options;
 
-/// Link the Quest build's arm64 `libroblox.so` into this x86-64 process for the
-/// translator, then run its constructors and, with `--jni-onload`, its `JNI_OnLoad`
-/// (docs/vr/dynarmic-design.md §2, M2 and M3).
-///
-/// The linker leaves the constructors for the translator (`patches/0006`), since they
-/// are guest code.
+/// Link the Quest build's arm64 `libroblox.so` for the translator, run its
+/// constructors (the linker leaves them, `patches/0006`) and optionally
+/// `JNI_OnLoad` (docs/vr/dynarmic-design.md §2).
 pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCode> {
     use cordial_runtime::guest_link::{self, Answer};
     use std::collections::BTreeSet;
@@ -44,13 +41,11 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
     // Which implementation a dispatching stub calls is the native path's
     // choice, so the guest and the x86-64 engine get the same answer.
     let native = symtab::build(opt.host_libc, &imports);
-    // TLS slot 5 and the `__stack_chk_guard` import must hold the same canary, or
-    // the engine aborts in the first function that reads one and checks the other.
+    // TLS slot 5 and `__stack_chk_guard` must hold the same canary.
     //
-    // LL/SC is an inline compare-and-swap against the value LDXR loaded, unless
-    // `CORDIAL_GUEST_MONITOR=global` asks for dynarmic's exact exclusive monitor.
-    // That one cost about a quarter of the CPU at Landing; what is given up is
-    // exactness under ABA (docs/vr/dynarmic-design.md §9.3).
+    // LL/SC is an inline compare-and-swap, not exact under ABA;
+    // `CORDIAL_GUEST_MONITOR=global` gets dynarmic's exclusive monitor at about a
+    // quarter of the CPU (docs/vr/dynarmic-design.md §9.3).
     let monitor = match std::env::var("CORDIAL_GUEST_MONITOR").as_deref() {
         Ok("global") => cordial_guest::MonitorMode::Global,
         _ => cordial_guest::MonitorMode::Ignore,
@@ -193,10 +188,7 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
     }
 }
 
-/// `--guest-arm64 --app-bridge`: every ten seconds, the translator's state --
-/// Jits, resident code cache, guest-to-host calls and their rate, and the CPU
-/// time of each thread that has run guest code -- so a long run records its
-/// own steady state (M4).
+/// With `--app-bridge`, log the translator's state every ten seconds.
 fn guest_stats_reporter(rt: std::sync::Arc<cordial_guest::Runtime>) {
     use std::sync::atomic::Ordering::Relaxed;
     // utime + stime of one task of this process, in clock ticks, and its name.
@@ -318,10 +310,8 @@ fn guest_arm64_run(
         cordial_runtime::guest_libc::report();
     };
 
-    // bionic's call_array: DT_INIT first, then each DT_INIT_ARRAY entry in
-    // order, skipping 0 and -1, each called as f(argc, argv, envp). This
-    // linker's g_argc/g_argv/g_envp are never set, so those are 0 and null
-    // for the native path too.
+    // bionic's call_array order, skipping 0 and -1, as f(argc, argv, envp), which
+    // are 0 and null here as on the native path.
     let mut list: Vec<u64> = Vec::new();
     if !ctors.init_func.is_null() {
         list.push(ctors.init_func as u64);
@@ -435,10 +425,8 @@ fn guest_arm64_run(
     None
 }
 
-/// Resident KiB in the process's anonymous executable mappings: dynarmic's
-/// code caches, which it commits lazily so that what is resident is what was
-/// emitted (to the page), plus the one host-entry page. Read from /proc
-/// rather than from dynarmic, which has no public accessor for it.
+/// Resident KiB in anonymous executable mappings: dynarmic's code caches plus the
+/// host-entry page. dynarmic has no accessor.
 fn code_cache_resident_kib() -> u64 {
     let Ok(smaps) = std::fs::read_to_string("/proc/self/smaps") else { return 0 };
     let mut total = 0;

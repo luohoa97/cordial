@@ -63,9 +63,8 @@ pub(crate) fn start(up: &Bringup) -> String {
 }
 
 /// EXPERIMENTAL, `CORDIAL_POST_BEFORE_BRIDGE=<ms>`: make the post-settings call
-/// here and hold the bridge back for `<ms>`. It reproduces the order of the working
-/// captures and does not by itself bring `RbxStorage` up
-/// (docs/analysis/flag-init.md §45.4, §46).
+/// here and hold the bridge back, the order of the working captures. It does not
+/// by itself bring `RbxStorage` up (docs/analysis/flag-init.md §45.4, §46).
 fn post_before_bridge(lib: linker::Library) {
     if let Some(ms) = std::env::var("CORDIAL_POST_BEFORE_BRIDGE").ok().and_then(|v| v.parse::<u64>().ok()) {
         match lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativePostClientSettingsLoadedInitialization3") {
@@ -87,9 +86,9 @@ fn post_before_bridge(lib: linker::Library) {
 
 /// Put the saved session back into the engine's cookie jar.
 ///
-/// Here and no earlier: the native returns cleanly and does nothing until
-/// `nativeAppBridgeV2InitWithParams` has built the jar. And no later: StartLuaAppDM
-/// makes the first `authenticated/*` request (docs/design/sign-in.md §5.2).
+/// Only after `nativeAppBridgeV2InitWithParams` (before it, the native returns
+/// cleanly and does nothing) and before StartLuaAppDM, which makes the first
+/// `authenticated/*` request (docs/design/sign-in.md §5.2).
 fn restore_cookies(lib: linker::Library) {
     if cordial_runtime::cookies::enabled() {
         match lib.symbol("Java_com_roblox_engine_jni_NativeSettingsInterface_nativeSetMultipleCookies") {
@@ -118,11 +117,8 @@ fn restore_cookies(lib: linker::Library) {
     }
 }
 
-/// Tell the engine which user is signed in.
-///
-/// This is the engine's own copy, beside the two mirrors `identity::restore` fills:
-/// with only those filled the app still routes to Landing. It has the same window as
-/// the cookies, after the bridge is initialised and before StartLuaAppDM.
+/// Tell the engine which user is signed in: its own copy, without which the app
+/// still routes to Landing. Same window as the cookies.
 fn push_user_id(lib: linker::Library) {
     if cordial_runtime::identity::enabled() {
         match lib.symbol("Java_com_roblox_engine_jni_NativeSettingsInterface_nativeSetUserId") {

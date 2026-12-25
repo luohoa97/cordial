@@ -1,52 +1,25 @@
-//! BloxstrapRPC: the protocol a Roblox game uses to drive the launcher's own
-//! Discord presence from inside the experience.
+//! BloxstrapRPC: a game drives the launcher's Discord presence by printing a
+//! marker and a JSON envelope, which the engine writes to its own log under
+//! `[FLog::Output]` and Cordial reads. Nothing is injected or hooked, so this
+//! runs into neither ADR-001 nor ADR-003.
 //!
-//! A game calls Lua's `print` with a marker and a JSON envelope. The engine
-//! writes that to its own log under `[FLog::Output]`, at
-//! `appData/logs/<version>_<stamp>_Player_<id>.log` inside the profile, and a
-//! launcher that is watching the log picks it up. Nothing is injected and
-//! nothing is hooked: the engine is writing a file into a directory Cordial
-//! created, and Cordial is reading it. That is the same shape as every other
-//! core event -- `cordial_plugins::core_events` makes the argument at length,
-//! that Cordial knows what the engine is doing because it already owns the
-//! sockets and the paths -- and it is why this runs into neither ADR-001 nor
-//! ADR-003.
-//!
-//! The protocol is Bloxstrap's, and Bloxstrap is MIT (Bloxstrap Labs). What is
-//! adapted here is the documented shape -- the marker, the envelope, the field
-//! names and the persist rules -- and none of its implementation.
-//!
-//! This module is deliberately the protocol and nothing else. It opens no
-//! socket, resolves no asset id to a URL and decides nothing about what Cordial
-//! publishes. Those belong to the presence broker, which ADR-007 keeps on
-//! Cordial's side of the line: a plugin receives the parsed result as an event
-//! and asks for an effect, and never touches the log or the wire itself.
+//! The protocol is Bloxstrap's (MIT, Bloxstrap Labs); only the documented shape
+//! is adapted, none of its implementation. This module is the protocol alone:
+//! publishing belongs to Cordial's presence broker (ADR-007).
 
 use serde_json::Value;
 
-/// The marker a game prints ahead of the envelope.
-///
-/// Matched anywhere in the line rather than at its start, because by the time
-/// the line reaches the log the engine has already put its own timestamp,
-/// channel and thread id in front of it.
+/// The marker a game prints ahead of the envelope, matched anywhere in the line
+/// since the engine prefixes its own timestamp and channel.
 pub const MARKER: &str = cordial_runtime_core::game_log::RPC_MARKER;
 
-/// Discord's limit on `details` and `state`.
-///
-/// Kept here as well as in `cordial_plugins::presence` so that an over-long
-/// field is clamped where it arrives rather than rejected at the broker. A
-/// game that writes 200 characters into `details` should lose the tail, not
-/// lose its presence entirely with nobody told why -- but the broker's check
-/// stays the authority, and this only avoids handing it something it will
-/// refuse.
+/// Discord's limit on `details` and `state`. Clamped here as well as at the
+/// broker (`cordial_plugins::presence`, the authority), so a long field loses its
+/// tail rather than the whole presence.
 const TEXT_FIELD_LIMIT: usize = 128;
 
-/// What one field was asked to become.
-///
-/// Four states rather than `Option`, because the protocol distinguishes "say
-/// nothing about this field" from "make this field empty" from "put this field
-/// back to the launcher's own value", and collapsing any two of those loses a
-/// behaviour a game can depend on.
+/// What one field was asked to become. Four states, not `Option`: the protocol
+/// distinguishes "say nothing", "make empty" and "back to the launcher's own".
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Update<T> {
     /// Absent or null. The previous value stands.
@@ -69,21 +42,14 @@ impl<T> Update<T> {
 /// One of the two image slots Discord shows beside an activity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Image {
-    /// A Roblox asset id, kept as text because ids outgrew 32 bits long ago
-    /// and the protocol permits either a number or a string.
-    ///
-    /// Validated as digits only. It ends up as a path component when something
-    /// downstream resolves it, and an unvalidated string in that position is
-    /// exactly the smuggling `presence.rs` refuses for `client_id`.
+    /// A Roblox asset id, as text (number or string on the wire). Digits only: it
+    /// becomes a path component downstream.
     pub asset_id: String,
     pub hover_text: Option<String>,
 }
 
-/// The accumulated presence, after every command seen so far.
-///
-/// Held as `Slot`s rather than `Option`s for the same reason `Update` has four
-/// arms: "the game cleared this" and "the game never mentioned it" render
-/// differently and must not merge.
+/// The accumulated presence. `Slot`s because "cleared" and "never mentioned"
+/// render differently.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Presence {
     pub details: Slot<String>,
@@ -95,10 +61,8 @@ pub struct Presence {
 }
 
 impl Slot<String> {
-    /// The string to publish, or `None` when the game never mentioned it.
-    ///
-    /// `Empty` becomes `""` rather than `None`: the game clearing a field is a
-    /// statement, and dropping it would leave whatever was there before.
+    /// The string to publish, or `None` when never mentioned. `Empty` is `""`, or
+    /// the old value would stay.
     pub fn as_text(&self) -> Option<&str> {
         match self {
             Slot::Default => None,
@@ -168,10 +132,7 @@ pub struct RichPresence {
 }
 
 impl Presence {
-    /// An empty presence: every field still Cordial's own.
-    ///
-    /// `const` so it can start a `static Mutex` without a lazy initialiser --
-    /// `game_log` keeps one for the process, since there is one engine in it.
+    /// Every field still Cordial's own. `const` for a `static Mutex`.
     pub const fn new() -> Self {
         Presence {
             details: Slot::Default,
@@ -183,17 +144,13 @@ impl Presence {
         }
     }
 
-    /// What a subscriber to `core_events::GAME_PRESENCE` receives.
+    /// What a `core_events::GAME_PRESENCE` subscriber receives.
     ///
-    /// **Only fields the game actually set.** `Slot::Default` means the game
-    /// never mentioned it, so it is omitted rather than sent as null, which a
-    /// subscriber could read as the game asking for nothing. `Slot::Empty` *is*
-    /// sent, as an empty string, because the game explicitly cleared it.
+    /// **Only fields the game set**: `Default` is omitted, `Empty` is sent as "".
     ///
-    /// **Images are Roblox asset ids in the protocol (see [`Image`]), and what
-    /// travels is Cordial's own key for the picture**, not the id and not a URL: a
-    /// plugin that could compose the string could publish an arbitrary image under
-    /// Cordial's name and icon. See `presence::resolved_image`.
+    /// **Images travel as Cordial's own key**, never an id or URL, or a plugin
+    /// could publish an arbitrary image under Cordial's name
+    /// (`presence::resolved_image`).
     pub fn to_payload(&self) -> serde_json::Value {
         let mut map = serde_json::Map::new();
         if let Some(v) = self.details.as_text() {
@@ -208,10 +165,8 @@ impl Presence {
         if let Slot::Value(t) = &self.time_end {
             map.insert("end".into(), serde_json::json!(t));
         }
-        // `Slot::Empty` on an image means the game cleared it, which is not
-        // the same as never setting one -- so it is sent, as an empty asset
-        // id, and the broker reads that as "no picture" rather than "Cordial
-        // decides". Same distinction the text fields make one block up.
+        // A cleared image is sent as an empty id, which the broker reads as "no
+        // picture" rather than "Cordial decides".
         for (slot, id_key, text_key) in
             [(&self.large_image, "large_image_key", "large_text"), (&self.small_image, "small_image_key", "small_text")]
         {
@@ -252,11 +207,8 @@ impl Presence {
     }
 }
 
-/// Pull a command out of one log line, if it carries one.
-///
-/// `Ok(None)` for a line with no marker, which is almost every line; that is
-/// not an error and must not be logged as one, or a busy game's log would bury
-/// the machine.
+/// Pull a command out of one log line. `Ok(None)`, not an error, for the almost
+/// every line with no marker.
 pub fn parse_line(line: &str) -> Result<Option<Command>, String> {
     let Some(at) = line.find(MARKER) else {
         return Ok(None);
@@ -320,11 +272,8 @@ fn text_update(
         Some(Value::String(s)) if s.is_empty() => Ok(Update::Clear),
         Some(Value::String(s)) if s == RESET => Ok(Update::Reset),
         Some(Value::String(s)) => {
-            // Clamped on a character boundary, not a byte one. Slicing a
-            // string by byte offset behind a length check panics the moment a
-            // multi-byte character straddles it, which is not hypothetical --
-            // it already happened once in this codebase, in the settings
-            // window's `short_reason`.
+            // Clamped on a character boundary: a byte slice can panic mid
+            // character.
             if s.chars().count() > TEXT_FIELD_LIMIT {
                 clamped.push(field);
                 let end = s.char_indices().nth(TEXT_FIELD_LIMIT).map(|(i, _)| i).unwrap_or(s.len());
@@ -357,10 +306,8 @@ fn image_update(value: Option<&Value>, field: &'static str) -> Result<Update<Ima
         Some(v) => v.as_object().ok_or_else(|| format!("{field} is not an object"))?,
     };
 
-    // `clear` is checked before `reset` because the two are contradictory and
-    // the documentation does not say which wins. Clearing is the stronger and
-    // more surprising of the two, so a game that sets both gets the one it
-    // would notice. INFERRED: no source establishes the real precedence.
+    // `clear` before `reset`: they contradict and the protocol does not say
+    // which wins. INFERRED.
     if object.get("clear").and_then(Value::as_bool) == Some(true) {
         return Ok(Update::Clear);
     }
@@ -403,11 +350,8 @@ fn kind(value: &Value) -> &'static str {
 }
 
 impl RichPresence {
-    /// Whether this command asked for anything at all.
-    ///
-    /// A game that prints `SetRichPresence` with every field absent is telling
-    /// the launcher nothing, and republishing to Discord for it would spend
-    /// one of a small number of allowed updates on a no-op.
+    /// Whether this command asked for anything, so a no-op does not spend one of
+    /// Discord's few updates.
     pub fn is_empty(&self) -> bool {
         self.details.is_keep()
             && self.state.is_keep()

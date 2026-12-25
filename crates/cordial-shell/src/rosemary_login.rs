@@ -1,18 +1,8 @@
-//! The profile's saved Roblox sign-in, handed to the macOS client before it starts.
-//!
-//! Cordial already keeps one sign-in per profile for the Android client, in the
-//! desktop secret service (`secrets.rs`). The macOS client reads its own
-//! cookie jar from a tab-separated file Rosemary keeps inside the prefix, so a
-//! profile signed in for Android still showed the macOS client a login page.
-//! This writes the profile's `.ROBLOSECURITY` into that file, replacing only
-//! that one row, so the two runtimes share a sign-in without sharing a store.
-//!
-//! The value is read from the secret store and written to a `0600` file in the
-//! profile. It is never put in argv, the environment, or a log line; the only
-//! thing printed is whether a row was written.
-//!
-//! The file format is read from Rosemary's own `foundation/src/cookies.rs`. A
-//! client seeded this way reaches Home signed in (Rosemary 0.5.31, ADR-066).
+//! The profile's saved Roblox sign-in (`secrets.rs`), written into the cookie
+//! file the macOS client reads inside its prefix, or it shows a login page.
+//! Only the `.ROBLOSECURITY` row is replaced, in a `0600` file; the value never
+//! goes to argv, the environment or a log. The format is Rosemary's
+//! `foundation/src/cookies.rs` (ADR-066).
 
 use std::path::{Path, PathBuf};
 
@@ -85,13 +75,10 @@ fn merged(existing: &str, value: &str, expires: u64) -> String {
     out
 }
 
-/// The user's home inside the prefix: the one directory under `root/Users`
-/// that is not `Shared`, or one named for the host user when there is none yet,
-/// which includes a prefix Rosemary has not made: it sets one up around a home
-/// that is already there.
-///
-/// The name is the passwd one, as Rosemary's is, and not `$USER`: a different
-/// spelling would leave the sign-in in a second home the client never reads.
+/// The user's home in the prefix: the one directory under `root/Users` that is
+/// not `Shared`, or one named for the host user if there is none yet (Rosemary
+/// sets a prefix up around an existing home). The passwd name, as Rosemary
+/// uses, not `$USER`, or the sign-in lands in a home the client never reads.
 pub(crate) fn prefix_home(prefix: &Path) -> Option<PathBuf> {
     let users = prefix.join("root/Users");
     let entries = match std::fs::read_dir(&users) {

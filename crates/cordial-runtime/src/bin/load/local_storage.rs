@@ -1,17 +1,10 @@
 //! The store behind native/local_storage.cpp's `PlatformLocalStorageHandler`: the
-//! per-user, per-key secure values of `ILocalStorageHandlerCore.setPlatformImpl`.
-//! Neither `RbxStorage`, the content cache, nor `LocalStorageManager`.
+//! per-user, per-key secure values of `ILocalStorageHandlerCore.setPlatformImpl`
+//! (not `RbxStorage` or `LocalStorageManager`). It follows `secrets::active()`,
+//! under its own schema.
 //!
-//! Not a `secrets::Kind`: those hold one document per profile, and this is any number of
-//! small values keyed by an account and a name the engine picks. It follows
-//! `secrets::active()`, the same keyring, file or none decision the cookies and the
-//! identity follow, and has its own reads and writes under its own schema.
-//!
-//! Key names are logged, stored values and user ids never are.
-//!
-//! A fresh connection per call rather than secrets.rs's worker thread, because the calls
-//! are few: a keyring daemon that does not answer costs one leaked thread for the call
-//! that hit it, not every later call.
+//! **Key names are logged, stored values and user ids never are.** One connection
+//! per call, so a hung keyring costs one leaked thread, not every later call.
 
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -278,10 +271,8 @@ unsafe fn borrow_str<'a>(p: *const c_char) -> Option<&'a str> {
     unsafe { CStr::from_ptr(p) }.to_str().ok()
 }
 
-/// Returns `0` on an ordinary call, whether or not anything was found;
-/// `*found` and `*out_len` carry the actual answer. `-1` means the call
-/// itself could not be made (a bad key, a null buffer) rather than
-/// anything about whether a value exists.
+/// `0` whether or not anything was found (`*found`, `*out_len` answer that); `-1`
+/// if the call itself could not be made.
 #[no_mangle]
 pub extern "C" fn cordial_local_storage_get(
     user_id: c_longlong,

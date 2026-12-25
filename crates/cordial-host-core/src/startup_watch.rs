@@ -79,10 +79,8 @@ pub fn stalled_report(
     };
     let vars =
         env.iter().map(|(k, v)| format!("{k}={}", v.as_deref().unwrap_or("(unset)"))).collect::<Vec<_>>().join(", ");
-    // The step names where `start()` was, and the stack names where inside
-    // GTK or the driver the main thread actually is. A spin at 99% looks the
-    // same from every other angle, and a Flatpak user has no gdb inside the
-    // sandbox to ask.
+    // The step says where `start()` was; only the stack says where inside GTK or
+    // the driver the thread is, and a Flatpak user has no gdb in the sandbox.
     let stack = match stack {
         Some(frames) if !frames.is_empty() => {
             format!(
@@ -169,13 +167,11 @@ fn describe_frame(addr: usize) -> String {
     out
 }
 
-/// The user-space stack of another thread of this process, innermost first.
-///
-/// Sends that thread a signal whose handler records a backtrace, then reads it
-/// back. Only ever used after the launcher has failed to map for twenty
-/// seconds, so a handler interrupting a syscall that glib retries is not a
-/// cost a healthy start pays. `None` when the thread did not answer in a
-/// second, which is itself worth knowing and is reported as such.
+/// The user-space stack of another thread of this process, innermost first, taken
+/// by a signal handler on that thread. Meant for a launcher that has already
+/// failed to map ([`LIMIT`]), where interrupting its syscall costs a healthy
+/// start nothing. `None` if the signal could not be sent or went unanswered for a
+/// second.
 pub fn thread_stack(tid: i64) -> Option<Vec<String>> {
     // Load libgcc's unwinder here, in a normal context, so the handler does not.
     let mut warm = [std::ptr::null_mut::<libc::c_void>(); 4];

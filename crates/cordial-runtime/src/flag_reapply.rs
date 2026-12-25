@@ -1,59 +1,25 @@
-//! Keeping the profile's flag overrides in force after the engine's own
-//! settings refresh. [ADR-051](../../../docs/adr/ADR-051-overrides-are-reapplied-after-the-engines-refresh.md).
+//! Keeping the profile's flag overrides in force after the engine's own settings
+//! refresh
+//! ([ADR-051](../../../docs/adr/ADR-051-overrides-are-reapplied-after-the-engines-refresh.md)).
 //!
-//! The engine runs a `DynamicFastVariableReloader`. It fetches Roblox's settings
-//! document again and applies it over whatever is in force, which puts every
-//! `DF*` key that document contains back to Roblox's value (`client_settings.rs`,
-//! `docs/analysis/flag-init.md` section 47). A flag Cordial merged in at launch
-//! therefore holds until the next refresh and then quietly stops: a user who set
-//! `DFIntTaskSchedulerTargetFps` saw 144 for a couple of minutes and 60 after.
+//! The engine's `DynamicFastVariableReloader` puts every `DF*` key in Roblox's
+//! document back, so a user's override holds only until the next refresh. The
+//! cure is to call `nativeInitClientSettings` again with the overrides merged in,
+//! which the engine accepts (ADR-001: nothing new reaches into the process).
 //!
-//! The cure is to hand the engine the same document again, with the overrides
-//! merged in, once the refresh has landed. `nativeInitClientSettings` takes a
-//! second call, answers `0` and the new values take effect (measured 2026-09-01,
-//! `client_settings.rs`), and it is the entry point the engine already exports
-//! and Cordial already calls at launch, so nothing new reaches into the process
-//! (ADR-001).
-//!
-//! **When** is the part that was open. The engine says when it has finished, in
-//! its own log, which `game_log` already tails from the pump:
+//! The re-apply follows this line at once, since any delay costs frame hitches:
 //!
 //! ```text
 //! 120.525764 [FLog::DynamicFastVariableReloader] DynamicFastVariableReloader finished flag fetch. Tombstone status: invalid
 //! ```
 //!
-//! That line closes the refresh (it follows the flag-cache write), and it is in
-//! every earlier log that ran past two minutes, signed in or out, at about 120,
-//! 241 and 362 seconds. So the re-apply is triggered by it, and not by a timer
-//! that has to guess, and it follows the line at once. It used to wait a 250 ms
-//! debounce, which left every frame at ~17 ms for ~16 frames after each refresh
-//! until the apply landed: 23 to 41 % of all 12-25 ms hitches, measured in
-//! three Phantom Forces recordings at 240 fps.
-//! `game_log::poll` calls [`note_engine_refresh`]; a worker thread does the
-//! work, because building the document means reading and re-serialising about
-//! 1.3 MB of JSON and the call hands the engine the same amount, and none of
-//! that belongs on the pump.
+//! A worker thread does the work: building the document (about 1.3 MB of JSON)
+//! does not belong on the pump. **The early apply is confirmed once**, [`MIN_GAP`]
+//! later, in case the engine's own bookkeeping overwrites it.
 //!
-//! **The early apply is confirmed once.** The debounce existed so the engine
-//! could finish its own bookkeeping before the document landed; if it overwrites
-//! the early apply the player sits at Roblox's value for two minutes, far worse
-//! than the frames the debounce cost. So a refresh-triggered apply is followed
-//! by exactly one more apply [`MIN_GAP`] later ([`Reason::Confirm`]). A refresh
-//! line or a live request landing in between takes that slot instead, a
-//! confirmation never schedules another, and nothing confirms a live change or
-//! the fallback timer.
-//!
-//! **A timer exists only as a net.** If a process has gone [`FALLBACK_AFTER`]
-//! without ever seeing the refresh line, the line is evidently not reaching us
-//! (a future build logging it differently, an unreadable log directory), and the
-//! worker re-applies on that interval instead. One refresh line seen switches
-//! the net off for good: a profile that is offline would otherwise repeat a
-//! pointless call every interval, but the trade is one call per [`FALLBACK_AFTER`]
-//! and only for a client whose trigger has never fired.
-//!
-//! **With nothing to keep, nothing happens.** The check is made when the
-//! trigger fires, against the flags as they are then. A change to the user's
-//! `flags.json` while the client runs is a trigger of its own ([`watch`]).
+//! If the line is never seen, a timer re-applies every [`FALLBACK_AFTER`]; one
+//! refresh line switches it off for good. A change to `flags.json` is a trigger
+//! of its own ([`watch`]). With nothing to keep, nothing happens.
 
 use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -71,19 +37,11 @@ pub const MIN_GAP: Duration = Duration::from_secs(2);
 /// logs, so 150 s is past it with room to spare.
 pub const FALLBACK_AFTER: Duration = Duration::from_secs(150);
 
-/// Whether the resolved flags include anything worth keeping in force.
+/// Whether the resolved flags include a Roblox flag some layer above the built-in
+/// default asked for.
 ///
-/// "Worth keeping" is any Roblox flag a layer above Cordial's own built-in
-/// default asked for: the user's file, a plugin, the performance mode, the frame
-/// rate limit. The built-in default is an `FFlag`, the family the reloader does
-/// not revert, and a client that carries nothing else has no override to defend.
-/// Cordial's own keys (`Cordial...`) are never sent to the engine, so they are
-/// not overrides either.
-///
-/// Every family counts, not just `DF*`. Only the dynamic family is measured to
-/// be reverted, so a profile whose overrides are all `FFlag`s pays for a call it
-/// may not need; that was chosen over teaching this function which names the
-/// reloader touches, a list that would have to be right on every Roblox build.
+/// Every family counts, though only `DF*` is measured to be reverted: listing
+/// what the reloader touches would have to be right on every build.
 pub fn needs_reapply(resolved: &BTreeMap<String, Resolved>) -> bool {
     resolved.iter().any(|(key, r)| crate::client_settings::is_roblox_flag(key) && r.source != Source::Builtin)
 }
@@ -183,12 +141,9 @@ impl Trigger {
         None
     }
 
-    /// The re-apply is starting. Clears what asked for it, so a refresh that
-    /// lands while it runs is still pending afterwards and gets its own. A
-    /// refresh-triggered apply schedules exactly one confirmation [`MIN_GAP`]
-    /// later, also when a live change asked at the same moment; an apply without
-    /// a refresh behind it does not, and a confirmation schedules nothing, so
-    /// the net never chains.
+    /// The re-apply is starting. Clears what asked for it, so a refresh landing
+    /// meanwhile stays pending. Only a refresh-triggered apply schedules a
+    /// confirmation, and a confirmation schedules nothing.
     pub fn begin(&mut self, now: Instant) {
         self.requested = false;
         self.confirm_pending = self.refresh_pending.take().is_some();
@@ -218,11 +173,14 @@ impl Trigger {
     }
 }
 
+/// The engine's settings entry point: a document in, its return code out.
+type Call = dyn Fn(&str) -> Result<i32, String> + Send;
+
 /// What a worker needs from the outside, as closures so a test can supply an
 /// engine that is not there.
 pub struct Hooks {
     /// Hands the engine a settings document; the result is its return code.
-    pub call: Box<dyn Fn(&str) -> Result<i32, String> + Send>,
+    pub call: Box<Call>,
     /// Builds the document to hand over, or says there is nothing to keep.
     pub document: Box<dyn Fn(bool) -> Result<Option<crate::client_settings::Reapply>, String> + Send>,
 }
@@ -237,10 +195,8 @@ fn shared() -> &'static Shared {
     SHARED.get_or_init(|| Shared { trigger: Mutex::new(Trigger::new(Instant::now())), wake: Condvar::new() })
 }
 
-/// `CORDIAL_NO_FLAG_REDELIVERY=1` turns the mechanism off. Not a setting: it
-/// exists so a measurement can show the flag reverting with the re-apply
-/// withdrawn, in the same build, which is the control this fix needs. The name
-/// is the one a contributor's pull request (73) gave the same switch.
+/// `CORDIAL_NO_FLAG_REDELIVERY=1` turns this off: the control for measuring the
+/// revert in the same build.
 pub fn enabled() -> bool {
     !std::env::var_os("CORDIAL_NO_FLAG_REDELIVERY").is_some_and(|v| !v.is_empty() && v != "0")
 }
@@ -284,10 +240,8 @@ pub fn start(hooks: Hooks) {
     });
 }
 
-/// Asks for a re-apply when the user's `flags.json` changes, so a rate picked in
-/// Settings does not wait up to two minutes for the engine's own refresh. One
-/// `stat` a second: the file is replaced by a rename, which an inotify watch on
-/// the file itself would lose.
+/// Asks for a re-apply when `flags.json` changes. Polled with `stat`, because the
+/// file is replaced by rename, which an inotify watch on it would lose.
 fn watch(path: &std::path::Path) {
     let mut seen = stamp(path);
     loop {

@@ -1,7 +1,7 @@
-// Checks that the buffer-queue fill path pads an underrun with silence rather than
-// replaying stale contents (see `testing::fill_pcm`): replayed samples are an
-// audible tone, and one has reached a developer's speakers. It exercises only that
-// pure function, so it needs no daemon or session and cannot make a sound.
+// Checks that the buffer-queue fill path pads an underrun with silence rather
+// than replaying stale samples, an audible tone that has reached a developer's
+// speakers (`testing::fill_pcm`). A pure function, so it needs no session and
+// cannot make a sound.
 
 #include "pipewire_backend.h"
 
@@ -42,10 +42,8 @@ void a_full_queue_fills_the_buffer_exactly() {
 void an_empty_queue_produces_silence_not_stale_bytes() {
     std::deque<PendingBuffer> pending;
     uint8_t dst[8];
-    // A recognisable non-zero pattern first, matching what a reused
-    // pw_stream buffer would actually hold left over from a previous cycle
-    // — the bug this guards against is exactly this pattern surviving into
-    // the output.
+    // A non-zero pattern, as a reused pw_stream buffer would hold, which must
+    // not survive into the output.
     std::memset(dst, 0xAA, sizeof(dst));
 
     std::vector<void*> drained;
@@ -117,14 +115,9 @@ void multiple_buffers_are_drained_in_order_within_one_fill() {
     std::printf("ok: multiple_buffers_are_drained_in_order_within_one_fill\n");
 }
 
-// The privacy rule, checked the only way it can be checked without a session:
-// by construction. A `CaptureStream` that has not been opened must hold no
-// PipeWire resource, and the process-wide count of open capture streams must
-// still be zero after one has been built and destroyed. This does not prove
-// the live case — `pw-top` and the desktop's microphone indicator do that, and
-// the report accompanying this change carries that evidence — but it does pin
-// the invariant that the live case rests on, and it will fail loudly if
-// someone later moves the `open()` call into the constructor.
+// The privacy rule without a session: a `CaptureStream` never opened holds no
+// PipeWire resource and leaves the open count at zero. It fails if `open()`
+// moves into the constructor; the live case needs `pw-top`.
 void a_capture_stream_holds_nothing_until_it_is_opened() {
     assert(cordial::audio::active_capture_streams() == 0);
     {
@@ -146,11 +139,8 @@ void a_capture_stream_holds_nothing_until_it_is_opened() {
 
 // ------------------------------------------------------- output device choice
 //
-// The three answers a device picker has to get right, none of which needs a
-// session: the chosen sink is present, the chosen sink has gone, and nobody
-// chose anything. The third is the default and the one most likely to be
-// broken by accident, because "fall back to the default" and "follow the
-// default" produce the same empty target and only one of them should warn.
+// The chosen sink is present, it has gone, or nobody chose. The last two both
+// give an empty target and only "gone" should warn.
 
 void a_chosen_sink_that_is_present_is_the_target() {
     const std::vector<std::string> sinks = {
@@ -165,10 +155,7 @@ void a_chosen_sink_that_is_present_is_the_target() {
 }
 
 void a_chosen_sink_that_has_gone_falls_back_to_the_default_and_says_so() {
-    // The headset was unplugged since the user chose it. Setting
-    // PW_KEY_TARGET_OBJECT to it anyway gives PipeWire nothing to link to and
-    // the game plays into nowhere, which is the outcome this whole path exists
-    // to prevent.
+    // Unplugged since it was chosen: targeting it would play into nowhere.
     const std::vector<std::string> sinks = {"alsa_output.pci-0000_00_1f.3.analog-stereo"};
     bool fell_back = false;
     assert(choose_output_target("bluez_output.AC_12_2F_9E_00_11.1", sinks, &fell_back).empty());
@@ -180,10 +167,8 @@ void no_choice_follows_the_default_and_is_not_a_fallback() {
     const std::vector<std::string> sinks = {"alsa_output.pci-0000_00_1f.3.analog-stereo"};
     bool fell_back = true;
     assert(choose_output_target("", sinks, &fell_back).empty());
-    // Not a fallback: nothing was lost. If this reported one, every launch by
-    // every user who never opened the setting would carry a warning about a
-    // missing device, and the warning that means something would be lost in
-    // it.
+    // Not a fallback, or every user who never opened the setting would be
+    // warned about a missing device.
     assert(!fell_back);
     std::printf("ok: no_choice_follows_the_default_and_is_not_a_fallback\n");
 }
@@ -199,10 +184,8 @@ void an_empty_session_still_falls_back_rather_than_targeting_nothing() {
 }
 
 void matching_is_exact_rather_than_by_prefix_or_description() {
-    // Two sinks on one card differ only by a suffix, which is the ordinary
-    // case on the machine this was written on: HDMI1, HDMI2, HDMI3 and
-    // Speaker all share a long prefix. A prefix match would send audio to
-    // whichever happened to be listed first.
+    // Sinks on one card share a long prefix and differ by a suffix, so a prefix
+    // match would pick whichever came first.
     const std::vector<std::string> sinks = {
         "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__HDMI1__sink",
         "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__HDMI2__sink",
@@ -230,13 +213,8 @@ void a_null_fell_back_pointer_is_allowed() {
     std::printf("ok: a_null_fell_back_pointer_is_allowed\n");
 }
 
-/// The seam ADR-023 asked for: the caller no longer names a backend, and the
-/// factory always hands back something whose `open` can be called.
-///
-/// Worth a check rather than an assumption because "never null" is the property
-/// every call site in `aaudio.cpp` now relies on without testing for it — the
-/// failure it forecloses is a null dereference on a machine with no PipeWire,
-/// which is the machine least likely to be the one running this test.
+/// The factory always returns a stream (ADR-023). `aaudio.cpp` relies on it
+/// without testing, and a machine with no PipeWire is where a null would show.
 void the_factory_always_returns_a_stream() {
     auto stream = cordial::audio::make_output_stream();
     assert(stream != nullptr);
@@ -246,19 +224,10 @@ void the_factory_always_returns_a_stream() {
 }
 
 /// `CORDIAL_AUDIO_HOST` names a backend, falls back rather than failing, and is
-/// read exactly once.
-///
-/// The once matters and is not tidiness: `host_backend_name` caches in a
-/// function-local static, so a second reader with a different value would get
-/// the first one's answer and no warning. Asserting that the cached answer
-/// survives a later `setenv` is what makes that contract visible instead of
-/// being a thing somebody discovers by changing the variable at runtime.
+/// read once: it is cached, so a later `setenv` must change nothing.
 void the_host_backend_is_read_once() {
-    // Unset means "detect", which `host_backend_name` spells "auto"; this used
-    // to assert "pipewire", which stopped being true when detection arrived and
-    // went unnoticed because this binary was built with NDEBUG and none of its
-    // asserts ran. The value is cached on first read, so changing the variable
-    // afterwards must change nothing -- that is what is left to check here.
+    // Unset means "detect", which `host_backend_name` spells "auto". The value
+    // is cached on first read.
     const char* first = cordial::audio::host_backend_name();
     assert(std::strcmp(first, "auto") == 0);
     ::setenv("CORDIAL_AUDIO_HOST", "something-that-does-not-exist", 1);
@@ -378,9 +347,8 @@ void a_live_change_of_sink_is_seen_by_the_next_reader_and_says_what_it_could_not
 
 // ------------------------------------------------------ input device choice
 //
-// The microphone picker's three answers, which need no session, and the one
-// property of it that has a privacy cost: choosing or changing a microphone must
-// not open one.
+// The same three answers for the microphone, plus its privacy property:
+// choosing or changing one must not open it.
 
 void a_chosen_source_is_the_target_a_missing_one_falls_back_and_none_is_not_a_fallback() {
     using cordial::audio::testing::choose_input_target;
@@ -408,12 +376,10 @@ void a_chosen_source_is_the_target_a_missing_one_falls_back_and_none_is_not_a_fa
     std::printf("ok: a_chosen_source_is_the_target_a_missing_one_falls_back_and_none_is_not_a_fallback\n");
 }
 
-/// **The microphone rule, for the picker.** Seeding the choice from the
-/// environment, changing it, reading it back and asking the shell's C ABI for
-/// the source list with a null out-pointer must all leave the process with no
-/// capture stream, and changing it with nothing recording must say there was
-/// nothing to move. `cordial_audio_sources` with a real session is held to the
-/// same count from the shell's side in `audio_devices.rs`.
+/// **The microphone rule, for the picker.** Seeding, changing and reading the
+/// choice, and calling `cordial_audio_sources` with a null out-pointer, must
+/// open no capture stream, and a change with nothing recording must say there
+/// was nothing to move. `audio_devices.rs` checks this with a real session.
 void choosing_a_microphone_opens_no_microphone() {
     assert(cordial::audio::active_capture_streams() == 0);
     ::setenv("CORDIAL_AUDIO_SOURCE", "source-from-the-environment", 1);

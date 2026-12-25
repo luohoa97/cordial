@@ -644,12 +644,11 @@ mod tests {
     }
 
     /// Bodies of made-up boxes, and where their corners landed in the prototype
-    /// the poses were chosen from. `CORDIAL_TEST_RIG` names more files of the same
-    /// shape, for real avatars, which must not be in the repository.
+    /// the poses were chosen from. `CORDIAL_TEST_RIG` names more such files for
+    /// real avatars, which must not be in the repository.
     ///
-    /// `CORDIAL_WRITE_RIG=1` writes the numbers anew, after a change to the poses
-    /// or the entrance. From then on they are a snapshot of this code, which shows
-    /// that something moved, and no longer an independent check that it is right.
+    /// `CORDIAL_WRITE_RIG=1` rewrites the numbers, after which they are only a
+    /// snapshot of this code and no longer an independent check.
     #[test]
     fn it_comes_down_sits_and_waves_as_the_prototype_did() {
         if std::env::var_os("CORDIAL_WRITE_RIG").is_some() {

@@ -8,14 +8,9 @@
 //! does not depend on the launcher (ADR-055): `cordial-host-core` without GTK
 //! and `cordial-window` with it. Both are re-exported here under the old paths.
 
-// Not the ABI edge ADR-036 carves out for `cordial-runtime` and
-// `cordial-linker-sys`, but the same kind of boundary in miniature: the
-// launcher's library modules make a few `libc` calls. None of it is
-// memory-unsafe Rust hiding behind an `unsafe` marker; all of it is a syscall
-// or an extern call that has no safe wrapper. Denying `unsafe_code` here and
-// routing each through a hand-rolled safe shim would trade real, working code
-// for the appearance of a clean crate (see ADR-036's discussion of why that
-// trade was rejected workspace-wide).
+// The launcher's library modules make a few `libc` calls, syscalls or externs
+// with no safe wrapper. A hand-rolled shim to satisfy `deny(unsafe_code)` would
+// only look cleaner (ADR-036).
 #![allow(unsafe_code)]
 
 pub use cordial_host_core::{

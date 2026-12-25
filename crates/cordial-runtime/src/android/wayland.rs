@@ -1,78 +1,28 @@
-//! The native Wayland backend.
+//! The native Wayland backend (ADR-011). `libwayland-client`, `libwayland-egl`
+//! and `libxkbcommon` are `dlopen`ed, so tests run with no display.
 //!
-//! [ADR-011](../../../../docs/adr/ADR-011-wayland-and-libadwaita.md) makes
-//! Wayland the target. Like `window.rs` with libX11, this module `dlopen`s
-//! `libwayland-client.so.0`, `libwayland-egl.so.1` and `libxkbcommon.so.0`, so the
-//! loader and asset tests still run with no display at all.
+//! GTK owns the toplevel ([`cordial_window::host_window`]) and the engine's
+//! `wl_surface` is a `wl_subsurface` over its content area. GTK's `wl_display`
+//! is the *only* connection, because a subsurface cannot parent across
+//! connections, and Mesa is handed the same pointer. The subsurface must be
+//! `set_desync`, or its frames appear only when GTK repaints. `set_position` is
+//! latched on the parent's commit. `wl_pointer` shares the seat with GDK, so
+//! input is delivered only for the engine's surface.
 //!
-//! ## Hand-written protocol tables
+//! An `AdwDialog` draws inside GTK's surface, under the canvas, so the user would
+//! see a blank window (a nested compositor screenshot does not show this; check
+//! a real desktop). The canvas is lowered while a web dialog is open. **Never
+//! leave it lowered**: with no dialog it is invisible.
 //!
-//! `wl_proxy_marshal_flags` needs a `wl_interface` table for each request. The
-//! core protocol's are exported by `libwayland-client.so`; `xdg_shell` is not
-//! needed, because GTK owns the toplevel. The rest (text input, pointer
-//! constraints, relative pointer, viewporter) are written out in `protocol`,
-//! because GTK exports no tables to borrow and generating them would add a
-//! build-time dependency on `wayland-protocols`.
+//! Protocol tables GTK does not export are hand-written in `protocol`. **A
+//! signature wrong by one argument corrupts the wire**, so take them from
+//! `wayland-scanner private-code` output. A table one event short of the bound
+//! version puts the **whole display** into a permanent error, freezing every
+//! client on it, with `errno` stale (`docs/analysis/log-window-graphics.md`).
 //!
-//! **A signature wrong by one argument corrupts the wire.** So take every
-//! signature and count from `wayland-scanner private-code` output, not from the
-//! protocol description; `pointer_capture_tables_match_wayland_scanner` in the
-//! tests pins the pointer ones. Generate, rather than hand-write, anything more.
-//!
-//! ## The engine's surface is a subsurface, not a toplevel
-//!
-//! GTK owns the toplevel ([`cordial_window::host_window`], the definition the
-//! shell uses), and the engine's `wl_surface` is a `wl_subsurface` of it over the
-//! window's content area. Consequences:
-//!
-//! GTK's `wl_display` is the *only* connection in the process. Object ids are
-//! scoped to a connection, so a subsurface cannot parent to a surface on another;
-//! `open` takes GDK's display rather than calling `wl_display_connect`, and Mesa
-//! is handed the same pointer (see `egl_get_display`).
-//!
-//! `wl_subsurface.set_desync` is not optional. A subsurface starts
-//! *synchronised*, so the engine's frames would appear only when GTK happened to
-//! repaint.
-//!
-//! `set_position` **is** latched on the parent's commit, so moving the canvas
-//! needs GTK to repaint afterwards (`HostWindow::queue_commit`).
-//!
-//! Input is filtered by surface. Cordial's `wl_pointer` shares the seat with
-//! GDK's, so it sees `enter` for the header bar too; `pointer_enter` records the
-//! surface and nothing is delivered unless it is the engine's.
-//!
-//! ## A web-view dialog is invisible unless the canvas is lowered
-//!
-//! A new subsurface sits immediately above its parent, and an `AdwDialog` draws
-//! inside GTK's own toplevel surface, so the engine's canvas covers it
-//! completely. The user sees a blank window, because Roblox stops drawing once it
-//! believes a web view covers it. A nested compositor screenshot does not show
-//! this; check on a real desktop.
-//!
-//! So [`WaylandWindow::webview_dialog_opened`] and
-//! [`WaylandWindow::webview_dialog_closed`] `place_below`/`place_above` the
-//! subsurface against `parent_surface` while at least one dialog is open,
-//! reference-counted so two dialogs cannot raise it early. **Never leave it
-//! lowered**: it would be invisible with no dialog open. Reordering is latched on
-//! the *parent's* commit, so `set_engine_stacking` commits `parent_surface`
-//! itself as `sync_canvas_geometry` does; asking GTK to redraw is not the same as
-//! GTK having redrawn (issue #7).
-//!
-//! ## `zwp_text_input_v3`: declare every event of the version bound
-//!
-//! The compositor sends whatever the bound version has, starting as soon as the
-//! toplevel takes keyboard focus. A table one event short makes libwayland refuse
-//! the event and put the **whole display** into a permanent error state, which
-//! freezes every client on the connection, with `errno` left stale rather than
-//! `EPROTO`. So `bind` takes its version from
-//! `TEXT_INPUT_MANAGER_INTERFACE.version`, and `protocol` declares the complete
-//! event set for it (`docs/analysis/log-window-graphics.md`).
-//!
-//! The text editor is a real `gtk::Text` over the focused box, so GDK has its own
-//! `zwp_text_input_v3` then. Cordial's is left disabled while a box has focus
-//! (`sync_ime_focus`): the widget holds the text, the caret rectangle and the
-//! surrounding context. Two enabled objects on one seat would be a much harder
-//! bug.
+//! The text editor is a real `gtk::Text`, so GDK has its own
+//! `zwp_text_input_v3`; Cordial's stays disabled while a box has focus
+//! (`sync_ime_focus`). Two enabled objects on one seat would be a hard bug.
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -121,20 +71,18 @@ struct Geometry {
     format: i32,
 }
 
-/// The GTK window the engine's surface hangs under.
-///
-/// GTK objects are `Rc`-refcounted, not atomically, so touching this from two
-/// threads corrupts a refcount rather than failing a lock. Everything that
-/// reaches it — `open`, `pump`, the geometry sync — runs on the thread that
-/// called `open`, which is the same thread `looper::pump` runs on, which is
-/// the thread Android calls the UI thread. Nothing else may touch it, and
-/// that is the whole justification for the `unsafe impl` below.
+/// The GTK window the engine's surface hangs under. GTK refcounts are not atomic,
+/// so only the thread that called `open` (the one `looper::pump` runs on) may
+/// touch it. That is the whole justification for the `unsafe impl` below.
 struct HostWindowCell(cordial_window::host_window::HostWindow);
 // SAFETY: see above — main-thread-only by construction, and only reachable
 // through `&WaylandWindow`, whose other users (Mesa's EGL/Vulkan paths, from
 // the engine's render thread) never call the methods that go through here.
 unsafe impl Send for HostWindowCell {}
 unsafe impl Sync for HostWindowCell {}
+
+/// What the editor overlay was last drawn from, to skip redrawing it unchanged.
+type TextOverlayKey = (u32, u64, String, i32, cordial_linker_sys::game_activity::RawTextBoxInfo);
 
 pub struct WaylandWindow {
     wl: WlClient,
@@ -145,15 +93,9 @@ pub struct WaylandWindow {
     /// only so it lives as long as the canvas does; see
     /// `open::attach_touch_stand_in`.
     _touch_stand_in: TouchStandIn,
-    // Kept named and typed even though only `surface`/`subsurface`/`compositor`
-    // are read again after construction — the rest are still owned proxies for
-    // the life of this one-window-per-process runtime (the same scope
-    // `window.rs`'s `HostWindow` has), and naming them documents the object
-    // graph a future teardown or diagnostic would need, rather than letting
-    // it go unrecorded because nothing currently reads it back.
-    //
-    // `compositor` itself is read again, in `set_engine_stacking`, to build
-    // the opaque region sent in the same commit as the restack.
+    // Fields not read after construction are still owned proxies, kept to
+    // document the object graph. `compositor` is read again, in
+    // `set_engine_stacking`, for the opaque region.
     compositor: *mut c_void,
     #[allow(dead_code)]
     subcompositor: *mut c_void,
@@ -179,14 +121,9 @@ pub struct WaylandWindow {
     pointer: AtomicPtr<c_void>,
     watch_pointer: AtomicPtr<c_void>,
     keyboard: AtomicPtr<c_void>,
-    /// The seat's `wl_touch`, or null on a seat with no touchscreen.
-    ///
-    /// An atomic rather than a plain pointer, because a device can appear
-    /// *after* `open` has finished: `open::seat_capabilities` binds it from a
-    /// later `capabilities` event, by which time `WaylandWindow` is behind a
-    /// `OnceLock` and immutable. Read only to answer "have we got one already",
-    /// so `Relaxed` is enough -- every write happens on the pump thread, which
-    /// is also the only reader.
+    /// The seat's `wl_touch`, or null. Atomic because `open::seat_capabilities`
+    /// can bind it after `open`, when `WaylandWindow` is immutable. Pump thread
+    /// only, so `Relaxed`.
     touch: AtomicPtr<c_void>,
     text_input: *mut c_void,
     /// `zwp_pointer_constraints_v1`, or null on a compositor that has none.
@@ -196,11 +133,9 @@ pub struct WaylandWindow {
     /// Kept so that a relative pointer can be made for a `wl_pointer` GDK gets
     /// after `open`. Null without the protocol.
     relative_pointer_manager: *mut c_void,
-    /// The `zwp_relative_pointer_v1` for GDK's pointer, or null while there is no
-    /// pointer to capture. It delivers `relative_motion` whenever the
-    /// pointer has focus, lock or no lock; `dispatch_relative_motion` is what
-    /// decides to act on it, so there is nothing to create and destroy per
-    /// lock.
+    /// The `zwp_relative_pointer_v1` for GDK's pointer, or null. It delivers
+    /// motion whenever the pointer has focus, locked or not, and
+    /// `dispatch_relative_motion` decides whether to act.
     relative_pointer: AtomicPtr<c_void>,
     /// The live `zwp_locked_pointer_v1`, or null when the pointer is free.
     /// Destroying this object *is* the release — there is no "unlock" request
@@ -217,18 +152,13 @@ pub struct WaylandWindow {
     conn_fd: c_int,
 
     buffers: Mutex<Geometry>,
-    /// Physical pixels per surface-local unit, as `f32` bits.
-    ///
-    /// The engine's framebuffer and everything it says or is told about
-    /// positions are physical; GTK's allocations and `wl_pointer` are logical.
-    /// Written with `buffers` by [`Self::apply_resize`], on the main thread,
-    /// and read from anywhere: asking GTK instead would be asking from the
-    /// engine's render thread too.
+    /// Physical pixels per surface-local unit, as `f32` bits. The engine works
+    /// in physical pixels, GTK and `wl_pointer` in logical ones. Written by
+    /// [`Self::apply_resize`] on the main thread and read from anywhere, because
+    /// the engine's render thread may not ask GTK.
     scale: AtomicU32,
-    /// Where the canvas currently sits inside the parent surface. Compared
-    /// against the content widget's allocation every pump so a resize or a
-    /// header-bar height change moves the subsurface exactly once, rather than
-    /// re-sending `set_position` on every tick.
+    /// Where the canvas sits in the parent, so `set_position` is sent only when
+    /// it moves.
     placed_at: Mutex<(i32, i32)>,
     egl_window: Mutex<*mut c_void>,
 
@@ -243,20 +173,13 @@ pub struct WaylandWindow {
 
     ime: Mutex<ImeState>,
 
-    /// The `GameActivity` handle `pump_input_events` was last called with.
-    /// AGDK callbacks (`surface_resized` in particular) need this, but they
-    /// run from inside `wl_display_dispatch_pending`, invoked from listener
-    /// callbacks that have no handle parameter of their own — the protocol's
-    /// event signatures are fixed, not something this module can extend. `0` is
-    /// "no handle observed yet", which is never a real `GameActivity` handle.
+    /// The `GameActivity` handle last passed to `pump_input_events`, for listener
+    /// callbacks that need it and have no parameter for it. `0` is none yet.
     active_handle: AtomicI64,
 
-    /// How many web-view dialogs are currently open. `place_below`/
-    /// `place_above` are only issued on the 0-to-1 and 1-to-0 edges (see
-    /// [`Self::webview_dialog_opened`]) so a second dialog opening while the
-    /// first is still up does not re-lower an already-lowered subsurface, and
-    /// closing one of two leaves the engine correctly hidden until the last
-    /// one goes.
+    /// Open web-view dialogs. The restack happens only on the 0-to-1 and 1-to-0
+    /// edges ([`Self::webview_dialog_opened`]), so two dialogs cannot raise the
+    /// canvas early.
     open_web_view_dialogs: AtomicI32,
     text_overlay_visible: AtomicBool,
     /// Whether the canvas may be lowered yet. See [`WaylandWindow::reconcile_stacking`].
@@ -264,12 +187,10 @@ pub struct WaylandWindow {
     /// Whether the compositor has `wp_presentation`, so GDK's frame timings can
     /// say a frame reached the screen.
     presentation_reported: bool,
-    text_overlay_cache: Mutex<Option<(u32, u64, String, i32, cordial_linker_sys::game_activity::RawTextBoxInfo)>>,
-    /// What `nativeGetTextBoxInfo` last said, for the focus generation it said
-    /// it about. See [`WaylandWindow::polled_textbox_info`] — this exists so
-    /// the ticks between polls keep drawing the editor where the last poll put
-    /// it, rather than dropping back to the fallback bar and flickering
-    /// between the two at half the pump rate.
+    text_overlay_cache: Mutex<Option<TextOverlayKey>>,
+    /// What `nativeGetTextBoxInfo` last said and for which focus generation, so
+    /// the editor does not flicker to the fallback between polls
+    /// ([`WaylandWindow::polled_textbox_info`]).
     polled_textbox_info: Mutex<Option<PolledTextBoxInfo>>,
     /// See [`WaylandWindow::resolve_textbox_geometry`].
     last_placement: Mutex<Option<LastPlacement>>,
@@ -282,15 +203,14 @@ pub struct WaylandWindow {
 }
 
 // SAFETY: every raw pointer field is either a `libwayland-client` proxy (only
-// ever touched from the single input-pump thread, matching the file-level
-// "must never block" constraint `window.rs` documents for X11) or a host
-// library handle from a library this runtime never closes.
+// touched from the input-pump thread) or a host library handle from a library
+// this runtime never closes.
 unsafe impl Send for WaylandWindow {}
 unsafe impl Sync for WaylandWindow {}
 
 static WINDOW: OnceLock<WaylandWindow> = OnceLock::new();
 
-/// TEMPORARY INSTRUMENTATION -- not for commit. `CORDIAL_INSTR=1`.
+/// Extra geometry logging, off unless `CORDIAL_INSTR` is set.
 fn instr_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CORDIAL_INSTR").is_some())
@@ -313,19 +233,8 @@ impl WaylandWindow {
         Some((to_pixels(w, self.scale()), to_pixels(h, self.scale())))
     }
 
-    /// The window `HostWindowCell` wraps.
-    ///
-    /// Two callers were both blocked on this and neither invented a second
-    /// way to reach the window: `load.rs`'s `wire_refresh_rate` names it in
-    /// its own doc comment as the one thing missing before
-    /// `gdk::Display::monitor_at_surface` can say which output the window is
-    /// actually on, and `cordial_runtime::webview`'s presenter (installed
-    /// from `load.rs`, right after `webview::arm`) needs exactly this to
-    /// attach an opened web window to. Reading it is safe under the same
-    /// rule `HostWindowCell`'s own `unsafe impl Send`/`Sync` already states:
-    /// everything that reaches this window runs on the thread that called
-    /// `open`, and both callers above only ever do so from inside a
-    /// `glib::MainContext` closure that main thread itself runs.
+    /// The window `HostWindowCell` wraps. Only for use on the thread that called
+    /// `open`, so callers reach it from a `glib::MainContext` closure.
     pub fn window(&self) -> &gtk4::Window {
         self.host.0.window()
     }
@@ -334,10 +243,8 @@ impl WaylandWindow {
         self.conn_fd
     }
 
-    /// The pointer `eglGetPlatformDisplay`/`eglCreateWindowSurface` need —
-    /// see `egl_get_display`/`egl_create_window_surface` in [`overrides`] for
-    /// why the engine's own plain `eglGetDisplay(EGL_DEFAULT_DISPLAY)` call
-    /// cannot be left to Mesa's own auto-connect.
+    /// The pointer the engine's EGL calls need; see `egl_get_display` in
+    /// [`overrides`] for why Mesa may not auto-connect.
     pub fn wl_display(&self) -> *mut c_void {
         self.display
     }
@@ -346,10 +253,8 @@ impl WaylandWindow {
         self.surface
     }
 
-    /// The `wl_egl_window*` EGL surfaces are created against, creating it on
-    /// first use (the engine may call `eglCreateWindowSurface` more than once
-    /// across its lifetime in principle; `wl_egl_window_create` must only run
-    /// once per `wl_surface`).
+    /// The `wl_egl_window*`, created on first use: `wl_egl_window_create` must
+    /// run only once per `wl_surface`.
     fn egl_window(&self) -> Option<*mut c_void> {
         let mut slot = self.egl_window.lock().unwrap_or_else(|e| e.into_inner());
         if !slot.is_null() {
@@ -357,8 +262,7 @@ impl WaylandWindow {
         }
         let egl = self.egl.as_ref()?;
         let (w, h, _) = self.geometry();
-        // Physical pixels: this is the size of the buffer, and Mesa allocates
-        // exactly what it is given whatever the surface's scale.
+        // Sized in physical pixels, which is what Mesa allocates.
         // SAFETY: `self.surface` is a live `wl_surface` proxy on this
         // connection; `wl_egl_window_create` is documented to accept it
         // directly.
@@ -375,37 +279,23 @@ pub fn current() -> Option<&'static WaylandWindow> {
     WINDOW.get()
 }
 
-/// Whether the compositor currently gives this window keyboard focus, for the
-/// pump to hand on to the engine, which otherwise believes it is always focused
-/// and renders at full rate behind whatever the user switched to.
-///
-/// **`GdkToplevelState::FOCUSED`, not this module's own `KEYBOARD_FOCUSED`.** It
-/// is what `xdg_toplevel.configure` said, which is what Android's
-/// `hasWindowFocus` corresponds to, and it comes from the same place as
-/// [`visible`]. It drops within one pump tick of a minimise, where `SUSPENDED`
-/// takes about four seconds.
-///
-/// `None` until GTK has a toplevel; see [`visible`] for why that is not
-/// `Some(false)`.
+/// Whether the compositor gives this window keyboard focus, or the engine would
+/// render at full rate behind another window. From `GdkToplevelState::FOCUSED`
+/// (`xdg_toplevel.configure`, like Android's `hasWindowFocus`), not this module's
+/// `KEYBOARD_FOCUSED`. `None` until GTK has a toplevel.
 pub fn focused() -> Option<bool> {
     current().and_then(|w| w.host.0.focused())
 }
 
-/// Whether the compositor still considers this window visible, for the pump's
-/// throttle policy.
-///
-/// `None` is "not known yet" and must not be read as "not visible" — see
-/// [`cordial_window::host_window::HostWindow::visible`], which carries the
-/// protocol detail and the note about what was measured rather than assumed.
+/// Whether the compositor considers this window visible. `None` is "not known
+/// yet", not "not visible"; see
+/// [`cordial_window::host_window::HostWindow::visible`].
 pub fn visible() -> Option<bool> {
     current().and_then(|w| w.host.0.visible())
 }
 
-/// The physical size in millimetres of the monitor the window is on.
-///
-/// See [`cordial_window::host_window::HostWindow::monitor_physical_mm`], which
-/// carries the reasoning about why it is the window's own monitor rather than
-/// the first in the list.
+/// The physical size in millimetres of the monitor the window is on; see
+/// [`cordial_window::host_window::HostWindow::monitor_physical_mm`].
 pub fn display_physical_mm() -> Option<(i32, i32)> {
     current().and_then(|w| w.host.0.monitor_physical_mm())
 }
@@ -429,16 +319,11 @@ pub fn instr_set_minimised(on: bool) {
 }
 
 /// Whether the window has been closed. **This is what makes closing the window
-/// end the process**; without it the client runs headless, holding the profile's
-/// `flock`.
+/// end the process**, or it runs headless holding the profile's `flock`.
 ///
-/// GTK owns the `xdg_toplevel`, so the compositor's `close` goes to GTK, whose
-/// default handler destroys the window and drops its `GdkSurface`.
-/// `HostWindow::wl_surface` reads that surface, so `None` means GTK no longer has
-/// a window.
-///
-/// Deliberately not a minimise or hide check: GTK4 keeps a minimised window
-/// realised. A false positive here exits a session somebody was using.
+/// GTK's default `close` handler destroys the `GdkSurface`, so no `wl_surface`
+/// means no window. A minimised window stays realised in GTK4, which matters
+/// because a false positive exits a session in use.
 pub fn window_closed() -> bool {
     // Once true, always true. `wl_surface()` is read through GTK, and after
     // teardown has begun there is nothing to be gained from asking it again.

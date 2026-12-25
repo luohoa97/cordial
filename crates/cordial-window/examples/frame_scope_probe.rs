@@ -26,11 +26,8 @@ const PAGE: &str = r#"<!doctype html><meta charset=utf-8>
 <iframe srcdoc="<!doctype html><meta charset=utf-8><p>nested</p>"></iframe>
 <p>top</p>"#;
 
-/// Reports which frame it is in, and whether it can see the handler at all.
-///
-/// Posting is the only channel back, so a frame that cannot see the handler
-/// cannot report its own absence -- which is exactly why this runs twice and
-/// compares counts rather than trusting one run to be self-describing.
+/// Reports which frame it is in and whether it sees the handler. A frame without
+/// the handler cannot report that, so compare the counts of two runs.
 const SCRIPT: &str = r#"(() => {
   const top = (window.top === window);
   const h = window.webkit && window.webkit.messageHandlers

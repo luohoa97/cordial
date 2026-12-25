@@ -18,10 +18,8 @@ pub(crate) struct Engine {
 
 /// Load the engine and run its constructors.
 pub(crate) fn load_engine(opt: &Options) -> Result<Engine, ExitCode> {
-    // The Quest build goes through the translator, constructors included. With
-    // `--app-bridge` the bring-up then carries on with that library as with a native
-    // one, its `Java_*` exports reaching the guest through host entries
-    // (docs/vr/dynarmic-design.md, M4).
+    // The Quest build goes through the translator; with `--app-bridge` bring-up
+    // then treats it as native, its `Java_*` exports behind host entries.
     #[cfg(all(feature = "vr", target_arch = "x86_64"))]
     let guest_lib = if opt.guest_arm64 { Some(crate::guest::guest_arm64_link(opt)?) } else { None };
     #[cfg(not(all(feature = "vr", target_arch = "x86_64")))]

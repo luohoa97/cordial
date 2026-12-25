@@ -1,20 +1,14 @@
-//! Checking that a code directory was signed by the team it claims, under a
-//! root that is pinned by hash.
+//! Checking that a code directory was signed by the team it claims, under a root pinned by hash.
 //!
-//! The signature on a Mach-O is a CMS `SignedData` in the signature blob's
-//! `0x10000` slot, carrying the signer's certificate chain. What is established
-//! here, in order: the signed attributes name the code directory's SHA-256; the
-//! signer's key signed those attributes; each certificate was signed by the
-//! next one up; the chain ends at a certificate whose SHA-256 is the pinned
-//! root; the signer is a Developer ID Application certificate for the expected
-//! team, under a Developer ID CA, each valid at the signing time the signature
-//! itself states.
+//! The CMS `SignedData` in the signature blob's `0x10000` slot carries the signer's chain.
+//! Established in order: the signed attributes name the code directory's SHA-256; the signer's
+//! key signed those attributes; each certificate was signed by the next; the chain ends at the
+//! pinned root; and the signer is a Developer ID Application certificate for the expected team
+//! under a Developer ID CA, each valid at the signing time the signature states.
 //!
-//! **What is not established.** Nothing asks Apple whether a certificate has
-//! been revoked, so a revoked-but-otherwise-valid signature passes. The signing
-//! time is the signer's own claim, not a trusted timestamp. And RSA-SHA256 is the
-//! only algorithm accepted, which is what Roblox's chain uses; anything else is
-//! refused and not guessed at.
+//! **Not established:** revocation (nobody asks Apple, so a revoked signature passes) and the
+//! signing time, which is the signer's own claim and not a trusted timestamp. Only RSA-SHA256,
+//! which Roblox's chain uses, is accepted.
 
 use super::der::{self, Bad, Reader, Tlv};
 use ring::signature::{UnparsedPublicKey, RSA_PKCS1_2048_8192_SHA256};
@@ -35,10 +29,9 @@ const OID_DEVELOPER_ID_APPLICATION: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63
 /// 1.2.840.113635.100.6.2.6, the Developer ID CA marker on the intermediate.
 const OID_DEVELOPER_ID_CA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x06, 0x02, 0x06];
 
-/// Apple Root CA, by the SHA-256 of its DER encoding. The certificate itself
-/// travels inside every signature, so what is pinned is its identity. This value
-/// was read out of the root in a real Roblox Player signature and agrees with
-/// the fingerprint Apple publishes for that root (from memory, not re-fetched).
+/// Apple Root CA, by the SHA-256 of its DER. The certificate travels in every signature, so its
+/// identity is what is pinned. INFERRED: read from a real Roblox Player signature and agrees with
+/// Apple's published fingerprint as recalled, not re-fetched.
 pub const APPLE_ROOT_SHA256: [u8; 32] = [
     0xb0, 0xb1, 0x73, 0x0e, 0xcb, 0xc7, 0xff, 0x45, 0x05, 0x14, 0x2c, 0x49, 0xf1, 0x29, 0x5e, 0x6e, 0xda, 0x6b, 0xca,
     0xed, 0x7e, 0x2c, 0x68, 0xc5, 0xbe, 0x91, 0xb5, 0xa1, 0x10, 0x01, 0xf0, 0x24,

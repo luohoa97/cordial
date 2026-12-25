@@ -1,17 +1,10 @@
 //! Where the focused Roblox TextBox is, from the best source that will say.
 //!
-//! This is the resolution `wayland/textbox.rs` does in `resolve_textbox_geometry`,
-//! `polled_textbox_info`, `fallback_textbox_info` and `info_fits_canvas`, taken
-//! out of that file so the X11 backend's editor ([`super::x11_text`]) places
-//! itself by the same rules. ADR-024 committed to exactly that ("two backends
-//! may not mean two editors"), and listed these functions by name as the ones
-//! with no Wayland call in them. **`wayland/textbox.rs` still has its own copy**: it
-//! belongs to other work in flight and the move is a deletion there, not a
-//! change here -- see ADR-062. Until it is done a fix to one copy has to be
-//! made in the other. The history behind each rule (the search modal's
-//! zero-height first answer, its opening animation, the stale rectangle that
-//! survives a fullscreen change) is in `wayland/textbox.rs`'s comments on the originals
-//! and is not repeated at length here.
+//! The same resolution as `resolve_textbox_geometry` in `wayland/textbox.rs`, for
+//! the X11 editor ([`super::x11_text`]; ADR-024: one editor for two backends).
+//! **`wayland/textbox.rs` still has its own copy**, so until that is deleted
+//! (ADR-062) a fix to one must be made in the other. Why each rule exists is in
+//! the comments there.
 
 use cordial_linker_sys::game_activity::RawTextBoxInfo;
 use std::sync::Mutex;
@@ -84,12 +77,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// that a box which will never report geometry still reaches the fallback bar.
 const CARRY_OVER: Duration = Duration::from_millis(1_500);
 
-/// Whether a rectangle could belong to the window as it is *now*. The engine
-/// answers from its own idea of where the box is and that does not update on a
-/// mere resize; a rectangle that does not fit the canvas at all cannot be this
-/// window's honest answer. A margin rather than an exact bound: the sign being
-/// caught is grossly outside, not a few pixels of rounding. No canvas yet
-/// passes everything.
+/// Whether a rectangle could belong to the window as it is now: the engine's
+/// answer does not update on a mere resize. A margin, to catch only grossly
+/// outside. With no canvas yet everything passes.
 pub(crate) fn info_fits_canvas(info: &RawTextBoxInfo, (cw, ch): (i32, i32)) -> bool {
     if cw <= 0 || ch <= 0 {
         return true;
@@ -101,11 +91,9 @@ pub(crate) fn info_fits_canvas(info: &RawTextBoxInfo, (cw, ch): (i32, i32)) -> b
         && info.y + info.height <= ch as f32 + MARGIN
 }
 
-/// A bar across the lower third of the canvas, where an on-screen keyboard's
-/// own text would sit on the device this engine was built for. Deliberately
-/// not the exact box -- that is unknown, and a correctly styled editor in the
-/// wrong place reads as a rendering bug where a bar that is obviously a bar
-/// reads as what it is.
+/// A bar across the lower third of the canvas when the box is unknown.
+/// Deliberately obviously a bar: a styled editor in the wrong place would read
+/// as a rendering bug.
 pub(crate) fn fallback_info((cw, ch): (i32, i32)) -> RawTextBoxInfo {
     let (w, h) = if cw > 0 && ch > 0 { (cw as f32, ch as f32) } else { (1280.0, 720.0) };
     let width = (w * 0.6).max(240.0);

@@ -107,12 +107,8 @@ void free_bionic_list(BionicAddrinfo* p) {
 
 extern "C" {
 
-/// bionic-layout `getaddrinfo`, forwarding to the host resolver.
-///
-/// The result list is copied rather than aliased: every node, its `sockaddr` and
-/// its canonical name are owned by this allocation, and the host's list is
-/// released before returning. That keeps `freeaddrinfo` below a plain free of
-/// our own memory instead of a lifetime shared with glibc's allocator.
+/// bionic-layout `getaddrinfo`. The result list is copied, so it is ours and
+/// `freeaddrinfo` below frees only our memory.
 int cordial_getaddrinfo(const char* node, const char* service,
                         const BionicAddrinfo* hints, BionicAddrinfo** res) {
     struct addrinfo host_hints;

@@ -1,19 +1,16 @@
-//! Roblox's macOS client, for the Rosemary runtime (ADR-066): which build is
-//! current, where it comes from, how it is unpacked, and what can be said about
-//! its code signature.
+//! Roblox's macOS client, for the Rosemary runtime (ADR-066): which build is current, where it
+//! comes from, how it is unpacked and verified.
 //!
-//! Nothing here runs anything, and none of it is shared with the Android
-//! download in [`crate::download`], which has a published hash to check against.
-//! The macOS archive publishes none (measured in
-//! `docs/analysis/macos-runtime.md`), so the only integrity check there can be
-//! is the code signature, and [`codesign`] does not yet complete it.
+//! Nothing here runs anything, and none of it is shared with [`crate::download`], which has a
+//! published hash to check. The macOS archive publishes none
+//! (`docs/analysis/macos-runtime.md`), so the code signature ([`codesign`]) is the only
+//! integrity check there can be.
 
 pub mod chain;
 pub mod codesign;
 mod der;
 mod extract;
 pub mod fetch;
-pub mod history;
 pub mod install;
 pub mod shaders;
 
@@ -70,12 +67,6 @@ pub fn latest_player() -> Result<ClientVersion, Unreachable> {
     parse_client_version(&crate::http::get_json(&url)?, &url)
 }
 
-/// The CDN's published build log for macOS, [`history`] reads it.
-pub fn deploy_history() -> Result<Vec<history::Entry>, Unreachable> {
-    let url = format!("https://{ARCHIVE_HOST}/mac/DeployHistory.txt");
-    Ok(history::parse(&crate::http::get_text(&url)?))
-}
-
 /// The archive's URL for `upload`, or `None` if the key is not one the CDN
 /// serves.
 pub fn archive_url(upload: &str) -> Option<String> {
@@ -90,11 +81,9 @@ mod tests {
     /// Needs the network; `cargo test -p cordial-update -- --ignored mac::live`.
     #[test]
     #[ignore = "reaches Roblox's CDN"]
-    fn live_version_and_history_answer_in_the_shape_this_module_reads() {
+    fn live_version_answers_in_the_shape_this_module_reads() {
         let v = latest_player().expect("the version endpoint answers and parses");
         assert!(archive_url(&v.upload).is_some());
-        let history = deploy_history().expect("the history parses");
-        assert!(history.iter().any(|e| !e.studio && e.version == v.version), "the current build is in the history");
     }
 
     /// Downloads the whole current Player (about 166 MB) into `$CORDIAL_MAC_LIVE_DIR`

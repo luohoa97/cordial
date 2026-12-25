@@ -1,15 +1,9 @@
 //! What a plugin is allowed to do, and nothing else.
 //!
-//! Capabilities are named, granted per plugin, and checked at the point of use.
-//! The list is closed: there is no capability that means "anything", and
-//! [ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md) is explicit that a
-//! capability handing over the machine is not a capability but the absence of
-//! one. That is why there is no `process.spawn`, no filesystem path, and no
-//! memory access here.
-//!
-//! Adding a variant is a design decision, not a convenience. If a plugin needs
-//! something, the question is what *narrow, named* effect it needs — not what
-//! access would let it arrange the effect itself.
+//! Capabilities are named, granted per plugin and checked at the point of use. The list is closed:
+//! none means "anything", so there is no `process.spawn`, filesystem path or memory access
+//! ([ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md)). A new one names a narrow effect,
+//! never the access that would let a plugin arrange the effect itself.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -31,99 +25,44 @@ pub enum Capability {
     Log,
     /// Observe client lifecycle events — launch, ready, shutdown.
     LifecycleRead,
-    /// Read what the client is doing: which place and server, and who is
-    /// playing.
+    /// Read which experience and server the user is in, and as which user id.
     ///
-    /// **Separate from `LifecycleRead`, and the difference is the point.**
-    /// Knowing the client started is nearly nothing; knowing which experience
-    /// somebody is in, on which server, as which user id, is a picture of what
-    /// they are doing with their evening. A plugin granted lifecycle to show a
-    /// Discord status must not acquire the second by having asked for the
-    /// first, which is the argument `core_events` already makes for keeping
-    /// the table per family.
-    ///
-    /// Reading only, and only what the engine's own log already said. See
-    /// [`crate::state::SessionState`] for what is deliberately not in it.
+    /// Separate from `LifecycleRead`: a plugin granted that for a Discord status must not get a
+    /// picture of the user's evening with it. See [`crate::state::SessionState`] for what is left
+    /// out.
     StateRead,
     /// Publish Discord Rich Presence.
     ///
-    /// The effect, not the channel. Cordial owns the connection to Discord's
-    /// IPC socket and the plugin sends a presence payload; it never learns the
-    /// socket's location, cannot read Discord's state, and cannot send arbitrary
-    /// frames. See ADR-007 — a plugin can never hold a host resource, because a
-    /// Flatpak permission is app-wide and permanent while a capability is
-    /// per-plugin and revocable, and the two cannot be made to mean the same
-    /// thing.
-    ///
-    /// Off unless granted, and privacy-relevant: what someone is playing and
-    /// when is not always something they want broadcast.
+    /// The effect, not the channel (ADR-007): Cordial owns the IPC socket, and the plugin cannot
+    /// find it, read Discord's state or send arbitrary frames. Privacy-relevant.
     PresenceSet,
-    /// Post a desktop notification through the freedesktop portal.
-    ///
-    /// Brokered for the same reason as `PresenceSet`: the plugin sends a summary
-    /// and a body, Cordial owns the D-Bus connection. A plugin that held the bus
-    /// could talk to every other service on it.
+    /// Post a desktop notification through the freedesktop portal. Cordial owns the D-Bus
+    /// connection: a plugin holding the bus could talk to every service on it.
     NotifySend,
-    /// Open a URL in the user's browser, through the portal.
-    ///
-    /// The narrowest useful form of "leave the application". Cordial validates
-    /// the scheme before handing it to the portal — `http` and `https` only, so
-    /// this cannot become `file://` traversal or a handler-hijack for some
-    /// arbitrary registered scheme.
+    /// Open a URL in the user's browser, through the portal. `http` and `https` only, so it cannot
+    /// reach `file://` or another registered handler.
     UrlOpen,
-    /// Register a directory of files that resolve before Roblox's own assets
-    /// of the same name — see
-    /// [ADR-010](../../../docs/adr/ADR-010-plugin-asset-overlays.md).
-    ///
-    /// Narrow on purpose: this is one filesystem root the plugin owns, checked
-    /// ahead of the APK for a name match, not a general filesystem capability.
-    /// It cannot write into the APK or into anything Cordial extracts from it
-    /// — both stay untouched — and it cannot read anything outside the root it
-    /// registers. Uninstalling the plugin (or it giving up the root) makes the
-    /// original asset resolve again with nothing to clean up, because nothing
-    /// was ever overwritten to begin with.
+    /// Register one directory the plugin owns, checked ahead of the APK for a name match
+    /// ([ADR-010](../../../docs/adr/ADR-010-plugin-asset-overlays.md)). It can neither write into
+    /// the APK or anything extracted from it, nor read outside that root.
     AssetsOverride,
     /// Read the plugin's own settings document.
     ///
-    /// A plugin has nowhere of its own to keep anything — it runs with no file
-    /// access at all — so before this existed it could not remember a single
-    /// thing between launches, and the only way to give it one would have been
-    /// a path or a descriptor. ADR-007 rules both out, so Cordial holds the
-    /// file and the plugin exchanges a document: the effect, never the channel,
-    /// exactly as `PresenceSet` owns Discord's socket.
-    ///
-    /// Scoped to the plugin's own id, which Cordial takes from its record of
-    /// which process is on the other end of the pipe rather than from the
-    /// request. A field a plugin can set is a field it can set to somebody
-    /// else's name, which is why the event registry does not accept one either.
+    /// Cordial holds the file (ADR-007). Which plugin's it is comes from Cordial's record of the
+    /// process on the pipe, never from the request.
     SettingsRead,
-    /// Replace the plugin's own settings document.
-    ///
-    /// Split from `SettingsRead` for the reason `EventsDeclare` is split from
-    /// `EventsPublish`: a plugin that only reads its configuration should not
-    /// have to be trusted to rewrite it. A user approving "remember which
-    /// panel I had open" has not thereby approved "discard everything I set".
+    /// Replace the plugin's own settings document. Split from `SettingsRead`, so reading
+    /// configuration does not imply being able to discard it.
     SettingsWrite,
     /// Register event types under the plugin's own namespace. See ADR-006.
     ///
-    /// Separate from `EventsPublish` on purpose: declaring is what makes a
-    /// type's origin a fact the registry can check rather than a claim a
-    /// plugin makes about itself, and that check is only worth anything if a
-    /// plugin cannot skip straight to publishing.
+    /// Separate from `EventsPublish`: declaring is what lets the registry check a type's origin.
     EventsDeclare,
-    /// Broadcast on an event type the plugin declared with `EventsDeclare`.
-    ///
-    /// Deliberately distinct from declaring: a plugin that could publish on
-    /// any string it liked could impersonate another plugin's events, and a
-    /// subscriber would have no way to tell. This capability only ever lets a
-    /// plugin speak inside a namespace the registry has already attributed to
-    /// it.
+    /// Broadcast on an event type the plugin declared, and only inside that namespace, so it
+    /// cannot impersonate another plugin's events.
     EventsPublish,
-    /// Receive events, including ones other plugins declared.
-    ///
-    /// Broader than `EventsPublish` deliberately — hearing something happened
-    /// is a different power from being believed when you say it did, and a
-    /// plugin that only reacts should not have to be trusted to speak.
+    /// Receive events, including ones other plugins declared. Hearing is a lesser power than being
+    /// believed, so it is separate from publishing.
     EventsSubscribe,
 }
 
@@ -172,26 +111,17 @@ impl Capability {
 
     /// What granting this lets the plugin do, in the second person, with its limit stated.
     ///
-    /// Capabilities are named effects (ADR-007), and these sentences spell them out for a
-    /// person to judge. They live beside the enum, not in the shell, so a variant cannot be
-    /// added without one; a test below enforces it.
-    ///
-    /// Each says the effect, then the part somebody would be annoyed to discover later (see the
-    /// `flags.write` arm).
+    /// Here beside the enum, not in the shell, so a variant cannot be added without one. Each says
+    /// the effect, then what somebody would be annoyed to discover later.
     pub fn consequence(self) -> &'static str {
         match self {
             Capability::FlagsRead => {
                 "See which Roblox and Cordial settings are in effect, and which layer set each one. \
                  Reading only."
             }
-            // ADR-020 records what this actually is, and the wording follows
-            // from the record rather than from the capability's name. It is
-            // not "contribute FastFlags": `graphics.rs::plugin_request` reads
-            // the plugin layers deliberately, so any `Cordial`-prefixed key is
-            // in reach — `CordialGraphicsBackend` and `CordialPresentMode`
-            // included, and every future one inherits it. "Change some Roblox
-            // settings" would be technically true and materially misleading,
-            // which is the standard `webview_policy.rs` already holds a URL to.
+            // Not "change some Roblox settings", which would mislead (ADR-020): the plugin layers
+            // reach any `Cordial`-prefixed key, the graphics backend and present mode included,
+            // and every future one.
             Capability::FlagsWrite => {
                 "Change how Cordial itself renders and behaves. Sets Roblox FastFlags, and also \
                  Cordial's own settings including the graphics backend and present mode. Takes \
@@ -202,27 +132,15 @@ impl Capability {
                  settings are read once at startup and cannot be changed this way."
             }
             Capability::Log => "Write lines into Cordial's own log output. Nothing leaves this machine.",
-            // Every word of this arm is what the *payloads* carry, not what
-            // the event names suggest, and it had drifted from them the day
-            // the client started publishing. It said "launches, becomes ready
-            // and shuts down": three timings and a scope disclaimer, for a
-            // grant that also hands over the running profile's name and the
-            // Roblox build string. Profile names are user-chosen and
-            // routinely name the account, so somebody reading this to decide
-            // what a plugin learns about them was getting the wrong answer
-            // from the only place they are shown one -- ADR-007's rule that a
-            // privacy-relevant capability's UI states what it publishes.
-            // "Becomes ready" went for a plainer reason: nothing publishes
-            // `client.ready`, and a permission prompt must not promise an
-            // event Cordial never sends.
+            // The words follow what the *payloads* carry: the profile name (user-chosen, often
+            // naming the account) and the Roblox build, not only timings (ADR-007). No "becomes
+            // ready": nothing publishes `client.ready`, and a prompt must not promise it.
             Capability::LifecycleRead => {
                 "Know when the client starts and stops, which of your profiles is running, and \
                  which Roblox build it loaded. Not what you play."
             }
-            // The sentence above ends "Not what you play", and this is the one
-            // that is. Said in those terms because the honest summary of this
-            // capability is not "read session state" -- it is that the plugin
-            // can see your evening.
+            // The honest summary is not "read session state" but that the plugin can see what you
+            // are doing.
             Capability::StateRead => {
                 "See what you are playing: which experience, which server, and your Roblox user \
                  id. Reading only, and only while the client is running."
@@ -238,12 +156,8 @@ impl Capability {
                 "Open a web page in your browser. Only http and https addresses, and only when the \
                  plugin asks — it cannot browse on its own."
             }
-            // ADR-010's "what is still refused" section earned this second
-            // sentence. Replacing a collision or hitbox mesh with a smaller or
-            // absent one is a substantive advantage rather than a cosmetic
-            // change, Cordial builds no detection for it, and the user is the
-            // one deciding. Saying only "replace textures and sounds" would
-            // describe the common case and hide the one that matters.
+            // The second sentence matters (ADR-010): a smaller or missing hitbox mesh is an
+            // advantage, Cordial does not detect it, and the user is the one deciding.
             Capability::AssetsOverride => {
                 "Replace Roblox's own textures, sounds, fonts and models with files it supplies. \
                  Nothing is written into Roblox's files and removing the plugin puts the originals \
@@ -299,10 +213,8 @@ mod tests {
 
     #[test]
     fn every_capability_round_trips_through_its_wire_name() {
-        // `name`, `parse` and `all` are three hand-maintained lists of one
-        // thing. A variant added to two of them and missed in the third fails
-        // quietly: a grants file naming it would be refused as unknown, and the
-        // user would be told they granted something that does not exist.
+        // `name`, `parse` and `all` are hand-kept lists. A variant missing from `parse` would have
+        // its grants refused as unknown.
         for c in Capability::all() {
             assert_eq!(Capability::parse(c.name()), Some(*c), "{c} does not parse back");
         }
@@ -312,19 +224,12 @@ mod tests {
 
     #[test]
     fn every_capability_says_what_it_actually_does() {
-        // `consequence` is the text a user reads before deciding, so a
-        // variant added without one would present as a blank line in the
-        // prompt — a permission the user was asked to approve with no
-        // description of it. The compiler catches a missing arm; this catches
-        // an arm someone filled in with nothing.
+        // The compiler catches a missing arm; this catches an empty one.
         for c in Capability::all() {
             let text = c.consequence();
             assert!(!text.is_empty(), "{c} has no description");
             assert!(text.ends_with('.'), "{c}: a description is a sentence, not a label: {text:?}");
-            // Only the dotted names are checked. `log`'s wire name is an
-            // ordinary English word and its description says "log output"
-            // legitimately; the jargon this guards against is `flags.write`
-            // and `presence.set` appearing where a sentence should be.
+            // Only dotted names: `log` is an ordinary word the text may use.
             if c.name().contains('.') {
                 assert!(
                     !text.contains(c.name()),
@@ -336,10 +241,7 @@ mod tests {
 
     #[test]
     fn flags_write_says_it_changes_cordial_itself() {
-        // The one that would otherwise be described as "change some Roblox
-        // settings" — technically true and materially misleading. ADR-020
-        // records that it reaches every `Cordial`-prefixed key, the graphics
-        // backend and present mode included, so the description has to say so.
+        // It reaches every `Cordial`-prefixed key, so the text has to say so (ADR-020).
         let text = Capability::FlagsWrite.consequence();
         assert!(text.contains("Cordial"), "{text:?}");
         assert!(text.contains("graphics backend"), "{text:?}");

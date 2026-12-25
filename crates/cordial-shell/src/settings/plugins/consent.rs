@@ -36,18 +36,12 @@ struct ConsentState {
     showing: Cell<bool>,
 }
 
-/// The one owner of every built-in plugin's first-appearance consent question.
-///
-/// One owner, because each row asking for itself stacked a dialog per built-in
-/// over whatever tab Settings opened on, and a question put that many times is
-/// answered by reflex (ADR-021).
-///
-/// So rows register here and nothing asks until the question is due: only while
-/// the Plugins page is on screen, only while Use Plugins is on, only for
-/// built-ins that are switched on ([`consent::builtin_due`]), again when one is
-/// switched on later, and **in a single dialog** for however many are due.
-/// ADR-003's default deny is untouched: grants are written only by the allow
-/// response, through the same switches the rows have.
+/// The one owner of built-in plugins' first-appearance consent questions: rows
+/// each asking stacked a dialog per built-in, answered by reflex (ADR-021).
+/// Rows register here and one dialog asks for whatever is due, only while the
+/// Plugins page is on screen, Use Plugins is on and the built-in is switched on
+/// ([`consent::builtin_due`]). Grants are written only on Allow, through the
+/// rows' switches (ADR-003).
 #[derive(Clone)]
 pub(super) struct BuiltinConsent(Rc<ConsentState>);
 
@@ -134,11 +128,8 @@ impl BuiltinConsent {
         dialog.set_default_response(Some("skip"));
         dialog.set_close_response("skip");
 
-        // **Recorded when it is asked, not when it is answered.** Recording in
-        // the response handler asked again on every visit whenever the user
-        // closed Settings with the question open, and flipping a capability
-        // switch is not an answer to it. A declined question grants nothing and
-        // simply does not nag.
+        // Recorded when asked, not when answered, or closing Settings with the
+        // question open asks again every visit. Declining grants nothing.
         let ids: Vec<&str> = due.iter().map(|(i, _)| entries[*i].plugin.manifest.id.as_str()).collect();
         for id in &ids {
             if let Err(e) = consent::mark_asked(&seen_path, id) {
@@ -153,10 +144,8 @@ impl BuiltinConsent {
         let dir = dir.clone();
         dialog.connect_response(None, move |_, response| {
             if response == "allow" {
-                // Each row's own `on_switched` handler already does exactly
-                // what accepting means -- write the grant, clear any stale
-                // denial, refresh the summary -- so flipping the switch is the
-                // grant, not a shortcut around it.
+                // Flipping the switch is the grant: its `on_switched` handler
+                // writes it, clears the stale denial and refreshes the row.
                 let entries = this.0.entries.borrow();
                 for &i in &indices {
                     let e = &entries[i];
@@ -219,19 +208,9 @@ fn builtin_consent_text(prompts: &[consent::Prompt]) -> (String, String) {
     ("Built-in plugins will be able to:".to_string(), body)
 }
 
-/// The body of a built-in's first-appearance prompt: the same itemised
-/// effects `consent_body` lists for a user install, closed with a line that
-/// is actually true of a built-in.
-///
-/// **Why this is not `consent_body`.** `Prompt::footer` says "It starts
-/// switched off" whenever the plugin has code — right for something a user
-/// just chose to install, and wrong here: a built-in ships enabled by default
-/// unless it is one of `enablement::SHIPS_DISABLED`, and by the time this
-/// profile's Plugins page is first opened it may already have been running,
-/// silently denied, for as long as the profile has existed. Reusing that
-/// sentence verbatim would tell the user something false about a plugin that
-/// might be running at that exact moment — the failure AGENTS.md's rule about
-/// a comment that lies exists to rule out, applied here to a dialog instead.
+/// A built-in's consent prompt body. Not `consent_body`, whose "It starts
+/// switched off" is false here: a built-in ships enabled unless in
+/// `enablement::SHIPS_DISABLED` and may already have been running, denied.
 fn consent_body_for_builtin(prompt: &consent::Prompt) -> String {
     let mut out = String::new();
     for effect in &prompt.effects {
@@ -257,12 +236,8 @@ mod tests {
 
     #[test]
     fn the_builtin_consent_body_does_not_claim_it_starts_switched_off() {
-        // The whole reason `consent_body_for_builtin` exists rather than
-        // reusing `consent_body` outright: a built-in ships enabled by
-        // default (`enablement::SHIPS_DISABLED` is the only exception) and
-        // may already have been running, denied, for as long as the profile
-        // has existed. "It starts switched off" would be false of exactly
-        // the plugin this dialog exists to explain.
+        // A built-in may already have been running, so "It starts switched off"
+        // would be false of it.
         let plugin = fixture(
             r#"{"id":"discord-presence","name":"Discord Presence","entry":"main.ts",
                 "capabilities":["presence.set","log"]}"#,
@@ -276,10 +251,8 @@ mod tests {
 
     #[test]
     fn several_due_built_ins_share_one_dialog_that_names_each_and_says_how_to_allow_some() {
-        // The stack of six was one dialog per plugin. Several due at once are
-        // one dialog now, so it has to say whose permissions it covers, or
-        // Allow would be a grant the user could not attribute, and how to
-        // allow fewer than all.
+        // One dialog covers several plugins, so it must say whose permissions
+        // it covers and how to allow fewer.
         let ask = |json: &str| {
             let consent::Verdict::Ask(p) = consent::verdict(&fixture(json)) else { panic!("asks") };
             p
@@ -302,10 +275,8 @@ mod tests {
 
     #[test]
     fn a_built_in_that_has_never_been_asked_is_not_marked_seen() {
-        // `maybe_prompt_builtin_consent` itself needs a display to exercise
-        // end to end; this pins the guard it reads before ever building a
-        // dialog, the same way the rest of this file tests the logic around
-        // GTK widgets rather than the widgets themselves.
+        // Pins the guard read before any dialog, since building one needs a
+        // display.
         let dir = std::env::temp_dir().join("cordial-settings-builtin-consent-unseen");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

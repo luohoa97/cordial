@@ -1,42 +1,24 @@
-//! A `roblox-player://` link the desktop handed over, checked before it is
-//! believed.
+//! A `roblox-player:` or `roblox:` link the desktop handed over (registered in
+//! the `.desktop` file), checked before it is believed.
 //!
-//! Cordial registers for `roblox-player:` and `roblox:` in
-//! `packaging/io.github.luohoa97.Cordial.desktop`. The string comes from a
-//! browser acting on a click, so it is hostile input: nothing builds a path from
-//! it or interpolates it into a shell string. Joins reach the child through
-//! [`std::process::Command::arg`]. The optional browser-account resolver
-//! extracts and consumes the authentication ticket before that handoff.
+//! It comes from a browser, so it is hostile input: nothing builds a path or
+//! shell string from it. Joins reach the child through
+//! [`std::process::Command::arg`], after the optional browser-account resolver
+//! has consumed the authentication ticket. Ticket stripping keeps recognised
+//! desktop fields and removes unknown text inside `gameinfo` with the ticket.
 //!
-//! Acceptance checks the scheme, length and printable bytes. Account routing
-//! recognises a narrower desktop grammar separately. Ticket stripping preserves
-//! recognised desktop fields; unknown field-like text inside `gameinfo` is
-//! removed with the ticket rather than forwarded as a possible credential suffix.
-//!
-//! **`cordial_runtime::deeplink` checks the same three things again**, on
-//! purpose: the shell does not link the runtime, and the client must refuse a
-//! bad `--join-url` whatever started it. The two must not disagree, or a launch
-//! dies after the launcher said it was joining: 2048 bytes, the same pair of
-//! schemes and printable ASCII in both.
+//! `cordial_runtime::deeplink` checks the same three things again (2048 bytes,
+//! both schemes, printable ASCII), because the shell does not link the runtime
+//! and the client must refuse a bad `--join-url` from anywhere. The two must
+//! agree, or a launch dies after the launcher said it was joining.
 
-/// The schemes Cordial answers for.
-///
-/// **These have to stay in step with `MimeType` in
-/// `packaging/io.github.luohoa97.Cordial.desktop`.** A scheme registered there and
-/// missing here is a link the desktop hands over and the shell throws away with
-/// a line on a stdout nobody is reading; the reverse is a scheme nothing will
-/// ever deliver.
+/// The schemes Cordial answers for. Keep in step with `MimeType` in
+/// `packaging/io.github.luohoa97.Cordial.desktop`.
 pub const SCHEMES: [&str; 2] = ["roblox-player", "roblox"];
 
-/// The longest link that will be carried, in bytes.
-///
-/// Not a protocol limit — Roblox's own links are a couple of hundred bytes — but
-/// the cap that stops an unbounded string from a browser becoming an argument
-/// vector or a `GtkLabel` that has to be laid out. 2048 is the conventional URL
-/// ceiling and is an order of magnitude past anything real that has been seen
-/// here. **Bytes rather than characters, because `cordial_runtime::deeplink`
-/// counts bytes**, and a link one side takes and the other refuses is the worst
-/// of the three possible arrangements.
+/// The longest link carried, so that a browser cannot push an unbounded string
+/// into an argument vector or a label. Bytes rather than characters, to match
+/// `cordial_runtime::deeplink`.
 pub const MAX_LENGTH: usize = 2048;
 
 /// Why a link was not taken. Each one is said out loud rather than swallowed:
@@ -47,15 +29,12 @@ pub enum Rejected {
     Empty,
     TooLong(usize),
     Scheme(String),
-    /// Anything outside printable ASCII: control characters, spaces, newlines,
-    /// or bytes past 0x7e. A URL carries none of them unescaped, and a newline
-    /// in something that ends up in a log line or an argument list is the shape
-    /// of an injection attempt rather than of a mistyped link.
+    /// Anything outside printable ASCII. A URL carries none of it unescaped,
+    /// and a newline is the shape of an injection into a log line.
     NotPrintableAscii,
-    /// Pasted text that is none of the forms the join box takes. The reason is a
-    /// fixed string and never the pasted text, because the message is shown in a
-    /// toast and logged, and a refused paste is as likely to carry a private
-    /// server code as an accepted one.
+    /// Pasted text that is none of the forms the join box takes. The reason is
+    /// a fixed string, never the pasted text: it is shown and logged, and may
+    /// carry a private server code.
     NotAGameLink(&'static str),
 }
 
@@ -79,12 +58,8 @@ impl std::fmt::Display for Rejected {
     }
 }
 
-/// Take the link, or say why not.
-///
-/// Returns the string exactly as it arrived when it passes. Nothing is
-/// normalised, lowercased or re-encoded: the payload after the scheme belongs to
-/// the client, and a launcher that rewrote it would be changing the join it was
-/// asked to perform.
+/// Take the link unchanged, or say why not. The payload belongs to the client,
+/// so nothing is normalised or re-encoded.
 pub fn accept(raw: &str) -> Result<String, Rejected> {
     if raw.is_empty() {
         return Err(Rejected::Empty);
@@ -92,10 +67,7 @@ pub fn accept(raw: &str) -> Result<String, Rejected> {
     if raw.len() > MAX_LENGTH {
         return Err(Rejected::TooLong(raw.len()));
     }
-    // 0x21 to 0x7e: everything printable and no space. A space is not a
-    // character a URL carries unescaped, so there is no reason to allow one and
-    // one good reason not to — it is the character that would split this into
-    // two of something further down.
+    // Printable and no space, which would split the link in two further down.
     if raw.bytes().any(|b| !(0x21..=0x7e).contains(&b)) {
         return Err(Rejected::NotPrintableAscii);
     }
@@ -125,21 +97,15 @@ pub struct Pasted {
     pub private_server: bool,
 }
 
-/// Turn what somebody pasted into the join the client already accepts, or say
-/// why not.
+/// Turn what somebody pasted into a join the client accepts, or say why not.
+/// Parsed, never fetched: a `roblox.com/games/<placeId>/...` URL becomes
+/// `roblox://experiences/start?placeId=<id>[&linkCode=<code>]`.
 ///
-/// **Parsed, never fetched.** A `roblox.com/games/<placeId>/...` page URL is read
-/// for its place ID and any `privateServerLinkCode` and becomes
-/// `roblox://experiences/start?placeId=<id>[&linkCode=<code>]`, which
-/// `cordial_runtime::deeplink` and `cordial-rosemary::acceptable_join_url` take.
-///
-/// Every value that reaches the output is re-built from a number or a short run
-/// of `[A-Za-z0-9_-]`, never copied from the paste, so nothing pasted can add a
-/// query parameter or an argument. The result still goes through [`accept`].
-///
-/// An existing `roblox-player:` or `roblox:` link is taken as it is, minus a
-/// desktop launch ticket (`gameinfo`): a pasted link is stale or somebody
-/// else's, and the ticket is a credential nothing here should carry.
+/// Every value in that output is rebuilt from a number or a short run of
+/// `[A-Za-z0-9_-]`, so a paste cannot add a parameter or argument, and the
+/// result still goes through [`accept`]. An existing `roblox-player:` or
+/// `roblox:` link is taken as it is minus the desktop `gameinfo` ticket, a
+/// credential nothing here should carry.
 pub fn from_pasted(text: &str) -> Result<Pasted, Rejected> {
     let text = text.trim();
     if text.is_empty() {
@@ -232,10 +198,8 @@ fn finish(place: u64, code: Option<&str>) -> Result<Pasted, Rejected> {
     Ok(Pasted { url: accept(&url)?, place_id: Some(place), private_server: code.is_some() })
 }
 
-/// `roblox.com` or one of its subdomains (`www`, `web`, a regional one), and
-/// nothing with a port or credentials. `roblox.com@elsewhere` and
-/// `roblox.com.elsewhere` both fail here, which matters little for a link that
-/// is never fetched and a great deal for what a user is told they are joining.
+/// `roblox.com` or a subdomain, with no port or credentials, so neither
+/// `roblox.com@elsewhere` nor `roblox.com.elsewhere` passes.
 fn roblox_host(authority: &str) -> bool {
     let host = authority.to_ascii_lowercase();
     let labels_ok =
@@ -251,30 +215,21 @@ fn is_locale(segment: &str) -> bool {
         && (b.len() == 2 || (b[2] == b'-' && b[3..].iter().all(u8::is_ascii_alphabetic)))
 }
 
-/// A short form for the banner: enough to recognise the link by, and no more.
-///
-/// The launcher shows a queued join so that a click on a website is visibly
-/// waiting rather than apparently ignored. What it must not do is stretch the
-/// window to whatever length Roblox's payload happens to be this year.
+/// A short form of the link for the queued-join banner.
 pub fn summarise(url: &str) -> String {
-    // The scheme, and **deliberately nothing after it**. A length-bounded prefix
-    // puts part of the one-time auth ticket on screen, and printing parameter
-    // names means parsing a format Roblox owns, where a `+` inside a ticket can
-    // make a slice of the secret look like a name.
+    // The scheme and deliberately nothing after it: any prefix shows part of
+    // the one-time auth ticket, and a slice of the ticket can look like a
+    // parameter name.
     match url.split_once(':') {
         Some((scheme, _)) => format!("{scheme}:"),
         None => String::new(),
     }
 }
 
-/// The link as the quoted command line may show it: the place it joins, rebuilt
-/// from the number, and nothing else out of it.
-///
-/// The crash page shows that command and "Copy details" copies it, so a private
-/// server's code, or a launch ticket nobody consumed, went wherever the crash
-/// was pasted. Only what is known to be public is kept, because Roblox can add
-/// a parameter at any time. The note is on a line of its own so that the
-/// command above it can still be pasted into a terminal.
+/// The link as the quoted command line may show it: only the place, rebuilt
+/// from the number, because "Copy details" would otherwise paste a private
+/// server code or a ticket. The note goes on its own line so the command above
+/// can still be pasted into a terminal.
 pub fn quotable(url: &str) -> String {
     let plain = percent_encoding::percent_decode_str(url).decode_utf8_lossy();
     // Every form the place comes in: a query, a browser's encoded
@@ -332,15 +287,9 @@ mod tests {
 
     #[test]
     fn the_banner_cannot_show_any_part_of_the_auth_ticket() {
-        // This is a regression test for a live credential leak that shipped.
-        // summarise() truncated to 64 characters, and
-        // `roblox-player:1+launchmode:play+gameinfo:` is 40 of them, so the
-        // banner displayed 24 characters of a one-time auth ticket -- under a
-        // doc comment claiming the payload was the client's business.
-        //
-        // The assertion is deliberately about the ticket rather than about the
-        // output format: a later change may well want a richer banner, and this
-        // must fail if that change reintroduces any of the secret.
+        // Regression test for a leaked credential: a 64-character truncation
+        // showed 24 characters of the one-time ticket. It asserts on the
+        // ticket, not the format, so a richer banner is allowed.
         let ticket = "SUPERSECRETTICKETVALUE0123456789ABCDEFGHIJKLMNOP";
         let url = format!("roblox-player:1+launchmode:play+gameinfo:{ticket}+placelauncherurl:https%3A%2F%2Fx");
         let shown = summarise(&url);
@@ -365,10 +314,8 @@ mod tests {
 
     #[test]
     fn anything_that_is_not_one_of_the_two_schemes_is_refused() {
-        // This arrives from a browser click, so the refusals are the security
-        // half: a `file:` or a `javascript:` reaching the client's argv because
-        // the shell only checked that something was there is the failure this
-        // function exists for.
+        // It arrives from a browser click: no `file:` or `javascript:` may
+        // reach the client's argv.
         for hostile in [
             "file:///etc/passwd",
             "http://example.invalid/base.apk",
@@ -390,10 +337,8 @@ mod tests {
         assert_eq!(accept("roblox-player://a\nb"), Err(Rejected::NotPrintableAscii));
         assert_eq!(accept("roblox-player://a b"), Err(Rejected::NotPrintableAscii));
         assert_eq!(accept("roblox-player://a\0b"), Err(Rejected::NotPrintableAscii));
-        // Non-ASCII too, and this one is not about hostility: it is what keeps
-        // this agreeing with `cordial_runtime::deeplink`, which counts bytes and
-        // demands printable ASCII. A link the launcher took and the client
-        // refused would fail after the user had been told it was joining.
+        // `cordial_runtime::deeplink` demands printable ASCII too, and the two
+        // must agree.
         assert_eq!(accept("roblox-player://caf\u{e9}"), Err(Rejected::NotPrintableAscii));
     }
 
@@ -422,15 +367,10 @@ mod tests {
 
     #[test]
     fn gio_reshapes_a_roblox_link_and_is_therefore_not_where_the_string_comes_from() {
-        // **Why `main.rs` reads `argv` and not the `GFile`s of the `open`
-        // signal**: some glib versions parse these as URLs and rewrite them.
-        //
-        //   roblox-player://placeId=1818&launchData=hello%20there
-        //     -> roblox-player://placeId=1818&launchData=hello%20there/
-        //   roblox-player:1+launchmode:play+gameinfo:AAA
-        //     -> roblox-player:///1+launchmode:play+gameinfo:AAA
-        //
-        // `parse_name()` gives the same string.
+        // Why `main.rs` reads `argv` and not the `GFile`s of the `open` signal:
+        // some glib versions rewrite these as URLs, `parse_name()` included,
+        // adding a trailing `/` or turning `roblox-player:1+...` into
+        // `roblox-player:///1+...`.
         use libadwaita::gtk::gio;
         use libadwaita::gtk::prelude::*;
 
