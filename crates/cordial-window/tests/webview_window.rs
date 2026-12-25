@@ -52,6 +52,31 @@ fn page_in(dialog: &adw::Dialog) -> webkit6::WebView {
     toolbar.content().and_downcast().expect("web view")
 }
 
+/// The second window of a run used to look blank where the desktop publishes no
+/// font resolution, as on a headless display.
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn a_closed_web_window_leaves_the_next_its_scale() {
+    adw::init().unwrap();
+    gtk4::Settings::default().expect("settings").set_gtk_enable_animations(false);
+    let window = gtk4::Window::new();
+    window.set_default_size(1280, 720);
+    window.present();
+    let request = cordial_window::webview::WindowRequest { url: "about:blank".into(), ..Default::default() };
+    let sizes = [(); 2].map(|()| {
+        let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows about:blank");
+        let page = page_in(&dialog);
+        run(10, || !page.is_loading());
+        // The scale is settled once the window is on a monitor.
+        run(1, || false);
+        let size = ask(&page, "devicePixelRatio + ' ' + innerWidth");
+        drop(page);
+        close_and_expect_freed(dialog, "a web window");
+        size
+    });
+    assert_eq!(sizes[0], sizes[1]);
+}
+
 /// A closed web window that is still alive keeps its web process, and the page
 /// in it, running.
 #[test]
