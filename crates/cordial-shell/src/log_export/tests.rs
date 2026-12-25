@@ -260,6 +260,10 @@ fn ordinary_diagnostics_survive_the_pass() {
     let block = "Cordial   0.11.0 (0fdbb4425)\nInstall   rpm\nRoblox    2.736.1408 (fetched by Cordial)\n\
                  System    Linux host 7.1.8-200.fc44.x86_64 x86_64 GNU/Linux\nDistro    Fedora Linux 44\nSession   wayland (GNOME)\n";
     assert_eq!(r.redact(block), block);
+    // The web window's own lines, whose words are close to the redactor's keys.
+    let check = " INFO webview: session: cookies accepted NoThirdParty, tracking prevention off, stored on disk no, native-bridge User-Agent on\n \
+                 INFO webview: press 2: held 8.0 s, 6 s after opening, released; window LOST FOCUS; pointer stayed on the page; answers to requests since: captcha.px-cdn.net 403\n";
+    assert_eq!(r.redact(check), check);
 }
 
 #[test]

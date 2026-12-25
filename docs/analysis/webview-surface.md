@@ -731,3 +731,28 @@ Roblox's player log records the check's `challengeDisplayed` and
 openings were displayed and never completed; after, the check completed
 (`captchav2`) on two accounts, one opening each. Not repeated with the change
 reverted. The refusal line now prints the path.
+
+## 14. Reading a security check in the log
+
+Every web window prints a `session:` line when it opens, a `press` line for each
+press held for a second or more or cut short (the first twelve), and one
+`window summary` when it closes. All of it is seen from GTK's and WebKit's side;
+nothing is added to the page.
+
+- **`refused`** lists requests that never got through. **`refused, then accepted
+  on a retry`** lists those where a later request with the same method and
+  address, query aside, was accepted, so they are unlikely to matter. The
+  `request answered 403` line is printed when it happens and cannot know which.
+- **A `press` line** is printed once the next press starts or the window closes,
+  so its time in the log is late; the line says when the press began. Its answers
+  are to requests started after the button went down, by host and status.
+- **`HUMAN sensor`** alone does not mean the check was HUMAN's. Its script is
+  also on ordinary Roblox pages. `HUMAN check` means one of its `captcha.` hosts
+  answered. A check served through a roblox.com address shows neither.
+- **`completed`, `invalidated` and `never completed`** come from the names of the
+  page's own bridge messages, which only arrive with the native-bridge
+  User-Agent (section 10).
+
+Measured on WebKitGTK 2.54.6 against a local stand-in for the page, with a frame
+from another host: requests from the frame and `navigator.sendBeacon` are both
+seen. Not tried against a real check.
