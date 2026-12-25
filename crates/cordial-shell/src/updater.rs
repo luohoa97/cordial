@@ -976,8 +976,12 @@ fn build_source_group(_config: Rc<RefCell<ShellConfig>>) -> adw::PreferencesGrou
 
     group.add(&build_architecture_row());
 
-    let source_row =
-        adw::ActionRow::builder().title("Download source").subtitle(source_line(&Source::configured())).build();
+    // The address is the user's own, and may carry an `&`.
+    let source_row = adw::ActionRow::builder()
+        .title("Download source")
+        .subtitle(source_line(&Source::configured()))
+        .use_markup(false)
+        .build();
     group.add(&source_row);
 
     let connection_row = adw::ActionRow::builder().title("This connection").subtitle("Asking NetworkManager…").build();
@@ -1244,17 +1248,20 @@ fn source_line(configured: &Result<Source, Refusal>) -> String {
 /// The release-notes heading and the notes whole: this window scrolls, so
 /// nothing is clipped.
 fn release_lines_full(release: &Result<(Release, Notes), Unreachable>, entries: Option<&[Entry]>) -> (String, String) {
+    // The card reads markup. `render_entries` escapes its own; the rest is
+    // plain text off the network and is escaped here.
+    let escaped = |text: &str| gtk::glib::markup_escape_text(text).to_string();
     match release {
         // The Creator Hub table, else the announcement post, which is only a
         // covering note.
         Ok((release, notes)) => {
             let body = match entries {
                 Some(entries) if !entries.is_empty() => changelog::render_entries(entries),
-                _ => notes.text().trim().to_string(),
+                _ => escaped(notes.text().trim()),
             };
             (heading(release, notes), body)
         }
-        Err(why) => ("Could not fetch the release notes".to_string(), plainly(why)),
+        Err(why) => ("Could not fetch the release notes".to_string(), escaped(&plainly(why))),
     }
 }
 
@@ -1873,5 +1880,33 @@ mod tests {
         let said: Vec<String> =
             widgets().into_iter().filter_map(|w| w.downcast::<gtk::Label>().ok()).map(|l| l.label().into()).collect();
         assert!(!said.iter().any(|s| s.contains("already installing")), "{said:?}");
+    }
+
+    #[test]
+    fn a_release_post_is_shown_as_written() {
+        let shown = |release| {
+            let (_, body) = release_lines_full(&release, None);
+            gtk::pango::parse_markup(&body, '\0').expect("markup the label can read").1.to_string()
+        };
+        let mut post = notes(732);
+        post.html = "<p>Fixes &lt;Frame&gt; &amp; friends</p>".into();
+        assert_eq!(shown(Ok((release(732), post))), "Fixes <Frame> & friends");
+
+        let why = Unreachable::Malformed { url: "https://x.invalid/?a=1&b=2".into(), why: "not <json>".into() };
+        let said = why.to_string();
+        assert_eq!(shown(Err(why)), said);
+    }
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn a_download_url_is_shown_as_written() {
+        use cordial_update::download::{HASH_ENV, URL_ENV};
+        adw::init().unwrap();
+        std::env::set_var(URL_ENV, "https://example.invalid/base.apk?v=1&sig=2");
+        std::env::set_var(HASH_ENV, format!("sha256:{}", "ab".repeat(32)));
+        let line = source_line(&Source::configured());
+        assert!(line.contains("v=1&sig=2"), "{line}");
+        let group = build_source_group(Rc::new(RefCell::new(ShellConfig::default())));
+        assert!(crate::shows(&group, &line));
     }
 }

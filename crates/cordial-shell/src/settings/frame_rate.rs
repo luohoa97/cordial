@@ -110,7 +110,7 @@ pub(super) fn build_row(profile_dir: Option<PathBuf>, greyed: impl Fn() -> bool 
             if let Some(dialog) =
                 row.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>()
             {
-                dialog.add_toast(adw::Toast::new(&format!("Could not save: {e}")));
+                dialog.add_toast(crate::settings::plain_toast(&format!("Could not save: {e}")));
             }
             fill(row);
         }

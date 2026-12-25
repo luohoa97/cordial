@@ -106,6 +106,13 @@ fn save_combo(
     });
 }
 
+/// A toast quoting an error or a path: `AdwToast` reads markup unless told not to.
+pub(crate) fn plain_toast(message: &str) -> adw::Toast {
+    let toast = adw::Toast::new(message);
+    toast.set_use_markup(false);
+    toast
+}
+
 /// A button at the end of a row, centred so it does not stretch to the row's height.
 pub(crate) fn suffix_button(row: &impl IsA<adw::ActionRow>, label: &str) -> gtk::Button {
     let button = gtk::Button::with_label(label);
