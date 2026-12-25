@@ -32,7 +32,7 @@ Open the gear on **Discord Presence** in **Settings → Plugins**. A change appl
 |---|---|---|
 | **First line** | The line Cordial writes first: the experience name | Blank: Cordial's |
 | **Second line** | The line under it: `by <creator>` | Blank: Cordial's |
-| **Small picture tooltip** | The hover text `Roblox`, on a small picture a game sets without its own | Blank: Cordial's |
+| **Small picture tooltip** | The hover text `Roblox` on the small picture | Blank: Cordial's |
 | **Button for the game** | Off removes **Join server** / **See game page** | On |
 | **Cordial on GitHub button** | Off removes **Cordial on GitHub** | On |
 
@@ -44,7 +44,7 @@ In the two lines and the tooltip, `{experience}` is the experience name and `{cr
 - Text is cut at 128 characters. One character is too short for Discord and is ignored.
 - With the macOS runtime the two placeholders have no value (INFERRED from the source, not run).
 
-The small picture tooltip has little to do: Cordial's own Roblox badge does not currently reach Discord, so there is only a small picture when a game sets one.
+The small picture is Cordial's Roblox badge unless a game sets its own. **INFERRED:** Discord draws the badge only if the application has an image named `roblox`, which has not been looked at.
 
 ## Use your own Discord application
 

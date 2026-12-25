@@ -185,11 +185,20 @@ pub fn remember_image(key: &str, url: &str) {
     guard.get_or_insert_with(Default::default).insert(key.to_string(), url.to_string());
 }
 
-/// The picture for one of Cordial's keys, if it resolved. An unresolved or empty key is `None`.
+/// The Roblox badge: the name of an asset in Cordial's Discord application, the
+/// one Bloxstrap uses. Discord draws it only if the application has an image of
+/// that name.
+pub const ROBLOX_BADGE_KEY: &str = "roblox";
+
+/// The picture for one of Cordial's keys: the badge's name as it is, anything
+/// else only if it resolved. An unresolved or empty key is `None`.
 fn resolved_image(key: Option<&str>) -> Option<String> {
     let id = key?;
     if id.is_empty() {
         return None;
+    }
+    if id == ROBLOX_BADGE_KEY {
+        return Some(id.to_string());
     }
     let guard = RESOLVED_IMAGES.lock().unwrap_or_else(|e| e.into_inner());
     guard.as_ref()?.get(id).cloned()
@@ -445,6 +454,18 @@ mod tests {
             b[0]["url"],
             "roblox://experiences/start?placeId=17625359962&gameInstanceId=3182c122-8e1c-4f50-b0ac-6fb67ba0082f"
         );
+    }
+
+    /// The Roblox badge is an asset of Cordial's Discord application, sent by
+    /// name. No other unresolved key is.
+    #[test]
+    fn the_roblox_badge_goes_to_discord_by_name_and_no_other_name_does() {
+        let small_image = |key: &str| {
+            let payload = json!({"client_id": snowflake(), "small_image_key": key});
+            PresencePayload::parse(&payload).unwrap().to_activity()["assets"].get("small_image").cloned()
+        };
+        assert_eq!(small_image("roblox"), Some(json!("roblox")));
+        assert_eq!(small_image("cordial"), None);
     }
 
     /// Outside a game there is only Cordial's own button.
