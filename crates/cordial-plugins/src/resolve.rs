@@ -196,11 +196,9 @@ pub fn resolve<'a>(index: &'a Index, wanted: &[Dependency]) -> Result<Plan<'a>, 
 fn order<'a>(chosen: &BTreeMap<String, &'a Entry>, roots: &BTreeSet<String>) -> Result<Vec<&'a Entry>, Refusal> {
     let mut marks: BTreeMap<&str, Mark> = BTreeMap::new();
     let mut out: Vec<&'a Entry> = Vec::new();
-    // Roots first so a plan reads in the order the user asked for things, then
-    // everything else, so a plugin reachable only from a cycle is still visited
-    // and still reported.
-    let start: Vec<&str> = roots.iter().map(|s| s.as_str()).chain(chosen.keys().map(|s| s.as_str())).collect();
-    for id in start {
+    // Only what the roots reach through the chosen versions. `chosen` can also
+    // hold a dependency of a version that was later rejected.
+    for id in roots {
         visit(id, chosen, &mut marks, &mut Vec::new(), &mut out)?;
     }
     Ok(out)
@@ -402,6 +400,21 @@ mod tests {
         let p = resolve(&i, &want("lib", "=1.0.0")).unwrap();
         let installed: BTreeMap<String, Version> = [("lib".to_string(), Version::new(2, 0, 0))].into_iter().collect();
         assert_eq!(p.pending(&installed).len(), 1);
+    }
+
+    #[test]
+    fn a_dependency_of_a_rejected_version_is_not_installed() {
+        // `a` 1.1.0 is chosen first and needs `b`; `c` then holds `a` at 1.0.0,
+        // which does not.
+        let i = index(&[
+            ("app", "1.0.0", &[], &[("a", "^1.0.0"), ("c", "^1.0.0")]),
+            ("a", "1.0.0", &[], &[]),
+            ("a", "1.1.0", &[], &[("b", "^1.0.0")]),
+            ("b", "1.0.0", &[], &[]),
+            ("c", "1.0.0", &[], &[("a", "=1.0.0")]),
+        ]);
+        let p = resolve(&i, &want("app", "^1.0.0")).unwrap();
+        assert_eq!(ids(&p), ["a", "c", "app"]);
     }
 
     #[test]
