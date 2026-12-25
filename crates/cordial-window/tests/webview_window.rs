@@ -52,6 +52,23 @@ fn page_in(dialog: &adw::Dialog) -> webkit6::WebView {
     toolbar.content().and_downcast().expect("web view")
 }
 
+/// WebKit alone goes by `LANG` here and would say `en-CA`.
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn web_windows_name_the_language_of_the_desktop() {
+    for name in ["LC_ALL", "LC_MESSAGES"] {
+        std::env::remove_var(name);
+    }
+    std::env::set_var("LANG", "en_CA.UTF-8");
+    std::env::set_var("LANGUAGE", "fr_CA:en_CA");
+    adw::init().unwrap();
+    let window = gtk4::Window::new();
+    window.present();
+    let request = cordial_window::webview::WindowRequest { url: "about:blank".into(), ..Default::default() };
+    let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows about:blank");
+    assert_eq!(ask(&page_in(&dialog), "navigator.language"), "fr-CA");
+}
+
 /// The second window of a run used to look blank where the desktop publishes no
 /// font resolution, as on a headless display.
 #[test]

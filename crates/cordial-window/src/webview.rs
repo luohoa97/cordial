@@ -322,6 +322,12 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
         set("RBXThemeOverride", theme, false);
     }
 
+    // The context every web window shares. Left alone with no language to give it.
+    let languages = page_languages(&glib::language_names());
+    if let Some(context) = webkit6::WebContext::default().filter(|_| !languages.is_empty()) {
+        context.set_preferred_languages(&languages.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+
     // Registered whatever `policy` said about the opening url: each message is
     // checked against the address it arrives from. Shared with popups
     // ([`register_bridge`]).
@@ -575,6 +581,31 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     });
 
     Some(dialog)
+}
+
+/// The languages a page is told, from glib's list of the desktop's: each language
+/// the person chose, in their order, and after a regional one its plain form.
+///
+/// WebKitGTK reads only `LC_MESSAGES`. It ignored a `LANGUAGE` list, so somebody
+/// whose desktop speaks French over an English locale got English pages, and it
+/// offered `en-CA` alone where a site may only have `en`.
+///
+/// This is what `Accept-Language` lists. A script sees the first and no more, which
+/// is WebKit's choice in every window it makes.
+fn page_languages<S: AsRef<str>>(names: &[S]) -> Vec<String> {
+    let mut languages: Vec<String> = Vec::new();
+    for name in names.iter().map(AsRef::as_ref) {
+        // Each also comes with its encoding and variant, and `C` ends the list. A
+        // stray colon in `LANGUAGE` makes an empty one.
+        if name.contains(['.', '@']) || matches!(name, "" | "C" | "POSIX") {
+            continue;
+        }
+        let language = name.replace('_', "-");
+        if !languages.contains(&language) {
+            languages.push(language);
+        }
+    }
+    languages
 }
 
 /// A check that leads to a page Roblox does not have cannot be finished, and
@@ -1841,6 +1872,18 @@ fn create_popup_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_told_the_desktops_languages_and_no_others() {
+        let told = |names: &[&str]| page_languages(names).join(",");
+        // What glib answers for `LANG=en_CA.UTF-8`, then with `LANGUAGE=fr_CA:en_CA`.
+        assert_eq!(told(&["en_CA.UTF-8", "en_CA", "en.UTF-8", "en", "C"]), "en-CA,en");
+        assert_eq!(told(&["fr_CA", "fr", "en_CA", "en", "C"]), "fr-CA,fr,en-CA,en");
+        assert_eq!(told(&["sr_RS@latin", "sr@latin", "sr_RS", "sr", "C"]), "sr-RS,sr");
+        assert_eq!(told(&["en_CA", "en", "en_US", "en", "C"]), "en-CA,en,en-US");
+        assert_eq!(told(&["fr_CA", "fr", "", "C"]), "fr-CA,fr", "`LANGUAGE=fr_CA:`");
+        assert_eq!(told(&["C"]), "");
+    }
 
     // Pins the conservative defaults: no chrome hidden, no domain forced, no
     // back button.
