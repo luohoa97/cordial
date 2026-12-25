@@ -39,13 +39,14 @@ pub struct Watcher {
     current: Option<(PathBuf, u64)>,
     last_scan: Option<Instant>,
     /// A partial final line, held until its newline arrives: a poll can land
-    /// mid-line, and either half alone parses as nothing.
-    partial: String,
+    /// mid-line, and either half alone parses as nothing. Bytes, because it can
+    /// also land inside a character.
+    partial: Vec<u8>,
 }
 
 impl Watcher {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into(), current: None, last_scan: None, partial: String::new() }
+        Self { dir: dir.into(), current: None, last_scan: None, partial: Vec::new() }
     }
 
     /// Whatever has been written since the last call. Never blocks or errors: the
@@ -74,26 +75,25 @@ impl Watcher {
 
         let mut events = Vec::new();
         let mut read = offset;
-        let mut line = String::new();
+        // Bytes, not `read_line`: a game can print any, and failing on one that
+        // is not UTF-8 would leave the offset in front of it for good.
+        let mut line = Vec::new();
         loop {
             line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
                 Ok(n) => {
                     read += n as u64;
-                    if line.ends_with('\n') {
-                        let whole = std::mem::take(&mut self.partial) + line.trim_end();
-                        if let Some(event) = parse_line(&whole) {
+                    self.partial.extend_from_slice(&line);
+                    // With no newline the writer is mid-line: held, and counted
+                    // in the offset, so the rest is joined onto it next poll.
+                    if line.ends_with(b"\n") {
+                        if let Some(event) = parse_line(String::from_utf8_lossy(&self.partial).trim_end()) {
                             events.push(event);
                         }
-                    } else {
-                        // No newline: the writer is mid-line. Keep it and stop
-                        // -- the offset below still counts it, so the rest
-                        // arrives next poll and is joined onto this.
-                        self.partial.push_str(&line);
+                        self.partial.clear();
                     }
                 }
-                Err(_) => break,
             }
         }
         self.current = Some((path, read));
@@ -526,6 +526,58 @@ mod tests {
             "the two halves must join up"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A game can print any bytes. The line that is not UTF-8 must be passed
+    /// over, and the offset must still count the file's bytes rather than the
+    /// longer lossy text's, or the next line is read from its middle.
+    #[test]
+    fn a_line_that_is_not_utf_8_does_not_stall_the_reading() {
+        let dir = std::env::temp_dir().join(format!("cordial-gamelog-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("session.log");
+        let append = |bytes: &[u8]| {
+            std::fs::OpenOptions::new().create(true).append(true).open(&log).unwrap().write_all(bytes).unwrap();
+        };
+
+        append(format!("{JOIN}\n").as_bytes());
+        append(b"caf\xe9 \xff\xff\xff\n");
+        append(format!("{LEAVE}\n").as_bytes());
+        let mut w = Watcher::new(&dir);
+        assert_eq!(
+            w.poll(),
+            vec![Event::Joined { place_id: 17625359962, universe_id: 6035872082, user_id: 1826805362 }, Event::Left]
+        );
+        append(format!("{LEAVE}\n").as_bytes());
+        assert_eq!(w.poll(), vec![Event::Left], "the offset is off");
+
+        // Truncated while half a line is held: the half is dropped with it.
+        append(b"half a li");
+        assert_eq!(w.poll(), Vec::new());
+        std::fs::write(&log, format!("{LEAVE}\n")).unwrap();
+        assert_eq!(w.poll(), Vec::new(), "noticing the truncation");
+        assert_eq!(w.poll(), vec![Event::Left]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A poll can land inside a character, which is only damaged if it is
+    /// decoded before the rest of it arrives.
+    #[test]
+    fn a_character_cut_in_two_by_a_poll_survives() {
+        let dir = std::env::temp_dir().join(format!("cordial-gamelog-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("session.log");
+
+        let line = "[FLog::Output] [BloxstrapRPC] caf\u{e9}";
+        let (head, tail) = line.as_bytes().split_at(line.len() - 1);
+        std::fs::write(&log, head).unwrap();
+        let mut w = Watcher::new(&dir);
+        assert_eq!(w.poll(), Vec::new());
+        std::fs::write(&log, [head, tail, b"\n"].concat()).unwrap();
+        assert_eq!(w.poll(), vec![Event::Rpc(line.to_owned())]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

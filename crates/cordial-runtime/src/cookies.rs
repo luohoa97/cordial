@@ -247,6 +247,19 @@ fn save_to(store: Store, dir: &Path, records: &[(String, Jar)]) -> std::io::Resu
     secrets::save(store, dir, KIND, &body)
 }
 
+/// Forget the saved session on a sign-out. The flush does not do it: it writes
+/// nothing for an empty jar, and cannot replace the item in a keyring that has
+/// locked since launch. Marked dirty, so whatever the engine still holds is
+/// written back at the next poll.
+pub fn erase(dir: &Path) -> std::io::Result<()> {
+    if !enabled() {
+        return Ok(());
+    }
+    let erased = secrets::erase(secrets::active(), dir, KIND);
+    DIRTY.store(true, Ordering::Release);
+    erased
+}
+
 /// How often the jar is written even with no change announced. The engine's
 /// `onSetCookie` callback has never been seen to fire, so relying on it would
 /// lose a session when the client is killed.

@@ -176,7 +176,7 @@ fn save_to(store: Store, dir: &Path, id: &Identity) -> std::io::Result<()> {
 }
 
 /// Remove the store. Absent is success. [`crate::secrets::erase`] also
-/// overwrites and unlinks any plaintext fallback file.
+/// overwrites any plaintext fallback file, and may leave it empty.
 pub fn erase(dir: &Path) -> std::io::Result<()> {
     erase_from(secrets::active(), dir)
 }
@@ -265,6 +265,9 @@ pub extern "C" fn observe_logout() {
         Ok(()) if had => tracing::info!(target: "identity", "[identity] signed out; the saved identity is gone"),
         Ok(()) => {}
         Err(e) => tracing::warn!(target: "identity", "[identity] could not remove the saved identity: {e}"),
+    }
+    if let Err(e) = crate::cookies::erase(&dir) {
+        tracing::warn!(target: "identity", "[identity] could not remove the saved cookies: {e}");
     }
 }
 
@@ -435,7 +438,8 @@ mod tests {
         save(&dir, &parse(SAMPLE).unwrap()).unwrap();
         erase(&dir).unwrap();
         assert!(load(&dir).is_none());
-        assert!(!dir.join(FILE).exists());
+        // Only the empty marker is left (`secrets::erase`).
+        assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), b"");
         // And erasing what is not there is success, not an error to report.
         assert!(erase(&dir).is_ok());
     }

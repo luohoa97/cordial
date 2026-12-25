@@ -69,3 +69,14 @@ fn snapshots_refuse_values_over_the_requested_bound() {
     let keyring = SnapshotRequest { store: Store::Keyring, ..file };
     assert!(snapshot_with(keyring, |_| Ok(Some("12345".to_string()))).is_none());
 }
+
+#[test]
+fn a_sign_outs_marker_is_nothing_saved() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    std::fs::write(dir.join("identity"), b"").unwrap();
+    for store in [Store::File, Store::Keyring] {
+        let request = SnapshotRequest { store, profile_dir: dir, kind: Kind::Identity, max_bytes: 16 };
+        assert!(snapshot_with(request, |_| panic!("the marker stands in front of the keyring")).is_none());
+    }
+}

@@ -27,7 +27,7 @@ mod snapshot_tests;
 mod tests;
 
 use file::{read_bounded, read_file, shred, write_private, BoundedRead};
-use keyring::{ask, encode_keyring, read_keyring, Ask};
+use keyring::{ask, encode_keyring, read_keyring, read_keyring_with, service, Answer, Ask};
 use migration::adopt_file;
 
 pub use choice::{change, overridden, requested, saved, Choice};
@@ -204,13 +204,23 @@ pub fn usable() -> Result<(), String> {
 /// Read a body back. `None` covers missing, locked, unreadable and malformed
 /// alike: each is a signed-out launch, never a client that will not start.
 pub fn load(store: Store, dir: &Path, kind: Kind) -> Option<String> {
+    load_with(store, dir, kind, &service)
+}
+
+/// Whether a sign-out has left its marker: an empty file under the kind's name,
+/// for "signed out, and the keyring may not know yet". No body is ever empty.
+fn is_marker(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() == 0)
+}
+
+fn load_with(store: Store, dir: &Path, kind: Kind, ask: &dyn Fn(Ask) -> Answer) -> Option<String> {
     match store {
         // Neither read nor deleted: whoever asked for keyring-or-nothing asked
         // to be signed out, not to lose a file they may still want. Say it is
         // there.
         Store::None => {
             let path = dir.join(kind.name());
-            if path.exists() {
+            if path.exists() && !is_marker(&path) {
                 tracing::warn!(
                     target: "secrets",
                     "{} is present in plaintext at {} and is being ignored, \
@@ -222,15 +232,23 @@ pub fn load(store: Store, dir: &Path, kind: Kind) -> Option<String> {
             }
             None
         }
-        Store::File => read_file(&dir.join(kind.name())),
+        Store::File => read_file(&dir.join(kind.name())).filter(|body| !body.is_empty()),
         Store::Keyring => {
+            // Finish the sign-out the keyring missed, rather than reading back
+            // the login it was for.
+            if is_marker(&dir.join(kind.name())) {
+                if let Err(why) = erase_with(store, dir, kind, ask) {
+                    tracing::warn!(target: "secrets", "{}: signed out, but not yet removed ({why})", kind.name());
+                }
+                return None;
+            }
             // A file here is taken to be newer than the keyring item, because
             // adopting one shreds it, so it is adopted before the service is
             // read. That also migrates an older install on its first launch.
-            if let Some(body) = adopt_file(dir, kind) {
+            if let Some(body) = adopt_file(dir, kind, ask) {
                 return Some(body);
             }
-            match read_keyring(&attributes(dir, kind)) {
+            match read_keyring_with(ask, &attributes(dir, kind)) {
                 Ok(body) => body,
                 Err(why) => {
                     tracing::warn!(
@@ -263,11 +281,12 @@ fn snapshot_with(
     match request.store {
         Store::None => None,
         Store::File => match file() {
-            BoundedRead::Present(bytes) => Some(bytes),
+            BoundedRead::Present(bytes) => (!bytes.is_empty()).then_some(bytes),
             BoundedRead::Unavailable | BoundedRead::TooLarge => None,
         },
         Store::Keyring => match file() {
-            BoundedRead::Present(bytes) => Some(bytes),
+            // Empty is a sign-out: the keyring behind it is not read.
+            BoundedRead::Present(bytes) => (!bytes.is_empty()).then_some(bytes),
             BoundedRead::TooLarge => None,
             BoundedRead::Unavailable => {
                 let body = keyring_read(&attributes(request.profile_dir, request.kind)).ok()??;
@@ -281,34 +300,57 @@ fn snapshot_with(
 /// that the session was not saved when it happens, not find out by being signed
 /// out at the next launch. [`Store::None`] writes nothing and is `Ok`.
 pub fn save(store: Store, dir: &Path, kind: Kind, body: &str) -> std::io::Result<()> {
+    save_with(store, dir, kind, body, &service)
+}
+
+fn save_with(store: Store, dir: &Path, kind: Kind, body: &str, ask: &dyn Fn(Ask) -> Answer) -> std::io::Result<()> {
     match store {
         Store::None => Ok(()),
         Store::File => write_private(dir, kind.name(), body),
-        Store::Keyring => match ask(
-            Ask::Write { attrs: attributes(dir, kind), label: kind.label(dir), body: encode_keyring(body) },
-            CALL_TIMEOUT,
-        ) {
-            Ok(_) => Ok(()),
-            Err(why) => Err(std::io::Error::other(why)),
-        },
+        Store::Keyring => {
+            let attrs = attributes(dir, kind);
+            ask(Ask::Write { attrs, label: kind.label(dir), body: encode_keyring(body) })
+                .map_err(std::io::Error::other)?;
+            // A marker left by an earlier sign-out would take this login away at
+            // the next launch.
+            let file = dir.join(kind.name());
+            if is_marker(&file) {
+                std::fs::remove_file(file)?;
+            }
+            Ok(())
+        }
     }
 }
 
 /// Remove a body. Absent is success: the state being asked for is "nothing
-/// saved", and that is already true.
+/// saved", and that is already true. A keyring item that cannot be removed from
+/// here is covered by an empty file, which [`load`] acts on later.
 pub fn erase(store: Store, dir: &Path, kind: Kind) -> std::io::Result<()> {
+    erase_with(store, dir, kind, &service)
+}
+
+fn erase_with(store: Store, dir: &Path, kind: Kind, ask: &dyn Fn(Ask) -> Answer) -> std::io::Result<()> {
     // The file goes whichever store is active, since a profile that has used the
     // file backend can still have one. A stale identity after logout would look
     // signed in for a cookie the server has thrown away. The keyring is only
     // touched under `Store::Keyring`.
     let file = dir.join(kind.name());
-    if file.exists() {
+    let had = file.exists();
+    if had {
         shred(&file)?;
     }
-    if store == Store::Keyring {
-        if let Err(why) = ask(Ask::Remove(attributes(dir, kind)), CALL_TIMEOUT) {
-            return Err(std::io::Error::other(why));
-        }
+    // `file`, with nothing saved here, has nothing to have signed out of.
+    if store == Store::File && !had {
+        return Ok(());
+    }
+    // Left before the keyring is asked, and kept unless it answers.
+    let marked = write_private(dir, kind.name(), "");
+    if store != Store::Keyring {
+        return marked;
+    }
+    ask(Ask::Remove(attributes(dir, kind))).map_err(std::io::Error::other)?;
+    if marked.is_ok() {
+        std::fs::remove_file(&file)?;
     }
     Ok(())
 }

@@ -107,7 +107,7 @@ fn erasing_overwrites_before_unlinking() {
     let dir = scratch("shred");
     save(Store::File, &dir, Kind::Cookies, ".ROBLOSECURITY=fake\n").unwrap();
     erase(Store::File, &dir, Kind::Cookies).unwrap();
-    assert!(!dir.join("cookies").exists());
+    assert!(is_marker(&dir.join("cookies")));
     assert!(!dir.join("cookies.new").exists());
 }
 
@@ -290,4 +290,102 @@ fn changing_the_store_moves_every_value_and_a_failure_moves_none() {
     // Asked of the service itself: `load` would adopt the file straight back.
     let left = read_keyring(&attributes(dir, Kind::Cookies));
     assert_eq!(left, Ok(None), "the old copy is deleted");
+}
+
+/// One item in a service that can be locked, standing in for the real one.
+#[derive(Default)]
+struct Fake {
+    item: std::cell::RefCell<Option<String>>,
+    locked: std::cell::Cell<bool>,
+}
+
+impl Fake {
+    fn holding(body: &str) -> Fake {
+        Fake { item: Some(encode_keyring(body)).into(), ..Fake::default() }
+    }
+
+    fn ask(&self, request: Ask) -> Answer {
+        if self.locked.get() {
+            return locked().map(|()| None);
+        }
+        match request {
+            Ask::Read(_) => return Ok(self.item.borrow().clone()),
+            Ask::Write { body, .. } => *self.item.borrow_mut() = Some(body),
+            Ask::Remove(_) => *self.item.borrow_mut() = None,
+            Ask::Usable | Ask::List(_) => unreachable!(),
+        }
+        Ok(None)
+    }
+}
+
+#[test]
+fn a_sign_out_with_a_locked_keyring_stays_signed_out() {
+    let dir = scratch("marker-file");
+    let fake = Fake::holding("old login");
+    let ask = |request| fake.ask(request);
+    // `auto` with a locked keyring is `File`: sign in, then out.
+    save_with(Store::File, &dir, Kind::Identity, "new login", &ask).unwrap();
+    erase_with(Store::File, &dir, Kind::Identity, &ask).unwrap();
+    assert_eq!(load_with(Store::File, &dir, Kind::Identity, &ask), None);
+    // The next launch, unlocked.
+    assert_eq!(load_with(Store::Keyring, &dir, Kind::Identity, &ask), None);
+    assert!(fake.item.borrow().is_none(), "the old login must be removed");
+    assert!(!dir.join("identity").exists(), "and then the marker has done its job");
+}
+
+#[test]
+fn a_removal_that_fails_is_tried_again_and_the_login_stays_gone() {
+    let dir = scratch("marker-keyring");
+    let fake = Fake::holding("old login");
+    let ask = |request| fake.ask(request);
+    fake.locked.set(true);
+    assert!(erase_with(Store::Keyring, &dir, Kind::Cookies, &ask).is_err());
+    assert_eq!(load_with(Store::Keyring, &dir, Kind::Cookies, &ask), None);
+    assert_eq!(load_with(Store::File, &dir, Kind::Cookies, &ask), None);
+    assert!(is_marker(&dir.join("cookies")), "kept until the keyring answers");
+    fake.locked.set(false);
+    assert_eq!(load_with(Store::Keyring, &dir, Kind::Cookies, &ask), None);
+    assert!(fake.item.borrow().is_none());
+    assert!(!dir.join("cookies").exists());
+}
+
+#[test]
+fn signing_in_again_after_a_missed_sign_out_keeps_the_new_login() {
+    // Into the keyring, and into a file that a later launch adopts.
+    for first in [Store::Keyring, Store::File] {
+        let dir = scratch("marker-again");
+        let fake = Fake::holding("old login");
+        let ask = |request| fake.ask(request);
+        fake.locked.set(true);
+        assert!(erase_with(Store::Keyring, &dir, Kind::Identity, &ask).is_err());
+        fake.locked.set(false);
+        save_with(first, &dir, Kind::Identity, "new login", &ask).unwrap();
+        for _launch in 0..2 {
+            assert_eq!(load_with(Store::Keyring, &dir, Kind::Identity, &ask).as_deref(), Some("new login"));
+        }
+    }
+}
+
+#[test]
+fn the_file_store_never_asks_the_keyring() {
+    let dir = scratch("marker-silent");
+    let ask = |_: Ask| -> Answer { unreachable!("the file store must not touch the keyring") };
+    // Nothing saved, so nothing is left to remove a keyring item later.
+    erase_with(Store::File, &dir, Kind::Cookies, &ask).unwrap();
+    assert!(!dir.join("cookies").exists());
+    save_with(Store::File, &dir, Kind::Cookies, "a login", &ask).unwrap();
+    erase_with(Store::File, &dir, Kind::Cookies, &ask).unwrap();
+    assert_eq!(load_with(Store::File, &dir, Kind::Cookies, &ask), None);
+    save_with(Store::File, &dir, Kind::Cookies, "another", &ask).unwrap();
+    assert_eq!(load_with(Store::File, &dir, Kind::Cookies, &ask).as_deref(), Some("another"));
+}
+
+#[test]
+fn moving_into_the_keyring_keeps_a_sign_outs_marker() {
+    let dir = scratch("marker-move");
+    std::fs::write(dir.join("identity"), "").unwrap();
+    std::fs::write(dir.join("cookies"), "copied by now").unwrap();
+    super::choice::remove_old(&dir, Store::Keyring).unwrap();
+    assert!(is_marker(&dir.join("identity")));
+    assert!(!dir.join("cookies").exists());
 }
