@@ -10,7 +10,8 @@
 //! - An entry is a regular file or a directory. Every symlink and hard link is refused even if
 //!   it looks like it stays inside: `a -> .` followed by `a/b` escapes in two entries, and
 //!   telling safe links apart means simulating the filesystem. Device nodes and FIFOs are
-//!   refused too.
+//!   refused too. A pax global header, which `git archive` writes, names no file and is passed
+//!   over.
 //! - A path has no `..`, is not absolute, and lands inside the destination once normalised.
 //! - Setuid and setgid bits are refused rather than stripped. Files are written `0644` and
 //!   directories `0755` whatever the archive asked, because Cordial never executes anything out
@@ -384,6 +385,11 @@ pub fn extract_into(archive_bytes: &[u8], dest: &Path, limits: Limits) -> Result
         if kind.is_character_special() || kind.is_block_special() {
             return Err(Refusal::DeviceNode(shown));
         }
+        // Holds the commit id when `git archive` made the tar. The `tar` crate applies nothing
+        // from it to later entries, so passing it over changes none of the checks below.
+        if kind.is_pax_global_extensions() {
+            continue;
+        }
         if !kind.is_file() && !kind.is_dir() {
             return Err(Refusal::UnsupportedEntry(shown));
         }
@@ -398,7 +404,7 @@ pub fn extract_into(archive_bytes: &[u8], dest: &Path, limits: Limits) -> Result
         // `plugins/README.md` gives for packaging a plugin -- so refusing it
         // as an entry with no path refused every archive made the documented
         // way. Only a directory: a *file* with no path is still malformed.
-        if kind.is_dir() && declared.components().all(|c| matches!(c, Component::CurDir)) {
+        if is_archive_root(kind, &declared) {
             continue;
         }
         let relative = safe_relative(&declared)?;
@@ -484,9 +490,15 @@ fn wrapper_dir(archive_bytes: &[u8], limits: Limits) -> Option<PathBuf> {
         if count > limits.max_entries {
             return None;
         }
+        let path = entry.path().ok()?;
+        // What the extraction passes over is not a top-level name.
+        let kind = entry.header().entry_type();
+        if kind.is_pax_global_extensions() || is_archive_root(kind, &path) {
+            continue;
+        }
         // Sanitised here too. A path this rejects is one the extraction is
         // about to refuse anyway, and it must not influence the prefix.
-        let relative = safe_relative(&entry.path().ok()?).ok()?;
+        let relative = safe_relative(&path).ok()?;
 
         if relative == Path::new("plugin.json") {
             return None; // Already a valid root. Nothing to strip.
@@ -512,6 +524,11 @@ fn strip_prefix(relative: &Path, prefix: Option<&Path>) -> Option<PathBuf> {
     let Some(prefix) = prefix else { return Some(relative.to_path_buf()) };
     let stripped = relative.strip_prefix(prefix).unwrap_or(relative);
     (!stripped.as_os_str().is_empty()).then(|| stripped.to_path_buf())
+}
+
+/// Whether an entry is the archive's own root, `./`, which both passes over it skip.
+fn is_archive_root(kind: tar::EntryType, path: &Path) -> bool {
+    kind.is_dir() && path.components().all(|c| matches!(c, Component::CurDir))
 }
 
 /// The relative path an entry may be written to, or why it may not.
