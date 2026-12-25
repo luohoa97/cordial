@@ -77,6 +77,15 @@ fn textbox_info_arrives_slot_for_slot() {
     assert_eq!(focused_textbox(), Some(7));
     assert_eq!(focused_textbox_info(), None);
 
+    // The editor is seeded from this and sends the whole field back on the
+    // next keystroke, so a short read deletes the rest of the box.
+    let long = "é".repeat(3000);
+    let text = CString::new(long.as_str()).expect("no interior NUL");
+    // SAFETY: as above.
+    unsafe { cordial_textbox_focused(7, text.as_ptr(), std::ptr::null()) };
+    let read = textbox_text();
+    assert!(read == long, "{} of {} bytes came back", read.len(), long.len());
+
     // SAFETY: no arguments.
     unsafe { cordial_textbox_blurred() };
 }
