@@ -345,6 +345,21 @@ mod tests {
         assert!(e.contains("Listy"), "{e}");
     }
 
+    /// The name alone still leaves a long paste to be searched.
+    #[test]
+    fn every_refusal_says_which_line() {
+        for (text, line) in [
+            ("{\n  \"Good\": \"1\",\n  \"Bad\": {\n    \"nested\": 1\n  },\n  \"Last\": \"2\"\n}", "line 3"),
+            ("{\n  \"Good\": \"1\",\n\n  \"Bad\": null\n}", "line 4"),
+            ("{\"Bad\": [\n1, 2]}", "line 1"),
+            ("{\n  \" \": \"1\"\n}", "line 2"),
+            ("{\n  \"Good\": \"1\",\n  \"Bad\": True\n}", "line 3"),
+        ] {
+            let e = parse(text).unwrap_err();
+            assert!(e.contains(line), "{text}\n{e}");
+        }
+    }
+
     /// Clearing is not a parse failure.
     #[test]
     fn an_empty_document_clears_rather_than_failing() {
