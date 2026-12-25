@@ -63,8 +63,12 @@ fn capture(
     tail: Arc<Mutex<VecDeque<String>>>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        for line in BufReader::new(stream).lines().map_while(Result::ok) {
-            let line = if logged(&line) { line } else { format!("[{name}] {line}") };
+        // Not `lines`, which fails on one that is not UTF-8. Stopping there would
+        // close the pipe, and the runtime's next write to it would be fatal.
+        for line in BufReader::new(stream).split(b'\n').map_while(Result::ok) {
+            let line = String::from_utf8_lossy(&line);
+            let line = line.strip_suffix('\r').unwrap_or(&line);
+            let line = if logged(line) { line.to_string() } else { format!("[{name}] {line}") };
             println!("{line}");
             let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
             if t.len() == TAIL_LINES {
@@ -342,5 +346,14 @@ mod tests {
         super::capture("runtime:err", std::io::Cursor::new(input), std::sync::Arc::clone(&tail)).join().unwrap();
         let got: Vec<String> = tail.lock().unwrap().iter().cloned().collect();
         assert_eq!(got, [log, format!("[runtime:err] {engine}"), "[runtime:err] rosemary: created a prefix".into()]);
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf_8_does_not_end_the_reading() {
+        let tail = std::sync::Arc::default();
+        let input = &b"before\r\ncaf\xe9\nafter\n"[..];
+        super::capture("runtime", input, std::sync::Arc::clone(&tail)).join().unwrap();
+        let got: Vec<String> = tail.lock().unwrap().iter().cloned().collect();
+        assert_eq!(got, ["[runtime] before", "[runtime] caf\u{fffd}", "[runtime] after"]);
     }
 }
