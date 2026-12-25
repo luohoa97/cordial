@@ -278,4 +278,13 @@ mod tests {
         assert_eq!(quote("/usr/bin/cordial-shell"), "/usr/bin/cordial-shell");
         assert_eq!(quote("/a b/c$d%e"), "\"/a b/c\\$d%%e\"");
     }
+
+    /// The file has its own escape rule, read before the quoting: a lone `\$` is
+    /// not a valid escape in a desktop file, so the backslash is written twice.
+    #[test]
+    fn a_quoted_backslash_is_escaped_again_in_the_file() {
+        let text = entry_text(&quote("/a b/c$d"));
+        assert!(text.contains(r#"Exec="/a b/c\\$d""#), "{text}");
+        assert!(entry_text(&quote(r"/a\b")).contains(r#"Exec="/a\\\\b""#));
+    }
 }
