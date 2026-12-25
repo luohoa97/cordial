@@ -5,7 +5,7 @@
 
 Experimental, but playable: sign in, load a game, move around. Install it
 expecting rough edges. This page is current as of
-[0.37.2](releases/v0.37.2.md) (2026-12-23); what each version changed is on the
+[0.37.3](releases/v0.37.3.md) (2026-12-25); what each version changed is on the
 [releases page](https://github.com/luohoa97/cordial/releases).
 
 This page is about Cordial (android), the default backend. Cordial (rosemary),
@@ -21,7 +21,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Loading `libroblox.so` natively | Works | The engine is extracted once and reused; only a new Roblox build re-extracts |
 | App shell | Works | Reaches `APP_READY (Landing)` |
 | Rendering | Works | Vulkan, or OpenGL ES where the compositor cannot show Vulkan ([ADR-061](adr/ADR-061-vulkan-is-withheld-where-the-compositor-has-no-dmabuf.md)); on Wayland and X11 |
-| High-resolution displays | Works | On a scaled Wayland desktop Roblox draws at your screen's full resolution, since 0.37.0. On X11 it follows [`Xft.dpi`](fastflags.md#if-the-interface-looks-coarse). If games got slower, lower [Render scale](settings.md#render-scale) |
+| High-resolution displays | Works | On a scaled Wayland desktop Roblox draws at your screen's full resolution, since 0.37.0. On X11 it follows [`Xft.dpi`](fastflags.md#if-the-interface-looks-coarse). If games got slower, lower [Render scale](settings.md#render-scale), which helps when your graphics card is the limit |
 | Networking and HTTPS | Works | |
 | Loading into an experience | Works | World, avatar and UI render, signed in. Also from a game's Servers list and into a private server |
 | Search and join from the launcher | Works | By name, game link or place ID, and the last games you played ([Join a game from the launcher](join-box.md)) |
@@ -53,7 +53,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Web views (Marketplace, Profile, Communities) | Partly | They render in a signed-in WebKitGTK window and both observed bridge formats reach the engine. More pages need interactive coverage, and a page-specific bridge command can still use engine vocabulary Cordial has not seen |
 | Plugins | Partly | Host, broker and per-profile grants enforce every capability. Settings can grant or revoke one, and install or remove a plugin from a local `.tar.zst`. There is no in-app fetch from a remote index, so the marketplace half of the registry is unbuilt ([plugins](plugins.md)) |
 | Text entry coverage | Partly | The overlay needs testing across more field types and input methods |
-| Playing in VR | Partly | Users have played games in a headset. We have none, and one user sees a double image ([Playing in VR](vr.md#what-is-broken-or-untested)) |
+| Playing in VR | Partly | Users have played games in a headset. We have none ([Playing in VR](vr.md#what-is-broken-or-untested)) |
 
 ## Frame rate
 
@@ -66,7 +66,7 @@ rate** picks another target, from 30 to 240
 ## What is broken
 
 The bugs you are most likely to meet. The
-[0.37.2 notes](releases/v0.37.2.md#what-is-still-broken) start the full list, which
+[0.37.3 notes](releases/v0.37.3.md#what-is-still-broken) start the full list, which
 continues in the older notes they link.
 
 - **Roblox can crash while starting or when joining a game.** 0.37.1 removed one
@@ -87,7 +87,8 @@ continues in the older notes they link.
   ([#126](https://github.com/luohoa97/cordial/issues/126)). One report, from an RTX 3070 on 0.34.0. 0.37.0 changed how
   Cordial draws its window on NVIDIA; whether that fixes it is not known.
 - **Keyboard and mouse can stop responding for a few seconds** while the game
-  goes on ([#108](https://github.com/luohoa97/cordial/issues/108)). One report, cause unknown. If it happens, use
+  goes on ([#108](https://github.com/luohoa97/cordial/issues/108)). One report. 0.37.3 removes a likely cause
+  (`INFERRED`): a slow battery check. If it still happens, use
   **Report a Problem → Save logs…** and add the file to that issue.
 - **Music is missing in some games** while other sounds play
   ([#117](https://github.com/luohoa97/cordial/issues/117)). One report, from an Apple M2. The reporter got it back with
@@ -104,25 +105,28 @@ continues in the older notes they link.
   too. Go by the button's position ([Controllers](controllers.md)). An AYN Odin 3
   also pressed its face buttons by itself ([#113](https://github.com/luohoa97/cordial/issues/113)); 0.35.4 should fix
   that, not confirmed yet.
-- **VR can show a double image**, one eye's picture higher than the other's, and a
-  low frame rate ([#154](https://github.com/luohoa97/cordial/issues/154)). If you have it, play for a minute and add your
-  log there.
-- **On Cordial (rosemary), the mouse is not held in place on sway and KDE**
-  ([#413](https://github.com/luohoa97/cordial/issues/413)), and **MangoHUD does not show** ([#274](https://github.com/luohoa97/cordial/issues/274)). The mouse fix
-  needs a new Rosemary release. Use Cordial (android) until then.
+- **VR can have a low frame rate** ([Playing in VR](vr.md#what-is-broken-or-untested)). 0.37.3 turns on a fix for one
+  eye's picture being higher than the other's
+  ([#154](https://github.com/luohoa97/cordial/issues/154)). If you still see that, add your log there.
+- **On Cordial (rosemary), MangoHUD does not show**
+  ([#274](https://github.com/luohoa97/cordial/issues/274)). If the mouse is not held in place on sway or KDE, or
+  the cursor is not centred in first person, update Rosemary to 0.5.32 on the
+  Version page. Those fixes were only tried with a simulated mouse ([#413](https://github.com/luohoa97/cordial/issues/413)).
 
 ## Not tested
 
 - **NVIDIA GPUs, by us.** Users play on them, and some report crashes; see
   [NVIDIA graphics](nvidia.md).
 - **ARM64, by us.** Users have played on a Raspberry Pi 5. On a Nintendo Switch
-  games crash; see [Architectures](multiarch.md).
+  games crashed; 0.37.3 has a fix that nobody has tried on one yet. See
+  [Architectures](multiarch.md).
 - **The launcher's new layout and 3D logo** on NVIDIA, Intel or slow graphics
   cards, and the layout on touchscreens and scaled displays. If the launcher
   misbehaves, turn off **Settings → General → Theme → 3D logo**.
 - **Report touchscreen** on a real touchscreen. It was tried with a simulated one
   ([ADR-079](adr/ADR-079-games-are-told-about-a-touchscreen-by-a-setting.md)).
-- **Full-resolution drawing on GNOME**, and camera speed on a scaled display.
+- **Full-resolution drawing on GNOME**, and third-person camera speed on a scaled
+  display.
 - **A keyboard or mouse plugged in after the start, on GNOME.**
 - **Sound coming back after PipeWire or PulseAudio restarts**, in a real game.
 - **The Saved sign-in setting with KWallet or KeePassXC.**
