@@ -70,9 +70,13 @@ pub enum Kind {
     Unknown,
 }
 
+/// Endings that make a flag's value a list, such as `True;<place>;<place>`, in
+/// place of the one value its prefix promises.
+const LISTS: [&str; 4] = ["_PlaceFilter", "_UniverseFilter", "_DataCenterFilter", "_IXP"];
+
 pub fn kind_of(name: &str) -> Kind {
     let bare = name.strip_prefix('D').or_else(|| name.strip_prefix('S')).unwrap_or(name);
-    if bare.starts_with("FFlag") {
+    let kind = if bare.starts_with("FFlag") {
         Kind::Bool
     } else if bare.starts_with("FInt") {
         Kind::Int
@@ -82,6 +86,12 @@ pub fn kind_of(name: &str) -> Kind {
         Kind::Text
     } else {
         Kind::Unknown
+    };
+    // Only with a real prefix, so that a misspelt one is still listed as unrecognised.
+    if kind != Kind::Unknown && LISTS.iter().any(|ending| name.ends_with(ending)) {
+        Kind::Text
+    } else {
+        kind
     }
 }
 
@@ -395,6 +405,24 @@ mod tests {
         assert_eq!(got.flags["FIntRenderShadowIntensity"], "0");
         assert_eq!(got.flags["FLogAudio"], "Info");
         assert_eq!(got.flags["DFLogWebSocketTraceError"], "Warning,6");
+    }
+
+    /// Roblox's own settings have several hundred of these, and the value is a list
+    /// whatever the prefix says.
+    #[test]
+    fn a_filtered_flag_keeps_its_list() {
+        let text = r#"{
+            "FFlagA_PlaceFilter": "True;1818;606849621",
+            "DFIntB_DataCenterFilter": "5;101",
+            "DFFlagC_UniverseFilter": "False;13058",
+            "FFlagD_IXP": "1;Layer.Name;flagbank"
+        }"#;
+        let got = import(text).unwrap();
+        assert!(got.skipped.is_empty(), "{:?}", got.skipped);
+        assert_eq!(got.flags, parse(text).unwrap());
+        assert_eq!(kind_of("FFalgA_PlaceFilter"), Kind::Unknown);
+        // Only as a suffix.
+        assert!(check("FFlagPlaceFilter", "True;1818").is_err());
     }
 
     /// Sober's config: only `fflags`, JSON bools and numbers allowed, and the
