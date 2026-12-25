@@ -1,20 +1,15 @@
 //! Which Roblox engine is on this disk, read out of `libroblox.so`.
 //!
 //! [`changelog`](crate::changelog) says what Roblox has published; this says what is here. The
-//! engine stamps its version on every log file it writes, and the string is in the binary as an
-//! ASCII literal. This is a string search, the same thing `strings` prints, not disassembly.
+//! version is an ASCII literal in the binary, found by string search as `strings` would, not by
+//! disassembly.
 //!
-//! **Returning `None` when the match is not unique is the point.** A hardcoded version once told
-//! the server one build while the client was another; skipping the claim is honest and inventing
-//! one is not.
+//! **`None` when the match is not unique is the point:** a wrong version told to the server is
+//! worse than claiming none.
 //!
-//! The scan takes *maximal* runs of `[0-9.]`, 9 to 20 characters, four numeric parts, first part
-//! 2. The binary carries OID-like strings such as `2.16.840.1.101.3.4.2.1`, so matching the
-//! four-part shape inside a longer run finds several candidates where the whole-run rule finds
-//! one.
-//!
-//! It streams in blocks, carrying the digit run across the boundary, because the engine is 117 MB
-//! and the updater is a background thread on a launcher window.
+//! The scan takes maximal runs of `[0-9.]`, 9 to 20 characters, four numeric parts, the first
+//! `2`, so that OIDs such as `2.16.840.1.101.3.4.2.1` do not offer candidates from inside. It
+//! streams in blocks, carrying the run across the boundary, because the engine is 117 MB.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -29,13 +24,10 @@ const MIN_RUN: usize = 9;
 
 /// The version of the engine extracted into `lib_dir`, if it can be read.
 ///
-/// **Answered from a stamp file when the engine has not changed**, because the scan was 8.8% of
-/// Cordial's startup CPU and has no early exit: it must reach EOF to notice a second differing
-/// candidate (`docs/analysis/startup-and-idle-cost.md`).
-///
-/// Keyed on the library's length and modification time. A wrong answer would take a replacement of
-/// identical size and timestamp; [`version_of`] stays available for anything that must not
-/// guess.
+/// Answered from a stamp file keyed on the library's length and mtime, because the scan was 8.8%
+/// of startup CPU and must reach EOF to notice a second candidate
+/// (`docs/analysis/startup-and-idle-cost.md`). [`version_of`] is there for anything that must not
+/// trust the stamp.
 pub fn installed_version(lib_dir: &Path) -> Option<String> {
     let library = lib_dir.join(LIBRARY);
     let stamp = stamp_of(&library);
@@ -103,13 +95,8 @@ pub fn version_of(library: &Path) -> Option<String> {
     scan(std::io::BufReader::new(file))
 }
 
-/// The scan itself, over anything readable.
-///
-/// Separate from the file so the rules can be tested against bytes rather than
-/// against a Roblox binary. Nothing in this repository may hold one — ADR-015
-/// and the README's rule about never committing a Roblox byte — so a test
-/// fixture here is a handful of ASCII this crate wrote itself, and the real
-/// build is measured by the probe instead.
+/// The scan itself, over anything readable, so tests can use bytes this crate wrote: the
+/// repository may hold no Roblox byte (ADR-015).
 pub fn scan<R: Read>(mut source: R) -> Option<String> {
     let mut found: Option<String> = None;
     let mut run: Vec<u8> = Vec::with_capacity(MAX_RUN + 1);
@@ -163,10 +150,8 @@ pub fn scan<R: Read>(mut source: R) -> Option<String> {
     found
 }
 
-/// Whether a whole run of `[0-9.]` is the engine's version literal.
-///
-/// The whole run, never a substring of it. `2.16.840.1.101.3.4.2.1` contains
-/// `2.16.840.1`, which is the four-part shape and is an OID.
+/// Whether a **whole** run of `[0-9.]` is the engine's version literal, never a substring of it:
+/// an OID contains `2.16.840.1`, which has the shape.
 fn version_in_run(run: &[u8]) -> Option<String> {
     if run.len() < MIN_RUN || run.len() > MAX_RUN {
         return None;
@@ -185,13 +170,8 @@ fn version_in_run(run: &[u8]) -> Option<String> {
     (parts[0] == "2").then(|| text.to_string())
 }
 
-/// The engine major — `734` out of `2.734.0.917`.
-///
-/// The same component [`crate::version::major_of`] takes out of the
-/// `0.734.x.y` the version endpoint serves, and the same number Roblox titles
-/// its release notes by. That the two version schemes agree on this one field
-/// is what makes "installed engine 734, newest release notes 734" a comparison
-/// rather than a coincidence.
+/// The engine major, `734` out of `2.734.0.917`: the field the version endpoint's `0.734.x.y` and
+/// the release-note titles share.
 pub fn major_of(version: &str) -> Option<u32> {
     crate::version::major_of(version)
 }
@@ -199,12 +179,8 @@ pub fn major_of(version: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
 
-    /// **The stamp answers, and a changed engine invalidates it.**
-    ///
-    /// Both halves matter: without the cache the client walks 118 MB at every
-    /// launch, and without the invalidation it would report the previous
-    /// build's version after an APK update -- which is exactly the bug
-    /// `bin/load/`'s `engine_version` was written to fix, reintroduced.
+    /// Without the stamp every launch walks 118 MB; without invalidation an APK update would leave
+    /// the previous build's version reported.
     #[test]
     fn the_version_is_remembered_until_the_engine_changes() {
         let dir = std::env::temp_dir().join(format!("cordial-engine-stamp-{}", std::process::id()));
@@ -298,10 +274,8 @@ mod tests {
 
     #[test]
     fn a_run_that_spans_a_read_boundary_is_still_one_run() {
-        // The whole reason this streams. A version literal that happens to land
-        // across a block boundary must not be read as two shorter runs, and it
-        // must not be read as a version by the half that is four parts on its
-        // own either.
+        // A literal across a block boundary must not be read as two runs, nor its four-part half
+        // as a version.
         let mut v = vec![b'\0'; 256 * 1024 - 4];
         v.extend_from_slice(b"2.734.0.917\0");
         assert_eq!(scan(&v[..]), Some("2.734.0.917".into()));
@@ -339,11 +313,10 @@ mod tests {
 
 #[cfg(test)]
 mod scan_the_real_build {
-    /// **Scanning the APK does not find the version; scanning the extracted engine does.**
-    /// `install::extract_engine` returns the archive it took the engine from, and a caller that
-    /// scanned that recorded no version, so "is there an update" answered no for ever. This guards
-    /// against simplifying the two scans into one. Ignored because it needs a Roblox build, which
-    /// this repository may not hold; `CORDIAL_TEST_APK` and `CORDIAL_TEST_LIB` name one.
+    /// The version is in the extracted engine and not findable in the APK: a caller that scanned
+    /// the archive recorded none, so "is there an update" answered no for ever. Do not merge the
+    /// two scans. Ignored: needs a Roblox build, named by `CORDIAL_TEST_APK` and
+    /// `CORDIAL_TEST_LIB`.
     #[test]
     #[ignore = "needs a Roblox build; set CORDIAL_TEST_APK and CORDIAL_TEST_LIB"]
     fn the_version_is_in_the_engine_and_not_in_the_archive_around_it() {

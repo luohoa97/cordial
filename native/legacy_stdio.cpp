@@ -1,14 +1,9 @@
 // bionic's pre-API-23 `FILE __sF[3]`, translated onto the host's real streams.
 //
-// `bionic/mod.rs` supplies zeroed storage for `__sF`; anything that writes through
-// `&__sF[k]` then faults in glibc (at address `0x8` in `_IO_fflush`), so every
-// `FILE*` function has to remap it. See docs/analysis/flag-init.md §18.
-//
-// C++ rather than Rust because `fprintf` is variadic.
-//
-// It does not emulate a `FILE`: the three slots map to `stdin`, `stdout` and
-// `stderr`, and any other pointer passes through untouched, so a bad one still
-// crashes visibly.
+// `bionic/mod.rs` supplies zeroed storage for `__sF`, and glibc faults on a write
+// through `&__sF[k]`, so every `FILE*` function has to remap it
+// (docs/analysis/flag-init.md §18). The slots map to `stdin`, `stdout` and
+// `stderr`; any other pointer passes through. C++ because `fprintf` is variadic.
 
 #include <cstdarg>
 #include <cstddef>
@@ -17,19 +12,14 @@
 
 extern "C" {
 
-/// The base of the Rust-side `LEGACY_SF` array, and the stride between its
-/// entries. Both come from Rust rather than being restated here: the size is
-/// `sizeof(struct __sFILE)` in pre-M bionic on LP64, and two copies of that
-/// constant would eventually disagree.
+/// The base and stride of the Rust-side `LEGACY_SF` array. The stride is
+/// `sizeof(struct __sFILE)` in pre-M bionic on LP64, kept in one place.
 extern const unsigned char* cordial_legacy_sf_base(void);
 extern size_t cordial_legacy_sf_stride(void);
 
-/// Map a `FILE*` onto the host's real stream when it points into `__sF`.
-///
-/// Returns the argument unchanged for every other pointer. The comparison is on
-/// the address falling inside the array, not on equality with a slot, because a
-/// caller that computed `&__sF[1]` and a caller that took `stdout` as a macro
-/// arrive at the same place by different arithmetic and both must be caught.
+/// The host stream for a `FILE*` into `__sF`, else the argument unchanged. It
+/// tests the address range, not equality with a slot, to catch both `&__sF[1]`
+/// and the `stdout` macro.
 static FILE* translate(FILE* f) {
     const unsigned char* base = cordial_legacy_sf_base();
     if (!f || !base) {
@@ -48,10 +38,8 @@ static FILE* translate(FILE* f) {
     }
 }
 
-// Only the FILE-taking entry points `libroblox.so` actually imports. Checked
-// with `readelf --dyn-syms`; wrapping more would be surface with no caller, and
-// each of these shadows the host symbol for the engine only because Cordial's
-// symbol table resolves the engine's imports before the host's.
+// Only the FILE-taking entry points `libroblox.so` imports (`readelf
+// --dyn-syms`).
 
 int cordial_legacy_fflush(FILE* f) { return fflush(translate(f)); }
 int cordial_legacy_fclose(FILE* f) { return fclose(translate(f)); }

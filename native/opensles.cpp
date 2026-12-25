@@ -1,32 +1,29 @@
 // OpenSL ES, backed by PipeWire.
 //
 // The engine references `slCreateEngine` and seven `SL_IID_*` symbols. The IIDs
-// are *data*, so a missing one fails the `DT_NEEDED` walk and the whole client
-// fails to load.
+// are *data*, so a missing one fails the `DT_NEEDED` walk and the client fails
+// to load.
 //
-// What is implemented: an engine, an output mix, audio players fed from an
+// Implemented: an engine, an output mix, audio players fed from an
 // `SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE`/`SLDataFormat_PCM` pair, and a
-// recorder. `slCreateEngine` reports failure, rather than handing back a dead
-// engine object, when PipeWire is unreachable (`pipewire_backend.cpp` decides
-// how).
+// recorder. `slCreateEngine` reports failure when PipeWire is unreachable.
 //
-// The recorder's microphone lifetime is exactly the engine's recording state: the
+// The recorder's microphone lifetime is the engine's recording state: the
 // capture stream is created by `SetRecordState(RECORDING)` and destroyed, not
-// paused or muted, by PAUSED, STOPPED and `Destroy`. `native/audio_probe.cpp`
-// checks it.
+// paused, by PAUSED, STOPPED and `Destroy` (`native/audio_probe.cpp` checks).
 //
 // Device enumeration is Java (`audio_classes.cpp`), so
 // `GetDestinationOutputDeviceIDs` below correctly reports zero devices.
 //
 // Vtable layouts, structs and constants are from Khronos's OpenSL ES 1.0.1 header
 // and AOSP's Android extension headers (`SLES/OpenSLES*.h`, Khronos/Apache
-// licensed, from android.googlesource.com/platform/frameworks/wilhelm), never from
-// a decompilation. Easy to get wrong from memory:
+// licensed, android.googlesource.com/platform/frameworks/wilhelm), never from a
+// decompilation. Easy to get wrong from memory:
 // `SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE` is `0x800007BD` and
 // `SL_RESULT_FEATURE_UNSUPPORTED` is `12`.
 //
-// The IID globals are distinct non-null pointers to zeroed structs, and interfaces
-// are compared by pointer identity, as AOSP does.
+// The IID globals are distinct non-null pointers to zeroed structs, and
+// interfaces are compared by pointer identity, as AOSP does.
 
 #include <chrono>
 #include <cmath>
@@ -47,8 +44,7 @@ namespace {
 
 // -------------------------------------------------------------- SL spec types
 //
-// Only the subset OpenSL ES 1.0.1 and its Android extensions actually need
-// for engine/output-mix/audio-player objects — not a general-purpose header.
+// Only the subset engine, output mix, player and recorder objects need.
 
 using SLuint8 = uint8_t;
 using SLint16 = int16_t;
@@ -133,10 +129,9 @@ struct SLDataLocator_AndroidSimpleBufferQueue {
     SLuint32 numBuffers;
 };
 
-/// The source side of an audio recorder: which input device the recording
-/// comes from. `device` is an `SLObjectItf` naming a specific IO device
-/// object; Android's own recorders leave it null and set `deviceID` to
-/// `SL_DEFAULTDEVICEID_AUDIOINPUT`, which is the only shape accepted below.
+/// The source side of a recorder. Android's own recorders leave `device` null
+/// and set `deviceID` to `SL_DEFAULTDEVICEID_AUDIOINPUT`, the only shape
+/// accepted below.
 struct SLDataLocator_IODevice {
     SLuint32 locatorType;
     SLuint32 deviceType;
@@ -144,13 +139,9 @@ struct SLDataLocator_IODevice {
     void* device; // SLObjectItf, never dereferenced here
 };
 
-/// Classic `SLDataFormat_PCM` (7 `SLuint32` fields) and the Android
-/// `SLAndroidDataFormat_PCM_EX` extension (the same 7 plus a `representation`
-/// field) share a layout for as many fields as the shorter one has. Reading
-/// the `representation` field through this struct when `formatType` says
-/// classic PCM would read one `SLuint32` past what Roblox actually
-/// allocated — the two are kept as separate types below and `formatType` is
-/// read (and only that field) before deciding which one applies.
+/// Classic `SLDataFormat_PCM` and `SLAndroidDataFormat_PCM_EX` (the same plus
+/// `representation`) are separate types: read `formatType` alone first, or
+/// `representation` reads past what a classic caller allocated.
 struct SLDataFormat_PCM {
     SLuint32 formatType;
     SLuint32 numChannels;
@@ -225,11 +216,8 @@ struct SLPlayItf_ {
 
 // --------------------------------------------------------------- SLRecordItf
 //
-// Deliberately the same shape as `SLPlayItf_` one field at a time, because it
-// is: the spec defines the two symmetrically, and a recorder's state machine
-// is the player's with `SetPlayState` renamed. The one asymmetry that matters
-// here is not in the vtable at all — see `record_SetRecordState`, where a
-// state change is what creates and destroys a microphone.
+// The same shape as `SLPlayItf_`. The asymmetry is in `record_SetRecordState`,
+// where a state change creates and destroys a microphone.
 
 struct SLRecordItf_;
 using SLRecordItf = const SLRecordItf_* const*;
@@ -364,11 +352,8 @@ InterfaceID g_volume{};
 InterfaceID g_buffer_queue{};
 InterfaceID g_android_simple_buffer_queue{};
 InterfaceID g_android_configuration{};
-// Not exported: Roblox never references SL_IID_OUTPUTMIX as a linked symbol
-// (see the eight-symbol list in the file header, which does not include it),
-// so nothing outside this file can ever hold this pointer to compare against
-// it. Kept only so CreateOutputMix's own interface-request validation has a
-// real identity to check, in case that ever changes.
+// Not exported, since Roblox does not link it, so nothing outside can hold it.
+// Kept for CreateOutputMix's interface-request validation.
 InterfaceID g_output_mix{};
 
 } // namespace
@@ -387,18 +372,12 @@ namespace {
 
 // ------------------------------------------------------------- object model
 //
-// Every OpenSL "object" is a plain struct whose first field is a pointer to a
-// static `SLObjectItf_` vtable, so a method can cast `self` straight back to the
-// concrete struct. Interfaces further into a struct (a player's `SLPlayItf`) use
-// `offsetof`; see `player_from_play`. Each concrete kind has its own vtable
-// instance rather than a shared one with a type tag.
+// Each OpenSL object is a struct whose first field points at a static vtable, so
+// a method can cast `self` back. Interfaces further in use `offsetof` (see
+// `player_from_play`). Each concrete kind has its own vtable.
 
-/// `self` arrives typed as the spec's `const ...Itf_* const*`, but it always
-/// points at a plain mutable field inside one of the objects below — Roblox
-/// never holds a const view of its own object. `reinterpret_cast` alone
-/// cannot drop that const (the standard requires `const_cast` for that
-/// step), so every accessor below goes through this rather than repeating
-/// the two-cast dance inline.
+/// `self` is typed `const ...Itf_* const*` but points at a mutable field of an
+/// object below, and `reinterpret_cast` alone cannot drop the const.
 template <typename Concrete, typename Itf>
 Concrete* strip_const(Itf self) {
     return reinterpret_cast<Concrete*>(const_cast<void*>(static_cast<const void*>(self)));
@@ -527,20 +506,14 @@ struct AudioPlayerObject {
     std::atomic<float> volumeLinear{1.0f};
     std::atomic<bool> muted{false};
 
-    // SetMarkerPosition/SetPositionUpdatePeriod: accepted and echoed back
-    // faithfully (see play_SetMarkerPosition), but the marker/period events
-    // they configure are never emitted — this player does not track
-    // playback position, so there is no moment to compare against them.
+    // Accepted and echoed back, but the events are never emitted: playback
+    // position is not tracked.
     std::atomic<SLmillisecond> markerPositionMs{0};
     std::atomic<SLmillisecond> positionUpdatePeriodMs{0};
 };
 
-/// Invoked from PipeWire's thread (via `pipewire_backend.cpp`'s `process()`)
-/// once a buffer this player enqueued has been fully copied out. Forwards to
-/// whatever `slAndroidSimpleBufferQueueCallback` Roblox last registered,
-/// exactly as `SLAndroidSimpleBufferQueueItf::RegisterCallback` documents:
-/// one callback, one caller-supplied context, invoked with `self` as the
-/// buffer-queue interface pointer.
+/// Invoked from PipeWire's thread once an enqueued buffer has been copied out;
+/// forwards to the callback Roblox registered.
 void on_buffer_drained(void* /*buffer_context*/, void* user) {
     auto* p = static_cast<AudioPlayerObject*>(user);
     slAndroidSimpleBufferQueueCallback cb;
@@ -557,11 +530,7 @@ void on_buffer_drained(void* /*buffer_context*/, void* user) {
 
 SLresult player_Realize(SLObjectItf self, SLboolean) {
     auto* p = strip_const<AudioPlayerObject>(self);
-    // The third output path, and it honours the user's sink for the same
-    // reason the other two do: FMOD reaches PipeWire through whichever of
-    // OpenSL ES, AAudio and the Java `AudioDevice` it settles on, and a device
-    // choice that only applied to two of the three would be a setting that
-    // works or does not depending on a decision the user never sees.
+    // All three output paths honour the user's sink.
     if (!p->stream.open(p->rateHz, p->channels, p->bitsPerSample, p->containerBits, p->bigEndian,
                          p->numBuffers, cordial::audio::configured_output_device())) {
         // pipewire_backend.cpp already printed the specific reason (unsupported
@@ -598,10 +567,8 @@ SLresult player_GetInterface(SLObjectItf self, SLInterfaceID iid, void* pInterfa
         *reinterpret_cast<const void**>(pInterface) = &p->androidConfigVtable;
         return SL_RESULT_SUCCESS;
     }
-    // Includes SL_IID_BUFFERQUEUE deliberately: Roblox links against it (see
-    // the file header), but Android's own audio players use the
-    // ANDROIDSIMPLEBUFFERQUEUE extension, not the generic one, so nothing
-    // here ever needs to hand one out.
+    // Includes SL_IID_BUFFERQUEUE: Roblox links it, but Android's players use
+    // the ANDROIDSIMPLEBUFFERQUEUE extension, so none is handed out.
     return SL_RESULT_FEATURE_UNSUPPORTED;
 }
 void player_Destroy(SLObjectItf self) {
@@ -648,10 +615,7 @@ SLresult play_GetDuration(SLPlayItf, SLmillisecond* pMsec) {
     return SL_RESULT_SUCCESS;
 }
 SLresult play_GetPosition(SLPlayItf, SLmillisecond* pMsec) {
-    // Not tracked: doing so honestly would mean querying PipeWire's own
-    // pw_stream_get_time() and translating its graph-clock ticks back to
-    // milliseconds of this player's queue, which nothing here has needed
-    // yet. Zero rather than a fabricated estimate.
+    // Not tracked. Zero rather than a fabricated estimate.
     if (pMsec) *pMsec = 0;
     return SL_RESULT_SUCCESS;
 }
@@ -659,11 +623,8 @@ SLresult play_RegisterCallback(SLPlayItf, void*, void*) {
     return SL_RESULT_SUCCESS; // accepted; see SetCallbackEventsMask on why it can never fire
 }
 SLresult play_SetCallbackEventsMask(SLPlayItf, SLuint32) {
-    // Every SL_PLAYEVENT_* (head-at-end, at-marker, at-new-pos, moving,
-    // stalled) needs position tracking this player does not do. Accepting
-    // the mask instead of rejecting it matches SLAndroidConfigurationItf's
-    // reasoning: registering interest in an event that structurally never
-    // occurs is not the same claim as promising the event will fire.
+    // No SL_PLAYEVENT_* ever fires, but accepting interest in one does not
+    // promise it will.
     return SL_RESULT_SUCCESS;
 }
 SLresult play_GetCallbackEventsMask(SLPlayItf, SLuint32* pEventFlags) {
@@ -698,10 +659,8 @@ AudioPlayerObject* player_from_absq(SLAndroidSimpleBufferQueueItf self) {
 
 SLresult absq_Enqueue(SLAndroidSimpleBufferQueueItf self, const void* pBuffer, SLuint32 size) {
     if (!pBuffer || size == 0) return SL_RESULT_PARAMETER_INVALID;
-    // Not copied: the buffer-queue contract is that pBuffer stays valid and
-    // unmodified until the drain callback fires for it, exactly as real
-    // Android's implementation requires — copying here would silently give
-    // Roblox a looser contract than the one it was compiled against.
+    // Not copied: the buffer must stay valid until its drain callback, and
+    // copying would give Roblox a looser contract than Android's.
     if (!player_from_absq(self)->stream.enqueue(pBuffer, size, nullptr)) {
         return SL_RESULT_BUFFER_INSUFFICIENT;
     }
@@ -745,19 +704,9 @@ SLresult volume_GetVolumeLevel(SLVolumeItf self, SLmillibel* pLevel) {
     if (linear <= 0.0f) {
         *pLevel = SL_MILLIBEL_MIN;
     } else {
-        // **`double`, and the reason is packaging rather than precision.**
-        // glibc 2.43 added a correctly-rounded `log10f` and made it the
-        // default binding, so building this line against a 2.43 host emitted
-        // `log10f@GLIBC_2.43` -- and that one symbol, the only one in either
-        // binary above 2.39, made the `.rpm` refuse to install anywhere older
-        // with "nothing provides libm.so.6(GLIBC_2.43)(64bit)". It would have
-        // done the same to the AppImage, which bundles no libc and is supposed
-        // to be the portable one.
-        //
-        // `log10` has been `GLIBC_2.2.5` since before any of this and there is
-        // no version of glibc without it. The result is cast to an integer
-        // millibel two lines down, so nothing here wanted single precision in
-        // the first place.
+        // **`double` for packaging:** glibc 2.43 made a new `log10f` the default,
+        // and that one `GLIBC_2.43` symbol stopped the `.rpm` installing on
+        // anything older. `log10` is `GLIBC_2.2.5`.
         double mb = 2000.0 * std::log10(static_cast<double>(linear));
         *pLevel = static_cast<SLmillibel>(std::max<double>(SL_MILLIBEL_MIN, std::min<double>(SL_MILLIBEL_MAX, mb)));
     }
@@ -792,19 +741,10 @@ SLresult volume_GetStereoPosition(SLVolumeItf, SLpermille* pStereoPosition) {
 
 SLresult androidconfig_SetConfiguration(SLAndroidConfigurationItf, const SLchar* configKey,
                                          const void* pConfigValue, SLuint32 valueSize) {
-    // Every key defined for this interface (stream type, performance mode,
-    // recording preset) is a hint about which physical Android audio path
-    // or scheduling class to use. None of that exists on this host — the
-    // request genuinely does not apply, which is different from an
-    // unimplemented feature — so accepting and discarding is the correct
-    // translation, not a shortcut.
-    //
-    // Discarded, but not unrecorded. Which keys Roblox sets is the cheapest
-    // available evidence of how it separates voice from game audio
-    // (`androidRecordingPreset` = VOICE_COMMUNICATION would say so outright),
-    // and nobody has yet observed the engine reach this interface at all. One
-    // line per distinct key, so a client that sets one per player does not
-    // turn this into a log flood.
+    // These keys pick an Android audio path or scheduling class, which this host
+    // has none of, so accepting and discarding is correct. Each distinct key is
+    // logged once, as evidence of how Roblox separates voice from game audio;
+    // the engine has not been seen to reach this.
     if (configKey) {
         static std::mutex seen_mutex;
         static std::deque<std::string> seen;
@@ -855,15 +795,11 @@ SLresult androidconfig_ReleaseJavaProxy(SLAndroidConfigurationItf, SLuint32) {
 //     SetRecordState(STOPPED)      destroys it
 //     Destroy                      destroys it
 //
-// `Realize` opening nothing is deliberately unlike `player_Realize`: an open
-// capture stream lights the microphone indicator. So a microphone that cannot be
-// opened is reported at `SetRecordState`, later than Android would. Samples
-// arriving during a pause are discarded either way.
+// `Realize` opens nothing, unlike `player_Realize`, because an open capture
+// stream lights the microphone indicator. So a failure to open is reported at
+// `SetRecordState`, later than Android would.
 
-/// One caller-owned buffer waiting to be filled with captured PCM. The
-/// direction is the mirror image of `PlaybackStream`'s pending list — the
-/// caller supplies empty space rather than full data — but the ownership
-/// contract is identical and comes from the same place: the buffer belongs to
+/// One caller-owned buffer waiting to be filled with captured PCM. It belongs to
 /// the caller and must stay valid until its drain callback fires.
 struct RecordBuffer {
     uint8_t* data;
@@ -895,11 +831,9 @@ struct AudioRecorderObject {
     uint64_t framesRecorded = 0;
 
     std::thread pump;
-    /// The pump's own id, kept separately from `pump` because `pump.detach()`
-    /// resets `pump.get_id()` to "not a thread" — so asking `pump` whether the
-    /// caller is it stops working precisely after the detach that
-    /// `stop_capture` performs, which is exactly when `Destroy` needs the
-    /// answer.
+    /// The pump's own id: `pump.detach()` in `stop_capture` resets
+    /// `pump.get_id()`, exactly when `Destroy` needs to know whether it is on
+    /// the pump thread.
     std::atomic<std::thread::id> pumpId{};
     std::atomic<bool> pumping{false};
     /// Set by `Destroy` when it was called from the pump thread itself and so
@@ -910,17 +844,11 @@ struct AudioRecorderObject {
     std::atomic<SLmillisecond> markerPositionMs{0};
     std::atomic<SLmillisecond> positionUpdatePeriodMs{0};
 
-    /// Moves captured samples from `capture` into whatever buffer the caller
-    /// has at the front of the queue, and fires the drain callback for each
-    /// buffer that fills.
+    /// Moves captured samples from `capture` into the buffer at the front of the
+    /// queue, and fires the drain callback for each that fills.
     ///
-    /// A thread rather than a PipeWire callback because `CaptureStream` was
-    /// built for `android.media.AudioRecord.read`, whose caller polls on its
-    /// own schedule; the buffering therefore lives inside `CaptureStream` and
-    /// what is left out here is a copy, not a realtime deadline. 2 ms is a
-    /// quarter of the shortest buffer either caller uses (WebRTC's 10 ms
-    /// frame), which is often enough that a buffer is never late for want of
-    /// asking and rare enough to cost nothing measurable.
+    /// A thread, since `CaptureStream` buffers and is polled. 2 ms is a fifth of
+    /// the shortest buffer used (WebRTC's 10 ms).
     void run_pump() {
         // Recorded by the pump itself, first thing, so that a callback firing
         // immediately still finds the answer set. Doing it from the thread that
@@ -967,10 +895,7 @@ struct AudioRecorderObject {
     bool start_capture() {
         if (capture.is_open()) return true;
         // Empty target unless the user chose a microphone
-        // (`CORDIAL_AUDIO_SOURCE`): `CaptureStream::open` then connects to
-        // whatever PipeWire calls the default source, read at this moment
-        // rather than cached, so changing the desktop's default microphone
-        // between two recordings is picked up without restarting the client.
+        // (`CORDIAL_AUDIO_SOURCE`), following the desktop's default as it is now.
         if (!capture.open(rateHz, channels,
                           cordial::audio::resolve_input_target(
                               cordial::audio::configured_input_device()))) {
@@ -981,18 +906,12 @@ struct AudioRecorderObject {
         return true;
     }
 
-    /// Stops the pump and destroys the capture stream. Idempotent, because
-    /// `Destroy` after `SetRecordState(STOPPED)` is the ordinary sequence and
-    /// a double close must not be an error.
+    /// Stops the pump and destroys the capture stream. Idempotent, since
+    /// `Destroy` after `SetRecordState(STOPPED)` is ordinary.
     ///
-    /// The `on_pump_thread` branch is not defensive padding. Stopping a
-    /// recorder from inside its own buffer-queue callback is a normal thing for
-    /// an OpenSL caller to do — it is how you stop after N buffers — and it
-    /// arrives here on the pump thread, where `join()` is a thread joining
-    /// itself, which is `std::terminate` rather than a deadlock you could at
-    /// least see in a backtrace. The thread has already been told to stop and
-    /// will return the moment the callback does, so detaching costs nothing;
-    /// what it costs `Destroy` is dealt with by `abandoned`.
+    /// Stopping from inside the buffer-queue callback is normal OpenSL and runs
+    /// on the pump thread, where `join()` would `std::terminate`. So it detaches
+    /// there, and `abandoned` covers what that costs `Destroy`.
     void stop_capture() {
         pumping.store(false);
         if (pump.joinable()) {
@@ -1036,19 +955,15 @@ SLresult recorder_GetInterface(SLObjectItf self, SLInterfaceID iid, void* pInter
 }
 void recorder_Destroy(SLObjectItf self) {
     auto* r = strip_const<AudioRecorderObject>(self);
-    // Before anything else: a destroyed recorder must not leave a microphone
-    // behind it, including when the engine destroys one it never stopped. This
-    // is the line that makes the privacy rule hold for a caller that simply
-    // drops the object.
+    // First: a destroyed recorder must not leave a microphone behind, even one
+    // the engine never stopped.
     r->stop_capture();
     r->recordState.store(SL_RECORDSTATE_STOPPED);
     r->state.store(SL_OBJECT_STATE_UNREALIZED);
     if (r->on_pump_thread()) {
-        // Destroyed from inside its own buffer callback. The pump is still on
-        // the stack below us, so freeing here would return into a deleted
-        // object; `run_pump` frees itself instead once it unwinds. The
-        // microphone is already shut either way, which is the part that could
-        // not have waited.
+        // Destroyed from inside its own buffer callback: the pump is still on the
+        // stack, so `run_pump` frees the object once it unwinds. The microphone
+        // is already shut.
         r->abandoned.store(true);
         return;
     }
@@ -1065,10 +980,8 @@ SLresult record_SetRecordState(SLRecordItf self, SLuint32 state) {
     switch (state) {
         case SL_RECORDSTATE_RECORDING:
             if (!r->start_capture()) {
-                // Stays stopped. A recorder reporting RECORDING with no stream
-                // behind it is the stub-that-lies pattern this project keeps
-                // paying for: the engine would sit on a buffer queue that never
-                // drains, with nothing to say why.
+                // Stays stopped: RECORDING with no stream would leave the engine
+                // on a queue that never drains.
                 cordial_logf(CORDIAL_LOG_ERROR, "audio",
                     "SetRecordState(RECORDING) could not open a "
                     "capture stream; staying STOPPED rather than reporting a recording that "
@@ -1115,10 +1028,7 @@ SLresult record_RegisterCallback(SLRecordItf, void*, void*) {
     return SL_RESULT_SUCCESS; // accepted; see SetCallbackEventsMask
 }
 SLresult record_SetCallbackEventsMask(SLRecordItf, SLuint32) {
-    // SL_RECORDEVENT_HEADATLIMIT and friends all need the duration limit and
-    // marker machinery this recorder does not run. Accepting interest in an
-    // event that structurally never occurs is not the same claim as promising
-    // it will fire — the same reasoning as `play_SetCallbackEventsMask`.
+    // No record event ever fires, as in `play_SetCallbackEventsMask`.
     return SL_RESULT_SUCCESS;
 }
 SLresult record_GetCallbackEventsMask(SLRecordItf, SLuint32* pEventFlags) {
@@ -1156,10 +1066,8 @@ SLresult rec_absq_Enqueue(SLAndroidSimpleBufferQueueItf self, const void* pBuffe
     auto* r = recorder_from_absq(self);
     std::lock_guard<std::mutex> lock(r->mutex);
     if (r->pending.size() >= r->numBuffers) return SL_RESULT_BUFFER_INSUFFICIENT;
-    // On the recording side the caller's buffer is written to rather than read
-    // from, so the const has to come off. It is the caller's own memory and the
-    // buffer-queue contract is precisely that it is ours to fill until the
-    // drain callback says otherwise.
+    // The const comes off: the caller's buffer is ours to fill until its drain
+    // callback.
     r->pending.push_back({static_cast<uint8_t*>(const_cast<void*>(pBuffer)), size, 0});
     ++r->enqueuedIndex;
     return SL_RESULT_SUCCESS;
@@ -1221,10 +1129,8 @@ constexpr SLRecordItf_ kRecordMethods = {
     record_SetPositionUpdatePeriod, record_GetPositionUpdatePeriod,
 };
 
-/// A separate table from the player's `kAndroidSimpleBufferQueueMethods`
-/// because the two queues run in opposite directions — the player's `Enqueue`
-/// hands over full buffers, the recorder's hands over empty ones — and sharing
-/// one table would mean a run-time type tag deciding which meaning applied.
+/// Separate from the player's table because the queues run in opposite
+/// directions: the player hands over full buffers, the recorder empty ones.
 constexpr SLAndroidSimpleBufferQueueItf_ kRecorderBufferQueueMethods = {
     rec_absq_Enqueue, rec_absq_Clear, rec_absq_GetState, rec_absq_RegisterCallback,
 };
@@ -1319,10 +1225,8 @@ SLresult engine_CreateAudioPlayer(SLEngineItf, SLObjectItf* pPlayer, SLDataSourc
     if (snkLocatorType != SL_DATALOCATOR_OUTPUTMIX) {
         return SL_RESULT_CONTENT_UNSUPPORTED;
     }
-    // The OutputMix object itself is not otherwise consulted: this backend
-    // has exactly one destination (the shared PipeWire session), so there is
-    // nothing routing-relevant to read from it. A null one is still a
-    // caller bug worth reporting rather than silently playing anyway.
+    // The OutputMix is not consulted, there being one destination, but a null
+    // one is still a caller bug worth reporting.
     auto* snkLocator = static_cast<const SLDataLocator_OutputMix*>(pAudioSnk->pLocator);
     if (!snkLocator->outputMix) return SL_RESULT_PARAMETER_INVALID;
 
@@ -1362,12 +1266,8 @@ SLresult engine_CreateAudioRecorder(SLEngineItf, SLObjectItf* pRecorder, SLDataS
         return SL_RESULT_PARAMETER_INVALID;
     }
 
-    // Source: an IO device, and specifically the default audio input. A
-    // request for a *named* input device is refused rather than quietly served
-    // from the default — the caller asked for a particular microphone and
-    // getting a different one without being told is worse than being refused.
-    // (Which microphone the default is comes from PipeWire; Android's device
-    // list, including how a caller would learn the ids, is `audio_classes.cpp`.)
+    // Source: the default audio input only. A *named* device is refused rather
+    // than silently served by a different microphone.
     SLuint32 srcLocatorType = *static_cast<const SLuint32*>(pAudioSrc->pLocator);
     if (srcLocatorType != SL_DATALOCATOR_IODEVICE) return SL_RESULT_CONTENT_UNSUPPORTED;
     auto* srcLocator = static_cast<const SLDataLocator_IODevice*>(pAudioSrc->pLocator);
@@ -1390,11 +1290,8 @@ SLresult engine_CreateAudioRecorder(SLEngineItf, SLObjectItf* pRecorder, SLDataS
     SLuint32 formatType = *static_cast<const SLuint32*>(pAudioSnk->pFormat);
     if (formatType != SL_DATAFORMAT_PCM) return SL_RESULT_CONTENT_UNSUPPORTED;
     auto* fmt = static_cast<const SLDataFormat_PCM*>(pAudioSnk->pFormat);
-    // `CaptureStream` negotiates SPA_AUDIO_FORMAT_S16 and only that, so
-    // anything else is refused here rather than delivered as reinterpreted
-    // bytes. Playback can afford a lookup table of layouts because PipeWire
-    // converts on the way out; capture would have to convert on the way in,
-    // which is work nothing has asked for.
+    // `CaptureStream` negotiates S16 only, so anything else is refused rather
+    // than delivered as reinterpreted bytes.
     if (fmt->bitsPerSample != 16 || fmt->containerSize != 16 ||
         fmt->endianness == SL_BYTEORDER_BIGENDIAN) {
         cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -1509,13 +1406,9 @@ constexpr SLEngineItf_ kEngineMethods = {
 
 extern "C" {
 
-/// `SL_RESULT_FEATURE_UNSUPPORTED` when PipeWire is unreachable — no
-/// library, no session, or no `pipewire-devel` at build time (see
-/// `pipewire_backend.cpp`, which prints the specific reason). Handing back
-/// an engine object in that case would let Roblox proceed on an engine with
-/// no audio behind it and fail somewhere with no relationship to the real
-/// cause; that is the mistake this file has avoided since it first existed,
-/// now for a more specific reason than "nothing is implemented yet".
+/// `SL_RESULT_FEATURE_UNSUPPORTED` when PipeWire is unreachable
+/// (`pipewire_backend.cpp` logs why). An engine object with no audio behind it
+/// would fail somewhere unrelated to the cause.
 uint32_t slCreateEngine(void** engine, uint32_t numOptions, const void* pEngineOptions,
                          uint32_t numInterfaces, const void* pInterfaceIds,
                          const void* pInterfaceRequired) {
@@ -1525,13 +1418,8 @@ uint32_t slCreateEngine(void** engine, uint32_t numOptions, const void* pEngineO
     (void)numOptions;
     (void)pEngineOptions;
 
-    // Announced on entry, before anything can decline. Whether the engine calls
-    // this at all is the first question about Cordial's audio and it has been
-    // answered "not at the Landing screen" only — with no line printed on the
-    // way in, an absent engine and a refused one looked identical in a log, and
-    // the PipeWire "session reachable" line below is not a substitute because
-    // it is also printed by device enumeration and by `supportsAAudio()` --
-    // which is why that line no longer claims anything about OpenSL ES.
+    // Logged on entry, so an engine that never calls this can be told from one
+    // that was refused.
     cordial_logf(CORDIAL_LOG_DEBUG, "audio",
         "slCreateEngine called by the engine (%u option(s), %u "
         "interface(s) requested).", numOptions, numInterfaces);

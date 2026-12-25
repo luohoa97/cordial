@@ -96,14 +96,11 @@ fn the_title_bar_can_change_while_the_game_window_is_up() {
     game.window().close();
 }
 
-/// The window keeps one row the engine's rectangle does not cover exactly when
-/// no header bar is showing (ADR-056). The content rectangle is what the engine
-/// is sized from, so it is the thing to measure: with the bar up it is the
-/// window less the bar, and with the bar gone it must be the window less one
-/// row, not the whole window. Without that row a compositor that culls hidden
-/// surfaces sends the GTK surface no frame callbacks, and the editor never
-/// shows. Launched with the default title bar, so every assertion is about a
-/// change.
+/// With no header bar, one row must stay uncovered by the engine's rectangle
+/// (ADR-056), or a compositor that culls hidden surfaces sends the GTK surface no
+/// frame callbacks and the editor never shows. The content rectangle is what the
+/// engine is sized from. Launched with the default title bar, so every assertion
+/// is about a change.
 #[test]
 #[ignore = "requires a Wayland display; launch without CORDIAL_TITLE_BAR"]
 fn the_window_keeps_one_row_the_engine_does_not_cover_when_no_bar_shows() {
@@ -139,15 +136,11 @@ fn the_window_keeps_one_row_the_engine_does_not_cover_when_no_bar_shows() {
     game.window().close();
 }
 
-/// Where the compositor draws title bars, the game window lets it (ADR-074):
-/// the window carries no bar of its own in any mode, Hidden asks the compositor
-/// for none, and the row ADR-056 needs is there except under KWin's own bar. The
-/// launcher keeps its own bar, which holds controls.
-///
-/// The window's height is the reading that says the *compositor* acted, and not
-/// only that Cordial asked: KWin fits its bar inside the same frame, so the
-/// surface grows by the bar when the bar goes. sway keeps its own on a tiled
-/// window whatever the window asks for.
+/// Where the compositor draws title bars, the game window lets it (ADR-074): no
+/// bar of its own, Hidden asks for none, and the ADR-056 row is there except
+/// under KWin's bar. The window height shows the *compositor* acted: KWin fits its
+/// bar inside the frame, so the surface grows when the bar goes. sway keeps its
+/// bar on a tiled window regardless.
 #[test]
 #[ignore = "requires KWin or sway; launch without CORDIAL_TITLE_BAR"]
 fn the_compositor_draws_the_game_windows_bar_where_it_can() {

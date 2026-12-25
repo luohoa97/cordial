@@ -1,15 +1,10 @@
-//! What the Plugins page lists, worked out without a display.
+//! What the Plugins page lists, with no GTK, so the merge and removal can be
+//! tested. Development plugins are listed with installed ones.
 //!
-//! A development plugin is an installed plugin to the person using it (a switch,
-//! permissions, a health line), so the two are listed together. No GTK, and only
-//! the folders handed in are read, so the merge and removal can be tested.
-//!
-//! The rules below are the runtime's, restated rather than shared: in
-//! `cordial_runtime::plugin_host::start_all` an unpacked folder whose id is
-//! already taken by a built-in or an installed plugin is not used, and a
-//! second folder with an id an earlier one already has is not used either. A
-//! row that offered a switch for a plugin the client will never start would be
-//! a control that does nothing.
+//! This restates the rule of `cordial_runtime::plugin_host::start_all`: an
+//! unpacked folder whose id is already taken, by a built-in, an installed
+//! plugin or an earlier folder, is not used. A switch for a plugin that never
+//! starts would do nothing.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -96,10 +91,8 @@ pub fn merge(installed: Vec<Plugin>, development: Vec<DevEntry>) -> Vec<Listed> 
     installed.into_iter().map(Listed::Installed).chain(development.into_iter().map(Listed::Development)).collect()
 }
 
-/// Take `dir` out of the list. Returns whether it was there.
-///
-/// This is the whole of "remove": the entry in Cordial's own list, and
-/// nothing on disk. The folder belongs to the person who wrote the plugin.
+/// Take `dir` out of the list; returns whether it was there. Nothing on disk is
+/// touched: the folder belongs to the plugin's author.
 pub fn remove_folder(list: &mut Vec<String>, dir: &str) -> bool {
     let before = list.len();
     list.retain(|d| d != dir);

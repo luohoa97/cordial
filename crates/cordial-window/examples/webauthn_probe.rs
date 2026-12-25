@@ -1,16 +1,12 @@
-//! Open one web window through [`cordial_window::webview::open`] and let it
-//! report what the page got.
-//!
-//! Cordial's web window otherwise opens only when a signed-in engine asks, so
-//! `open`'s WebAuthn capability line could not be observed. This drives the same
-//! `open` with a URL from the command line and quits. It signs in to nothing,
-//! types nothing and stores nothing.
+//! Open one web window through [`cordial_window::webview::open`] with a URL from
+//! the command line, to see what WebAuthn support the page reports without a
+//! signed-in engine. It signs in to nothing and stores nothing.
 //!
 //!     cargo run --release -p cordial-window --features webview --example webauthn_probe \
 //!         -- https://www.roblox.com/login
 //!
-//! The URL must pass `webview_policy::evaluate` (HTTPS, default port, no
-//! userinfo), or it is refused before a view is built.
+//! The URL must pass `webview_policy::evaluate`, or it is refused before a view is
+//! built.
 
 use libadwaita::prelude::*;
 
@@ -22,10 +18,8 @@ const SECONDS_BEFORE_QUIT: u32 = 25;
 fn main() -> libadwaita::glib::ExitCode {
     let url = std::env::args().nth(1).unwrap_or_else(|| "https://www.roblox.com/login".to_string());
 
-    // A distinct application id from the shell's. Sharing `io.github.luohoa97.Cordial`
-    // would make this a second invocation of a single-instance application —
-    // it would hand its arguments to a running Cordial and exit without ever
-    // opening a view, which reads as the probe silently doing nothing.
+    // Not the shell's application id: sharing it would hand the arguments to a
+    // running Cordial and exit without opening anything.
     let app = libadwaita::Application::builder().application_id("io.github.luohoa97.Cordial.WebAuthnProbe").build();
 
     app.connect_activate(move |app| {

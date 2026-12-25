@@ -7,17 +7,14 @@
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-/// Roblox's ranges, as the third number of `128.116.x.0/24`. Each is one site.
+/// Roblox's ranges, as the third number of `128.116.x.0/24`, one site each.
 ///
-/// IP Geolocation by DB-IP (https://db-ip.com), City Lite 2026-12, CC BY 4.0,
+/// IP Geolocation by DB-IP (<https://db-ip.com>), City Lite 2026-12, CC BY 4.0,
 /// with places named by region where that is the name people know.
 ///
-/// **A range is here only if a second source agreed with DB-IP.** Missing on
-/// purpose: 2, 14, 33, 47, 55, 64 and 95. ADR-083 has the evidence and how to
-/// check a new one.
-///
-/// Ranges that answered a connection come first, because [`distance`] tries a
-/// site's others in this order.
+/// **A range is here only if a second source agreed with DB-IP** (ADR-083, which
+/// says how to check a new one). Ranges that answered a connection come first,
+/// the order [`distance`] tries them in.
 const PLACES: &[(&str, &[u8])] = &[
     ("Virginia, US", &[56, 92, 93, 94, 102, 0, 11, 53, 74, 80, 87]),
     ("Los Angeles, US", &[63, 116, 1]),

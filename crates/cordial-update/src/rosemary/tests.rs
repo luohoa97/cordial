@@ -2,17 +2,11 @@
 //! the real client is https-only so a loopback server could not be reached.
 
 use super::*;
+use crate::scratch;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 const REPO: &str = "luohoa97/rosemary";
-
-fn tmp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("cordial-rosemary-fetch-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 
 enum Reply {
     Body(Vec<u8>),
@@ -146,7 +140,7 @@ fn run(root: &Path, net: &FakeNet, force: bool) -> Result<Installed, RosemaryErr
 
 #[test]
 fn a_good_release_is_installed_executable_with_a_current_pointer() {
-    let root = tmp("good");
+    let root = scratch("good");
     let net = net_with(&[good("0.1.0")], &[], true);
     let mut seen = Vec::new();
     let got =
@@ -174,7 +168,7 @@ fn a_good_release_is_installed_executable_with_a_current_pointer() {
 
 #[test]
 fn a_bad_checksum_installs_nothing_and_is_never_made_executable() {
-    let root = tmp("badsum");
+    let root = scratch("badsum");
     let mut net = net_with(&[good("0.1.0")], &[], false);
     let (image, _) = asset_names("0.1.0", Arch::X86_64);
     net.put(asset_url(REPO, "v0.1.0", &image), elf(0x3e, b"tampered"));
@@ -194,7 +188,7 @@ fn a_bad_checksum_installs_nothing_and_is_never_made_executable() {
 
 #[test]
 fn a_truncated_download_is_refused() {
-    let root = tmp("trunc");
+    let root = scratch("trunc");
     let mut net = net_with(&[good("0.1.0")], &[], false);
     let (image, _) = asset_names("0.1.0", Arch::X86_64);
     let full = good("0.1.0").image;
@@ -207,7 +201,7 @@ fn a_truncated_download_is_refused() {
 
 #[test]
 fn a_release_with_only_the_other_architecture_names_the_architecture() {
-    let root = tmp("arch");
+    let root = scratch("arch");
     let net = net_with(&[Release { version: "0.1.0", arch: Arch::Aarch64, image: elf(0xb7, b"a") }], &[], false);
     let err = run(&root, &net, false).unwrap_err();
     assert!(matches!(err, RosemaryError::NoAsset { arch: "x86_64", .. }), "{err}");
@@ -218,7 +212,7 @@ fn a_release_with_only_the_other_architecture_names_the_architecture() {
 
 #[test]
 fn an_aarch64_file_under_an_x86_64_name_is_refused_by_its_elf_header() {
-    let root = tmp("elf");
+    let root = scratch("elf");
     let net = net_with(&[Release { version: "0.1.0", arch: Arch::X86_64, image: elf(0xb7, b"a") }], &[], false);
     let err = run(&root, &net, false).unwrap_err();
     assert!(err.to_string().contains("not x86_64"), "{err}");
@@ -246,7 +240,7 @@ fn names_with_a_path_in_them_never_reach_the_filesystem() {
         assert!(matches!(select(&listing, Arch::X86_64, REPO), Err(RosemaryError::NoRelease { .. })), "{tag}");
     }
     // A checksum file that carries a traversal line fails the install.
-    let root = tmp("trav");
+    let root = scratch("trav");
     let mut net = net_with(&[good("0.1.0")], &[], false);
     let d = hex(&Sha256Hash::of(&good("0.1.0").image));
     net.put(asset_url(REPO, "v0.1.0", "SHA256SUMS"), format!("{d}  ../Rosemary-0.1.0-x86_64.AppImage\n"));
@@ -257,7 +251,7 @@ fn names_with_a_path_in_them_never_reach_the_filesystem() {
 
 #[test]
 fn offline_with_nothing_kept_is_an_error_and_with_a_kept_build_falls_back_to_it() {
-    let root = tmp("offline");
+    let root = scratch("offline");
     let mut net = FakeNet::default();
     net.replies.insert(api_url(REPO), Reply::Transport);
     let err = ensure(&root, REPO, &net, &Cancel::new(), &mut |_| {}).unwrap_err();
@@ -292,7 +286,7 @@ fn offline_with_nothing_kept_is_an_error_and_with_a_kept_build_falls_back_to_it(
 
 #[test]
 fn no_release_yet_says_so_whether_the_list_is_empty_or_the_repo_answers_404() {
-    let root = tmp("none");
+    let root = scratch("none");
     let mut net = FakeNet::default();
     net.put(api_url(REPO), "[]");
     let err = run(&root, &net, false).unwrap_err();
@@ -314,7 +308,7 @@ fn no_release_yet_says_so_whether_the_list_is_empty_or_the_repo_answers_404() {
 
 #[test]
 fn an_older_release_is_refused_unless_forced_and_only_one_previous_is_kept() {
-    let root = tmp("versions");
+    let root = scratch("versions");
     run(&root, &net_with(&[good("0.1.0")], &[], false), false).unwrap();
     run(&root, &net_with(&[good("0.2.0")], &[], false), false).unwrap();
     assert_eq!(previous_version(&root).as_deref(), Some("0.1.0"));
@@ -363,7 +357,7 @@ fn provenance_must_name_this_file_and_digest() {
 
 #[test]
 fn a_release_whose_bundle_vouches_for_another_file_is_refused() {
-    let root = tmp("prov");
+    let root = scratch("prov");
     let mut net = net_with(&[good("0.1.0")], &[], false);
     let (image, bundle_name) = asset_names("0.1.0", Arch::X86_64);
     net.put(asset_url(REPO, "v0.1.0", &bundle_name), bundle(&image, &hex(&Sha256Hash::of(b"something else"))));
@@ -375,7 +369,7 @@ fn a_release_whose_bundle_vouches_for_another_file_is_refused() {
 
 #[test]
 fn a_second_download_is_refused_while_one_runs() {
-    let root = tmp("busy");
+    let root = scratch("busy");
     let net = net_with(&[good("0.1.0")], &[], false);
     let first = crate::provider::exclusive(&root.join(".downloading"), "").unwrap();
     let refused = run(&root, &net, false).unwrap_err();
@@ -387,7 +381,7 @@ fn a_second_download_is_refused_while_one_runs() {
 
 #[test]
 fn a_cancel_leaves_nothing_installed() {
-    let root = tmp("cancel");
+    let root = scratch("cancel");
     let net = net_with(&[good("0.1.0")], &[], false);
     let cancel = Cancel::new();
     cancel.stop();
@@ -433,7 +427,7 @@ fn newer(root: &Path, net: &FakeNet) -> Result<Option<String>, RosemaryError> {
 }
 
 fn installed_040(tag: &str) -> PathBuf {
-    let root = tmp(tag);
+    let root = scratch(tag);
     run(&root, &net_with(&[good("0.4.0")], &[], false), false).unwrap();
     root
 }
@@ -486,7 +480,7 @@ fn a_failed_install_keeps_the_working_copy() {
 
 #[test]
 fn nothing_managed_installed_means_no_check() {
-    let root = tmp("upd-none");
+    let root = scratch("upd-none");
     let net = net_with(&[good("0.5.1")], &[], false);
     assert_eq!(newer(&root, &net).unwrap(), None);
     assert!(net.asked.borrow().is_empty());

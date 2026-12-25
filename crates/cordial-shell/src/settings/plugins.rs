@@ -26,20 +26,16 @@ mod consent;
 mod development;
 mod install;
 
+use super::{offer_destructive, suffix_button};
 use consent::{BuiltinConsent, BuiltinEntry};
 pub(super) use development::add_developer_group;
 use development::build_development_row;
 pub(super) use install::add_get_plugins_groups;
 
-/// What a plugin asks for, and what this profile has actually given it, in one
-/// line. Both halves are read from disk every time the page is built.
-///
-/// Three states are kept apart, so somebody debugging a silent plugin can tell
-/// which they are in. It must not describe an unapproved plugin as switched off
-/// (ADR-003's default deny leaves every new plugin there), must not suggest that
-/// switching one off took its approvals away, and must never print a requested
-/// capability as though it had been allowed. The per-capability detail is in the
-/// expander.
+/// What a plugin asks for and what this profile has given it, in one line, read
+/// from disk at each build. It must not call an unapproved plugin switched off
+/// (ADR-003's default deny), imply switching off revoked anything, or show a
+/// requested capability as allowed.
 pub fn capability_summary(plugin: &Plugin, granted: Option<&BTreeSet<Capability>>, enabled: bool) -> String {
     let names = |set: &BTreeSet<Capability>| -> String {
         set.iter().copied().map(Capability::name).collect::<Vec<_>>().join(", ")
@@ -62,11 +58,8 @@ pub fn capability_summary(plugin: &Plugin, granted: Option<&BTreeSet<Capability>
         return "On. It asks for no permissions.".to_string();
     }
     if allowed.is_empty() {
-        // Says where to go, because the switches are inside the expander and
-        // the row gives no sign of it. Reported as "the plugin doesnt work" by
-        // somebody looking at a plugin that was installed, enabled, and had
-        // simply never been granted anything -- which is ADR-003's default
-        // deny working exactly as intended and reading as a broken plugin.
+        // Says where to go: the switches are inside the expander, and an
+        // ungranted plugin otherwise reads as broken.
         return "On, but you have not allowed it to do anything yet. Open this row to choose.".to_string();
     }
     if withheld.is_empty() {
@@ -76,19 +69,9 @@ pub fn capability_summary(plugin: &Plugin, granted: Option<&BTreeSet<Capability>
     }
 }
 
-/// The two tiers, split, with the no-shadowing rule already applied.
-///
-/// Discovery is per-root and the rule between the roots lives here rather than
-/// in `cordial-plugins`, because it is the settings window that has to *show*
-/// the collision: `cordial_runtime::flags::collect` resolves the same conflict
-/// by printing a line to a stdout nobody opening this window is reading. A user
-/// whose plugin silently did not appear has no way to find out why, and "it is
-/// not in the list" is indistinguishable from "it did not install".
-///
-/// Takes both roots rather than calling `manifest::plugin_root` and
-/// `manifest::system_plugin_root` itself so this is testable on scratch
-/// directories, with no display and no environment variables -- the same reason
-/// `host_window.rs`'s `fit_within` is a pure function.
+/// The built-in and user tiers, with no-shadowing applied. The rule lives here,
+/// not in `cordial-plugins`, because this window must show a collision that
+/// `flags::collect` only prints to stdout. Takes both roots to be testable.
 fn discover_tiers(system_root: &Path, user_root: &Path) -> (Vec<Plugin>, Vec<Plugin>, Vec<String>) {
     let system = manifest::discover(system_root);
     let claimed: BTreeSet<String> = system.iter().map(|p| p.manifest.id.clone()).collect();
@@ -104,18 +87,11 @@ fn discover_tiers(system_root: &Path, user_root: &Path) -> (Vec<Plugin>, Vec<Plu
     (system, user, shadowed)
 }
 
-/// Which of the two directories a plugin was found in.
-///
-/// Only two things differ, and both are about the directory rather than the
-/// plugin: a built-in one has no Remove button because its files are read-only
-/// and not the user's to delete, and it cannot be replaced by a same-id user
-/// directory. It can be switched off exactly like any other, which is the whole
-/// reason enablement is a separate file from grants.
-///
-/// A third kind is a folder somebody is writing a plugin in, loaded from where
-/// it lives (`unpacked_plugins`). It is listed with the installed ones and
-/// marked, but it is not *in* either directory: nothing can be uninstalled from
-/// an archive, there is no update, and "remove" means forgetting the folder.
+/// Where a plugin was found. A built-in has no Remove button (read-only files)
+/// and a same-id user directory cannot replace it, but it switches off like any
+/// other. A development folder is listed with the installed ones but is in
+/// neither directory: nothing to uninstall or update, and "remove" forgets the
+/// folder.
 #[derive(Clone, Copy, PartialEq)]
 enum Tier {
     BuiltIn,
@@ -130,16 +106,9 @@ fn capability_description(cap: Capability) -> &'static str {
     cap.consequence()
 }
 
-/// A capability switch's subtitle: what granting it does, and — if `denials`
-/// has ever recorded this exact plugin trying and failing — the one line that
-/// makes that record something a person can actually read.
-///
-/// Without it, "not allowed" and "allowed and simply never called yet" look
-/// identical: both are a switch sitting off. `denials` only ever records a
-/// capability the plugin *asked for and was refused*, so this line is never
-/// speculative — it says a call was actually made and actually failed, which
-/// is a stronger and more specific fact than the row's own off state already
-/// shows.
+/// A capability switch's subtitle: what granting it does, plus, if `denials`
+/// recorded this plugin being refused it, a line saying so. Without that, not
+/// allowed and never called look alike.
 fn capability_row_subtitle(cap: Capability, refused: bool) -> String {
     if refused {
         format!("{}\n\nCordial has refused this at least once because it was not granted.", capability_description(cap))
@@ -148,12 +117,8 @@ fn capability_row_subtitle(cap: Capability, refused: bool) -> String {
     }
 }
 
-/// Recompute and set `expander`'s subtitle from what is actually on disk,
-/// rather than from whatever a closure happened to capture when the row was
-/// built. Both the enable switch and every capability switch below call this
-/// after they write, so the summary line never lags behind the file it
-/// describes — the same reasoning the single switch this replaced already
-/// had, extended to cover more than one control changing the same plugin.
+/// Recompute `expander`'s subtitle from disk, not from what a closure captured.
+/// Call it after every write to the enable or capability switches.
 fn refresh_plugin_subtitle(
     expander: &adw::ExpanderRow,
     plugin: &Plugin,
@@ -177,224 +142,113 @@ fn plugin_row_subtitle(plugin: &Plugin, profile_dir: Option<&PathBuf>, enabled: 
     }
 }
 
-/// One installed plugin's row: enable switch, one capability switch per
-/// capability it requested, and a Remove button in the header. Factored out
-/// of `build_plugins_page` so the exact same row — grants wiring, remove
-/// wiring, everything — is what a freshly installed plugin gets too, rather
-/// than a second, drifting copy of this logic living in the install button's
-/// callback.
-fn build_plugin_row(
-    parent: &adw::PreferencesDialog,
-    plugin: &Plugin,
-    profile_dir: Option<&PathBuf>,
-    root: &Path,
-    group: &adw::PreferencesGroup,
-    tier: Tier,
-    consent: Option<&BuiltinConsent>,
-) -> adw::ExpanderRow {
-    let title = if plugin.manifest.name.is_empty() { plugin.manifest.id.clone() } else { plugin.manifest.name.clone() };
-    let id = plugin.manifest.id.clone();
-    let enabled = profile_dir.is_none_or(|dir| enablement::is_enabled(dir, &id));
+/// A failed plugin says so on its row, with a symbolic icon in the `error`
+/// class and an accessible label, as `set_tooltip_text` alone is not announced.
+fn failure_icon(profile_dir: &Path, id: &str) -> Option<gtk::Image> {
+    let failures = cordial_plugins::health::load(&cordial_plugins::health::path_in(profile_dir));
+    let failure = failures.get(id)?;
+    // An update waiting for approval (ADR-038) is not a failure: warning icon
+    // and no "Failed:".
+    let approval = cordial_plugins::health::is_approval_notice(&failure.message);
+    let warning =
+        gtk::Image::from_icon_name(if approval { "dialog-warning-symbolic" } else { "dialog-error-symbolic" });
+    warning.add_css_class(if approval { "warning" } else { "error" });
+    warning.set_tooltip_text(Some(&failure.message));
+    let label = if approval { failure.message.clone() } else { format!("Failed: {}", failure.message) };
+    warning.update_property(&[gtk::accessible::Property::Label(&label)]);
+    Some(warning)
+}
 
-    let expander = adw::ExpanderRow::builder()
-        .title(title.clone())
-        .subtitle(plugin_row_subtitle(plugin, profile_dir, enabled, tier))
+/// The small word at the end of a row that says where a plugin came from.
+fn row_tag(text: &str, class: &str) -> gtk::Label {
+    let tag = gtk::Label::new(Some(text));
+    tag.add_css_class(class);
+    tag.add_css_class("caption");
+    tag.set_valign(gtk::Align::Center);
+    tag
+}
+
+/// Ask, then uninstall. The box for the profile's own data is offered only when there is some.
+fn confirm_remove(
+    window: &adw::PreferencesDialog,
+    root: &Path,
+    id: &str,
+    title: &str,
+    profile_dir: Option<&Path>,
+    group: &adw::PreferencesGroup,
+    expander: &adw::ExpanderRow,
+) {
+    // What the profile keeps (settings, grants, off switch), which uninstalling
+    // does not touch. The plugin's own files go either way.
+    let footprint = profile_dir.map(|dir| plugin_data::footprint(dir, id)).unwrap_or_default();
+
+    let dialog = adw::AlertDialog::builder()
+        .heading(format!("Remove {title}?"))
+        .body(if footprint.is_empty() {
+            "Its files are deleted. This profile has nothing saved for it.".to_string()
+        } else {
+            "Its files are deleted. What you allowed it to do, and anything it saved, \
+             are kept for this profile — install it again later and it picks up where \
+             it left off."
+                .to_string()
+        })
         .build();
 
-    // **A plugin that failed says so on its own row**, or it looks exactly like
-    // one that works and has done nothing yet. As libadwaita documents it: a
-    // symbolic icon with the `error` style class. The icon also carries an
-    // accessible label, because `set_tooltip_text` alone is not announced.
-    if let Some(dir) = profile_dir {
-        let failures = cordial_plugins::health::load(&cordial_plugins::health::path_in(dir));
-        if let Some(failure) = failures.get(&id) {
-            // **An update waiting for approval is not a failure.** It is the
-            // reconciler declining to run a new version on a grant nobody
-            // gave it (ADR-038), and the way out is the switches below, so
-            // it gets the warning icon and no "Failed:" in front of it.
-            let approval = cordial_plugins::health::is_approval_notice(&failure.message);
-            let warning =
-                gtk::Image::from_icon_name(if approval { "dialog-warning-symbolic" } else { "dialog-error-symbolic" });
-            warning.add_css_class(if approval { "warning" } else { "error" });
-            warning.set_tooltip_text(Some(&failure.message));
-            let label = if approval { failure.message.clone() } else { format!("Failed: {}", failure.message) };
-            warning.update_property(&[gtk::accessible::Property::Label(&label)]);
-            expander.add_suffix(&warning);
-        }
-    }
+    // Only when there is something to delete.
+    let also_delete = (!footprint.is_empty()).then(|| {
+        let label = if footprint.bytes > 0 {
+            format!("Also delete its settings and permissions ({})", plugin_data::human_bytes(footprint.bytes))
+        } else {
+            // Grants and the off switch are entries in shared documents, so no
+            // size, rather than "0 bytes".
+            "Also delete its settings and permissions".to_string()
+        };
+        let check = gtk::CheckButton::with_label(&label);
+        // Off by default. The destructive half of a destructive dialog
+        // does not get to be pre-ticked.
+        check.set_active(false);
+        check.set_tooltip_text(Some("Installing it again will ask for permission from scratch."));
+        check.set_margin_top(6);
+        dialog.set_extra_child(Some(&check));
+        check
+    });
+    offer_destructive(&dialog, "remove", "Remove");
 
-    // A freshly installed plugin has never been granted anything (ADR-003's
-    // default deny), so this button is reachable — and needed — the moment
-    // the row appears, not only after a page reload.
-    //
-    // Not offered on a built-in one. Its directory is installed alongside the
-    // binary and is not the user's to delete; a Remove that failed with a
-    // permission error would be a control that looks live and refuses, and the
-    // thing the user actually wants there is the switch below.
-    if tier == Tier::BuiltIn {
-        let tag = gtk::Label::new(Some("Built-in"));
-        tag.add_css_class("dim-label");
-        tag.add_css_class("caption");
-        tag.set_valign(gtk::Align::Center);
-        expander.add_suffix(&tag);
-    }
-    // Marked as what it is, in words: a development folder is not installed
-    // anywhere, and a row that looked like the installed ones beside it would
-    // suggest an uninstall and an update that do not exist.
-    if tier == Tier::Development {
-        let tag = gtk::Label::new(Some("Development"));
-        tag.add_css_class("accent");
-        tag.add_css_class("caption");
-        tag.set_valign(gtk::Align::Center);
-        expander.add_suffix(&tag);
-    }
-    // The gear, only when the plugin declares something to configure (ADR-020),
-    // and before Remove so the destructive control is furthest away. `parent` is
-    // the `AdwPreferencesDialog` itself: it is not a `GtkWindow`, and a
-    // downcast that failed would drop the gear from every row without an error.
-    {
-        let window = parent.clone();
-        // `false`: Cordial has no plugin update detection, so nothing can
-        // truthfully ask for the accent-coloured gear yet. Passing the literal
-        // rather than omitting the argument keeps the state visible at the one
-        // call site that will have to change when updates land.
-        if let Some(gear) = cordial_shell::plugin_preferences::gear_for(&window, plugin, profile_dir, false) {
-            expander.add_suffix(&gear);
-        }
-    }
-
-    let remove = gtk::Button::from_icon_name("user-trash-symbolic");
-    remove.set_valign(gtk::Align::Center);
-    remove.add_css_class("flat");
-    remove.set_tooltip_text(Some("Remove this plugin"));
-    if tier == Tier::User {
-        expander.add_suffix(&remove);
-    }
-    {
-        let window = parent.clone();
-        let root = root.to_path_buf();
-        let id = id.clone();
-        let title = title.clone();
-        let group = group.clone();
-        let expander = expander.clone();
-        let window = window.clone();
-        let profile_dir_for_remove = profile_dir.cloned();
-        remove.connect_clicked(move |_| {
-            // What the *profile* remembers, which uninstalling does not touch:
-            // the settings chosen, the capabilities allowed, whether it was
-            // switched off. The plugin's own files -- manifest, entry module,
-            // assets, the flag layer it wrote -- all live in its installed
-            // directory and go with it either way, so none of them are counted
-            // here and none of them are what this checkbox is about.
-            let footprint =
-                profile_dir_for_remove.as_ref().map(|dir| plugin_data::footprint(dir, &id)).unwrap_or_default();
-
-            let dialog = adw::AlertDialog::builder()
-                .heading(format!("Remove {title}?"))
-                .body(if footprint.is_empty() {
-                    "Its files are deleted. This profile has nothing saved for it.".to_string()
-                } else {
-                    "Its files are deleted. What you allowed it to do, and anything it saved, \
-                     are kept for this profile — install it again later and it picks up where \
-                     it left off."
-                        .to_string()
-                })
-                .build();
-
-            // Only when there is something to delete. A permanently unticked
-            // checkbox over nothing reads as a control that does not work,
-            // which is the same reason the gear above appears only for a
-            // plugin that declares preferences.
-            let also_delete = (!footprint.is_empty()).then(|| {
-                let label = if footprint.bytes > 0 {
-                    format!("Also delete its settings and permissions ({})", plugin_data::human_bytes(footprint.bytes))
-                } else {
-                    // Grants and the off switch are single entries in documents
-                    // shared by every plugin, so they weigh nothing worth
-                    // quoting -- and a "0 bytes" on the label would read as
-                    // "this does nothing".
-                    "Also delete its settings and permissions".to_string()
-                };
-                let check = gtk::CheckButton::with_label(&label);
-                // Off by default. The destructive half of a destructive dialog
-                // does not get to be pre-ticked.
-                check.set_active(false);
-                check.set_tooltip_text(Some("Installing it again will ask for permission from scratch."));
-                check.set_margin_top(6);
-                dialog.set_extra_child(Some(&check));
-                check
-            });
-            dialog.add_response("cancel", "Cancel");
-            dialog.add_response("remove", "Remove");
-            dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
-            dialog.set_default_response(Some("cancel"));
-            dialog.set_close_response("cancel");
-
-            let root = root.clone();
-            let id = id.clone();
-            let group = group.clone();
-            let expander = expander.clone();
-            let profile_for_forget = profile_dir_for_remove.clone();
-            dialog.connect_response(None, move |_, response| {
-                if response == "remove" {
-                    let forget = also_delete.as_ref().is_some_and(|c| c.is_active());
-                    match remove_plugin(&root, &id, profile_for_forget.as_deref().filter(|_| forget)) {
-                        Ok(()) => group.remove(&expander),
-                        Err(e) => tracing::warn!(target: "plugins", "could not remove plugin {id}: {e}"),
-                    }
-                }
-            });
-            dialog.present(Some(&window));
-        });
-    }
-
-    // The switch that used to be the whole row is now one child row among
-    // several, so switching a plugin off sits beside — and does not
-    // disturb — the capability switches it does not revoke.
-    let enable_row = adw::SwitchRow::builder().title("Enabled").active(enabled).build();
-    // Nothing here can stop a plugin that is already running: the plugin host
-    // is not wired to a running client, and the shell is a separate process
-    // from the instance in any case. The page used to say so in a paragraph at
-    // the top of it; one line on the control it is about is where a user will
-    // actually meet it.
-    enable_row.set_subtitle("Takes effect the next time you press Play.");
-    {
-        let plugin = plugin.clone();
-        let dir = profile_dir.cloned();
-        let id = id.clone();
-        let expander = expander.clone();
-        on_switched(&enable_row, move |_, on| {
-            if let Some(dir) = &dir {
-                if let Err(e) = enablement::set_enabled(dir, &id, on) {
-                    // Reported rather than swallowed, and the row is put back
-                    // to what is actually on disk: a switch that stays where
-                    // the user left it while the file says otherwise is a lie
-                    // the user has no way to see.
-                    tracing::warn!(target: "plugins", "could not record that {id} is {}: {e}", if on { "on" } else { "off" });
-                    return false;
-                }
+    let root = root.to_path_buf();
+    let id = id.to_string();
+    let group = group.clone();
+    let expander = expander.clone();
+    let profile_for_forget = profile_dir.map(Path::to_path_buf);
+    dialog.connect_response(None, move |_, response| {
+        if response == "remove" {
+            let forget = also_delete.as_ref().is_some_and(|c| c.is_active());
+            match remove_plugin(&root, &id, profile_for_forget.as_deref().filter(|_| forget)) {
+                Ok(()) => group.remove(&expander),
+                Err(e) => tracing::warn!(target: "plugins", "could not remove plugin {id}: {e}"),
             }
-            refresh_plugin_subtitle(&expander, &plugin, dir.as_ref(), on, tier);
-            true
-        });
-    }
-    expander.add_row(&enable_row);
+        }
+    });
+    dialog.present(Some(window));
+}
 
-    // One switch per capability the plugin actually requested — offering
-    // one for something it never asked for would be a control with nothing
-    // to grant. Collected as they are built so a built-in's first-appearance
-    // consent prompt, in `consent`, can flip them on accept rather than duplicating
-    // the grant-and-refresh logic each one already carries in its own
-    // `on_switched` handler.
+/// One switch per capability the plugin requested. Collected so that a
+/// built-in's consent prompt (`consent`) can flip them and reuse each switch's
+/// `on_switched` handler.
+fn add_capability_rows(
+    expander: &adw::ExpanderRow,
+    enable_row: &adw::SwitchRow,
+    plugin: &Plugin,
+    profile_dir: Option<&PathBuf>,
+    tier: Tier,
+) -> Vec<(Capability, adw::SwitchRow)> {
+    let id = &plugin.manifest.id;
     let mut cap_rows: Vec<(Capability, adw::SwitchRow)> = Vec::new();
     if plugin.requested.is_empty() {
         expander.add_row(&adw::ActionRow::builder().title("Requests no capabilities").build());
     } else if let Some(dir) = profile_dir {
-        let granted_here = grants::load(&grants::path_in(dir)).get(&id).cloned().unwrap_or_default();
-        // Read once per row build, the same moment grants and enablement
-        // already are — see the Plugins page's own doc comment for why "as of
-        // when the window opened" is the posture every control here takes.
-        let refused_here = denials::load(&denials::path_in(dir)).get(&id).cloned().unwrap_or_default();
+        let granted_here = grants::load(&grants::path_in(dir)).get(id).cloned().unwrap_or_default();
+        // Read once per row build, when grants and enablement are.
+        let refused_here = denials::load(&denials::path_in(dir)).get(id).cloned().unwrap_or_default();
         for &cap in &plugin.requested {
             let cap_row = adw::SwitchRow::builder()
                 .title(cap.name())
@@ -405,7 +259,7 @@ fn build_plugin_row(
             cap_rows.push((cap, cap_row.clone()));
 
             let dir = dir.clone();
-            let id = id.clone();
+            let id = id.to_string();
             let plugin = plugin.clone();
             let expander = expander.clone();
             let enable_row = enable_row.clone();
@@ -415,14 +269,8 @@ fn build_plugin_row(
                     return false;
                 }
                 if on {
-                    // A denial recorded before this grant existed is no
-                    // longer telling the user anything true -- the plugin
-                    // will succeed the next time it asks -- so it is cleared
-                    // the moment the capability is, rather than left to
-                    // describe a state that has already changed underneath
-                    // it. Best effort: a row that fails to update its own
-                    // subtitle text is a cosmetic miss, not a reason to
-                    // refuse a grant that was otherwise recorded correctly.
+                    // A denial recorded before this grant is stale, so clear
+                    // it; best effort.
                     if let Err(e) = denials::clear(&denials::path_in(&dir), &id, cap) {
                         tracing::warn!(target: "plugins", "could not clear {id}'s recorded {} denial: {e}", cap.name());
                     }
@@ -443,6 +291,103 @@ fn build_plugin_row(
                 .build(),
         );
     }
+    cap_rows
+}
+
+/// One plugin's row: enable switch, a switch per requested capability, Remove.
+/// Shared with a freshly installed plugin so the wiring cannot drift.
+fn build_plugin_row(
+    parent: &adw::PreferencesDialog,
+    plugin: &Plugin,
+    profile_dir: Option<&PathBuf>,
+    root: &Path,
+    group: &adw::PreferencesGroup,
+    tier: Tier,
+    consent: Option<&BuiltinConsent>,
+) -> adw::ExpanderRow {
+    let title = if plugin.manifest.name.is_empty() { plugin.manifest.id.clone() } else { plugin.manifest.name.clone() };
+    let id = plugin.manifest.id.clone();
+    let enabled = profile_dir.is_none_or(|dir| enablement::is_enabled(dir, &id));
+
+    let expander = adw::ExpanderRow::builder()
+        .title(title.clone())
+        .subtitle(plugin_row_subtitle(plugin, profile_dir, enabled, tier))
+        .build();
+
+    if let Some(warning) = profile_dir.and_then(|dir| failure_icon(dir, &id)) {
+        expander.add_suffix(&warning);
+    }
+
+    // A built-in gets no Remove: its directory is not the user's to delete.
+    // Everything else gets it at once.
+    if tier == Tier::BuiltIn {
+        expander.add_suffix(&row_tag("Built-in", "dim-label"));
+    }
+    // Marked as what it is, in words: a development folder is not installed
+    // anywhere, and a row that looked like the installed ones beside it would
+    // suggest an uninstall and an update that do not exist.
+    if tier == Tier::Development {
+        expander.add_suffix(&row_tag("Development", "accent"));
+    }
+    // The gear only when there is something to configure (ADR-020), before
+    // Remove. `parent` is the `AdwPreferencesDialog`, not a `GtkWindow`; a
+    // failed downcast would silently drop the gear.
+    {
+        let window = parent.clone();
+        // `false`: there is no plugin update detection yet; this is the call to
+        // change when there is.
+        if let Some(gear) = cordial_shell::plugin_preferences::gear_for(&window, plugin, profile_dir, false) {
+            expander.add_suffix(&gear);
+        }
+    }
+
+    let remove = gtk::Button::from_icon_name("user-trash-symbolic");
+    remove.set_valign(gtk::Align::Center);
+    remove.add_css_class("flat");
+    remove.set_tooltip_text(Some("Remove this plugin"));
+    if tier == Tier::User {
+        expander.add_suffix(&remove);
+    }
+    {
+        let window = parent.clone();
+        let root = root.to_path_buf();
+        let id = id.clone();
+        let title = title.clone();
+        let group = group.clone();
+        let expander = expander.clone();
+        let profile_dir = profile_dir.cloned();
+        remove.connect_clicked(move |_| {
+            confirm_remove(&window, &root, &id, &title, profile_dir.as_deref(), &group, &expander);
+        });
+    }
+
+    // The switch that used to be the whole row is now one child row among
+    // several, so switching a plugin off sits beside — and does not
+    // disturb — the capability switches it does not revoke.
+    let enable_row = adw::SwitchRow::builder().title("Enabled").active(enabled).build();
+    // The shell cannot stop a plugin already running in an instance, so the
+    // control says when it applies.
+    enable_row.set_subtitle("Takes effect the next time you press Play.");
+    {
+        let plugin = plugin.clone();
+        let dir = profile_dir.cloned();
+        let id = id.clone();
+        let expander = expander.clone();
+        on_switched(&enable_row, move |_, on| {
+            if let Some(dir) = &dir {
+                if let Err(e) = enablement::set_enabled(dir, &id, on) {
+                    // Report, and put the row back to what is on disk.
+                    tracing::warn!(target: "plugins", "could not record that {id} is {}: {e}", if on { "on" } else { "off" });
+                    return false;
+                }
+            }
+            refresh_plugin_subtitle(&expander, &plugin, dir.as_ref(), on, tier);
+            true
+        });
+    }
+    expander.add_row(&enable_row);
+
+    let cap_rows = add_capability_rows(&expander, &enable_row, plugin, profile_dir, tier);
 
     // A built-in does not ask here. It registers, and the one object that
     // owns the question decides when to put it, for every built-in at once.
@@ -469,12 +414,8 @@ fn display_name(plugin: &Plugin) -> String {
     }
 }
 
-/// The Plugins page as [`build_plugins_page`] hands it back.
-///
-/// "Get Plugins" adds a row to the installed group when an install succeeds, and
-/// every group added afterwards has to be governed by the master switch too.
-/// Handing the group back keeps one `build_plugin_row` serving both, rather than
-/// a second row in the installer that drifts from it.
+/// What [`build_plugins_page`] hands back, so the install group can add rows
+/// through the same `build_plugin_row` under the same master switch.
 pub(super) struct PluginsPage {
     pub(super) page: adw::PreferencesPage,
     /// Holds installed and development plugins alike.
@@ -482,33 +423,106 @@ pub(super) struct PluginsPage {
     pub(super) master: adw::SwitchRow,
 }
 
-/// Make `group` follow the "Use Plugins" switch: insensitive whenever it is
-/// off, now and for any row added to the group later.
-///
-/// **A binding, not a closure that walks a list.** The switch used to grey two
-/// groups by calling `set_sensitive` on them from its own handler, and every
-/// group added to the page afterwards (installing from a file, the
-/// marketplace, the development folders, the runtime download) was left out
-/// because nobody remembered to extend the list: with plugins off, the page
-/// still offered to install one. Sensitivity is inherited by a group's rows,
-/// so governing the group covers a row added after the page is built.
+/// Make `group` follow "Use Plugins". A property binding rather than a handler
+/// walking a list, so rows added later are covered and no group is forgotten.
 fn govern(master: &adw::SwitchRow, group: &impl IsA<gtk::Widget>) {
     master.bind_property("active", group, "sensitive").sync_create().build();
 }
 
-/// "Plugins" — a master switch, then what is installed, modelled on GNOME's
-/// Extensions app.
-///
-/// Read from `manifest::discover` and the selected profile's own grants file,
-/// because grants are per profile (ADR-013).
-///
-/// The enable switch is kept by `cordial_plugins::enablement`, apart from the
-/// grants: disabling must not revoke, or people would leave a suspect plugin
-/// enabled to avoid approving it all again. It takes effect at the next launch
-/// and the page says so.
-///
-/// With the master switch off everything greys out rather than disappearing, so
-/// what is installed can still be seen.
+/// The Deno runtime row, shown only when it is missing. Fedora and Debian have
+/// no package and the Flatpak cannot use the host's, so for most installs this
+/// is the only way a plugin runs (`cordial_update::deno`).
+fn deno_group() -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title("Plugin runtime").build();
+    let row = adw::ActionRow::builder()
+        .title("Deno is not installed")
+        .subtitle("Plugins are Deno programs. Cordial can fetch it, about 39 MB, once.")
+        .build();
+    let button = suffix_button(&row, "Download");
+    button.add_css_class("suggested-action");
+    group.add(&row);
+    let row_for_click = row.clone();
+    button.connect_clicked(move |button| {
+        let Some(dir) = cordial_plugins::sandbox::managed_deno_dir() else {
+            row_for_click.set_subtitle("There is no data directory to install into.");
+            return;
+        };
+        button.set_sensitive(false);
+        // On this thread, pumping the main context from the progress callback:
+        // the window keeps drawing without a worker and a second state machine.
+        let row = row_for_click.clone();
+        let mut progress = move |done: u64, total: Option<u64>| {
+            const MB: u64 = 1024 * 1024;
+            row.set_subtitle(&match total {
+                Some(t) if t > 0 => format!("Downloading — {} of {} MB", done / MB, t / MB),
+                _ => format!("Downloading — {} MB", done / MB),
+            });
+            let ctx = glib::MainContext::default();
+            for _ in 0..16 {
+                if !ctx.iteration(false) {
+                    break;
+                }
+            }
+        };
+        match cordial_update::deno::install(&dir, &mut progress) {
+            Ok(path) => {
+                row_for_click.set_title("Deno is installed");
+                row_for_click.set_subtitle(&format!(
+                    "{}. A running client starts the plugins that were waiting for it within a few seconds; no restart needed.",
+                    path.display()
+                ));
+                button.set_visible(false);
+            }
+            Err(why) => {
+                // Named, not "download failed": the reasons are a refused
+                // URL, a hash that did not match and no disk, and they
+                // want different things done about them.
+                row_for_click.set_subtitle(&format!("Could not install it — {why}"));
+                button.set_sensitive(true);
+            }
+        }
+    });
+    group
+}
+
+/// The plugins shipped with Cordial, and the one question asked about all of them at once.
+fn builtin_group(
+    parent: &adw::PreferencesDialog,
+    master: &adw::SwitchRow,
+    system: &[Plugin],
+    system_root: &Path,
+    profile_dir: Option<&PathBuf>,
+) -> adw::PreferencesGroup {
+    let builtin_group = adw::PreferencesGroup::builder().title("Built-In").build();
+    let consent = BuiltinConsent::new(parent, master, profile_dir);
+    if system.is_empty() {
+        // Said rather than left as an empty group, and said without naming the
+        // path: a user who has never installed Cordial from a package has no
+        // built-in plugins and does not need to know where they would live.
+        builtin_group.add(&adw::ActionRow::builder().title("None").build());
+    } else {
+        for plugin in system {
+            let row = build_plugin_row(
+                parent,
+                plugin,
+                profile_dir,
+                system_root,
+                &builtin_group,
+                Tier::BuiltIn,
+                Some(&consent),
+            );
+            builtin_group.add(&row);
+        }
+    }
+    consent.wire(parent);
+    builtin_group
+}
+
+/// "Plugins": a master switch, then what is installed, from
+/// `manifest::discover` and this profile's grants (ADR-013). Disabling is kept
+/// apart (`cordial_plugins::enablement`) so it revokes nothing, or people would
+/// leave a suspect plugin on to avoid approving it again. With the master off
+/// everything greys out rather than disappearing.
 pub(super) fn build_plugins_page(
     parent: &adw::PreferencesDialog,
     config: Rc<RefCell<ShellConfig>>,
@@ -525,19 +539,12 @@ pub(super) fn build_plugins_page(
     let (system, user, shadowed) = discover_tiers(&system_root, &root);
 
     let profile_name = config.borrow().profile.clone();
-    // A profile whose name will not resolve has no grants and no enablement
-    // file to read, and the page still has to render. `None` here means every
-    // row shows nothing allowed, which is what such a profile would in fact
-    // give a plugin.
+    // An unresolvable profile name has no grants, so every row shows nothing
+    // allowed.
     let profile_dir = cordial_shell::profile::dir(&profile_name).ok();
 
-    // ---- the master switch ------------------------------------------------
-    // Named on the page, because permissions are per profile and the page gave
-    // no sign of which one it meant. Somebody who allowed FPS Flex everything
-    // it asked for under one profile, then opened this window under another,
-    // was told "you have not allowed it to do anything yet" -- true, and
-    // indistinguishable from the grant having failed. Grants stopped being
-    // global on purpose; saying so costs one line.
+    // The master switch. The page names the profile, as grants are per profile
+    // and another profile would look like a failed grant.
     let master_group = adw::PreferencesGroup::builder()
         .description(format!(
             "What you allow here applies to the {profile_name} profile. Other profiles decide separately."
@@ -554,109 +561,16 @@ pub(super) fn build_plugins_page(
     master_group.add(&master);
     page.add(&master_group);
 
-    // ---- the interpreter, when the host has none ---------------------------
-    //
-    // **Shown only when it is missing**, because a row that is always there
-    // asking you to download something is noise on every other machine. Arch
-    // packages `deno`, as an optional dependency of Cordial; Fedora and Debian have
-    // no such package, and inside the Flatpak there is no host to install one
-    // on at all -- so for most installs this row is the only route a plugin
-    // has to ever run. See `cordial_update::deno`.
     if !cordial_plugins::sandbox::interpreter_present() {
-        let group = adw::PreferencesGroup::builder().title("Plugin runtime").build();
-        let row = adw::ActionRow::builder()
-            .title("Deno is not installed")
-            .subtitle("Plugins are Deno programs. Cordial can fetch it, about 39 MB, once.")
-            .build();
-        let button = gtk::Button::with_label("Download");
-        button.add_css_class("suggested-action");
-        button.set_valign(gtk::Align::Center);
-        row.add_suffix(&button);
-        group.add(&row);
+        let group = deno_group();
         govern(&master, &group);
         page.add(&group);
-
-        let row_for_click = row.clone();
-        button.connect_clicked(move |button| {
-            let Some(dir) = cordial_plugins::sandbox::managed_deno_dir() else {
-                row_for_click.set_subtitle("There is no data directory to install into.");
-                return;
-            };
-            button.set_sensitive(false);
-            // **On this thread, pumping, rather than on a worker.**
-            // `install.rs` states the house position for the 115 MB engine
-            // extraction: the calling thread is the one GTK draws on, and a
-            // worker plus the two states it needs costs more than the freeze
-            // -- "if that stops being true, this is the place to move". A
-            // network download of 39 MB does cross that line for *progress*,
-            // because it is seconds on this connection and minutes on a bad
-            // one, but not for a worker: pumping the main context from inside
-            // the progress callback keeps the window drawing without a second
-            // state machine to get wrong.
-            let row = row_for_click.clone();
-            let mut progress = move |done: u64, total: Option<u64>| {
-                const MB: u64 = 1024 * 1024;
-                row.set_subtitle(&match total {
-                    Some(t) if t > 0 => format!("Downloading — {} of {} MB", done / MB, t / MB),
-                    _ => format!("Downloading — {} MB", done / MB),
-                });
-                let ctx = glib::MainContext::default();
-                for _ in 0..16 {
-                    if !ctx.iteration(false) {
-                        break;
-                    }
-                }
-            };
-            match cordial_update::deno::install(&dir, &mut progress) {
-                Ok(path) => {
-                    row_for_click.set_title("Deno is installed");
-                    row_for_click.set_subtitle(&format!(
-                        "{}. A running client starts the plugins that were waiting for it within a few seconds; no restart needed.",
-                        path.display()
-                    ));
-                    button.set_visible(false);
-                }
-                Err(why) => {
-                    // Named, not "download failed": the reasons are a refused
-                    // URL, a hash that did not match and no disk, and they
-                    // want different things done about them.
-                    row_for_click.set_subtitle(&format!("Could not install it — {why}"));
-                    button.set_sensitive(true);
-                }
-            }
-        });
     }
 
-    // ---- built-in ---------------------------------------------------------
-    let builtin_group = adw::PreferencesGroup::builder().title("Built-In").build();
-    let consent = BuiltinConsent::new(parent, &master, profile_dir.as_ref());
-    if system.is_empty() {
-        // Said rather than left as an empty group, and said without naming the
-        // path: a user who has never installed Cordial from a package has no
-        // built-in plugins and does not need to know where they would live.
-        builtin_group.add(&adw::ActionRow::builder().title("None").build());
-    } else {
-        for plugin in &system {
-            let row = build_plugin_row(
-                parent,
-                plugin,
-                profile_dir.as_ref(),
-                &system_root,
-                &builtin_group,
-                Tier::BuiltIn,
-                Some(&consent),
-            );
-            builtin_group.add(&row);
-        }
-    }
-    consent.wire(parent);
+    let builtin_group = builtin_group(parent, &master, &system, &system_root, profile_dir.as_ref());
 
-    // ---- user-installed, and the folders being developed ------------------
-    //
-    // One list. A plugin loaded from a working folder has a switch, permissions
-    // and a health line like any other, and a person looking for it does not
-    // know it is kept somewhere different. It sits after the installed ones and
-    // says "Development" on its row.
+    // One list: a development plugin looks like any other, marked
+    // "Development", after the installed ones.
     let user_group = adw::PreferencesGroup::builder().title("Installed").build();
     let taken: BTreeSet<String> = system.iter().chain(user.iter()).map(|p| p.manifest.id.clone()).collect();
     let development = cordial_shell::plugin_listing::dev_entries(&config.borrow().unpacked_plugins, &taken);
@@ -678,11 +592,8 @@ pub(super) fn build_plugins_page(
         }
     }
 
-    // A user plugin that was dropped for sharing a built-in id is the one thing
-    // on this page a user cannot see the cause of: the plugin is on disk, it
-    // parses, and it is simply not in either list. `flags::collect` reports the
-    // same collision on stdout, which is no use to somebody in a settings
-    // window.
+    // A user plugin dropped for sharing a built-in id would otherwise vanish
+    // with no visible reason.
     for id in &shadowed {
         user_group.add(
             &adw::ActionRow::builder()
@@ -703,10 +614,8 @@ pub(super) fn build_plugins_page(
         on_switched(&master, move |_, on| {
             if let Some(dir) = &dir {
                 if let Err(e) = enablement::set_plugins_allowed(dir, on) {
-                    // Put back to what is on disk, the same posture the
-                    // per-plugin switch takes: a switch resting somewhere the
-                    // file disagrees with is a lie the user cannot see. The
-                    // groups follow the switch, so they are put back with it.
+                    // Put the switch, and so the groups, back to what is on
+                    // disk.
                     tracing::warn!(target: "plugins", "could not record that plugins are {}: {e}", if on { "on" } else { "off" });
                     return false;
                 }
@@ -722,10 +631,8 @@ pub(super) fn build_plugins_page(
     PluginsPage { page, installed: user_group, master }
 }
 
-/// Uninstall `id`, and then delete what the profile `forget_in` keeps for it.
-///
-/// In that order, and only after a success: a plugin that could not be deleted
-/// is still installed, and must not lose its settings and permissions.
+/// Uninstall `id`, then, only on success, delete what the profile `forget_in`
+/// keeps for it: a plugin still installed must keep its settings and grants.
 fn remove_plugin(root: &Path, id: &str, forget_in: Option<&Path>) -> Result<(), String> {
     unpack::uninstall(root, id)?;
     if let Some(Err(e)) = forget_in.map(|dir| plugin_data::forget(dir, id)) {
@@ -760,10 +667,7 @@ mod tests {
         std::fs::remove_dir_all(&scratch).unwrap();
     }
 
-    /// A manifest built for this test and nowhere near the UI. The distinction
-    /// matters here more than it usually would: a fixture that could reach the
-    /// plugins page is how that page came to be listing software nobody had
-    /// installed, requesting capabilities nobody had granted.
+    /// A manifest for tests only, so no fixture can reach the plugins page.
     pub(super) fn fixture(json: &str) -> Plugin {
         manifest::parse(json, std::path::Path::new("/fixture")).expect("well-formed test manifest")
     }
@@ -774,10 +678,8 @@ mod tests {
 
     #[test]
     fn a_plugin_with_nothing_approved_is_not_described_as_off() {
-        // The state the owner asked not to be collapsed into "off": installed,
-        // switched on, and inert because ADR-003 starts everything at nothing.
-        // A user in this state has to be told to approve something, not to
-        // toggle a switch that is already where they want it.
+        // Installed, on and granted nothing (ADR-003) must say to approve
+        // something, not look switched off.
         let plugin = fixture(r#"{"id":"p","name":"P","entry":"main.ts","capabilities":["flags.read"]}"#);
         let summary = capability_summary(&plugin, None, true);
         assert!(summary.starts_with("On"), "{summary}");
@@ -813,11 +715,8 @@ mod tests {
 
     #[test]
     fn every_capability_has_a_description_a_user_could_read() {
-        // `capability_description` is matched exhaustively over
-        // `Capability`, so the compiler already refuses a variant added there
-        // and missed here — this is the other half: that no arm quietly
-        // returns an empty or placeholder string a real checkbox would show
-        // blank.
+        // The compiler makes the match exhaustive; this checks that no arm
+        // returns an empty string.
         for cap in Capability::all() {
             let text = capability_description(*cap);
             assert!(!text.trim().is_empty(), "{cap} has no description");
@@ -827,11 +726,8 @@ mod tests {
 
     #[test]
     fn a_user_plugin_may_not_shadow_a_built_in_one_and_the_page_can_say_which() {
-        // The rule `flags::collect` enforces on the flag layers, enforced the
-        // same way on what the window lists -- and, unlike `collect`, reported
-        // somewhere the person affected will see it. A user plugin that simply
-        // vanished from the list is indistinguishable from one that failed to
-        // install.
+        // The rule of `flags::collect`, reported where the person affected sees
+        // it.
         let root = std::env::temp_dir().join("cordial-settings-tiers-test");
         let _ = std::fs::remove_dir_all(&root);
         let system = root.join("system");

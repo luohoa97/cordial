@@ -1,16 +1,12 @@
 // PipeWire, without `libpipewire` ever appearing in `DT_NEEDED`.
 //
-// Two separate "optional" decisions are stacked here:
+// Optional twice. At compile time `CMakeLists.txt` defines
+// `CORDIAL_HAVE_PIPEWIRE` only if the headers are found, else this compiles to
+// the fallback at the bottom. At run time every function is `dlsym`'d through
+// `load_library()`, and a missing one means "no audio", not a failure to start.
 //
-// 1. **Compile time.** `CMakeLists.txt` defines `CORDIAL_HAVE_PIPEWIRE` only if
-// `pkg_check_modules` finds `libpipewire-0.3` and `spa-0.2`. Otherwise this file
-// compiles to the fallback at the bottom. 2. **Run time.** `libpipewire-0.3.so` is
-// never linked: every function is `dlsym`'d through `load_library()`, and a
-// missing one means "no audio" rather than a failure to start.
-//
-// `pw_core_add_listener`, `pw_core_sync` and friends are `static inline` and
-// dispatch through a method table in the object, so only the functions that
-// construct objects are looked up by name.
+// `pw_core_add_listener`, `pw_core_sync` and friends are `static inline`, so
+// only the functions that construct objects are looked up by name.
 
 #include "pipewire_backend.h"
 #include "cordial_log.h"
@@ -48,10 +44,8 @@ namespace {
 
 // ----------------------------------------------------------------- library
 
-/// Every libpipewire-0.3 entry point this file calls, resolved by name at
-/// run time. Grouped as plain fields rather than looked up per call: a
-/// missing symbol is discovered once, at `load_library()`, rather than as a
-/// null-pointer call partway through a stream's lifetime.
+/// Every libpipewire-0.3 entry point this file calls, resolved by name once, so
+/// a missing symbol is found at `load_library()` rather than mid-stream.
 struct Library {
     void* handle = nullptr;
 
@@ -87,12 +81,8 @@ struct Library {
     int (*stream_update_params)(pw_stream*, const spa_pod**, uint32_t);
     uint32_t (*stream_get_node_id)(pw_stream*);
 
-    // Device enumeration only. The registry and metadata objects it walks are
-    // reached through `pw_core_get_registry` / `pw_registry_bind`, which are
-    // static inline (see the file header on the third category), but the
-    // proxies they hand back are real objects that need a real, exported
-    // destructor — and enumeration runs every time Roblox asks for the device
-    // list, so leaking one per call would be a leak per device-picker open.
+    // For device enumeration, which runs every time Roblox asks for the device
+    // list, so the registry and metadata proxies have to be destroyed.
     void (*proxy_destroy)(pw_proxy*);
 };
 
@@ -158,20 +148,11 @@ bool load_library() {
 
 // ------------------------------------------------------------------ session
 
-/// One PipeWire connection for the whole process, matching how Roblox itself
-/// only ever creates one OpenSL engine. Never torn down: it lives exactly as
-/// long as `cordial_liblog`'s other process-lifetime state (bionic's TLS,
-/// the linker's loaded-library table) does.
+/// One PipeWire connection for the whole process, never torn down.
 ///
-/// The core listener and its round-trip state are *members* rather than the
-/// locals they used to be, and that is a correctness fix, not tidying.
-/// `pw_core_add_listener` links the `spa_hook` it is given into a list the
-/// core keeps and dereferences on every later core event; the previous
-/// revision passed a hook that lived on `connect_session`'s stack and never
-/// removed it, so the list held a pointer into a frame that had returned.
-/// Nothing had noticed because nothing ever issued a second `pw_core_sync` —
-/// device enumeration is the first thing to do so, and it turned a latent
-/// dangling pointer into one that would actually be called.
+/// The core listener and its round-trip state must stay *members*:
+/// `pw_core_add_listener` links the `spa_hook` into a list the core dereferences
+/// on every later event, so a hook on the stack would dangle.
 struct Session {
     pw_thread_loop* loop = nullptr;
     pw_context* context = nullptr;
@@ -279,15 +260,10 @@ void retry_session(void* data, uint64_t) {
     s->pending_seq = pw_core_sync(core, PW_ID_CORE, 0);
 }
 
-/// Blocks until the server has answered a `pw_core_sync`, i.e. until every
-/// request issued before it has been processed and every event it produced
-/// has been delivered. Must be called with `loop` locked.
-///
-/// Three seconds, matching `connect_session`: a session that cannot answer a
-/// local socket round trip in that time is not one worth making Roblox wait
-/// on. False means the answer never came, and every caller treats that as
-/// "report what was gathered so far" rather than retrying — a wedged daemon
-/// does not become unwedged by being asked twice.
+/// Blocks until the server has answered a `pw_core_sync`, so every earlier
+/// request is processed and its events delivered. Must be called with `loop`
+/// locked. Gives up after three seconds, as `connect_session` does; callers
+/// then report what they have rather than retry.
 bool round_trip(Session* s) {
     // Nothing would answer, and `pending_seq` belongs to the reconnect.
     if (s->lost) return false;
@@ -300,12 +276,9 @@ bool round_trip(Session* s) {
     return s->sync_done;
 }
 
-/// Connects and round-trips once. A `pw_context_connect` that returns a
-/// non-null `pw_core` only proves a socket was opened — a stale
-/// `PIPEWIRE_RUNTIME_DIR` pointing at a dead socket directory, or a daemon
-/// that accepted the connection but is wedged, both get this far. The
-/// `pw_core_sync`/`done` round trip is what actually proves someone is home;
-/// see the "Degrade honestly" requirement this exists to satisfy.
+/// Connects and round-trips once. A non-null `pw_core` only proves a socket
+/// opened (a dead `PIPEWIRE_RUNTIME_DIR` or a wedged daemon get that far); the
+/// sync round trip proves someone is there.
 Session* connect_session(bool first_attempt) {
     // Once, and the answer kept: a library that is not installed does not
     // appear later in the same process, and each attempt would print the same
@@ -345,14 +318,9 @@ Session* connect_session(bool first_attempt) {
 
     pw_core* core = g_lib.context_connect(context, nullptr, 0);
     if (!core) {
-        // **Not an error, and not worded as one.** PipeWire is the first thing
-        // asked when nobody named a backend, so on a PulseAudio-only machine
-        // this is the expected answer, and it used to print "E/ ... no audio
-        // output" two lines above a working "host backend: pulse" (#104). Whether
-        // there is audio is `cordial_audio_backend_announce`'s verdict, made
-        // after every backend has been asked; this line only records that
-        // PipeWire did not answer. Printed for the first attempt only, since a
-        // later one is the same answer a few seconds on.
+        // **Not an error, and not worded as one**: on a PulseAudio-only machine
+        // this is expected (#104). Whether there is audio is
+        // `cordial_audio_backend_announce`'s verdict. First attempt only.
         if (first_attempt) {
             cordial_logf(CORDIAL_LOG_INFO, "audio",
                 "PipeWire: no session reachable (is a PipeWire "
@@ -366,10 +334,8 @@ Session* connect_session(bool first_attempt) {
         return nullptr;
     }
 
-    // Built before the listener is registered, and never freed, because the
-    // core keeps a pointer to `session->core_listener` for as long as the
-    // connection lives. See the Session comment on why that used to be a
-    // stack local and why it must not be.
+    // Built before the listener is registered and never freed: the core keeps a
+    // pointer to `session->core_listener` while connected.
     auto* session = new Session();
     session->loop = loop;
     session->context = context;
@@ -402,19 +368,8 @@ Session* connect_session(bool first_attempt) {
         return nullptr;
     }
 
-    // **What this line may say is what just happened, and no more.** It used to
-    // finish "OpenSL ES audio players will play through it", tagged
-    // `Cordial-OpenSLES`, and both halves were wrong on most runs: this session
-    // is the one shared session, `pipewire_available()` is what
-    // `supportsAAudio()` and the device enumeration in `audio_classes.cpp` both
-    // ask, and either of those brings it up. So a run that had selected AAudio
-    // and would never call `slCreateEngine` printed a promise about OpenSL ES
-    // two lines under "audio backend: aaudio", which is exactly the kind of
-    // reading that has to be believed before it can be checked.
-    //
-    // Nothing is lost by dropping the promise: which backend is in use is
-    // announced by `cordial_audio_backend_announce` on its own line, from the
-    // place that actually decides it.
+    // Say only what happened: AAudio and device enumeration bring this shared
+    // session up too, and which backend is in use is announced elsewhere.
     cordial_logf(CORDIAL_LOG_DEBUG, "audio",
         "PipeWire session reachable: the client library loaded "
         "and a core round trip completed. This one session is shared by every audio path "
@@ -422,10 +377,9 @@ Session* connect_session(bool first_attempt) {
     return session;
 }
 
-/// How long a failed connection is remembered before the next caller tries
-/// again. Long enough that a daemon which hangs for three seconds a try is not
-/// asked on every call; short enough that one which was merely slow to start at
-/// login is picked up while the player is still in the same session.
+/// How long a failed connection is remembered. Long enough not to ask a wedged
+/// daemon (three seconds a try) on every call, short enough to pick up one that
+/// was slow to start at login.
 constexpr std::chrono::seconds kSessionRetryAfter{5};
 
 Session* get_session() {
@@ -437,11 +391,8 @@ Session* get_session() {
 // -------------------------------------------------------------- PCM format
 
 /// `SLDataFormat_PCM`'s `bitsPerSample`/`containerSize` pair maps onto SPA's
-/// separate "packed width" formats rather than a single format plus a
-/// padding flag, so this is a lookup rather than arithmetic. Combinations
-/// this backend has not needed to describe (20- and 28-bit containers exist
-/// in the OpenSL ES spec, but neither Android nor Roblox use them) fail
-/// rather than being rounded to the nearest thing that compiles.
+/// packed-width formats. Unsupported combinations (20- and 28-bit containers,
+/// which Android does not use) fail rather than round.
 bool map_format(uint32_t bits_per_sample, uint32_t container_bits, bool big_endian,
                 spa_audio_format& out) {
     if (bits_per_sample == 8 && container_bits == 8) {
@@ -469,14 +420,9 @@ bool map_format(uint32_t bits_per_sample, uint32_t container_bits, bool big_endi
 
 } // namespace
 
-/// The same job for AAudio's much smaller format set. `bits`/`is_float`
-/// describe one `aaudio_format_t`; `aaudio.cpp` does the enum-to-pair
-/// translation so that Android's vocabulary stays in the file that speaks
-/// Android, exactly as `DeviceInfo` above keeps it out of this one.
-///
-/// Little-endian only, and that is not a gap: this backend exists to run
-/// Android x86-64 code on a desktop x86-64, and both ends of that are
-/// little-endian. A big-endian host would need the whole tree ported first.
+/// The same for AAudio's smaller format set; `aaudio.cpp` translates the enum,
+/// keeping Android's vocabulary there. Little-endian only, as x86-64 is at both
+/// ends.
 bool map_aaudio_format(uint32_t sample_bits, bool is_float, spa_audio_format& out) {
     if (is_float) {
         if (sample_bits == 32) {
@@ -493,11 +439,8 @@ bool map_aaudio_format(uint32_t sample_bits, bool is_float, spa_audio_format& ou
     }
 }
 
-/// The inverse, for reporting back what PipeWire actually negotiated.
-/// Returns false for a format this bridge cannot describe to the engine,
-/// which the caller must treat as a failed open rather than rounding to
-/// something nearby — the engine reads these numbers and lays its mixer out
-/// against them.
+/// The inverse, for reporting what PipeWire negotiated. False must be treated as
+/// a failed open, not rounded: the engine lays its mixer out against these.
 bool describe_format(uint32_t spa_format, uint32_t& sample_bits, bool& is_float) {
     switch (spa_format) {
     case SPA_AUDIO_FORMAT_S16_LE: sample_bits = 16; is_float = false; return true;
@@ -529,11 +472,8 @@ uint32_t fill_pcm(std::deque<PendingBuffer>& pending, uint8_t* dst, uint32_t wan
             pending.pop_front();
         }
     }
-    // Roblox has not kept the queue fed if this is nonzero. Silence, not
-    // whatever this buffer held last cycle: pw_stream reuses its buffer
-    // pool, so leaving the tail alone would replay stale audio on a loop —
-    // which is exactly how a silent gap turns into an audible tone —
-    // instead of producing the gap an underrun actually is.
+    // Silence, not last cycle's contents: `pw_stream` reuses its buffer pool, so
+    // a stale tail replays as a tone instead of an underrun's gap.
     uint32_t padded = want - filled;
     if (padded != 0) {
         std::memset(dst + filled, 0, padded);
@@ -545,10 +485,8 @@ uint32_t fill_pcm(std::deque<PendingBuffer>& pending, uint8_t* dst, uint32_t wan
 
 namespace {
 
-/// `CORDIAL_LOG=audio=trace` prints a running tally every second: buffers
-/// enqueued, buffers drained, and how many frames were silence-padded for
-/// lack of a fed queue. Off by default — this is a diagnostic for chasing a
-/// stalled or underrunning stream, not routine output.
+/// `CORDIAL_LOG=audio=trace` prints a tally each second: buffers enqueued and
+/// drained, and frames silence-padded.
 bool trace_audio_enabled() {
     static const bool enabled = cordial_log_enabled(CORDIAL_LOG_TRACE, "audio");
     return enabled;
@@ -607,10 +545,8 @@ struct PlaybackStream::Impl : LiveStream {
 
         DrainCallback cb;
         void* user;
-        // Contexts of buffers this cycle fully drained. The callback for each
-        // fires after `mutex` is released — see the header comment on why:
-        // the ordinary OpenSL pattern is to re-enqueue the next buffer from
-        // inside this callback, which would deadlock against its own lock.
+        // The callbacks fire after `mutex` is released: the ordinary OpenSL
+        // pattern re-enqueues from inside one.
         std::vector<void*> drained;
         uint32_t padded;
         {
@@ -665,17 +601,10 @@ struct PlaybackStream::Impl : LiveStream {
 
 namespace {
 
-/// Pulls the `"name"` string out of a `default` metadata value, which
-/// WirePlumber writes as the JSON object `{"name":"alsa_output.pci-..."}`.
-///
-/// Deliberately a scan for one key rather than a JSON parser. SPA ships one
-/// (`spa/utils/json.h`) but its API has moved between the versions this file
-/// has to compile against, and the alternative — vendoring a parser to read a
-/// single string out of a document PipeWire itself generates from a fixed
-/// template — is a great deal of surface for no additional truth. An
-/// unrecognised shape returns empty, which the caller reads as "no default
-/// known" and reports no default at all; that is the honest degradation, and
-/// it is visible (no device is marked default) rather than silent.
+/// The `"name"` string of a `default` metadata value, which WirePlumber writes
+/// as `{"name":"alsa_output.pci-..."}`. A scan, not SPA's JSON parser, whose API
+/// differs between the versions built against. An unrecognised shape returns
+/// empty, and no device is marked default.
 std::string metadata_value_name(const char* value) {
     if (!value) return {};
     const std::string v(value);
@@ -697,10 +626,9 @@ const char* dict_get(const spa_dict* props, const char* key) {
     return v;
 }
 
-/// What one registry walk collected. Lives on the enumerating thread's stack
-/// with the loop locked throughout, so no lock of its own: PipeWire delivers
-/// every event below on the loop thread, and the loop thread is blocked
-/// inside `round_trip` waiting for us for the whole time these fire.
+/// What one registry walk collected. No lock: it lives on the enumerating
+/// thread's stack, which holds the loop lock and waits in `round_trip` while the
+/// loop thread delivers these events.
 struct RegistryScan {
     std::vector<DeviceInfo> devices;
     uint32_t default_metadata_id = SPA_ID_INVALID;
@@ -752,11 +680,9 @@ std::vector<DeviceInfo> enumerate_devices() {
         if (!media_class) return;
         const bool sink = std::strcmp(media_class, "Audio/Sink") == 0;
         const bool source = std::strcmp(media_class, "Audio/Source") == 0;
-        // Audio/Duplex, Audio/Source/Virtual, Stream/Output/Audio and the rest
-        // are deliberately not reported. A monitor or another application's
-        // playback stream is not a device the user would recognise in a picker,
-        // and Roblox offering to record from Cordial's own output would be a
-        // surprising thing to hand someone.
+        // Monitors, virtual sources and other applications' streams are not
+        // devices a user would recognise, and offering to record Cordial's own
+        // output would be surprising.
         if (!sink && !source) return;
 
         DeviceInfo d;
@@ -777,10 +703,8 @@ std::vector<DeviceInfo> enumerate_devices() {
     // arbitrary sleep hoping the list has settled.
     const bool listed = round_trip(session);
 
-    // Defaults live in a separate object that has to be bound before it will
-    // say anything, which is why this is a second round trip rather than more
-    // of the first: the metadata global's id is only known once the registry
-    // has announced it above.
+    // Defaults live in a metadata object whose id is only known once the
+    // registry has announced it, hence a second round trip.
     pw_proxy* metadata_proxy = nullptr;
     spa_hook metadata_listener{};
     if (listed && scan.default_metadata_id != SPA_ID_INVALID) {
@@ -837,10 +761,7 @@ std::string choose_output_target(const std::string& requested,
                                  const std::vector<std::string>& available_sinks,
                                  bool* fell_back) {
     if (fell_back) *fell_back = false;
-    // "Follow the default" is not a device that can be missing, so it is not a
-    // fallback either. Reporting it as one would put a line in the log on every
-    // stream open for the overwhelming majority of users, which is the fastest
-    // way to make the line that *does* matter unreadable.
+    // Following the default is not a fallback and must not be logged as one.
     if (requested.empty()) return {};
     for (const std::string& name : available_sinks) {
         if (name == requested) return requested;
@@ -895,13 +816,9 @@ std::string resolve_output_target(const std::string& requested) {
     bool fell_back = false;
     std::string target = testing::choose_output_target(requested, sinks, &fell_back);
     if (fell_back) {
-        // Loud, and on every open rather than once, because this is the exact
-        // shape AGENTS.md forbids a stub from taking: setting
-        // PW_KEY_TARGET_OBJECT to a node that is not there leaves PipeWire
-        // nothing to link the stream to, and the game then plays perfectly
-        // into nowhere. Falling back to the default is the recoverable
-        // behaviour; saying nothing about it would make a user's unplugged
-        // headset indistinguishable from a Cordial bug.
+        // Loud, on every open: targeting an absent node plays into nowhere, and
+        // silence about the fallback would make an unplugged headset look like
+        // a Cordial bug.
         cordial_logf(CORDIAL_LOG_WARN, "audio",
             "output device '%s' is not in this PipeWire session "
             "(%zu sink(s) present); falling back to the system default so that audio still "
@@ -916,16 +833,12 @@ std::string resolve_output_target(const std::string& requested) {
 
 namespace {
 
-/// Every output `pw_stream` that is connected, so a change of sink can reach
-/// them. Capture streams are never in it: the sink choice has no bearing on a
-/// microphone, and the privacy rule at the top of `audio_classes.cpp` is
-/// easier to keep when nothing here can reach one.
+/// Every connected output `pw_stream`, so a change of sink can reach them.
+/// Capture streams are kept out, so nothing here can reach a microphone.
 ///
-/// **Lock order, because this file has been bitten by one.** `close()` takes
-/// this mutex on its own and only then the thread-loop lock; `open()` takes it
-/// only after it has released the loop; `retarget_live_streams` takes the loop
-/// lock first and this mutex briefly inside it. Nothing ever waits for the loop
-/// while holding this mutex, so there is no cycle to form.
+/// **Lock order.** `close()` takes this mutex alone and only then the loop lock;
+/// `open()` takes it after releasing the loop; `retarget_live_streams` takes the
+/// loop lock first and this inside it. Never wait for the loop while holding it.
 std::mutex g_live_mutex;
 std::vector<LiveStream*> g_live_streams;
 /// The capture side's own list, kept apart from the playback one so a sink
@@ -964,10 +877,9 @@ void unregister_live_capture(LiveStream* stream) {
     }
 }
 
-/// Connects every live stream again, after the server came back. On the loop
-/// thread, so no stream in either list can be destroyed underneath it: `close`
-/// needs the loop for that. The microphone is included because the engine
-/// opened it and has not stopped it.
+/// Reconnects every live stream after the server came back. On the loop thread,
+/// so none can be destroyed underneath it, since `close` needs the loop. The
+/// microphone is included: the engine opened it and has not stopped it.
 void reconnect_live_streams() {
     std::vector<LiveStream*> streams;
     {
@@ -1016,23 +928,18 @@ namespace {
 OutputSwitch retarget_streams_impl(const std::string& requested, bool capture);
 } // namespace
 
-/// Re-aims every connected output stream at `requested`. See
-/// `set_output_device` in the header for why this writes metadata rather than
-/// updating the stream's properties.
+/// Re-aims every connected output stream at `requested`, by metadata (see
+/// `set_output_device` in the header).
 ///
-/// `requested` empty means the system default, expressed as `-1`: measured on
-/// WirePlumber 0.5.14 to put a stream that had been aimed at a named sink back
-/// on the default. *Deleting* the key was the tempting way to say it and is
-/// wrong, because it restores the stream's own `target.object` -- the sink it
-/// was opened on -- rather than the default.
+/// Empty means the system default, written as `-1` (WirePlumber 0.5.14).
+/// *Deleting* the key is wrong: it restores the stream's own `target.object`,
+/// the sink it was opened on.
 OutputSwitch retarget_live_streams(const std::string& requested) {
     return retarget_streams_impl(requested, /*capture=*/false);
 }
 
-/// The microphone's version: the same metadata write, aimed at the capture
-/// streams that are open. Never opens one -- with none open it says so and
-/// returns, which is what keeps a change in Settings from lighting the
-/// microphone indicator.
+/// The same for open capture streams. Never opens one, so a change in Settings
+/// cannot light the microphone indicator.
 OutputSwitch retarget_live_capture(const std::string& requested) {
     return retarget_streams_impl(requested, /*capture=*/true);
 }
@@ -1151,9 +1058,8 @@ struct CallbackStream::Impl : LiveStream {
     void* user = nullptr;
 
     /// Written on the loop thread by `on_param_changed`, read by the opening
-    /// thread only after `negotiated` has been observed true, and by
-    /// `process` on the loop thread thereafter. Not atomic individually
-    /// because `negotiated`'s release/acquire pair orders the lot.
+    /// thread only after `negotiated` is true, and by `process`. Not atomic:
+    /// `negotiated`'s release/acquire orders them.
     uint32_t rate = 0;
     uint32_t channels = 0;
     uint32_t sample_bytes = 0;
@@ -1168,9 +1074,8 @@ struct CallbackStream::Impl : LiveStream {
     static void on_process(void* data) { static_cast<Impl*>(data)->process(); }
 
     /// **Realtime.** Nothing here locks, allocates, frees, logs or calls into
-    /// the kernel; `memset` and the engine's own callback are the whole of
-    /// it. That is the property the whole class exists to have — see
-    /// `c7215eb` for the deadlock that a mutex on this path produced.
+    /// the kernel; only `memset` and the engine's callback. A mutex on this path
+    /// deadlocked.
     void process() {
         pw_buffer* b = g_lib.stream_dequeue_buffer(stream);
         if (!b) return; // no buffer this cycle; PipeWire will ask again
@@ -1186,13 +1091,9 @@ struct CallbackStream::Impl : LiveStream {
         if (b->requested != 0 && b->requested < frames) {
             frames = static_cast<uint32_t>(b->requested);
         }
-        // One signal per stream, on the first cycle only, so that `open` can
-        // stop waiting the moment there is a measured burst size to report.
-        // `param_changed` signals for the format; nothing else would signal
-        // for this, and without it `open` sits out a full second of
-        // `thread_loop_timed_wait` on every stream it brings up. The
-        // realtime rule this bends is bent exactly once and never on a cycle
-        // that is producing audio.
+        // Signal once, on the first cycle only, or `open` waits out a full
+        // second for a burst size. The one bend of the realtime rule, never on
+        // a cycle producing audio.
         if (burst.exchange(frames, std::memory_order_relaxed) == 0 && session) {
             g_lib.thread_loop_signal(session->loop, false);
         }
@@ -1205,10 +1106,8 @@ struct CallbackStream::Impl : LiveStream {
             // the node connected, and let the owner close it when it likes.
             if (!filled) running.store(false, std::memory_order_relaxed);
         } else if (running.load(std::memory_order_relaxed)) {
-            // Running with nothing to pull from. Cannot happen while `fill`
-            // is set before connect and never cleared, and counted rather
-            // than asserted so that a future change which breaks that shows
-            // up as a number instead of as silence nobody can explain.
+            // Cannot happen while `fill` is set before connect and never
+            // cleared; counted so a change that breaks that shows up.
             silence.fetch_add(1, std::memory_order_relaxed);
         }
         if (!filled) std::memset(dst, 0, static_cast<size_t>(frames) * bpf);
@@ -1220,11 +1119,8 @@ struct CallbackStream::Impl : LiveStream {
         g_lib.stream_queue_buffer(stream, b);
     }
 
-    /// PipeWire's answer to the deliberately underspecified format `open`
-    /// offered. This is the only place rate and channel count are ever set,
-    /// and they are read back out of the pod rather than assumed, because
-    /// "we asked for nothing in particular and then reported 48000" is
-    /// exactly the shape of claim this project keeps having to retract.
+    /// PipeWire's answer to the underspecified format `open` offered. Rate and
+    /// channel count are read out of the pod here, never assumed.
     static void on_param_changed(void* data, uint32_t id, const spa_pod* param) {
         auto* self = static_cast<Impl*>(data);
         if (!param || id != SPA_PARAM_Format) return;
@@ -1298,11 +1194,10 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
     Session* session = get_session();
     if (!session) return false;
 
-    // `sample_bits == 0` is "no preference" and must still name a format: with
-    // `SPA_AUDIO_FORMAT_UNKNOWN` the pod omits it and PipeWire never answers with
-    // a Format at all, and FMOD's `AAUDIO_FORMAT_UNSPECIFIED` takes this path for
-    // every stream. F32 is PipeWire's internal format, so nothing is converted.
-    // Rate and channel count stay zero and the graph fills them in.
+    // "No preference" must still name a format: with `SPA_AUDIO_FORMAT_UNKNOWN`
+    // the pod omits it and PipeWire never answers with a Format, which every
+    // FMOD stream would hit. F32 is PipeWire's internal format. Rate and
+    // channels stay zero for the graph to fill.
     spa_audio_format wanted = SPA_AUDIO_FORMAT_F32_LE;
     if (sample_bits != 0 && !map_aaudio_format(sample_bits, is_float, wanted)) {
         cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -1322,19 +1217,15 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
     char name[64];
     std::snprintf(name, sizeof name, "cordial-aaudio-%u", next_id.fetch_add(1));
 
-    // Resolved before the loop is locked. `resolve_output_target` enumerates,
-    // and enumeration takes the same thread-loop lock; doing it here rather
-    // than three lines down is the difference between a device check and a
-    // self-deadlock.
+    // Before the loop is locked: `resolve_output_target` enumerates, which takes
+    // the same lock and would self-deadlock.
     const std::string target =
         resolve_output_target(target_node_name ? std::string(target_node_name) : std::string());
 
     g_lib.thread_loop_lock(session->loop);
 
-    // Two calls rather than one with a conditional argument: `pw_properties_new`
-    // is variadic and terminated by a null, so a null *value* in the middle
-    // truncates the list silently. `CaptureStream::open` splits it for the same
-    // reason and this matches it deliberately.
+    // Two calls, not a conditional argument: `pw_properties_new` is
+    // null-terminated, so a null value truncates the list silently.
     pw_properties* props =
         target.empty()
             ? g_lib.properties_new(
@@ -1358,21 +1249,15 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
         return false;
     }
 
-    // Rate and channel count are left out of the pod on purpose:
-    // `spa_format_audio_raw_build` omits any field that is zero, and an
-    // omitted field is one PipeWire is free to fill from whatever the sink is
-    // already running at. That is the whole of "no resampling on either
-    // side", and it is only available because this engine build looks up no
-    // AAudioStreamBuilder_setSampleRate to disagree with it.
+    // Zero rate and channels are omitted from the pod, so PipeWire fills them
+    // from the sink and nothing resamples. The engine sets no sample rate to
+    // disagree with it.
     impl_->format = {};
     impl_->format.format = wanted;
 
-    // Connected *active*, unlike `PlaybackStream`. Nothing is audible until
-    // `set_running(true)`, because `process` writes silence until then; what
-    // this buys is that negotiation and the first cycle happen straight away,
-    // so `open` can return measured values for rate, channels and burst
-    // instead of placeholders its caller would go on to report to the engine
-    // as fact.
+    // Connected *active*, unlike `PlaybackStream`: `process` writes silence until
+    // `set_running(true)`, and `open` can return measured rate, channels and
+    // burst.
     int rc = connect_stream(impl_);
 
     if (rc < 0) {
@@ -1434,11 +1319,9 @@ void CallbackStream::close() {
     Session* session = impl_->session;
     unregister_live_stream(impl_);
     if (session) {
-        // The loop lock is the only lock this class ever takes, and it is
-        // never held while anything else is. `process` runs on this same loop
-        // thread (no PW_STREAM_FLAG_RT_PROCESS), so holding it here excludes
-        // the callback outright — which is what makes tearing a stream down
-        // underneath a running engine safe without a mutex of our own.
+        // The loop lock is this class's only lock. `process` runs on the loop
+        // thread (no PW_STREAM_FLAG_RT_PROCESS), so holding it excludes the
+        // callback, which makes teardown under a running engine safe.
         g_lib.thread_loop_lock(session->loop);
         g_lib.stream_destroy(impl_->stream);
         g_lib.thread_loop_unlock(session->loop);
@@ -1486,11 +1369,8 @@ struct CaptureStream::Impl : LiveStream {
     std::atomic<bool> failed{false};
 
     mutable std::mutex mutex;
-    // A plain byte queue rather than a borrowed-pointer list like the
-    // playback side: capture is the other way round — PipeWire owns the
-    // memory the samples arrive in and reuses it the moment `process`
-    // returns, so anything we intend the reader to see later has to be
-    // copied out here, not referenced.
+    // A byte queue, not borrowed pointers as in playback: PipeWire reuses the
+    // memory once `process` returns, so samples are copied out here.
     std::deque<uint8_t> buffered;
     size_t max_buffered = 0;
     uint64_t dropped_bytes = 0;
@@ -1517,11 +1397,8 @@ struct CaptureStream::Impl : LiveStream {
             const uint32_t size = buf->datas[0].chunk->size;
             std::lock_guard<std::mutex> lock(mutex);
             for (uint32_t i = 0; i < size; ++i) buffered.push_back(src[offset + i]);
-            // A reader that has stopped calling `read` must not turn into
-            // unbounded memory growth for as long as the stream stays open.
-            // Dropping the oldest samples is the right end to drop from: what
-            // a late reader wants is the most recent audio, and voice chat has
-            // no use for a second-old backlog it would only have to skip.
+            // Bounded, so a reader that stopped cannot grow memory. The oldest
+            // go: a late reader wants recent audio.
             while (buffered.size() > max_buffered) {
                 buffered.pop_front();
                 ++dropped_bytes;
@@ -1554,15 +1431,12 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
     impl_->failed.store(false, std::memory_order_release);
     const std::string chosen_at_open = configured_input_device();
 
-    // There are three independent owners of a `CaptureStream` (`AudioRecord` and
-    // `WebRtcAudioRecord` in `audio_classes.cpp`, `AudioRecorderObject` in
-    // `opensles.cpp`) with no shared state, so two recording at once is refused
-    // here, the one place they all funnel through. A hard refusal, not a queue or
-    // a shared handle: a silently degraded second stream would be a stub that
-    // lies.
+    // Several independent owners of a `CaptureStream` (`audio_classes.cpp`,
+    // `opensles.cpp`, `aaudio.cpp`) share no state, so a second recording is
+    // refused here, where they all meet, rather than silently degraded.
     //
-    // Claimed in the same step as it is checked: counted only once connected,
-    // two paths starting together both passed the check.
+    // Claimed in the same step as checked: counted only once connected, two
+    // paths starting together both passed.
     uint32_t open_now = 0;
     if (!g_open_capture_streams.compare_exchange_strong(open_now, 1)) {
         cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -1604,11 +1478,8 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
 
     g_lib.thread_loop_lock(session->loop);
 
-    // PW_KEY_MEDIA_ROLE "Communication" is not decoration: it is what tells
-    // the session manager this is a voice stream, which is what makes the
-    // desktop's own microphone indicator light up and name Cordial. Being
-    // conspicuous while recording is the other half of the promise not to
-    // record when unasked.
+    // Role "Communication" is what lights the desktop's microphone indicator and
+    // names Cordial. Being conspicuous while recording is half the promise.
     pw_properties* props =
         target_node_name.empty()
             ? g_lib.properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Capture",
@@ -1650,10 +1521,8 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
     impl_->format = info;
     impl_->direction = SPA_DIRECTION_INPUT;
 
-    // Connected active, unlike playback: there is no separate "start" step on
-    // this path. `open` is only ever reached from the engine asking to record,
-    // so an inactive capture stream would be a microphone held open doing
-    // nothing — precisely the state this class exists to make impossible.
+    // Connected active: `open` is only reached when the engine asks to record,
+    // and an inactive stream would be a microphone held open doing nothing.
     int rc = connect_stream(impl_);
 
     g_lib.thread_loop_unlock(session->loop);
@@ -1677,13 +1546,10 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
         "%u capture stream(s) now open.",
         rate_hz, channels, target_node_name.empty() ? "(PipeWire default)" : target_node_name.c_str(),
         g_open_capture_streams.load());
-    // A change of microphone that landed while this stream was connecting went
-    // looking for streams and did not find this one. Ask again if the choice
-    // moved since this open began. Compared with the *choice* read at the top
-    // and not with `target_node_name`: the callers pass a resolved name, which
-    // is empty for "follow the default" and for "the chosen source is gone" and
-    // is the default's own name for two of the three, so comparing against it
-    // would move every stream on every open and warn twice about a missing one.
+    // A microphone change while this stream was connecting did not find it, so
+    // ask again. Compare the *choice* read at the top, not `target_node_name`:
+    // callers pass resolved names, which differ from the choice even when
+    // nothing changed.
     const std::string source_now = configured_input_device();
     if (source_now != chosen_at_open) retarget_live_capture(source_now);
     return true;
@@ -1695,11 +1561,8 @@ void CaptureStream::close() {
     Session* session = get_session();
     if (session) {
         g_lib.thread_loop_lock(session->loop);
-        // Destroyed, not deactivated. `pw_stream_set_active(false)` leaves the
-        // node in the graph, which leaves the desktop's microphone indicator
-        // lit and leaves every other application seeing Cordial holding the
-        // capture device. Nothing short of destroying the stream makes a
-        // stopped recording indistinguishable from one that never started.
+        // Destroyed, not deactivated: an inactive node stays in the graph with
+        // the desktop's microphone indicator lit.
         g_lib.stream_destroy(impl_->stream);
         g_lib.thread_loop_unlock(session->loop);
     }
@@ -1929,10 +1792,8 @@ PlaybackStream::QueueState PlaybackStream::state() const {
 
 #else // !CORDIAL_HAVE_PIPEWIRE
 
-// No PipeWire headers at configure time (see CMakeLists.txt). Every entry
-// point degrades to "no audio", the same answer this backend gives for an
-// absent library or an absent session at run time — from `opensles.cpp`'s
-// side these three cases are indistinguishable and deliberately so.
+// No PipeWire headers at configure time: every entry point answers "no audio",
+// as for an absent library or session at run time.
 
 #include <cstdio>
 #include <cstdlib>
@@ -1952,10 +1813,8 @@ bool pipewire_available() {
     return false;
 }
 
-/// No session, so no devices. Empty rather than one invented "Default"
-/// entry: a device picker listing something that cannot play is worse than
-/// one that is honestly empty, because only the empty one sends the user
-/// looking for the real problem.
+/// Empty, not an invented "Default": a picker listing something that cannot play
+/// is worse than an empty one.
 std::vector<DeviceInfo> enumerate_devices() { return {}; }
 
 uint32_t active_capture_streams() { return 0; }
@@ -2057,9 +1916,8 @@ PlaybackStream::QueueState PlaybackStream::state() const { return {0, 0}; }
 
 // ------------------------------------------------------- the output device
 //
-// Outside the `#ifdef`, because both arms need one answer to "which sink was
-// asked for" and two copies of a variable that can change at run time is how a
-// setting ends up meaning two things in one process.
+// Outside the `#ifdef`, so both arms share one answer to "which sink was asked
+// for".
 
 namespace cordial::audio {
 
@@ -2078,10 +1936,7 @@ void seed_output_device_locked() {
     if (g_output_seeded) return;
     g_output_seeded = true;
     const char* v = std::getenv("CORDIAL_AUDIO_SINK");
-    // A variable set to the empty string is the same instruction as one that is
-    // not set: follow the default. `launch.rs` omits it rather than sending an
-    // empty value, but a hand-run client with `CORDIAL_AUDIO_SINK=` in its
-    // environment must not end up asking for a sink literally called "".
+    // Empty means unset, "follow the default", not a sink literally called "".
     g_output_device = v ? v : "";
     if (!g_output_device.empty()) {
         cordial_logf(CORDIAL_LOG_INFO, "audio",
@@ -2124,11 +1979,8 @@ OutputSwitch set_output_device(const std::string& name) {
 
 // ------------------------------------------------------- the input device
 //
-// The microphone's copy of the above, and kept as a copy rather than folded into
-// one generic holder because the two have different consequences: a wrong sink
-// is silence the user can hear, and a wrong source is a microphone that records
-// from somewhere nobody chose, which is the one failure here that has a
-// privacy cost.
+// Kept apart from the output one: a wrong sink is audible silence, a wrong
+// source records from somewhere nobody chose.
 
 namespace {
 
@@ -2181,10 +2033,8 @@ OutputSwitch set_input_device(const std::string& name) {
 
 // ---------------------------------------------------------------- the seam
 //
-// Outside the `#ifdef`, because both arms of it define `CallbackStream` and
-// both are legitimate answers to "what backend is there". A tree built without
-// pipewire-devel gets a `CallbackStream` whose `open` fails honestly, which is
-// exactly what a host with no backend at all should hand back.
+// Outside the `#ifdef`: both arms define `CallbackStream`, and without
+// pipewire-devel its `open` fails honestly.
 
 namespace cordial::audio {
 
@@ -2194,16 +2044,11 @@ const char* host_backend_name() {
     // is two places for a typo to mean different things.
     static const char* const name = [] () -> const char* {
         const char* raw = std::getenv("CORDIAL_AUDIO_HOST");
-        // **Unset means detect, not PipeWire.** It used to mean PipeWire, so a
-        // machine without it was told "no audio" while ALSA and OSS sat
-        // unexamined a few lines below -- reported by a user on 2026-08-27 who
-        // reasonably concluded the variable did nothing. Nobody with a PipeWire
-        // session sees a difference: detection asks for it first.
+        // **Unset means detect, not PipeWire**, or a machine without PipeWire
+        // never tries ALSA or OSS. Detection asks PipeWire first.
         if (!raw || raw[0] == '\0') return "auto";
-        // Lowercased before comparing. `CORDIAL_AUDIO_HOST=OSS` used to fall
-        // through to the warning and silently become PipeWire, which is a sharp
-        // edge on a variable somebody only ever types when audio is already
-        // broken.
+        // Lowercased, so `CORDIAL_AUDIO_HOST=OSS` does not fall through to the
+        // warning.
         static std::string folded;
         folded.assign(raw);
         for (char& c : folded) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -2215,10 +2060,7 @@ const char* host_backend_name() {
         if (std::strcmp(value, "alsa") == 0) return "alsa";
         if (std::strcmp(value, "oss") == 0) return "oss";
         if (std::strcmp(value, "auto") == 0) return "auto";
-        // Falls back rather than failing, and says so. ADR-023 schedules
-        // PulseAudio and then ALSA behind this name; until one of them exists,
-        // a run that asked for one should be told it did not get it rather
-        // than left to infer it from silence.
+        // An unknown name falls back and says so.
         cordial_logf(CORDIAL_LOG_WARN, "audio",
             "CORDIAL_AUDIO_HOST=%s is not a backend this build has "
             "(pipewire, pulse, alsa, oss); using pipewire. See "
@@ -2229,10 +2071,9 @@ const char* host_backend_name() {
     return name;
 }
 
-/// The backend this run will use, resolved once. `host_backend_name()` is what was
-/// *asked for*; this probes what is *there*, in ADR-023's order (PipeWire,
-/// PulseAudio, ALSA, OSS), and each probe really connects or opens. Cached,
-/// because probes cost a connection attempt and the answer cannot change.
+/// The backend this run will use, resolved once. `host_backend_name()` is what
+/// was *asked for*; this probes what is *there*, in ADR-023's order (PipeWire,
+/// PulseAudio, ALSA, OSS), and each probe really connects or opens.
 const char* effective_backend_name() {
     static const char* const chosen = [] () -> const char* {
         const char* asked = host_backend_name();
@@ -2254,14 +2095,9 @@ const char* effective_backend_name() {
     return chosen;
 }
 
-/// Whether audio can work at all on this host.
-///
-/// The predicate the one-way doors must ask. They asked `pipewire_available()`,
-/// which is the question "is PipeWire here" rather than "can we play sound", so
-/// on an OSS-only machine `supportsAAudio()` answered false, FMOD never loaded
-/// the AAudio path, and the selector that would have chosen OSS was never
-/// reached. ADR-023 says this predicate must be consulted "before the door
-/// closes"; it never was.
+/// Whether audio can work at all on this host. One-way doors such as
+/// `supportsAAudio()` must ask this, not `pipewire_available()`, or an OSS-only
+/// machine never reaches the selector (ADR-023).
 bool host_backend_available() {
     const char* name = effective_backend_name();
     if (std::strcmp(name, "oss") == 0) return oss_available();
@@ -2283,15 +2119,9 @@ std::unique_ptr<OutputStream> make_output_stream() {
 namespace {
 
 std::unique_ptr<OutputStream> make_host_output_stream() {
-    // The whole point of ADR-023's first step: the caller stopped naming a
-    // backend, so adding one is a change here and nowhere else.
-    //
-    // **PulseAudio is opt-in and PipeWire stays the default**, which is the
-    // decision rather than caution about the code. Every current user's session
-    // runs PipeWire, `pipewire-pulse` already serves libpulse clients on it, and
-    // a default that changed under them would be a change nobody asked for. The
-    // people this exists for are on a machine where PipeWire is not there --
-    // and they are the ones who will set the variable.
+    // Adding a backend is a change here and nowhere else (ADR-023). PipeWire
+    // stays the default wherever it answers; the others are for machines
+    // without it, or for someone who names one.
     if (std::strcmp(effective_backend_name(), "oss") == 0) {
         if (oss_available()) {
             if (auto stream = make_oss_stream()) return stream;
@@ -2309,11 +2139,8 @@ std::unique_ptr<OutputStream> make_host_output_stream() {
             "open; using pipewire.");
     }
     if (std::strcmp(effective_backend_name(), "pulse") == 0) {
-        // Asked before falling back, not after: `pulse_available()` connects to
-        // a server and tears the connection down, so a "no" here is a measured
-        // absence rather than a guess -- and the fallback is announced, because
-        // silently getting a different backend from the one you asked for is
-        // the failure this whole file is arranged to avoid.
+        // `pulse_available()` connects to a server, so a "no" is a measured
+        // absence; the fallback is announced.
         if (pulse_available()) {
             if (auto stream = make_pulse_stream()) return stream;
         }

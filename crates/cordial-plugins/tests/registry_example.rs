@@ -1,10 +1,5 @@
-//! Holds `plugins/index.example.json` to what it documents.
-//!
-//! The example index is the only description of the format anybody is likely to
-//! copy, so it has to parse, it has to resolve, and it has to agree with the
-//! manifests of the plugins that actually ship in this repository. An example
-//! that has quietly stopped matching the code is worse than no example: it
-//! looks authoritative, and the person following it has no reason to doubt it.
+//! Holds `plugins/index.example.json`, the description of the format people will copy, to what it
+//! documents: it must parse, resolve and agree with the shipped manifests.
 
 use cordial_plugins::manifest::{self, Dependency};
 use cordial_plugins::registry::Index;
@@ -24,11 +19,8 @@ fn example() -> Index {
 
 #[test]
 fn the_example_index_agrees_with_the_plugins_that_ship_here() {
-    // The two first-party plugins are in the example, so the example is a
-    // place the real manifests can drift away from. Anyone adding a capability
-    // to `discord-presence` and not to its index entry finds out here rather
-    // than at install time, where it presents as a `ManifestMismatch` from a
-    // published archive nobody can reproduce.
+    // A manifest that drifts from its index entry would otherwise surface at install time, as a
+    // `ManifestMismatch`.
     let index = example();
     for plugin in manifest::discover(&plugins_dir()) {
         let Some(published) = index.entries.iter().find(|e| e.id == plugin.manifest.id) else {

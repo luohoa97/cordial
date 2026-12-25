@@ -425,7 +425,8 @@ above), and never with your own client open on the same account.
    value in `every_setting_changed`.
 2. **`settings_table.rs`**: its entry. When it applies, the variable it is
    passed in, and why Cordial (rosemary) cannot use it, if it cannot.
-3. **`settings/`**: its row, with `.name("your_key")`, and `next_launch(&row)`
+3. **`settings/`**: its row, with `.name("your_key")`, saved with `save_switch` or
+   `save_combo`, and `next_launch(&row)`
    if a running game does not take it.
 4. **`launch.rs`**: `pass(...)` with its value, in `apply_session_settings` if
    both runtimes read it and in `spawn` if only Android does.

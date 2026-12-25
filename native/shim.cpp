@@ -37,14 +37,9 @@ void cordial_linker_update_ld_library_path(const char* path) {
 }
 
 void* cordial_linker_dlopen(const char* filename, int flags) {
-    // `CORDIAL_LOG=linker::dlopen=trace` reports every request and how long it took.
-    //
-    // Roblox reaches several subsystems this way rather than through DT_NEEDED
-    // — Vulkan is the known one — so this is the only place that shows which
-    // optional backends it actually looks for, and whether a miss fails
-    // promptly. FMOD's Android output prefers AAudio and falls back to OpenSL
-    // ES; if that fallback depends on `dlopen("libaaudio.so")` failing fast,
-    // a slow or hanging miss would be a real bug rather than a cosmetic one.
+    // `CORDIAL_LOG=linker::dlopen=trace` reports every request and its duration.
+    // It is the only view of which optional backends Roblox looks for (Vulkan,
+    // `libaaudio.so`) and whether a miss fails promptly.
     static const bool trace = cordial_log_enabled(CORDIAL_LOG_TRACE, "linker::dlopen");
     if (!trace) {
         return linker::dlopen(filename, flags);
@@ -59,16 +54,12 @@ void* cordial_linker_dlopen(const char* filename, int flags) {
     return h;
 }
 
-// EXPERIMENTAL: a split-phase dlopen, to test whether libroblox.so's ELF
-// constructors can be deferred past Cordial's directory setup
-// (docs/analysis/flag-init.md §26, patches/README.md). Declared here rather than
-// in mcpelauncher's public header because it exists only for that test.
+// EXPERIMENTAL: a split-phase dlopen, to test deferring libroblox.so's ELF
+// constructors past Cordial's directory setup (docs/analysis/flag-init.md §26,
+// patches/README.md).
 //
-// **Weak, and it must stay weak.** These live in `patches/0003` and `0004`, which
-// are not committed to the submodule, so a strong reference links on a patched
-// checkout and fails everywhere else (`undefined symbol:
-// mcpelauncher_defer_next_ctors`). Weak plus a null check leaves the experiment
-// unavailable on a stock one.
+// **Weak, and it must stay weak**: these live in `patches/0003` and `0004`, not
+// in the submodule, so a strong reference fails to link on a stock checkout.
 extern "C" __attribute__((weak)) void mcpelauncher_defer_next_ctors(int defer);
 extern "C" __attribute__((weak)) void mcpelauncher_run_deferred_ctors(void* handle);
 
@@ -90,11 +81,10 @@ void cordial_linker_run_deferred_ctors(void* handle) {
     }
 }
 
-// docs/vr/dynarmic-design.md §2: linking the Quest build's arm64 objects into
-// an x86-64 process for the translator to run. `patches/0006`, which
-// crates/cordial-linker-sys/build.rs applies (patches/apply.rs); weak for the
-// reason the block above gives, so a loader built without it links and
-// `--guest-arm64` says why it cannot run rather than failing to build.
+// Linking the Quest build's arm64 objects into an x86-64 process for the
+// translator (docs/vr/dynarmic-design.md §2), from `patches/0006`; weak as
+// above, so a loader without it links and `--guest-arm64` says why it cannot
+// run.
 extern "C" __attribute__((weak)) void mcpelauncher_set_guest_machine(int machine);
 extern "C" __attribute__((weak)) void mcpelauncher_mark_guest(void* handle, int machine);
 extern "C" __attribute__((weak)) size_t mcpelauncher_guest_ctors(void* handle, int* machine,

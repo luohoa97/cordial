@@ -1,30 +1,18 @@
-//! Lower Roblox's worker threads, for machines with few CPU threads.
+//! Lower Roblox's worker threads, so that with few CPU threads `Main`, which
+//! presents, does not queue behind `RBX Worker`s.
 //!
-//! Every engine thread inherits the client's nice value, so with two cores
-//! `Main`, the thread that presents, queues behind the `RBX Worker` threads.
-//!
-//! **Off unless asked for, because it is a trade**: fewer long freezes, more
-//! short hitches (`docs/analysis/startup-and-idle-cost.md`).
-//!
-//! Scheduling is Cordial's to decide under ADR-001: nothing inside
-//! `libroblox.so` is touched, only the kernel's per-thread nice, through
-//! `setpriority`.
-//!
-//! Only a thread still at the nice of the process's first thread is lowered.
-//! **Lowering is one-way for a normal user**: raising a nice back needs
-//! `CAP_SYS_NICE`, so the setting is read at launch and restarting the client
-//! is what undoes it.
-//!
-//! `CORDIAL_WORKER_NICE` is 0 to 10; unset or 0 is off. A bad value is reported
-//! and counts as unset.
+//! **Off unless asked for, because it is a trade**: fewer long freezes, more short
+//! hitches (`docs/analysis/startup-and-idle-cost.md`). Only the kernel's
+//! per-thread nice is changed (ADR-001), and only for threads still at the first
+//! thread's nice. **Lowering is one-way for a normal user** (raising needs
+//! `CAP_SYS_NICE`), so it is read at launch and a restart undoes it.
+//! `CORDIAL_WORKER_NICE` is 0 to 10; a bad value is reported and ignored.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// The first sweep runs this long after [`start`], by which point the engine
-/// has begun creating workers. Workers also appear later (a new place, a new
-/// client script), so the sweep repeats every [`SWEEP_INTERVAL`] for the life
-/// of the process.
+/// The first sweep's delay, by when the engine is creating workers; more appear
+/// later, so it repeats every [`SWEEP_INTERVAL`].
 const FIRST_SWEEP: Duration = Duration::from_secs(5);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 

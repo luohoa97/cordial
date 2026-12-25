@@ -1,10 +1,8 @@
-//! What the picture looks like: the light, and where the camera and the
-//! character are.
+//! The light, and where the camera and the character are.
 //!
-//! The logo's front lies in the picture plane, so its outline is the flat logo's
-//! to a pixel, and with no depth at all the picture is the flat logo. "Page" is
-//! the launcher's page at the size it was designed for, 1024x754, in pixels from
-//! its top left.
+//! The logo's front lies in the picture plane, so with no depth the picture is
+//! the flat logo to a pixel. "Page" is the launcher's page at its design size,
+//! 1024x754 pixels from the top left.
 
 use super::logo::{DEPTH, LOGO, TILT, UNIT};
 use super::math::{self, Mat, Vec3};

@@ -1,22 +1,18 @@
 //! The address a build's git remote points at, made safe to compile into a
 //! binary and to print in a public bug report.
 //!
-//! Shared by `build.rs`, which stamps it, and the library, which reads it and
-//! carries the tests: a build script's own `#[cfg(test)]` code is never run by
-//! `cargo test`, and the one thing here that must not go wrong is a token
-//! embedded in a release. `https://user:ghp_...@github.com/owner/repo` is a
-//! form `git remote add` accepts and a CI job may well have, and this is what
-//! keeps it out of the binary.
+//! `build.rs` stamps it. The library compiles this file only to carry the tests,
+//! since `cargo test` never runs a build script's own, and the thing that must
+//! not go wrong is a token in a release: `https://user:ghp_...@github.com/o/r` is
+//! a remote a CI job may well have.
 //!
-//! Only a network address survives. A remote that is a local path (a clone of a
-//! clone) names somebody's directory, usually under a home named after them,
-//! and says nothing a reader could use.
+//! Only a network address survives. A local path names somebody's directory and
+//! says nothing a reader could use.
 
 /// `raw` as `https://host/owner/repo`, or `None` if it is not a network address
 /// or carries nothing after the host.
 ///
-/// Called by `build.rs`. The library compiles this file only to test it, and
-/// would otherwise warn that nothing calls it.
+/// `dead_code` is allowed because only `build.rs` calls it outside the tests.
 #[allow(dead_code)]
 pub fn clean(raw: &str) -> Option<String> {
     let raw = raw.trim();

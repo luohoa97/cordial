@@ -1,33 +1,22 @@
 //! Runs arm64 guest code inside an x86-64 Cordial, through dynarmic.
 //!
-//! This is Phase 2 of the VR fork, designed in `docs/vr/dynarmic-design.md`:
-//! the Quest build's `libroblox.so` is arm64, and rather than run the whole
-//! client under qemu-user the engine's own instructions are translated in
-//! process while everything it imports stays native. What lives here is the
-//! mechanism only -- the Jit per thread, the stub page the guest calls the
-//! host through, the AAPCS64-to-SysV call builder, the host-to-guest call,
-//! host entry points that let the host call a guest function as its own
-//! (`entry.rs`), the AAPCS64 `va_list` reader, the guest's `mmap` family with
-//! the translations a change to its code invalidates (`code.rs`), and the few
-//! thunks that cannot be generic (variadic, callback-taking). Nothing here
-//! knows about Roblox.
+//! The Quest build's `libroblox.so` is arm64: its instructions are translated in
+//! process while everything it imports stays native
+//! (`docs/vr/dynarmic-design.md`). Only the mechanism lives here (Jits, the stub
+//! page, calls both ways, the guest's `mmap` family, the thunks that cannot be
+//! generic); nothing knows about Roblox.
 //!
-//! The line ADR-001 draws is kept by construction (design §7): a handler
-//! can be attached only to a slot of Cordial's own stub page, and an SVC
-//! reaches it only from that slot, never from an engine address
-//! (`Runtime::install`, `tests/stub_page.rs`). Nothing here writes the
-//! engine's code.
+//! ADR-001's line is kept by construction (design §7): a handler attaches only
+//! to a slot of Cordial's own stub page, and only an SVC from that slot reaches
+//! it, never one at an engine address (`Runtime::install`,
+//! `tests/stub_page.rs`). Nothing here writes the engine's code.
 //!
-//! On any target other than x86-64 the crate is empty: dynarmic's A64
-//! frontend has no arm64 host backend, and the aarch64 build runs the engine
-//! natively (or under qemu-user) instead. It is empty without the `dynarmic`
-//! feature too, which `cordial-runtime/vr` turns on: dynarmic needs Boost's
-//! headers, and a checkout's plain `cargo build` should not.
+//! The crate is empty off x86-64, since dynarmic has no arm64 host backend, and
+//! without the `dynarmic` feature (on through `cordial-runtime/vr`), since
+//! dynarmic needs Boost's headers and a plain `cargo build` should not.
 
-// One of the ABI edges ADR-036 names: every guest register is a raw pointer
-// or a raw bit pattern the host has to reinterpret, and the Jit itself is a
-// C++ object behind a C shim. Denying `unsafe_code` would hide that, not
-// remove it.
+// An ABI edge ADR-036 names: guest registers are raw bit patterns and the Jit is
+// a C++ object behind a C shim.
 #![allow(unsafe_code)]
 
 #[cfg(all(feature = "dynarmic", target_arch = "x86_64"))]

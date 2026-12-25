@@ -1,10 +1,9 @@
-//! Checking an index's signature before anything in it is trusted: a detached minisign
-//! (Ed25519) signature over the raw bytes, verified **before** `serde_json` sees them
+//! Checking an index's signature before anything in it is trusted: a detached minisign (Ed25519)
+//! signature over the raw bytes, verified **before** `serde_json` sees them
 //! ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
 //!
-//! It does not decide *which key* to trust: that is a question for whoever hosts an index.
-//! Nothing in this crate ships or hardcodes a key or falls back to trusting an unsigned index,
-//! and [`crate::marketplace`] refuses to install without one.
+//! *Which key* to trust is for whoever hosts an index. Nothing in this crate ships a key or falls
+//! back to trusting an unsigned index, and [`crate::marketplace`] refuses to install without one.
 
 use crate::registry::Index;
 use minisign_verify::{PublicKey, Signature};
@@ -21,10 +20,8 @@ pub enum Refusal {
     MalformedSignature(String),
     /// It parsed, but does not verify against this key and these bytes.
     Invalid(String),
-    /// The signature checked out, but the bytes it vouches for are not a
-    /// readable index. A signature proves who published the bytes, not that
-    /// the bytes are the format this Cordial understands — see
-    /// `Index::parse_unverified`, which is what performs that second check.
+    /// The signature checked out but the bytes are not a readable index: who published them is not
+    /// whether this Cordial understands them.
     Parse(String),
 }
 
@@ -47,38 +44,24 @@ pub fn parse_key(base64: &str) -> Result<PublicKey, Refusal> {
 
 /// Verify `json` against `signature_text` and `key`, and only then parse it.
 ///
-/// The order is the whole point, and it is the order ADR-014 specifies: the
-/// signature is checked against the *bytes* before `serde_json` ever runs
-/// over them, so a parser bug is never reachable from data nobody has vouched
-/// for. Swapping the two — parse first, verify second — would still be
-/// memory-safe in Rust, but it would mean every future format quirk this
-/// module has to tolerate for parsing is now reachable from anonymous bytes,
-/// which is exactly the exposure signing exists to remove.
+/// **The order is the point** (ADR-014): no parser runs over bytes nobody has vouched for.
 pub fn verify(json: &str, signature_text: &str, key: &PublicKey) -> Result<Index, Refusal> {
     let signature = Signature::decode(signature_text.trim()).map_err(|e| Refusal::MalformedSignature(e.to_string()))?;
     key.verify(json.as_bytes(), &signature, false).map_err(|e| Refusal::Invalid(e.to_string()))?;
     Index::parse_unverified(json).map_err(Refusal::Parse)
 }
 
-/// Building minisign key pairs and signatures for tests, since
-/// `minisign-verify` is deliberately verify-only and ships no signer.
-///
-/// This reimplements just enough of the wire format — read from the crate's
-/// own `Signature::decode`/`PublicKey::from_base64` above — to produce
-/// fixtures `verify` will accept: a prehashed (BLAKE2b-512) message, signed
-/// with Ed25519, in the same 42-byte key / 74-byte signature layout minisign
-/// itself writes. It exists only so the tests below run against real
-/// signatures rather than ones this module merely asserts are shaped right.
+/// Minisign key pairs and signatures for tests, since `minisign-verify` ships no signer: a
+/// prehashed (BLAKE2b-512) message signed with Ed25519 in minisign's own layout, so `verify` runs
+/// against real signatures.
 #[cfg(test)]
 pub(crate) mod fixtures {
     use base64::Engine as _;
     use blake2::{Blake2b512, Digest};
     use ed25519_dalek::{Signer, SigningKey};
 
-    /// Both bytes minisign-verify's `decode` accepts for a prehashed
-    /// signature. See the match arm in `Signature::decode`: `(0x45, 0x44)`
-    /// maps to `is_prehashed = true`, which is the branch `verify(_, _,
-    /// false)` — no legacy allowance — takes.
+    /// The algorithm bytes `Signature::decode` reads as prehashed, which `verify(_, _, false)` (no
+    /// legacy allowance) requires.
     const ALG: [u8; 2] = [0x45, 0x44];
     const KEY_ID: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
@@ -86,10 +69,7 @@ pub(crate) mod fixtures {
         base64::engine::general_purpose::STANDARD.encode(bytes)
     }
 
-    /// A keypair from a fixed 32-byte seed, so a test that wants two
-    /// different keys can just pass two different seeds and stay
-    /// deterministic — no `rand` dependency, and no chance of two test runs
-    /// disagreeing about whether a signature was valid.
+    /// A keypair from a fixed seed, so tests are deterministic without `rand`.
     pub(crate) struct Keypair {
         signing: SigningKey,
     }
@@ -181,10 +161,7 @@ mod tests {
 
     #[test]
     fn a_signature_that_verifies_but_is_not_json_is_refused_as_a_parse_error_not_a_pass() {
-        // The two checks are genuinely separate: proving who signed the bytes
-        // is not proving the bytes are a readable index, and a caller that
-        // only checked "did verify() return Ok" without looking at what it
-        // returned would treat this as success.
+        // Who signed the bytes and whether they are a readable index are separate checks.
         let pair = fixtures::keypair(1);
         let key = parse_key(&pair.public_base64()).unwrap();
         let signature = pair.sign(b"not json at all");

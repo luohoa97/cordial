@@ -11,10 +11,9 @@ const RETRY: &str = "Java_com_roblox_client_startup_MainGameActivity_nativeRetry
 
 /// Make the post-settings call, now that the engine has its surface.
 pub(crate) fn make(opt: &Options, lib: linker::Library, signed_in_at_start: bool) {
-    // How long after the surface was handed over. `CORDIAL_LATE_POST_MS=off` leaves
-    // the call out, as a control. The engine crashes with 0 on this thread, so 250
-    // is the smallest number that did not, not a tuned one; the gate below is what
-    // puts the call on the right side of the engine's own start-up.
+    // Delay after the surface was handed over; `CORDIAL_LATE_POST_MS=off` is the
+    // control. At 0 the engine crashes; 250 is not tuned, and the gate below is
+    // what orders the call.
     let late_post = std::env::var("CORDIAL_LATE_POST_MS").ok().map_or(Some(250), |v| {
         if v == "off" {
             None

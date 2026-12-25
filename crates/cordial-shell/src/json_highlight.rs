@@ -1,23 +1,11 @@
-//! Colouring for the FastFlags editor, as a function over text.
+//! Colouring for the FastFlags editor, as a function over text, so it is
+//! testable without a display.
 //!
-//! **Why this is hand-written rather than GtkSourceView.** SourceView is the
-//! obvious answer and it is one `pkg-config` away from being impossible:
-//! `gtksourceview-5` is on neither this host nor the container the packages are
-//! built in, so adopting it adds a runtime dependency to the deb, the rpm, the
-//! Arch package, the AppImage and the Flatpak manifest -- five packaging files
-//! and a new failure mode on every distribution -- to colour one text box.
-//! A FastFlags document is a flat JSON object of a few hundred lines at the
-//! outside, which a scanner handles in microseconds.
+//! Hand-written rather than GtkSourceView, which would add a runtime dependency
+//! to every package to colour one small JSON document.
 //!
-//! The scanner is deliberately separated from the widget so it can be tested
-//! without a display. What GTK gets from it is a list of ranges and what each
-//! one is; choosing the colours and applying the tags is the settings window's
-//! business.
-//!
-//! Offsets are in **characters, not bytes**, because that is what
-//! `TextBuffer::iter_at_offset` takes. Getting that wrong is invisible until
-//! somebody pastes a flag value containing a non-ASCII character, at which
-//! point every colour after it slides.
+//! Offsets are in characters, not bytes, as `TextBuffer::iter_at_offset` takes
+//! them; otherwise every colour after a non-ASCII character slides.
 
 /// What a run of characters is, for colouring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,21 +15,16 @@ pub enum Token {
     Key,
     Str,
     Number,
-    /// `true`, `false`, `null`. Bare, not quoted: Roblox's own documents spell
-    /// booleans as the strings `"True"` and `"False"`, so a bare `true` here is
-    /// usually somebody writing JSON rather than a FastFlag, and colouring it
-    /// differently from a string is a hint that it will not do what they meant.
+    /// `true`, `false`, `null`, bare. Roblox spells booleans as the strings
+    /// `"True"` and `"False"`, so colouring a bare one differently hints that
+    /// it is not what was meant.
     Keyword,
     Punct,
 }
 
 /// Every coloured run in `text`, in order, as `(start, end, kind)` character
-/// offsets.
-///
-/// Never fails. A half-typed document is the normal case in a live editor, so
-/// an unterminated string runs to the end of the text and anything the scanner
-/// does not recognise is simply left uncoloured rather than aborting the pass —
-/// colouring is not validation, and the status line does that job.
+/// offsets. Never fails: half-typed input is normal, so an unterminated string
+/// runs to the end and anything unrecognised is left uncoloured.
 pub fn spans(text: &str) -> Vec<(usize, usize, Token)> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
@@ -54,10 +37,8 @@ pub fn spans(text: &str) -> Vec<(usize, usize, Token)> {
                 let start = i;
                 i += 1;
                 while i < chars.len() {
-                    // A backslash escapes the next character, so a `\"` does
-                    // not end the string. Without this a value like
-                    // "say \"hi\"" ends early and the rest of the document
-                    // colours as though it were inside a string.
+                    // A backslash escapes the next character, so `\"` does not
+                    // end the string.
                     if chars[i] == '\\' {
                         i += 2;
                         continue;
@@ -135,11 +116,7 @@ mod tests {
         );
     }
 
-    /// **The offsets are characters, and this is the test that says so.**
-    /// `TextBuffer::iter_at_offset` counts characters; a scanner counting
-    /// bytes looks perfect until a document contains one non-ASCII character,
-    /// after which every colour in the rest of the file is displaced. That is
-    /// the kind of bug nobody reproduces on purpose.
+    /// Offsets are characters, as `TextBuffer::iter_at_offset` counts them.
     #[test]
     fn offsets_are_characters_not_bytes() {
         let text = r#"{"é": 1}"#;
@@ -175,11 +152,8 @@ mod tests {
         assert!(got.contains(&("null", Token::Keyword)), "{got:?}");
     }
 
-    /// A bare word that is not a JSON keyword gets no colour at all, rather
-    /// than being guessed at. `True` with a capital is Roblox's spelling for a
-    /// *string* value, and if somebody has written it unquoted it is a mistake
-    /// -- leaving it plain is a quieter version of the same hint the status
-    /// line gives out loud.
+    /// An unquoted `True` is a mistake for Roblox's string value, so it gets no
+    /// colour rather than a guessed one.
     #[test]
     fn an_unquoted_roblox_style_boolean_is_not_a_keyword() {
         let got = kinds(r#"{"a": True}"#);
