@@ -11,9 +11,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use super::file::{read_file, shred, write_private};
-use super::keyring::{ask, encode_keyring, read_keyring, Ask};
+use super::keyring::{ask, encode_keyring, read_keyring, read_keyring_with, service, Answer, Ask};
+use super::migration::login_behind;
 use super::{
-    attributes, decide, is_marker, usable, Kind, Store, CALL_TIMEOUT, LOCAL_STORAGE_FILE, LOCAL_STORAGE_SCHEMA, SETTING,
+    attributes, decide, is_marker, settle_owed, usable, Kind, Store, CALL_TIMEOUT, LOCAL_STORAGE_FILE,
+    LOCAL_STORAGE_SCHEMA, SETTING,
 };
 
 const KINDS: [Kind; 2] = [Kind::Cookies, Kind::Identity];
@@ -106,8 +108,12 @@ pub(super) fn change_with(
     };
 
     for dir in profiles {
+        // Or a deleted profile's items would be copied into the new one's files.
+        for kind in KINDS {
+            settle_owed(dir, kind);
+        }
         let copied = match into {
-            Store::Keyring => copy_to_keyring(dir),
+            Store::Keyring => copy_to_keyring(dir, &service),
             _ => copy_to_files(dir),
         };
         copied.map_err(|why| format!("{}: {why}", dir.display()))?;
@@ -121,7 +127,7 @@ pub(super) fn change_with(
     Ok(())
 }
 
-fn local_attributes(dir: &Path) -> HashMap<String, String> {
+pub(super) fn local_attributes(dir: &Path) -> HashMap<String, String> {
     HashMap::from([
         ("xdg:schema".to_string(), LOCAL_STORAGE_SCHEMA.to_string()),
         ("application".to_string(), "cordial".to_string()),
@@ -140,19 +146,29 @@ fn file_values(dir: &Path) -> Result<Values, String> {
 
 /// Write an item and ask for it back: `adopt_file`'s rule that a write which
 /// reported success is not yet grounds for deleting the other copy.
-fn store_item(attrs: HashMap<String, String>, label: String, stored: String, plain: &str) -> Result<(), String> {
-    ask(Ask::Write { attrs: attrs.clone(), label, body: stored }, CALL_TIMEOUT)?;
-    match read_keyring(&attrs)? {
+fn store_item(
+    ask: &dyn Fn(Ask) -> Answer,
+    attrs: HashMap<String, String>,
+    label: String,
+    stored: String,
+    plain: &str,
+) -> Result<(), String> {
+    ask(Ask::Write { attrs: attrs.clone(), label, body: stored })?;
+    match read_keyring_with(ask, &attrs)? {
         Some(back) if back == plain => Ok(()),
         _ => Err("the secret service did not hand back what it was given".to_string()),
     }
 }
 
-fn copy_to_keyring(dir: &Path) -> Result<(), String> {
+pub(super) fn copy_to_keyring(dir: &Path, ask: &dyn Fn(Ask) -> Answer) -> Result<(), String> {
     for kind in KINDS {
         // A sign-out's marker is not a body. `load` acts on it.
         if let Some(body) = read_file(&dir.join(kind.name())).filter(|body| !body.is_empty()) {
-            store_item(attributes(dir, kind), kind.label(dir), encode_keyring(&body), &body)?;
+            // Signed out, over a login: see `login_behind`.
+            if login_behind(dir, kind, &body, ask)?.is_some() {
+                continue;
+            }
+            store_item(ask, attributes(dir, kind), kind.label(dir), encode_keyring(&body), &body)?;
         }
     }
     let profile = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -163,7 +179,7 @@ fn copy_to_keyring(dir: &Path) -> Result<(), String> {
             attrs.insert("key".to_string(), key.clone());
             let label = format!("Cordial: Roblox local storage ({key}) for profile {profile:?}");
             // Unencoded, as the client writes these.
-            store_item(attrs, label, value.clone(), &value)?;
+            store_item(ask, attrs, label, value.clone(), &value)?;
         }
     }
     Ok(())

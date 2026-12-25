@@ -125,7 +125,8 @@ fn enabled_for(v: Option<&str>) -> bool {
 /// still needs to send a press inside a joined experience (ADR-064).
 fn probe() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_GAMEPAD_PROBE").is_some())
+    // `0` and empty are off, as in `devctl::is_enabled`.
+    *ON.get_or_init(|| matches!(std::env::var("CORDIAL_GAMEPAD_PROBE").as_deref(), Ok(v) if v != "0" && !v.is_empty()))
 }
 
 /// `CORDIAL_GAMEPAD_TYPE=N`, which wins over whatever the pad was recognised as.

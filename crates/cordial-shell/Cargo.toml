@@ -3,6 +3,7 @@ name = "cordial-shell"
 description = "Core shell: window, landing page and minimal settings fallback that boots before the UI plugin takes over (ADR-002)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish = false
 

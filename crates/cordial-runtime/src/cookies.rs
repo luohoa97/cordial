@@ -250,12 +250,21 @@ fn save_to(store: Store, dir: &Path, records: &[(String, Jar)]) -> std::io::Resu
 /// Forget the saved session on a sign-out. The flush does not do it: it writes
 /// nothing for an empty jar, and cannot replace the item in a keyring that has
 /// locked since launch. Marked dirty, so whatever the engine still holds is
-/// written back at the next poll.
-pub fn erase(dir: &Path) -> std::io::Result<()> {
+/// written back at the next poll. `signed_in` is whether somebody was.
+pub fn erase(dir: &Path, signed_in: bool) -> std::io::Result<()> {
     if !enabled() {
         return Ok(());
     }
-    let erased = secrets::erase(secrets::active(), dir, KIND);
+    erase_from(secrets::active(), dir, signed_in)
+}
+
+fn erase_from(store: Store, dir: &Path, signed_in: bool) -> std::io::Result<()> {
+    // Signed in and out again before the first flush there is no file, which
+    // `erase` takes for nothing to sign out of. An empty body is the marker.
+    if signed_in && store == Store::File {
+        secrets::save(store, dir, KIND, "")?;
+    }
+    let erased = secrets::erase(store, dir, KIND);
     DIRTY.store(true, Ordering::Release);
     erased
 }
@@ -625,6 +634,17 @@ mod tests {
         let read = load(&dir);
         assert_eq!(read.len(), 1, "only the well-formed record survives");
         assert_eq!(read[0].0, "roblox.com");
+    }
+
+    #[test]
+    fn signing_out_before_the_first_flush_still_leaves_the_marker() {
+        let dir = scratch("early-signout");
+        erase_from(Store::File, &dir, true).unwrap();
+        assert_eq!(std::fs::read(dir.join(FILE)).ok(), Some(Vec::new()));
+        // Nobody signed in: nothing to sign the keyring out of later.
+        let dir = scratch("no-signout");
+        erase_from(Store::File, &dir, false).unwrap();
+        assert!(!dir.join(FILE).exists());
     }
 
     #[test]

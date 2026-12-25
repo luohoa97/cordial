@@ -30,15 +30,6 @@ fn main() {
     }
     println!("cargo:rerun-if-env-changed=CORDIAL_GIT_SHA");
 
-    // The ref HEAD points at, which a commit on a branch rewrites. Cargo's scan
-    // of `.git/refs` above already covers it, and a ref that lives only in
-    // `packed-refs` leaves this path missing, which cargo counts as changed.
-    if let Ok(head) = std::fs::read_to_string("../../.git/HEAD") {
-        if let Some(reference) = head.trim().strip_prefix("ref: ") {
-            println!("cargo:rerun-if-changed=../../.git/{reference}");
-        }
-    }
-
     // `Cargo.toml` is the version and git only provenance: `git describe` as the
     // version showed the previous release while the User-Agent named the new one.
     // No git is not a build failure. The version is read here to tell a release
@@ -112,6 +103,11 @@ fn main() {
 fn stamp_origin() {
     println!("cargo:rerun-if-env-changed=CORDIAL_OFFICIAL_BUILD");
     println!("cargo:rerun-if-changed=../../.git/config");
+    // Only when it exists, as above, so removing or editing it is seen and adding
+    // it is not. CI writes it into a fresh checkout.
+    if std::path::Path::new("../../.cordial-official-build").exists() {
+        println!("cargo:rerun-if-changed=../../.cordial-official-build");
+    }
 
     let from_file = || std::fs::read_to_string("../../.cordial-official-build").ok();
     let official = std::env::var("CORDIAL_OFFICIAL_BUILD")

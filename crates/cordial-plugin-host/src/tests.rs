@@ -806,14 +806,14 @@ fn a_denial_is_recorded_once_even_if_the_call_is_retried() {
     // A plugin retrying a refused call must not rewrite the denials file.
     let dir = scratch_profile("denial-once");
     let path = denials::path_in(&dir);
-    let mut denied_already: BTreeSet<Capability> = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut refuse = || note_denial(&mut seen, &path, "discord-presence", "presence.set");
 
-    for _ in 0..3 {
-        if denied_already.insert(Capability::PresenceSet) {
-            denials::record(&path, "discord-presence", Capability::PresenceSet).unwrap();
-        }
-    }
+    refuse();
     assert_eq!(denials::load(&path)["discord-presence"].len(), 1);
+    std::fs::remove_file(&path).unwrap();
+    refuse();
+    assert!(!path.exists(), "a retried call wrote the denial again");
 }
 
 #[test]
