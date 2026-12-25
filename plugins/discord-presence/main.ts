@@ -48,10 +48,11 @@ let fromGame: {
   filled: string[];
 } = { filled: [] };
 
-// The user's own wording, blank for Cordial's, and the switch for the game's
-// button. Read once, at the handshake.
+// The user's own wording, blank for Cordial's, and the switches for the game's
+// button and Cordial's. Read once, at the handshake.
 const templates = { details: "", state: "", small_text: "" };
 let gameButton = true;
+let cordialButton = true;
 
 // A template naming a value that is not there is not used at all, which is what
 // keeps "by {creator}" from publishing "by ". Cut by code points, as
@@ -113,6 +114,7 @@ function adoptPreferences(preferences: Record<string, unknown> | null) {
     templates[key] = String(preferences[`${key}_template`] ?? "");
   }
   gameButton = preferences["game_button"] !== false;
+  cordialButton = preferences["cordial_button"] !== false;
   const chosen = preferences["client_id"];
   if (chosen === undefined || chosen === "") return;
   if (usableClientId(chosen)) {
@@ -288,6 +290,7 @@ async function pushPresence(reason: string) {
     ...(gameButton && fromGame.job_id !== undefined
       ? { job_id: fromGame.job_id }
       : {}),
+    ...(cordialButton ? {} : { cordial_button: false }),
     // **The game's picture instead of Cordial's icon, when it set one.** With
     // no assets on the activity Discord falls back to the application's own
     // icon, so a game that asked for cover art got Cordial's logo -- which is

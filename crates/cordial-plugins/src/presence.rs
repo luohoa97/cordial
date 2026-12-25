@@ -55,10 +55,18 @@ pub struct PresencePayload {
     /// needs it to join *this* server rather than start a new one.
     #[serde(default)]
     pub job_id: Option<String>,
+    /// Whether to add Cordial's own button. A switch and not a button, so a plugin still cannot
+    /// set a label or a link.
+    #[serde(default = "shown")]
+    pub cordial_button: bool,
     /// What `cordial/game.presence` says about its own lines. Accepted so that a plugin handing
     /// the event straight back is not refused; nothing reads it and it never reaches Discord.
     #[serde(default)]
     pub cordial: Option<serde::de::IgnoredAny>,
+}
+
+fn shown() -> bool {
+    true
 }
 
 /// Discord's own limit on `details` and `state`; rejecting past it here
@@ -143,10 +151,15 @@ impl PresencePayload {
             }
             activity.insert("assets".into(), Value::Object(assets));
         }
-        // Added here by the broker to every presence, game-driven ones included, and not a field a
-        // payload may set (`deny_unknown_fields` refuses `buttons`): that would publish an
-        // arbitrary link under Cordial's name and icon, which nothing has been granted.
-        activity.insert("buttons".into(), json!(buttons_for(self.place_id, self.job_id.as_deref())));
+        // Built here by the broker, for game-driven presences too, and not a field a payload may set
+        // (`deny_unknown_fields` refuses `buttons`): that would publish an arbitrary link under
+        // Cordial's name and icon, which nothing has been granted.
+        let buttons = buttons_for(self.place_id, self.job_id.as_deref(), self.cordial_button);
+        // Left out when empty: Discord documents one or two buttons, and refuses a whole activity
+        // over one field it dislikes (INFERRED for an empty list, not watched).
+        if !buttons.is_empty() {
+            activity.insert("buttons".into(), json!(buttons));
+        }
         Value::Object(activity)
     }
 }
@@ -188,14 +201,14 @@ fn cordial_button() -> Value {
     json!({ "label": "Cordial on GitHub", "url": "https://github.com/luohoa97/cordial" })
 }
 
-/// The buttons under an activity: at most one about the game, then Cordial's, since Discord
-/// allows two.
+/// The buttons under an activity: at most one about the game, then Cordial's unless the user
+/// switched it off, since Discord allows two.
 ///
 /// The join link if there is one, else the game page. **No join button without a job id**: a
 /// `placeId` alone launches a new server. Cordial does not know whether the server is public, so
 /// Roblox refuses a clicker who cannot join. The URL shape is adapted from Bloxstrap (MIT,
 /// Bloxstrap Labs): `roblox://experiences/start?placeId=…&gameInstanceId=…`.
-fn buttons_for(place_id: Option<u64>, job_id: Option<&str>) -> Vec<Value> {
+fn buttons_for(place_id: Option<u64>, job_id: Option<&str>, cordial: bool) -> Vec<Value> {
     let mut buttons = Vec::with_capacity(2);
     if let Some(place) = place_id {
         match job_id {
@@ -211,7 +224,9 @@ fn buttons_for(place_id: Option<u64>, job_id: Option<&str>) -> Vec<Value> {
             })),
         }
     }
-    buttons.push(cordial_button());
+    if cordial {
+        buttons.push(cordial_button());
+    }
     buttons
 }
 
@@ -389,22 +404,33 @@ impl Default for DiscordPresence {
 #[cfg(test)]
 mod tests {
 
-    /// **Cordial's button is on every activity, including a game's.** That is
-    /// the requirement -- "keep the github link for every game btw" -- and it
-    /// is the one thing here a caller cannot remove.
+    /// Cordial's button is on every activity, including a game's, until it is switched off.
     #[test]
-    fn cordials_button_is_always_last_and_always_present() {
+    fn cordials_button_is_last_and_present_by_default() {
         for (place, job) in [(None, None), (Some(1u64), None), (Some(1u64), Some("a"))] {
-            let b = super::buttons_for(place, job);
+            let b = super::buttons_for(place, job, true);
             assert_eq!(b.last().unwrap()["label"], "Cordial on GitHub", "{place:?}/{job:?}");
             assert!(b.len() <= 2, "Discord allows two buttons, got {}", b.len());
         }
     }
 
+    /// Off removes that one and not the game's. With neither, the key is absent, not empty.
+    #[test]
+    fn cordials_button_can_be_switched_off() {
+        let buttons = |payload: Value| PresencePayload::parse(&payload).unwrap().to_activity().get("buttons").cloned();
+        let page = json!({"label": "See game page", "url": "https://www.roblox.com/games/7"});
+        assert_eq!(
+            buttons(json!({"client_id": snowflake(), "place_id": 7, "cordial_button": false})),
+            Some(json!([page]))
+        );
+        assert_eq!(buttons(json!({"client_id": snowflake(), "cordial_button": false})), None);
+        assert_eq!(buttons(json!({"client_id": snowflake()})), Some(json!([super::cordial_button()])));
+    }
+
     /// A `placeId` on its own starts a new server, so the game page is offered instead.
     #[test]
     fn without_a_job_id_there_is_no_join_button() {
-        let b = super::buttons_for(Some(17625359962), None);
+        let b = super::buttons_for(Some(17625359962), None, true);
         assert_eq!(b[0]["label"], "See game page");
         assert_eq!(b[0]["url"], "https://www.roblox.com/games/17625359962");
     }
@@ -413,7 +439,7 @@ mod tests {
     /// `ActivityData.GetInviteDeeplink`.
     #[test]
     fn a_job_id_produces_a_join_deeplink_naming_the_instance() {
-        let b = super::buttons_for(Some(17625359962), Some("3182c122-8e1c-4f50-b0ac-6fb67ba0082f"));
+        let b = super::buttons_for(Some(17625359962), Some("3182c122-8e1c-4f50-b0ac-6fb67ba0082f"), true);
         assert_eq!(b[0]["label"], "Join server");
         assert_eq!(
             b[0]["url"],
@@ -424,7 +450,7 @@ mod tests {
     /// Outside a game there is only Cordial's own button.
     #[test]
     fn the_home_screen_gets_one_button() {
-        assert_eq!(super::buttons_for(None, None).len(), 1);
+        assert_eq!(super::buttons_for(None, None, true).len(), 1);
     }
 
     /// A job id from a plugin ends up in a `roblox://` link handed to another program, so it is
