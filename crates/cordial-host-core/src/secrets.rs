@@ -21,6 +21,9 @@ mod choice;
 mod file;
 mod keyring;
 mod migration;
+mod sign_in;
+#[cfg(test)]
+mod sign_in_tests;
 #[cfg(test)]
 mod snapshot_tests;
 #[cfg(test)]
@@ -32,6 +35,7 @@ pub(crate) use keyring::{service, Answer, Ask};
 use migration::adopt_file;
 
 pub use choice::{change, overridden, requested, saved, Choice};
+pub use sign_in::{sign_in, signed_out, Login};
 
 const SERVICE: &str = "org.freedesktop.secrets";
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";

@@ -137,7 +137,7 @@ fn matched_profile_snapshot_rejects_identity_byte_changes_after_lookup() {
     let root = tempfile::tempdir().unwrap();
     save_profile(root.path(), "browser", 34);
     let dir = root.path().join("browser");
-    let matched = profile::snapshot_for_test("browser", &dir, Store::File).unwrap();
+    let matched = ProfileMatch::read("browser", &dir, Store::File).unwrap();
 
     // When equivalent identity data is rewritten with different bytes.
     std::fs::write(dir.join("identity"), r#"{ "schema": 1, "userId": 34 }"#).unwrap();
@@ -152,7 +152,7 @@ fn matched_profile_snapshot_rejects_cookie_byte_changes_after_lookup() {
     let root = tempfile::tempdir().unwrap();
     save_profile(root.path(), "browser", 34);
     let dir = root.path().join("browser");
-    let matched = profile::snapshot_for_test("browser", &dir, Store::File).unwrap();
+    let matched = ProfileMatch::read("browser", &dir, Store::File).unwrap();
 
     // When the cookie store changes after lookup, even without changing its session.
     let cookies = std::fs::read(dir.join("cookies")).unwrap();

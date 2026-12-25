@@ -75,3 +75,41 @@ window; one profile cannot be open twice.
   reached, Cordial tells you to remove that entry yourself.
 
 Why: [ADR-012](adr/ADR-012-profiles-and-instances.md).
+
+### Sign in with your browser
+
+If you are signed in to Roblox in your browser, a profile can take that sign-in over.
+
+<!-- steps -->
+
+#### Open Roblox in your browser
+
+Choose **Sign In with Browser…** in the profile menu, or on the bar at the top of the
+launcher while nobody is signed in. Sign in on roblox.com if you are not already.
+
+#### Press Play on any game, in the browser
+
+A bar in the launcher says so until you do. Leave the launcher open, and let the
+browser open the link with Cordial. If something else opens, **Report a
+Problem** in the main menu shows what your Play button is set to and how to change it.
+
+#### Check the name and press Sign In
+
+Cordial names the account and the profile it will be signed in on. It then joins the
+game, and that profile stays signed in.
+
+<!-- /steps -->
+
+> [!WARNING]
+> Only press **Sign In** if the name is yours and you pressed Play yourself. Any
+> website can open a Roblox link, and one could try to sign you in to somebody else's
+> account.
+
+A profile where somebody is signed in is left alone: the account gets a new profile
+instead. If Roblox is open on the profile, close its window first.
+
+> [!NOTE]
+> New, and confirmed with one real account so far. Roblox may still ask you to verify
+> yourself, in the browser too.
+
+Why: [ADR-089](adr/ADR-089-sign-in-with-your-browser.md).
