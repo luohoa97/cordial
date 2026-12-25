@@ -232,13 +232,17 @@ impl Instance {
 /// from the client's output on a terminal.
 fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, game: u32, to_stderr: bool) {
     std::thread::spawn(move || {
-        for line in BufReader::new(reader).lines() {
+        // Not `lines`, which fails on one that is not UTF-8. Stopping there would
+        // close the pipe, and the game's next write to it would be fatal.
+        for line in BufReader::new(reader).split(b'\n') {
             let Ok(line) = line else { break };
+            let line = String::from_utf8_lossy(&line);
+            let line = line.strip_suffix('\r').unwrap_or(&line);
             // Clock every unstamped line (GTK, Mesa, crash reports, the guest
             // path; Cordial's own are stamped, ADR-075), or a startup
             // regression cannot be read from a log.
             use cordial_shell::session_log::{already_stamped, stamp};
-            let line = if already_stamped(&line) { line } else { format!("{} {line}", stamp()) };
+            let line = if already_stamped(line) { line.to_string() } else { format!("{} {line}", stamp()) };
             if to_stderr {
                 let mut out = std::io::stderr().lock();
                 let _ = writeln!(out, "{}", labelled(&line, game));
@@ -1209,6 +1213,25 @@ mod tests {
         assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(libc::SIGTERM));
         // Reaped, so its pid is no longer ours to signal.
         assert_eq!(stop_clients(), 0);
+    }
+
+    /// Text a game or a driver prints need not be UTF-8, and a game whose output
+    /// nobody reads any more ends at its next write.
+    #[test]
+    fn a_line_that_is_not_utf_8_does_not_end_the_reading() {
+        let tail = Tail::default();
+        pump(&b"before\r\ncaf\xe9\nafter\n"[..], tail.clone(), 1, false);
+        let lines = || -> Vec<String> {
+            let tail = tail.lock().unwrap();
+            tail.iter().map(|line| line.split_once(' ').unwrap().1.to_string()).collect()
+        };
+        for _ in 0..50 {
+            if lines().len() == 3 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(lines(), ["before", "caf\u{fffd}", "after"]);
     }
 
     /// A wrapper that keeps the game as its child: `sh` waits on `sleep`, as a
