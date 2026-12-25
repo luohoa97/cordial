@@ -1531,6 +1531,17 @@ mod tests {
     }
 
     #[test]
+    fn gc_keeps_the_newest_launchable_build_behind_newer_ones_that_cannot_launch() {
+        let all = [
+            fake("2.740.0.5", true, false),
+            fake("2.739.0.1", false, true),
+            fake("2.738.0.1397", true, true),
+            fake("2.734.0.917", true, true),
+        ];
+        assert_eq!(gc_plan(&all, &[], &[], SPARE), ["2.734.0.917"]);
+    }
+
+    #[test]
     fn gc_with_one_build_removes_nothing() {
         assert!(gc_plan(&store_of(&["2.742.0.9"]), &[], &[], 0).is_empty());
     }
