@@ -20,14 +20,18 @@ pub(super) fn serve(
     let denials_path = denials::path_in(store.profile_dir());
     // See `note_denial`.
     let mut denied_already: BTreeSet<Capability> = BTreeSet::new();
-    while let Some(req) = proc.next_request() {
-        let req = match req {
-            Ok(r) => r,
-            Err(e) => {
+    let started = std::time::Instant::now();
+    let mut changed_overlay = false;
+    let finished = loop {
+        let req = match proc.next_request() {
+            Some(Ok(r)) => r,
+            Some(Err(e)) => {
                 tracing::warn!(target: "plugins", "plugin {id}: sent something unreadable ({e})");
-                break;
+                break false;
             }
+            None => break proc.finished(),
         };
+        changed_overlay |= req.method == "assets.override";
         // Reread before deciding, so a grant written between two requests is in
         // force for the second.
         refresh_grant(&grants_path, &id, ceiling.as_ref(), &mut broker, &shared, &mut grants_seen);
@@ -39,23 +43,37 @@ pub(super) fn serve(
             Err(refusal) => refusal,
             Ok(()) => dispatch(&id, &req, &store, &mut presence, &shared, &plugin_dir, &declared),
         };
+        // It may have ended without waiting for the answer.
         if proc.reply(&response).is_err() {
-            break;
+            break proc.finished();
         }
-    }
-    // The plugin is gone, so nothing may still reach it. An asset overlay it
-    // registered just stops being consulted (ADR-010).
+    };
+    // First, or a tick in between would find it wanted, not running and with
+    // nothing against starting it.
+    note_ended(&shared, &id, finished, started.elapsed(), &cordial_plugins::health::path_in(store.profile_dir()));
+    // The plugin is gone, so nothing may still reach it.
     shared.writers.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     // And its core-event queue: dropping the `Pump` closes its channel and ends
     // its thread.
     shared.listeners.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    shared.events.lock().unwrap_or_else(|e| e.into_inner()).unsubscribe(&id);
+    // An overlay it registered stops being consulted (ADR-010). The one it ships
+    // needs only that the plugin is switched on, so it stays or comes back. Before
+    // `running`, or a replacement's own registration could be undone here.
+    let shipped = plugin_dir.join("overlay");
+    if !shipped.is_dir() || !enabled_in_profile(store.profile_dir(), &id) {
+        env().unregister_overlay(&id);
+    } else if changed_overlay {
+        if let Err(e) = env().register_overlay(&id, shipped) {
+            tracing::warn!(target: "plugins", "plugin {id}: overlay/ not applied again: {e}");
+        }
+    }
     // And the reconciler's record. `stop_one` waits for this removal before a
     // restart spawns the replacement. Removed here so that a plugin exiting on
     // its own takes the same path as a killed one.
     shared.running.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     // And any outstanding-kill marker: the plugin is provably gone.
     shared.stopping.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-    env().unregister_overlay(&id);
     proc.kill();
 }
 

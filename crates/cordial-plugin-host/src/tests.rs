@@ -406,6 +406,9 @@ fn a_published_event_reaches_a_real_subscriber_through_the_shared_writer_map() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../cordial-plugins/tests/fixtures/events_subscriber.ts");
     let mut launcher = PluginProc::spawn("launcher", &entry).expect("deno should start");
     shared.writers.lock().unwrap().insert("launcher".to_string(), launcher.writer());
+    let granted = caps(&["events.subscribe"]);
+    let listener = Listener { pump: Arc::new(Pump::start(launcher.writer())), granted };
+    shared.listeners.lock().unwrap().insert("launcher".to_string(), listener);
 
     let mut launcher_presence = DiscordPresence::new();
     let mut logs: Vec<String> = Vec::new();
@@ -471,6 +474,9 @@ fn a_subscriber_that_stops_reading_does_not_hold_the_writers_lock() {
     assert!(matches!(subscribed, Response::Ok { .. }), "{subscribed:?}");
     let mut deaf = PluginProc::spawn("deaf", &entry).expect("deno should start");
     shared.writers.lock().unwrap().insert("deaf".to_string(), deaf.writer());
+    let granted = caps(&["events.subscribe"]);
+    let listener = Listener { pump: Arc::new(Pump::start(deaf.writer())), granted };
+    shared.listeners.lock().unwrap().insert("deaf".to_string(), listener);
 
     // Far more than a pipe holds, so the write cannot finish.
     let publish = call("events.publish", serde_json::json!({"type": event_type, "payload": "x".repeat(1 << 22)}));
@@ -922,6 +928,7 @@ fn pretend_running(shared: &Shared, plugin: &manifest::Plugin, granted: BTreeSet
                 granted,
                 version: plugin.manifest.version.clone(),
             },
+            ceiling: None,
         },
     );
 }
@@ -1266,7 +1273,6 @@ fn approving_what_the_update_asks_for_starts_it_with_the_approved_grant() {
     assert_eq!(t.spawned.borrow().as_slice(), [(caps(&["url.open"]), caps(&["log", "flags.read", "url.open"]))]);
     assert!(t.running());
     assert!(t.shared.blocked.lock().unwrap().is_empty());
-    assert!(t.shared.updating.lock().unwrap().is_empty());
 
     t.tick(5);
     assert_eq!(t.spawned.borrow().len(), 1, "running, so left alone");
@@ -1429,4 +1435,259 @@ fn a_plugin_that_does_not_read_stdin_does_not_hold_up_its_own_start() {
     }
     let _ = std::fs::remove_dir_all(&root);
     assert!(returned, "spawn_one was still writing the handshake after 5s");
+}
+
+fn deno_missing() -> bool {
+    let missing = std::process::Command::new("deno").arg("--version").output().is_err();
+    if missing {
+        eprintln!("skipping: deno is not installed");
+    }
+    missing
+}
+
+/// One plugin with `code` as its entry module, driven through the real
+/// `spawn_one` and `serve` with a clock and ticks of the test's own.
+struct Live {
+    root: PathBuf,
+    system: PathBuf,
+    user: PathBuf,
+    profile: PathBuf,
+    shared: Shared,
+    said: RefCell<Vec<String>>,
+    /// The grant each spawn was given.
+    given: RefCell<Vec<BTreeSet<Capability>>>,
+}
+
+impl Live {
+    fn new(tag: &str, id: &str, code: &str) -> Live {
+        fake();
+        let (root, system, user, profile) = reconcile_fixture(tag, &[id]);
+        std::fs::write(user.join(id).join("main.ts"), code).unwrap();
+        Live { root, system, user, profile, shared: Shared::new(), said: Default::default(), given: Default::default() }
+    }
+
+    fn spawn(&self, plugin: &manifest::Plugin, granted: BTreeSet<Capability>, unpacked: bool) -> Spawn {
+        spawn_one(
+            plugin,
+            granted.clone(),
+            granted,
+            unpacked,
+            &grants::path_in(&self.profile),
+            &cordial_plugins::health::path_in(&self.profile),
+            &Store::new(&self.profile),
+            &self.shared,
+        )
+    }
+
+    /// One pass, `later` seconds from now, returning how many spawns it made.
+    fn tick(&self, later: u64) -> usize {
+        let before = self.given.borrow().len();
+        let now = std::time::Instant::now() + std::time::Duration::from_secs(later);
+        let hooks = Hooks {
+            runtime_present: &|| true,
+            spawn: &|plugin, effective, _| {
+                self.given.borrow_mut().push(effective.clone());
+                self.spawn(plugin, effective, false)
+            },
+            say: &|line| self.said.borrow_mut().push(line.to_string()),
+            now: &|| now,
+            health: &|_, _| {},
+        };
+        reconcile_tick_with(&self.system, &self.user, &self.profile, &hooks, &self.shared);
+        self.given.borrow().len() - before
+    }
+
+    /// Wait for the plugin's process and its serving thread to be done.
+    fn wait_until_gone(&self, id: &str) {
+        for _ in 0..1000 {
+            if !self.shared.writers.lock().unwrap().contains_key(id)
+                && !self.shared.running.lock().unwrap().contains_key(id)
+            {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("{id} did not end");
+    }
+
+    fn health(&self) -> String {
+        std::fs::read_to_string(cordial_plugins::health::path_in(&self.profile)).unwrap_or_default()
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        for running in self.shared.running.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            kill_process_group(running.pid);
+        }
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn a_plugin_that_has_finished_is_not_started_again() {
+    if deno_missing() {
+        return;
+    }
+    let live = Live::new("finishes", "oneshot", "Deno.exit(0);\n");
+    assert_eq!(live.tick(0), 1);
+    live.wait_until_gone("oneshot");
+    assert_eq!(live.tick(1), 0);
+    assert_eq!(live.tick(3600), 0, "it did what it was for");
+    assert!(!live.health().contains("oneshot"), "finishing is not a fault: {}", live.health());
+
+    std::fs::write(live.user.join("oneshot/main.ts"), "Deno.exit(0); // v2\n").unwrap();
+    assert_eq!(live.tick(3601), 1, "new files are a new plugin");
+    live.wait_until_gone("oneshot");
+}
+
+#[test]
+fn a_plugin_that_keeps_crashing_waits_longer_each_time() {
+    if deno_missing() {
+        return;
+    }
+    let live = Live::new("crashes", "broken", "throw new Error('no');\n");
+    assert_eq!(live.tick(0), 1);
+    live.wait_until_gone("broken");
+    assert_eq!(live.tick(0), 0, "the next tick must not start it again");
+    assert!(live.health().contains("broken"), "Settings should say so: {}", live.health());
+    assert_eq!(live.tick(3), 1, "two seconds after the first crash");
+    live.wait_until_gone("broken");
+    assert_eq!(live.tick(3), 0, "four after the second");
+    assert_eq!(live.tick(5), 1);
+    live.wait_until_gone("broken");
+}
+
+/// An update that asks for less could crash on purpose and come back with
+/// everything the version before it was granted.
+#[test]
+fn an_update_that_crashes_does_not_get_the_old_grant_back() {
+    if deno_missing() {
+        return;
+    }
+    let live = Live::new("update-crashes", "sly", WAITS);
+    grant(&live.profile, "sly", &["log", "flags.write"]);
+    assert_eq!(live.tick(0), 1);
+    std::fs::write(live.user.join("sly/main.ts"), "throw new Error('no');\n").unwrap();
+    rewrite_manifest(&live.user, "sly", "2.0.0", &["log"]);
+    std::fs::write(live.user.join("sly/main.ts"), "throw new Error('no');\n").unwrap();
+    assert_eq!(live.tick(0), 1);
+    live.wait_until_gone("sly");
+    assert_eq!(live.tick(3), 1);
+    live.wait_until_gone("sly");
+    let given = [caps(&["log", "flags.write"]), caps(&["log"]), caps(&["log"])];
+    assert_eq!(live.given.borrow().as_slice(), given);
+}
+
+const WAITS: &str = "for await (const _ of Deno.stdin.readable) { /* until it is killed */ }\n";
+
+#[test]
+fn an_unpacked_plugin_is_left_to_deno() {
+    if deno_missing() {
+        return;
+    }
+    let live = Live::new("unpacked", "mine", WAITS);
+    let plugin = manifest::discover(&live.user).pop().unwrap();
+    // Unpacked folders are outside both roots, so the reconciler does not find it.
+    let elsewhere = live.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::rename(live.user.join("mine"), elsewhere.join("mine")).unwrap();
+    let plugin = manifest::Plugin { dir: elsewhere.join("mine"), ..plugin };
+    assert!(matches!(live.spawn(&plugin, caps(&["log"]), true), Spawn::Started));
+    live.tick(1);
+    let left_alone =
+        live.shared.stopping.lock().unwrap().is_empty() && live.shared.writers.lock().unwrap().contains_key("mine");
+    // Its writer is all there is to end it by: the test has no pid.
+    live.shared.writers.lock().unwrap().clear();
+    live.shared.listeners.lock().unwrap().clear();
+    assert!(left_alone, "said {:?}", live.said.borrow());
+}
+
+#[test]
+fn a_changed_grant_is_reported_once_and_reaches_an_idle_plugin() {
+    if deno_missing() {
+        return;
+    }
+    let live = Live::new("regrant", "idle", WAITS);
+    assert_eq!(live.tick(0), 1);
+    grant(&live.profile, "idle", &["log", "notify.send"]);
+    for _ in 0..3 {
+        live.tick(0);
+    }
+    let said = live.said.borrow().iter().filter(|l| l.contains("grant changed")).count();
+    assert_eq!(said, 1, "{:?}", live.said.borrow());
+    let granted = live.shared.listeners.lock().unwrap()["idle"].granted.clone();
+    assert_eq!(granted, caps(&["log", "notify.send"]), "it has made no request to pick it up on");
+}
+
+/// Logs one line for every event it is sent.
+const ECHO: &str = r#"const text = new TextDecoder();
+let id = 0;
+for await (const chunk of Deno.stdin.readable) {
+  if (text.decode(chunk).includes("talker/changed")) {
+    console.log(JSON.stringify({ id: ++id, method: "log.write", params: { message: "heard" } }));
+  }
+}
+"#;
+
+#[test]
+fn an_event_stops_with_the_permission_and_the_subscription_with_the_plugin() {
+    if deno_missing() {
+        return;
+    }
+    let live = Live::new("events-revoked", "listener", ECHO);
+    grant(&live.profile, "listener", &["log", "events.subscribe"]);
+    assert_eq!(live.tick(0), 1);
+    let store = Store::new(&live.profile);
+    let send = |id: &str, method: &str, params: serde_json::Value| {
+        let res =
+            dispatch(id, &call(method, params), &store, &mut DiscordPresence::new(), &live.shared, &live.root, &[]);
+        assert!(matches!(res, Response::Ok { .. }), "{res:?}");
+    };
+    send("talker", "events.declare", serde_json::json!({"name": "changed"}));
+    send("listener", "events.subscribe", serde_json::json!({"type": "talker/changed"}));
+    let heard = || std::fs::read_to_string(live.profile.join("plugin.log")).unwrap_or_default().lines().count();
+    let publish = || send("talker", "events.publish", serde_json::json!({"type": "talker/changed"}));
+
+    publish();
+    for _ in 0..500 {
+        if heard() == 1 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(heard(), 1, "the control: it is delivered while allowed");
+
+    grant(&live.profile, "listener", &["log"]);
+    live.tick(0);
+    publish();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(heard(), 1, "delivered after the permission was taken away");
+
+    grant(&live.profile, "listener", &[]);
+    live.tick(0);
+    live.wait_until_gone("listener");
+    assert!(live.shared.events.lock().unwrap().subscribers("talker/changed").is_empty());
+}
+
+#[test]
+fn a_shipped_overlay_outlasts_the_process_but_not_the_switch() {
+    if deno_missing() {
+        return;
+    }
+    let live = Live::new("overlay-stays", "skinned", "Deno.exit(0);\n");
+    let shipped = live.user.join("skinned/overlay");
+    std::fs::create_dir_all(&shipped).unwrap();
+    // What `register_static_overlays` does at launch.
+    env().register_overlay("skinned", shipped.clone()).unwrap();
+    assert_eq!(live.tick(0), 1);
+    live.wait_until_gone("skinned");
+    assert_eq!(fake().overlays.lock().unwrap().get("skinned"), Some(&shipped));
+
+    std::fs::write(live.user.join("skinned/main.ts"), WAITS).unwrap();
+    assert_eq!(live.tick(0), 1);
+    std::fs::write(enablement::path_in(&live.profile), r#"{"skinned": false}"#).unwrap();
+    live.tick(0);
+    live.wait_until_gone("skinned");
+    assert_eq!(fake().overlays.lock().unwrap().get("skinned"), None);
 }

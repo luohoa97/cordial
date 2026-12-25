@@ -232,13 +232,33 @@ pub(super) fn reconcile_tick_with(
                 settle(shared, want, outcome, false, (hooks.now)(), hooks.say);
             }
             cordial_plugins::reconcile::Change::Regrant => {
-                // No action: `refresh_grant` picks the grant up on the plugin's
-                // next request. Logged in case it is idle.
+                // `refresh_grant` picks the grant up on the plugin's next request,
+                // which an idle one may never make.
+                if let Some(want) = desired.get(&id) {
+                    regrant(&id, &want.granted, shared);
+                }
                 (hooks.say)(&format!("  plugin {id}: capability grant changed; already in effect for its next call"));
             }
         }
     }
     announce_waiting(shared, hooks.say);
+}
+
+/// Record a running plugin's new grant, or every later tick would report it
+/// again, and apply it to the events it is sent.
+fn regrant(id: &str, granted: &BTreeSet<Capability>, shared: &Shared) {
+    let effective = {
+        let mut running = shared.running.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(plugin) = running.get_mut(id) else { return };
+        plugin.snapshot.granted = granted.clone();
+        match &plugin.ceiling {
+            Some(ceiling) => cordial_plugins::reconcile::intersect_for_restart(granted, ceiling),
+            None => granted.clone(),
+        }
+    };
+    if let Some(listener) = shared.listeners.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
+        listener.granted = effective;
+    }
 }
 
 /// Kill `id`'s process group and wait briefly for its serving thread's teardown.

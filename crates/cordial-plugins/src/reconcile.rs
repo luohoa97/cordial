@@ -199,8 +199,12 @@ pub enum BlockKind {
     /// usable path. Lifts only when the plugin's own files or grant change.
     Permanent,
     /// A spawn error that may pass by itself (out of descriptors, out of
-    /// processes). Retried with a growing wait rather than every tick.
+    /// processes), or a plugin that crashed. Retried with a growing wait rather
+    /// than every tick.
     Transient,
+    /// Not a failure: it ran and ended without an error, so it has done what it was for. Lifts
+    /// only when the plugin's own files or grant change.
+    Finished,
     /// Not a failure: an update asks for nothing this profile has granted. Lifts only when the
     /// grant or the files change.
     ///
@@ -235,6 +239,16 @@ impl Blocked {
     /// files and grant count up and lengthen the wait; anything else starts again, so an edit or
     /// re-grant gets a prompt retry.
     pub fn record(kind: BlockKind, previous: Option<&Blocked>, want: &Desired, now: std::time::Instant) -> Blocked {
+        Self::record_running(kind, previous, &want.snapshot(), now)
+    }
+
+    /// [`Blocked::record`] for a plugin that did start and has ended by itself.
+    pub fn record_running(
+        kind: BlockKind,
+        previous: Option<&Blocked>,
+        want: &Snapshot,
+        now: std::time::Instant,
+    ) -> Blocked {
         let same_state = previous.is_some_and(|p| p.fingerprint == want.fingerprint && p.granted == want.granted);
         let failures = match previous {
             Some(p) if same_state && kind == BlockKind::Transient && p.kind == BlockKind::Transient => p.failures + 1,
@@ -277,7 +291,7 @@ impl Blocked {
         }
         match self.kind {
             BlockKind::RuntimeMissing => runtime_present(),
-            BlockKind::Permanent | BlockKind::NeedsApproval => false,
+            BlockKind::Permanent | BlockKind::NeedsApproval | BlockKind::Finished => false,
             BlockKind::Transient => now >= self.retry_at,
         }
     }

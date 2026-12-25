@@ -235,6 +235,24 @@ impl Plugin {
         self.child.id()
     }
 
+    /// Whether the plugin ended by itself and without an error, asked once its stdout has closed.
+    /// The exit follows within moments. One that lives on after closing it has not ended.
+    ///
+    /// Not `try_wait`, which would free the pid that [`Plugin::kill`] is about to signal.
+    pub fn finished(&self) -> bool {
+        use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
+        let Some(pid) = Pid::from_raw(self.child.id() as i32) else { return false };
+        for _ in 0..50 {
+            let look = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+            match waitid(WaitId::Pid(pid), look) {
+                Ok(Some(status)) => return status.exit_status() == Some(0),
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
     /// Takes the whole sandbox with it: see [`kill_process_group`].
     pub fn kill(&mut self) {
         kill_process_group(self.child.id());
