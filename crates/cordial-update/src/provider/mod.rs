@@ -3,55 +3,33 @@
 //! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md) permits Cordial to download
 //! the official build to the user's own machine and never to ship one. Roblox publishes no
 //! Android download, so [ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)
-//! permits a distributor who is not Roblox, on one condition: the archive is worthless until
+//! permits a distributor who is not Roblox on one condition: the archive is worthless until
 //! [`crate::apk_signature`] says Roblox's certificate signed those exact bytes. A mirror can still
-//! go down, lie about what versions exist, or watch who asks, which is why the choice of source is
-//! the user's.
+//! go down, lie about versions or watch who asks, so the choice of source is the user's.
 //!
-//! ## Two axes of extension
-//!
-//! **Same protocol, different host** is configuration: `CORDIAL_MIRROR_URL` points [`mirror`] at
-//! any endpoint that answers in APKPure's shape.
-//!
-//! **A different protocol is a new [`Provider`]**, because other mirrors enumerate versions and
-//! hand back URLs differently, some only as HTML. A new source is a new file in this directory and
-//! a line in [`all`].
-//!
-//! ## What a new provider is not allowed to do
+//! The same protocol on another host is configuration (`CORDIAL_MIRROR_URL`, read by [`mirror`]).
+//! A different protocol is a new [`Provider`]: a file in this directory and a line in [`all`].
 //!
 //! **A provider returns bytes. It never returns trust.** It does not verify a signature, decide
-//! what is installable, or write anywhere but the directory it was handed. [`obtain`] performs the
-//! signature check on whatever comes back, from every source.
+//! what is installable or write outside the directory it was handed: [`obtain`] checks whatever
+//! comes back, from every source. A provider that checks its own download invites a later refactor
+//! to delete [`obtain`]'s check as duplicate, so
+//! `a_hostile_provider_cannot_get_anything_past_the_check` tests against a hostile one.
 //!
-//! A second mirror therefore buys *availability* and nothing else. The property is easy to lose by
-//! a provider that "helpfully" checks its own download and a later refactor that removes
-//! [`obtain`]'s check as duplicated work, so it is tested against a hostile provider:
-//! `a_hostile_provider_cannot_get_anything_past_the_check`.
-//!
-//! ## There is one source, and Sober is not it
-//!
-//! [`all`] is the mirror alone. A build already on the disk is an *import* ([`import`]): the user
-//! asks for it, it is verified like any download, copied into the store and forgotten. Reading
+//! [`all`] is the mirror alone, and Sober is not a source. A build already on the disk is an
+//! *import* ([`import`]): verified like a download, copied into the store and forgotten. Reading
 //! Sober's copy in place made Cordial's builds change when Sober's did
-//! ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md), which amends
-//! ADR-025's "free source first").
+//! ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)).
 
 use crate::Unreachable;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Somewhere for a caller to say "stop".
+/// Somewhere for a caller to say "stop": a download of a few hundred megabytes has to be
+/// abandonable.
 ///
-/// **A download of a few hundred megabytes has to be abandonable**, and the
-/// GNOME interface guidelines say so about any long operation: the control that
-/// started it should become the one that stops it. Without this the only way
-/// out of a fetch on a slow connection is to kill the client, which loses the
-/// profile lock cleanly only by luck.
-///
-/// Checked between chunks rather than enforced by killing a thread, because the
-/// thread owns a partly-written file and a socket, and both want unwinding
-/// rather than abandoning. A cancelled fetch removes what it wrote, exactly as
-/// a failed one does.
+/// Checked between chunks rather than by killing the thread, which owns a partly written file and
+/// a socket. A cancelled fetch removes what it wrote, as a failed one does.
 #[derive(Debug, Default)]
 pub struct Cancel(AtomicBool);
 
@@ -77,12 +55,8 @@ impl Cancel {
 pub mod import;
 pub mod mirror;
 
-/// A version a provider says it can supply.
-///
-/// The code is Android's monotonic `versionCode` and the name is what a person
-/// recognises. Both are kept because they answer different questions: the code
-/// orders two builds correctly and the name is the only one worth putting in a
-/// message.
+/// A version a provider says it can supply. The code is Android's monotonic `versionCode`, which
+/// orders builds; the name is what a message can show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Available {
     pub name: String,
@@ -91,12 +65,8 @@ pub struct Available {
 
 /// The archives a build is made of, once they are on disk.
 ///
-/// **`base` and `split` are frequently the same path**, and that is not a bug
-/// to tidy away. Roblox's own distribution splits the assets from the engine;
-/// mirrors often serve one monolithic APK carrying both. Callers care whether
-/// `assets/` and `lib/x86_64/libroblox.so` are reachable, not how many files
-/// that took, and [`crate::install`] already checks for the contents rather
-/// than the names.
+/// `base` and `split` are often the same path: Roblox splits assets from engine, mirrors often
+/// serve one APK with both. [`crate::install`] checks for the contents, not the file names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Archives {
     pub base: PathBuf,
@@ -137,10 +107,6 @@ pub trait Provider {
     fn name(&self) -> &'static str;
 
     /// Whether using this source makes network requests.
-    ///
-    /// [`crate::metered`] asks NetworkManager whether somebody is paying by the
-    /// megabyte for this connection, and a source that answers `false` here
-    /// does not need to be asked at all.
     fn needs_network(&self) -> bool;
 
     /// The newest build this source can supply.
@@ -148,10 +114,8 @@ pub trait Provider {
 
     /// Put the archives for `version` into `into`, and say where they landed.
     ///
-    /// `into` must exist and be empty. **A provider that fails part way leaves
-    /// nothing behind**: there is no such thing as most of a build, and a
-    /// half-populated directory that a later run mistakes for a complete one is
-    /// how a client ends up with assets from one release and an engine from
+    /// `into` must exist and be empty. A fetch that fails part way leaves nothing behind: a half
+    /// build mistaken for a whole one later pairs assets from one release with an engine from
     /// another.
     fn fetch(
         &self,
@@ -164,12 +128,9 @@ pub trait Provider {
 
 /// Why a build is being obtained, which decides how the sources are ordered.
 ///
-/// With the mirror the only source ([`all`]) the two coincide; the distinction
-/// is kept because a second source is a line in [`all`] and the question of
-/// "cheapest" against "newest" is then real again. It used to matter: with a
-/// free local source first, **anybody with Sober installed could never receive
-/// a newer build**, because "Download Roblox" reinstalled the one they had and
-/// reported success.
+/// With one source the two coincide; a second source would make "cheapest" against "newest" real
+/// again. With a free local source tried first, "Download Roblox" reinstalled what the user had
+/// and never got a newer build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Want {
     /// Any usable build. Cheapest first.
@@ -192,18 +153,10 @@ pub fn named(name: &str) -> Option<Box<dyn Provider>> {
 
 /// Sort the sources newest-first, leaving ones that cannot answer at the back.
 ///
-/// A source that fails to answer is not dropped here, only deprioritised: it
-/// may still be the only one that can actually deliver, and `obtain` reports
-/// what each one said if none of them can.
-///
-/// **Compared by [`crate::version::major_and_build`], not by raw digits.**
-/// This used to rank by `version::numeric`, the plain digit vector, and that
-/// is wrong for exactly the reason `version.rs`'s own doc warns about: the
-/// sources do not agree on shape. The local provider reads the engine and
-/// reports four components, `2.734.0.917`; the mirror reports three,
-/// `2.734.917`. Compared element-wise those read as position two being `0`
-/// against `917` -- the identical build losing to itself on a padding zero,
-/// with the outcome deciding which source `obtain` tries first.
+/// One that fails to answer is only deprioritised: it may still be the only one that delivers.
+/// Compared by [`crate::version::major_and_build`], not by raw digits, because sources disagree
+/// on shape: as digit vectors `2.734.0.917` and `2.734.917`, the same build, differ (0 against
+/// 917).
 fn order_by_version(
     sources: Vec<Box<dyn Provider>>,
     progress: &mut dyn FnMut(Progress),
@@ -217,9 +170,8 @@ fn order_by_version(
                 absent.push(format!("{}: {why}", source.name()));
                 None
             }
-            // Not fatal here. A mirror being down must not stop a local build
-            // from being found, and the real attempt below will report it if
-            // it turns out to matter.
+            // Not fatal: one source being down must not hide another, and the
+            // real attempt below reports it if it matters.
             Err(e) => {
                 absent.push(format!("{}: {e}", source.name()));
                 None
@@ -227,8 +179,7 @@ fn order_by_version(
         };
         scored.push((version, position, source));
     }
-    // Newest first; ties and unanswerables keep `all()`'s order, which puts the
-    // free source ahead of the paid one.
+    // Newest first; ties and unanswerables keep `all()`'s order.
     scored.sort_by(|a, b| match (&a.0, &b.0) {
         (Some(x), Some(y)) => y.cmp(x).then(a.1.cmp(&b.1)),
         (Some(_), None) => std::cmp::Ordering::Less,
@@ -238,12 +189,8 @@ fn order_by_version(
     scored.into_iter().map(|(_, _, s)| s).collect()
 }
 
-/// Free bytes on the filesystem holding `path`, or `None` if it cannot be asked.
-///
-/// `None` means "unknown", and an unknown must not refuse a download: a
-/// pre-flight check that guesses wrong in the refusing direction is worse than
-/// no check, because the honest failure it replaces at least happens for a
-/// reason the user can see.
+/// Free bytes on the filesystem holding `path`, or `None` if it cannot be asked. `None` must not
+/// refuse a download: a check that wrongly refuses is worse than the write error it replaces.
 fn free_bytes(path: &Path) -> Option<u64> {
     // The nearest existing ancestor: the build directory may not exist yet on
     // a first run, and statvfs on a missing path answers nothing useful.
@@ -258,14 +205,9 @@ fn free_bytes(path: &Path) -> Option<u64> {
 
 /// The newest build any source can actually supply, as a version string.
 ///
-/// **Not the newest Roblox announced.** A release can exist for ARM and not for
-/// x86-64 -- 2.735.1138 did, on 2026-08-26 -- and a client that compares
-/// against the announcement asks for attention it can never satisfy. Every
-/// provider is asked and the highest answer wins; sources that cannot answer
-/// are skipped rather than treated as zero.
-///
-/// One small request per networked source. `None` means nothing answered,
-/// which callers must treat as "unknown", never as "nothing newer".
+/// Not the newest Roblox announced: a release can exist for ARM and not for x86-64, and comparing
+/// against the announcement would nag about an update nobody can get. Sources that cannot answer
+/// are skipped, and `None` means "unknown", never "nothing newer".
 pub fn newest_obtainable() -> Option<String> {
     let mut best: Option<String> = None;
     for source in all() {
@@ -295,21 +237,14 @@ pub struct Obtained {
 
 /// Get the build, from the first source that has it, and verify it.
 ///
-/// **The signature check is here rather than left to the caller**, and that is
-/// the point of the function. [ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)
-/// makes a non-Roblox source acceptable only because the archive is verified,
-/// and a fetch API that returned unverified paths would make forgetting the
-/// check the easy thing to do. There is nothing here that hands back bytes
-/// nobody has checked.
+/// The signature check is inside this function because a non-Roblox source is acceptable only
+/// when the archive is verified
+/// ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)), and an API
+/// returning unverified paths would make forgetting it easy.
 ///
-/// ## Which failures move to the next source and which stop everything
-///
-/// [`Unreachable::NoSource`] means a source has nothing -- no local build, an
-/// empty directory -- and the next one is tried. **Anything else stops.** In
-/// particular a signature refusal is never a reason to quietly try somewhere
-/// else: an archive that fails verification is the one event this whole design
-/// exists to notice, and moving on to the next provider would turn the loudest
-/// possible signal into a slightly slower success.
+/// [`Unreachable::NoSource`] means a source has nothing, and the next one is tried. **Anything
+/// else stops.** A signature refusal above all is never a reason to try elsewhere: it is the one
+/// event this design exists to notice.
 pub fn obtain(
     preferred: Option<&str>,
     want: Want,
@@ -331,13 +266,8 @@ pub fn obtain(
     obtain_from(sources, want, cancel, &crate::apk_signature::pinned(), into, progress)
 }
 
-/// [`obtain`], with the sources and the trusted set handed in.
-///
-/// Split out so a test can supply a provider of its own. That is not a
-/// convenience: the guarantee worth testing is about a source this crate does
-/// not contain, since the whole point of the trait is that somebody will add
-/// one. A test that can only exercise the two built-in providers proves nothing
-/// about the third.
+/// [`obtain`], with the sources and the trusted set handed in, so that a test can supply a source
+/// this crate does not contain: the guarantee worth testing is about the next one somebody adds.
 pub(crate) fn obtain_from(
     sources: Vec<Box<dyn Provider>>,
     want: Want,
@@ -384,12 +314,8 @@ pub(crate) fn obtain_from(
     Err(Unreachable::NoSource { why: format!("no source had a Roblox build.\n  {}", absent.join("\n  ")) })
 }
 
-/// The signature check, on every distinct file a source returned, and the
-/// certificate they all share.
-///
-/// One function so that [`obtain_from`] and [`obtain_into_store_from`] run the
-/// identical check rather than two copies of it, which is how a copy ends up
-/// weaker than the original.
+/// The signature check on every distinct file a source returned, and the certificate they all
+/// share. One function so every route runs the identical check and no copy can end up weaker.
 fn verify_archives(
     archives: &Archives,
     cancel: &Cancel,
@@ -408,11 +334,9 @@ fn verify_archives(
             what: file.file_name().unwrap_or_default().to_string_lossy().to_string(),
             why: e.to_string(),
         })?;
-        // **The two halves must share a certificate.** Each being signed by
-        // some pinned key is not enough: two archives signed by different
-        // pinned keys would each pass on its own, and pairing them installs
-        // an engine from one release beside assets from another. Android's
-        // installer enforces the same rule for the same reason.
+        // The halves must share a certificate, not merely each be signed by some pinned key: two
+        // archives from different releases would pass alone and pair one's engine with the
+        // other's assets. Android's installer enforces the same.
         match &certificate {
             None => certificate = Some(signer.certificate_sha256),
             Some(first) if *first != signer.certificate_sha256 => {
@@ -429,18 +353,12 @@ fn verify_archives(
     certificate.ok_or_else(|| Unreachable::NoSource { why: "the source returned no archives at all".into() })
 }
 
-/// Refuse before any network activity when there is no room for a build.
-///
-/// Disk exhaustion is otherwise caught only as a write error a few hundred
-/// megabytes in, which wastes the transfer and reports itself as an IO failure
-/// rather than as "you do not have room". This machine reached 353 MB free
-/// during a day's work, so it is not a hypothetical.
+/// Refuse before any network activity when there is no room for a build, rather than fail with an
+/// IO error a few hundred megabytes in.
 fn ensure_room(dir: &Path) -> Result<(), Unreachable> {
     if let Some(free) = free_bytes(dir) {
-        // The largest archive the mirror is permitted to serve, plus the
-        // engine that comes out of it. Deliberately generous: refusing a fetch
-        // that would have fitted is worse than starting one that might not,
-        // because the second at least fails honestly.
+        // The largest archive the mirror may serve plus the engine that comes out of it. Generous,
+        // but refusing a fetch that would have fitted is worse than one that fails honestly.
         const NEEDED: u64 = 700 * 1024 * 1024;
         if free < NEEDED {
             return Err(Unreachable::NoSource {
@@ -456,17 +374,12 @@ fn ensure_room(dir: &Path) -> Result<(), Unreachable> {
     Ok(())
 }
 
-/// An advisory lock on `path`, refused at once rather than waited for: a
-/// second attempt should say so immediately rather than queue behind a 229 MB
-/// download the user cannot see. Released when the lock is dropped.
+/// An advisory lock on `path`, refused at once rather than waited for, so a second attempt says so
+/// instead of queueing behind a download the user cannot see. Released when the lock is dropped
+/// (see [`crate::store::Held`]).
 ///
-/// `rustix::fs::flock` rather than the raw `libc::flock` this used to call
-/// directly: same `flock(2)`, but rustix turns the `-1`-on-failure C
-/// convention into an `Err`, so there is no unsafe block and no raw fd to
-/// mismanage. `std::fs::File::try_lock` would do this with no extra
-/// dependency at all, but it only stabilised in Rust 1.89 and this workspace
-/// pins `rust-version = "1.75"` for the Flatpak runtime — see
-/// [ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md).
+/// `rustix` and not `File::try_lock`, which needs Rust 1.89 where the workspace pins 1.75 for the
+/// Flatpak runtime ([ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md)).
 pub(crate) fn exclusive(path: &Path, busy: &str) -> Result<crate::store::Held, Unreachable> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -482,12 +395,8 @@ pub(crate) fn exclusive(path: &Path, busy: &str) -> Result<crate::store::Held, U
     Ok(crate::store::Held(lock))
 }
 
-/// The archives under the names a build directory and a store entry use.
-///
-/// A monolithic archive is one file and must be named once. Handing the same
-/// path in twice would have `adopt` copy it to both names and then look for the
-/// engine in whichever it found first, which works by accident and doubles the
-/// disk it takes.
+/// The archives under the names a build directory and a store entry use. A monolithic archive is
+/// named once, or it would be copied twice and take double the disk.
 fn archive_names(archives: &Archives) -> Vec<(&'static str, PathBuf)> {
     let mut named = vec![(crate::install::BASE_APK, archives.base.clone())];
     if archives.split != archives.base {
@@ -506,15 +415,13 @@ fn from_install(e: crate::install::Failed) -> Unreachable {
     }
 }
 
-/// Download one named build from the mirror and keep it in the store, leaving
-/// the build in use alone.
+/// Download one named build from the mirror and keep it in the store, leaving the build in use
+/// alone, for the Version page
+/// ([ADR-033](../../../docs/adr/ADR-033-roblox-versions-are-a-keyed-store.md)).
 ///
-/// The Version page's download ([ADR-033](../../../docs/adr/ADR-033-roblox-versions-are-a-keyed-store.md)).
-/// The same signature check as every other fetch, then
-/// [`crate::install::file_into_store`] rather than `adopt`, so nothing any
-/// profile launches today changes. Returns the version the engine reads as,
-/// which is the store's key and what a pin names -- four components, where the
-/// mirror's name for the same build has three.
+/// Same signature check as every fetch, then [`crate::install::file_into_store`], so nothing any
+/// profile launches changes. Returns the version the engine reads as, which is the store's key and
+/// what a pin names (four components, where the mirror's name has three).
 pub fn obtain_into_store(
     version: &Available,
     root: &Path,
@@ -564,10 +471,9 @@ pub(crate) fn obtain_into_store_from(
     outcome
 }
 
-/// [`import_into_store`] into `store`, then what follows any filing: the old
-/// slot follows the newest entry and what nothing needs is collected. What the
-/// first-run screen's Copy button and Settings' imports call; the migration,
-/// which runs before there is a window to tidy for, calls the bare filing.
+/// [`import_into_store`] into `store`, then what follows any filing: the old slot follows the
+/// newest entry and what nothing needs is collected. The migration, which runs before there is a
+/// window to tidy for, calls the bare filing instead.
 pub fn import_and_tidy(
     found: &import::Found,
     source: crate::store::Source,
@@ -580,25 +486,17 @@ pub fn import_and_tidy(
     Ok(version)
 }
 
-/// Download the newest build from the mirror into the store, and leave the
-/// rest of the store as it was.
+/// Download the newest build from the mirror into the store: it files, it does not install.
 ///
-/// The Updates button, the Roblox page's Download Roblox, the background update
-/// and the first-run screen all call this. **It files; it does not install.**
-/// Nothing is swapped into a live slot, so a profile pinned to an older build
-/// and a client running one are untouched, and a profile on Latest moves at its
-/// next launch because the new entry is the newest one. Afterwards the old
-/// slot link follows the newest entry (best effort: it is for `just client`) and
-/// a garbage collection removes what nothing needs ([`store::gc_in`], spare
-/// one), saying what it removed.
+/// Nothing is swapped into a live slot, so a pinned profile and a running client are untouched,
+/// and a profile on Latest moves at its next launch. Afterwards the old slot link follows the
+/// newest entry (best effort, for `just client`) and [`crate::store::gc_in`] removes what nothing
+/// needs.
 ///
-/// A build the store already keeps is not downloaded again: the mirror's
-/// three-component name and the engine's four are compared as one build
-/// ([`crate::version::same_build`]), because fetching 230 MB to discover an
-/// entry already holds it would be the whole cost of an Update press that
-/// changes nothing. It is read through first, though, and a damaged one is
-/// downloaded again: pressing Download is what somebody does about a build that
-/// does not start. Returns the store's key for the build.
+/// A build already kept is not downloaded again ([`crate::version::same_build`] matches the
+/// mirror's name to the engine's). It is read through first, and a damaged one is downloaded
+/// again: pressing Download is what somebody does about a build that does not start. Returns the
+/// store's key for the build.
 pub fn update_store(
     store: &crate::install::Store,
     cancel: &Cancel,
@@ -615,13 +513,8 @@ pub fn update_store(
     )
 }
 
-/// `damage` is a parameter because no test here can sign an archive that would
-/// pass the real one.
-///
-/// `slot` is a parameter so a test can hand it a scratch one: the filing
-/// re-points it, and a test that was given the real `engine_dir()` re-pointed
-/// the developer's own `$XDG_CACHE_HOME/cordial/lib/<abi>` into a temp dir that
-/// vanished at reboot.
+/// `damage` is a parameter because no test can sign an archive that passes the real one, and
+/// `slot` so that a test re-points a scratch link and not the developer's own `lib/<abi>`.
 pub(crate) fn update_store_from(
     source: &dyn Provider,
     store: &crate::install::Store,
@@ -686,14 +579,12 @@ fn check_import(
     verify_archives(&found.archives, cancel, trusted, progress)
 }
 
-/// File a build that is already on this machine in the store, after the same
-/// signature check a download gets, and leave everything else alone.
+/// File a build already on this machine in the store, after the same signature check a download
+/// gets, and leave everything else alone.
 ///
-/// The migration's route and the Settings imports': it touches nothing outside
-/// `root`, makes no build current and takes the store's `.downloading` lock, so
-/// it cannot interleave with a download. The archives are copied (they lie
-/// outside Cordial's directories), the entry says where it came from, and the
-/// original is never written. Returns the version the engine reads as.
+/// It touches nothing outside `root`, makes no build current and takes the store's `.downloading`
+/// lock, so it cannot interleave with a download. The archives are copied and the original is
+/// never written. Returns the version the engine reads as.
 pub fn import_into_store(
     found: &import::Found,
     source: crate::store::Source,
@@ -780,10 +671,8 @@ mod tests {
         dir
     }
 
-    /// **An update leaves a pinned build and a running build alone.** What
-    /// follows a filing moves the old slot to the newest entry and collects what
-    /// nothing needs: the pinned build and the one a client holds both survive,
-    /// the build before the newest stays as the spare, and the rest goes.
+    /// After a filing the old slot moves to the newest entry and collection runs: the pinned build,
+    /// the one a client holds and the one before the newest survive.
     #[test]
     fn after_a_filing_a_pinned_build_and_a_running_one_survive_and_the_rest_is_collected() {
         let dir = std::env::temp_dir().join(format!("cordial-after-filing-{}", std::process::id()));
@@ -951,10 +840,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Naming a source that does not exist must not silently fall back to one
-    /// that does. A typo in a setting should say so, not quietly use the
-    /// network when the user asked for the local build.
-    /// **The comparison a string sort gets wrong, both ways.**
+    /// The comparison a string sort gets wrong, both ways.
     #[test]
     fn versions_compare_as_numbers_and_not_as_text() {
         use crate::version::numeric;
@@ -993,15 +879,8 @@ mod tests {
         }
     }
 
-    /// **The bug, reproduced directly against `order_by_version`.** Two
-    /// sources reporting the identical build in the two shapes this crate
-    /// actually sees — the engine's four components and the mirror's three —
-    /// must tie and keep `all()`'s order, not have the free source demoted
-    /// behind the paid one because of a padding zero at the position where
-    /// the shapes diverge. Ranking by `version::numeric` did exactly that:
-    /// `[2,734,0,917]` compares less than `[2,734,917]` at index 2, so the
-    /// identical build in its four-component shape sorted *behind* itself in
-    /// its three-component shape.
+    /// The same build in the engine's four components and the mirror's three must tie and keep
+    /// `all()`'s order, not be ranked by the padding zero.
     #[test]
     fn order_by_version_does_not_let_a_padding_zero_decide() {
         let sources: Vec<Box<dyn Provider>> =
@@ -1016,13 +895,8 @@ mod tests {
         );
     }
 
-    /// **The control for the fix above, and the case `Checked::obtainable`
-    /// records.** A comparison that stopped distinguishing versions at all —
-    /// to make the tie above hold — would be a different, equally wrong, fix.
-    /// Measured 2026-08-26: Roblox announced engine 735 and shipped no
-    /// x86-64 build for it, so 2.734.917 was the newest anything could
-    /// actually run, and a genuinely newer build still has to win regardless
-    /// of which shape either source reports it in.
+    /// The control for the test above: a genuinely newer build must still win, in whichever shape
+    /// either source reports it.
     #[test]
     fn order_by_version_still_prefers_a_genuinely_newer_build() {
         let sources: Vec<Box<dyn Provider>> =
@@ -1037,14 +911,9 @@ mod tests {
         assert_eq!(ordered[0].name(), "newer");
     }
 
-    /// A source that behaves as badly as a source can.
-    ///
-    /// It claims an absurdly high version so it wins any comparison, and it
-    /// writes an archive that is a perfectly good ZIP carrying the engine path
-    /// -- everything a naive check would look for -- and no signature at all.
-    /// This is what a compromised mirror, a hostile fork's extra provider, or
-    /// an honest provider pointed at a poisoned CDN all look like from inside
-    /// this crate.
+    /// A source as bad as one can be: it claims a version high enough to win any comparison and
+    /// writes a good ZIP with the engine path and no signature, as a compromised mirror or a
+    /// hostile extra provider would.
     struct Hostile;
 
     impl Provider for Hostile {
@@ -1075,12 +944,11 @@ mod tests {
         }
     }
 
-    /// **The guarantee that makes adding a provider cheap:** nothing a provider does can reach
-    /// past `obtain`'s signature check, including one this crate does not contain.
+    /// Nothing a provider does can reach past `obtain`'s signature check.
     ///
-    /// Controlled: with the verification taken out of `obtain_from`, this test fails. Weakening
-    /// `verify_signed_by` to a bare `verify` does not fail it, because an archive with no signing
-    /// block is refused either way; the pin is guarded by `apk_signature::pin_tests` instead.
+    /// Controlled: with the verification taken out of `obtain_from`, this fails. Weakening
+    /// `verify_signed_by` to a bare `verify` does not fail it, since an archive with no signing
+    /// block is refused either way; `apk_signature::pin_tests` guards the pin.
     #[test]
     fn a_hostile_provider_cannot_get_anything_past_the_check() {
         let dir = std::env::temp_dir().join("cordial-hostile-provider");
@@ -1105,10 +973,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The Version page's download goes through the same check, and a refusal
-    /// leaves the store with nothing in it -- not an entry, not a staging
-    /// directory. The control is `the_same_path_accepts_a_genuinely_signed_archive`,
-    /// since both paths call one `verify_archives`.
+    /// The Version page's download goes through the same check, and a refusal leaves no entry and
+    /// no staging directory. The control is `the_same_path_accepts_a_genuinely_signed_archive`.
     #[test]
     fn a_hostile_provider_cannot_get_a_build_into_the_store_either() {
         let root = std::env::temp_dir().join(format!("cordial-hostile-store-{}", std::process::id()));
@@ -1167,10 +1033,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The control for the test above. **Without it, that test would pass even
-    /// if `obtain_from` refused everything for an unrelated reason** -- a wrong
-    /// path, a broken zip reader, a typo in the trusted list -- and would go on
-    /// passing after the check it exists to guard had been deleted.
+    /// The control for the test above, which would otherwise pass if `obtain_from` refused
+    /// everything for an unrelated reason, even with the check deleted.
     #[test]
     fn the_same_path_accepts_a_genuinely_signed_archive() {
         let Some(apk) = real_apk() else {
@@ -1225,6 +1089,7 @@ mod tests {
         p.is_file().then_some(p)
     }
 
+    /// Naming a source that does not exist must not silently fall back to one that does.
     #[test]
     fn an_unknown_preferred_source_is_an_error_and_not_a_fallback() {
         let dir = std::env::temp_dir().join("cordial-obtain-unknown");

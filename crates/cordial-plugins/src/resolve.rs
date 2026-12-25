@@ -1,19 +1,14 @@
-//! Working out what installing one plugin actually installs.
-//!
-//! Given an index and what the user asked for, this produces an ordered plan, dependencies
-//! first, or refuses by name. It never fetches anything, so every refusal is testable without a
-//! network.
+//! Working out what installing one plugin actually installs: an ordered plan, dependencies first,
+//! or a refusal by name. Nothing is fetched.
 //!
 //! The order is also the start order of
-//! [ADR-006](../../../docs/adr/ADR-006-plugin-events-and-first-party.md): a subscriber whose
-//! declarer has not started is refused. Keep it one order. [`Plan::pending`] drops steps
-//! already installed at the exact version, but the full order still contains them, as they must
-//! still start first.
+//! [ADR-006](../../../docs/adr/ADR-006-plugin-events-and-first-party.md) (a subscriber whose
+//! declarer has not started is refused), so keep it one order. [`Plan::pending`] drops steps
+//! already installed, but the full order keeps them, as they must still start first.
 //!
-//! [`resolve`] builds a plan and [`Plan::refuse_ungranted`] refuses one that needs an ungranted
-//! capability, separately because a user cannot approve a plan they have not seen. An installer
-//! should call [`plan`], which does both: installing A must never quietly bring in B holding
-//! `assets.override`.
+//! [`resolve`] builds a plan and [`Plan::refuse_ungranted`] refuses it, separately because a user
+//! cannot approve a plan they have not seen. An installer should call [`plan`], which does both:
+//! installing A must never quietly bring in B holding `assets.override`.
 
 use crate::capability::Capability;
 use crate::manifest::{Dependency, Requirement};
@@ -35,10 +30,8 @@ pub enum Refusal {
     /// it. `pulled_in_by` is set when it is not something the user asked for by
     /// name, which is the case this refusal mostly exists for.
     Ungranted { id: String, missing: Vec<Capability>, pulled_in_by: Option<String> },
-    /// Resolution did not settle. Unreachable as the algorithm stands, and kept
-    /// because an installer that hangs is worse than one that names a bug; if
-    /// this is ever seen, the fixpoint loop below is wrong rather than the
-    /// index being unusual.
+    /// Resolution did not settle. Unreachable as the algorithm stands; kept because a hung
+    /// installer is worse than one naming a bug.
     DidNotSettle,
 }
 
@@ -85,12 +78,8 @@ pub struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
-    /// The steps that are not already installed at exactly this version.
-    ///
-    /// Exactly, not "at least" — a plugin already present at a newer version
-    /// than the plan chose is a disagreement about what is installed, and
-    /// answering it here by quietly keeping the newer one would mean the plan
-    /// the user approved is not the plan that ran.
+    /// The steps not installed at **exactly** this version. Keeping a newer one quietly would run
+    /// a plan other than the one the user approved.
     pub fn pending(&self, installed: &BTreeMap<String, Version>) -> Vec<&'a Entry> {
         self.steps.iter().copied().filter(|e| installed.get(&e.id) != Some(&e.version)).collect()
     }
@@ -108,13 +97,8 @@ impl<'a> Plan<'a> {
         self.steps.iter().find(|e| e.dependencies.iter().any(|d| d.id == id)).map(|e| e.id.clone())
     }
 
-    /// Refuse the plan if anything in it asks for something it was not granted.
-    ///
-    /// `granted` is what the user has approved for this profile, including
-    /// whatever they have just approved in the dialog that produced this plan.
-    /// Nothing here widens it: a dependency's capabilities are the user's to
-    /// grant, and a plugin arriving as somebody else's dependency is the case
-    /// where that is easiest to lose sight of.
+    /// Refuse the plan if any step asks for something not in `granted` (what the user approved for
+    /// this profile, including just now). Nothing here widens it, dependencies included.
     pub fn refuse_ungranted(&self, granted: &BTreeMap<String, BTreeSet<Capability>>) -> Result<(), Refusal> {
         let empty = BTreeSet::new();
         for step in &self.steps {
@@ -153,11 +137,8 @@ pub fn resolve<'a>(index: &'a Index, wanted: &[Dependency]) -> Result<Plan<'a>, 
     }
     let roots: BTreeSet<String> = wanted.iter().map(|d| d.id.clone()).collect();
 
-    // Requirements only ever accumulate, and adding one can only ever remove
-    // candidates, so the version chosen for an id never goes up and the loop
-    // settles. `DidNotSettle` is a bound on a proof rather than a case: a
-    // resolver that spins is an installer that hangs with nothing on screen,
-    // and this project has a list of afternoons lost to exactly that shape.
+    // Requirements only accumulate and each can only remove candidates, so chosen versions never
+    // go up and the loop settles. The bound guards that proof.
     let bound = index.entries.len().saturating_mul(index.entries.len()) + wanted.len() + 8;
     let mut chosen: BTreeMap<String, &Entry> = BTreeMap::new();
     let mut settled = false;
@@ -269,10 +250,8 @@ mod tests {
     use super::*;
     use crate::registry::Index;
 
-    /// Build an index without repeating a url and a hash for every entry. The
-    /// hash is derived from the id and version so two entries never collide,
-    /// and nothing in this module looks at either field.
-    /// id, version, requested capabilities, dependencies.
+    /// id, version, requested capabilities, dependencies. The url and hash are derived, and
+    /// nothing here looks at them.
     type Published<'a> = (&'a str, &'a str, &'a [&'a str], &'a [(&'a str, &'a str)]);
 
     fn index(entries: &[Published<'_>]) -> Index {
@@ -371,10 +350,7 @@ mod tests {
 
     #[test]
     fn a_dependency_cannot_smuggle_in_a_capability_the_user_did_not_grant() {
-        // The refusal this whole module exists for. Approving a plugin that
-        // wants `log` must not be a way to end up with one holding
-        // `assets.override`, and the user is never shown the second decision
-        // if resolution does not make it one.
+        // Approving a plugin that wants `log` must not end with one holding `assets.override`.
         let i = index(&[
             ("app", "1.0.0", &["log"], &[("sneaky", "^1.0.0")]),
             ("sneaky", "1.0.0", &["assets.override"], &[]),

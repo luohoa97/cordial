@@ -5,10 +5,8 @@ use std::process::ExitCode;
 
 use crate::args::Options;
 
-/// The locks this process holds until it exits. Each belongs to its open file, so
-/// dropping this while the engine runs would let another client at the same profile.
-///
-/// Declared in release order for the launches refused after taking them.
+/// The locks held until exit. They belong to open files, so dropping this while
+/// the engine runs lets another client at the profile. Declared in release order.
 pub(crate) struct Held {
     _build: Option<cordial_update::store::Held>,
     _profile: cordial_host_core::profile::Claim,
@@ -39,12 +37,9 @@ impl Held {
     }
 }
 
-/// Hand a flag layer's `CordialDeviceProfile` to `native/init_params.cpp`, which
-/// reads only the environment.
-///
-/// `set_var` is sound only while this is the only thread, so this runs before
-/// [`prepare`], which starts the first one. After [`Held::take`], because
-/// reading the layers may move a legacy `flags.json` within the claimed profile.
+/// Export a flag layer's `CordialDeviceProfile` for `native/init_params.cpp`.
+/// `set_var` is sound only single-threaded, so this runs before [`prepare`], and
+/// after [`Held::take`], since reading the layers may migrate `flags.json`.
 pub(crate) fn export_device_profile() {
     use cordial_runtime::flags;
     let env = std::env::var_os(flags::DEVICE_PROFILE_ENV);
@@ -58,10 +53,8 @@ pub(crate) fn export_device_profile() {
 /// Everything the host side has to have in place before the engine is loaded:
 /// the network gate, the APK's assets and overlays, and the run directory.
 pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
-    // Before anything this profile might do reaches a network, including the client
-    // settings Cordial fetches itself. `cordial-shell` makes the same check before it
-    // starts this process; it is here too because `cordial-run` is supported on its
-    // own, and a `vpn-required` profile must mean the same there.
+    // Before anything reaches a network. `cordial-shell` checks too, but
+    // `cordial-run` is supported on its own.
     if let Err(refusal) = cordial_host_core::network::ensure_launchable(&cordial_runtime::profile::active()) {
         tracing::error!(target: "cordial", "{refusal}");
         return Err(ExitCode::FAILURE);
@@ -183,10 +176,8 @@ fn check_overlays(opt: &Options) -> ExitCode {
 pub(crate) fn start_services() -> bool {
     cordial_runtime::android::set_trace(std::env::var_os("CORDIAL_ANDROID_TRACE").is_some());
 
-    // Who is signed in, before anything can ask. It calls no engine symbol, so
-    // nothing is too early for it, and late is a failure: `StartAppParams` copies
-    // four of these fields once. The cookie alone is not enough, because the app
-    // routes on these mirrors (docs/design/sign-in.md §9).
+    // Who is signed in, before anything can ask: `StartAppParams` copies these
+    // fields once (docs/design/sign-in.md §9).
     cordial_runtime::identity::listen();
     let signed_in_at_start = cordial_runtime::identity::restore();
 
@@ -212,11 +203,9 @@ pub(crate) fn start_services() -> bool {
 /// The `--lib-dir` this process was given, once parsed, for [`assets_root`].
 static LIB_DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// Where the APK's assets are unpacked.
-///
-/// Inside the store entry the engine came from, when it came from one, so two profiles
-/// on different versions never unpack over each other's tree while a client reads it
-/// (ADR-054). Anything outside the store shares one tree under the cache root.
+/// Where the APK's assets are unpacked: inside the store entry the engine came
+/// from, so two versions never unpack over each other (ADR-054), else the cache
+/// root.
 fn assets_root() -> std::path::PathBuf {
     if cordial_runtime::profile::build() == cordial_runtime::profile::Build::Phone {
         if let Some(entry) = LIB_DIR.get().and_then(|d| cordial_update::store::entry_at(std::path::Path::new(d))) {
@@ -235,10 +224,8 @@ fn assets_root() -> std::path::PathBuf {
         })
 }
 
-/// Say that this process is running the store entry `--lib-dir` names, for as
-/// long as the returned lock is kept: garbage collection and removal ask for
-/// the same lock exclusively, so a build in use is never taken from under it.
-/// Nothing to hold for a `--lib-dir` outside the store.
+/// Hold the store entry `--lib-dir` names, so garbage collection cannot remove a
+/// build in use.
 fn hold_build(lib_dir: &str) -> Result<Option<cordial_update::store::Held>, String> {
     let _ = LIB_DIR.set(lib_dir.to_string());
     if cordial_runtime::profile::build() != cordial_runtime::profile::Build::Phone {
@@ -250,15 +237,11 @@ fn hold_build(lib_dir: &str) -> Result<Option<cordial_update::store::Held>, Stri
     cordial_update::store::hold_in_use(&entry).map(Some).map_err(|e| e.to_string())
 }
 
-/// The directory the engine should treat as its asset folder.
+/// The directory the engine treats as its asset folder.
 ///
-/// Not the APK: curl's `CURLOPT_CAINFO` needs a real path for `ssl/cacert.pem`. And the
-/// `content` subdirectory rather than the root it was unpacked to, because the engine
-/// resolves `android/`, `ssl/` and `fonts/` relative to the parent. Given the root,
-/// its app start-up throws on a missing `android` directory
-/// (docs/analysis/startup-order.md).
-///
-/// Falls back to the APK path if unpacking fails, which is better than not starting.
+/// Unpacked, since curl needs a real path for `ssl/cacert.pem`, and the `content`
+/// subdirectory, since the engine resolves `android/` and others beside it
+/// (docs/analysis/startup-order.md). Falls back to the APK path.
 pub(crate) fn asset_folder(apk: &Option<String>) -> String {
     let Some(apk) = apk else { return String::new() };
     let base = assets_root();
@@ -277,15 +260,9 @@ pub(crate) fn asset_folder(apk: &Option<String>) -> String {
     }
 }
 
-/// Enter the directory the engine runs in.
-///
-/// Roblox resolves several paths against the working directory: `./exe/cacert.pem`,
-/// `http/`, `sounds/`, `cache/`. curl fails every HTTPS request without the first, and
-/// the rest would litter whatever directory the client was started from. An Android
-/// app's working directory is its own sandbox, so this is what it expects.
-///
-/// `--lib-dir` and `--apk` are made absolute first, because they are relative to the
-/// caller's directory. Never fatal.
+/// Enter the directory the engine runs in: it resolves `./exe/cacert.pem`,
+/// `http/`, `sounds/` and `cache/` against it, and every HTTPS request fails
+/// without the first. `--lib-dir` and `--apk` are made absolute first.
 fn enter_run_dir(opt: &mut Options) {
     if let Ok(abs) = std::fs::canonicalize(&opt.lib_dir) {
         opt.lib_dir = abs.to_string_lossy().into_owned();
@@ -325,10 +302,8 @@ fn enter_run_dir(opt: &mut Options) {
         }
     };
     link_ca(root.join("exe/cacert.pem"));
-    // And under the engine's files directory, which is where it looks once
-    // `nativeSetFilesDirectory` has been called. A miss shows up as `error adding
-    // trust anchors from file` and then as failed flags, not as a certificate
-    // problem.
+    // And under the files directory, where it looks after
+    // `nativeSetFilesDirectory`. A miss shows as failed flags.
     let files_root = cordial_runtime::profile::engine_data();
     link_ca(files_root.join("files/exe/cacert.pem"));
 
@@ -344,11 +319,8 @@ pub(crate) fn engine_version(lib_dir: &str) -> Option<String> {
     cordial_update::engine::installed_version(std::path::Path::new(lib_dir))
 }
 
-/// Take this instance's claim on its profile, or say why the client is not starting
-/// (ADR-012).
-///
-/// `claim_for_instance` rather than `acquire`: the shell passes its own claim down, and
-/// a client that always took the lock would be refused by the one it had inherited.
+/// Claim this instance's profile (ADR-012). `claim_for_instance`, not `acquire`:
+/// the shell passes its claim down and a fresh lock would be refused.
 fn claim_profile(opt: &Options) -> Result<cordial_host_core::profile::Claim, String> {
     let name = opt.profile.as_deref().unwrap_or(cordial_runtime::profile::DEFAULT_NAME);
     match cordial_host_core::profile::claim_for_instance(name) {

@@ -1,10 +1,7 @@
-//! Version negotiation (spec section 3).
-//!
-//! The major is written once, in the manifest's `spec`. The minor lives only in
-//! the handshake, so the two cannot disagree. A **minor** adds optional
-//! capabilities, events and fields; a **major** breaks. A capability's version
-//! is an integer that is additive within a major, so taking the lower of two is
-//! always safe.
+//! Version negotiation (spec section 3). The major is only in the manifest's
+//! `spec`, the minor only in the handshake. A minor adds optional capabilities,
+//! events and fields, a major breaks. Capability versions are additive within a
+//! major, so the lower of two is safe.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -64,10 +61,8 @@ impl fmt::Display for NegotiateError {
 
 impl std::error::Error for NegotiateError {}
 
-/// The capabilities both sides have, each at the lower of its two versions.
-///
-/// A capability one side lacks is simply absent from the result, and a caller
-/// never sends a request for it: unsupported is never faked.
+/// The capabilities both sides have, each at the lower version. One a side lacks
+/// is absent and never requested.
 pub fn intersect(ours: &Capabilities, theirs: &Capabilities) -> Capabilities {
     ours.iter().filter_map(|(name, a)| theirs.get(name).map(|b| (name.clone(), (*a).min(*b)))).collect()
 }

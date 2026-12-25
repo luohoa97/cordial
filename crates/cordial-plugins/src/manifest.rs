@@ -36,55 +36,35 @@ pub struct Manifest {
     pub name: String,
     /// The module to run, if this plugin runs anything.
     ///
-    /// **Its absence is the signal that the plugin is data** (a texture pack, a flag preset,
-    /// preferences), with no `type` key that could disagree with it
+    /// **Its absence is what makes a plugin data** (a texture pack, a flag preset), with no `type`
+    /// key that could disagree
     /// ([ADR-021](../../../docs/adr/ADR-021-everything-is-a-plugin.md)). The install prompt is
-    /// gated on it too: nothing to run and nothing to reach means no prompt. See
-    /// [`crate::consent`].
+    /// gated on it too ([`crate::consent`]).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub entry: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
     /// A semantic version, `major.minor.patch`.
     ///
-    /// Optional, and deliberately so. Every plugin installed before versions
-    /// existed has no such key, and making it required would have made
-    /// [`discover`] refuse all of them at once — which presents to a user as
-    /// every plugin they had silently vanishing, with the directories still
-    /// sitting there looking correct. An unversioned plugin still loads; it
-    /// simply cannot be published to an index or depended upon, and the
-    /// resolver says so by name rather than guessing a version for it.
+    /// Optional on purpose: requiring it would make [`discover`] refuse every plugin installed
+    /// before versions existed. An unversioned one loads but cannot be published or depended on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     /// Other **Cordial plugins** this one needs, by id, each with a
     /// requirement. Never npm packages; see the module note.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dependencies: BTreeMap<String, String>,
-    /// The settings this plugin wants asked, which Cordial renders as a
-    /// preferences page (ADR-020).
-    ///
-    /// **Its presence is the entire signal that the plugin has a page**, which
-    /// is why there is no companion `has-preferences` key and no capability
-    /// meaning the same thing. Two facts that can disagree eventually do, and
-    /// the disagreement here would be a gear button that opens nothing.
+    /// The settings Cordial renders as a preferences page (ADR-020). Declaring any is the whole
+    /// signal that the plugin has a page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preferences: Vec<crate::preferences::Declaration>,
 }
 
 /// A version requirement on another plugin, with the operator spelled out.
 ///
-/// Exactly two forms are accepted: `=1.2.0` for that version and nothing else,
-/// and `^1.2.0` for anything compatible with it. A bare `1.2.0` is refused
-/// rather than assigned a meaning, because the two ecosystems a plugin author
-/// is most likely to have come from disagree about what it means — npm reads it
-/// as exact, Cargo reads it as caret — and a requirement that means opposite
-/// things to the author and to the resolver is worse than one that will not
-/// parse. The error names both forms so the fix is to type one character.
-///
-/// Matching is delegated to `semver::VersionReq` rather than reimplemented,
-/// including its rule that a requirement without a pre-release does not match a
-/// pre-release version. Working out what `^0.2.3` means is exactly the sort of
-/// thing to take from a crate that has already been argued about.
+/// Only `=1.2.0` and `^1.2.0`. A bare `1.2.0` is refused, because npm reads it as exact and Cargo
+/// as caret. Matching is `semver::VersionReq`'s, including that a requirement without a
+/// pre-release does not match a pre-release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Requirement {
     text: String,
@@ -99,10 +79,7 @@ impl Requirement {
                      version exactly, or \"^{text}\" for versions compatible with it"
             )
         })?;
-        // Insisting the remainder is a whole version is what rules out `^1.2`,
-        // `>=1.0` and comma-separated lists in one place. The requirement
-        // language is small on purpose: every operator in it is an operator a
-        // user has to understand before they can tell what an install will do.
+        // Requiring a whole version rules out `^1.2`, `>=1.0` and comma lists at once.
         Version::parse(rest).map_err(|e| format!("{text:?} is not a version requirement ({e})"))?;
         let req = VersionReq::parse(text).map_err(|e| format!("{text:?} is not a version requirement ({e})"))?;
         Ok(Requirement { text: text.to_string(), req })
@@ -161,22 +138,17 @@ pub struct Plugin {
 }
 
 impl Plugin {
-    /// The entry module, resolved inside the plugin's own directory.
-    ///
-    /// Rejects anything that escapes it. A manifest is attacker-controlled input
-    /// as far as this is concerned — it arrives with the plugin — and `"entry":
-    /// "../../../etc/shadow"` must not resolve.
     /// Whether this plugin contains anything to run.
     ///
-    /// A property read off the manifest, never a category the manifest
-    /// declares. Everything is a plugin; some plugins happen to contain code,
-    /// and that is the only distinction that exists — which is what lets a
-    /// texture pack grow an entry module in version 2 without changing what it
-    /// is, keeping its id, its directory and the user's settings for it.
+    /// Read off the manifest, never declared as a category, so a texture pack can gain an entry
+    /// module later and keep its id and settings.
     pub fn has_code(&self) -> bool {
         !self.manifest.entry.is_empty()
     }
 
+    /// The entry module, resolved inside the plugin's own directory. The
+    /// manifest arrives with the plugin and is hostile, so
+    /// `"../../../etc/shadow"` must not resolve.
     pub fn entry_path(&self) -> Result<PathBuf, String> {
         if self.manifest.entry.is_empty() {
             return Err(format!("{:?} declares no entry module, so there is nothing to run", self.manifest.id));
@@ -189,15 +161,11 @@ impl Plugin {
     }
 }
 
-/// Plugin folders loaded from wherever they happen to be, for development.
+/// Plugin folders loaded from wherever they are, for development ("load unpacked").
 ///
-/// **Each entry is one plugin's own folder, the one holding `plugin.json`, not a folder of
-/// plugins** like `plugin_root` and `system_plugin_dir`. This is "load unpacked".
-///
-/// `CORDIAL_UNPACKED_PLUGINS`, colon-separated like `PATH`; the launcher sets it from Developer
-/// mode. Nothing here is trusted more for being named: it still parses through [`parse`],
-/// starts with no grants (ADR-003) and must be granted whatever it asks for. Only the copy into
-/// the plugin root is skipped.
+/// `CORDIAL_UNPACKED_PLUGINS`, colon-separated; the launcher sets it in Developer mode. **Each
+/// entry is one plugin's own folder**, not a folder of plugins. Being named confers no trust: it
+/// parses through [`parse`] and starts with no grants (ADR-003).
 pub fn unpacked_dirs() -> Vec<PathBuf> {
     let Some(raw) = std::env::var_os("CORDIAL_UNPACKED_PLUGINS") else {
         return Vec::new();
@@ -205,17 +173,9 @@ pub fn unpacked_dirs() -> Vec<PathBuf> {
     std::env::split_paths(&raw).filter(|p| !p.as_os_str().is_empty()).collect()
 }
 
-/// Parse the plugin in each of [`unpacked_dirs`], skipping what does not.
+/// Parse the plugin in each of [`unpacked_dirs`], reporting and skipping what does not.
 ///
-/// Separate from [`discover`] rather than folded into it, because they answer
-/// different questions: `discover` answers "what is under this root", and
-/// every caller -- the tests, `marketplace::installed` -- relies on the answer
-/// being confined to the root it passed. Returning folders from elsewhere
-/// would make all of them quietly wrong.
-///
-/// A folder that does not parse is reported and skipped, as in `discover`.
-/// Being named by a developer is a reason to say so loudly, not a reason to
-/// load something broken.
+/// Separate from [`discover`] because callers rely on that answering only for the root passed.
 pub fn discover_unpacked() -> Vec<Plugin> {
     let mut found = Vec::new();
     for dir in unpacked_dirs() {
@@ -245,34 +205,15 @@ pub fn plugin_root() -> PathBuf {
     })
 }
 
-/// Where first-party plugins ship: read-only, installed alongside the binary.
-///
-/// `/app/share/cordial/plugins` inside the Flatpak; `$CORDIAL_SYSTEM_PLUGIN_DIR`
-/// overrides it for a distribution that packages Cordial somewhere else, and
-/// for the tests.
-///
-/// **This is the one definition.** `cordial_runtime::flags::system_plugin_dir`
-/// used to hold its own copy of the path and the variable name, and the shell
-/// has to know the same answer to list built-in plugins beside user ones --
-/// three copies of one path is the pair that drifts and only one of them gets
-/// fixed, which is the argument `is_valid_id` below already makes about path
-/// checks. `flags.rs` now calls this.
+/// Where first-party plugins ship, read-only beside the binary. `$CORDIAL_SYSTEM_PLUGIN_DIR`
+/// overrides it, for packagers and tests. This is the one definition of the path.
 pub fn system_plugin_root() -> PathBuf {
     if let Some(explicit) = std::env::var_os("CORDIAL_SYSTEM_PLUGIN_DIR") {
         return PathBuf::from(explicit);
     }
-    // **`/app` is Flatpak's prefix and nothing else's.** This returned it
-    // unconditionally, which was correct while the Flatpak was the only way to
-    // install Cordial and became wrong the day the deb, rpm, Arch package and
-    // AppImage started building -- on all four, the built-in plugins are
-    // installed under the real prefix and this looked for them somewhere that
-    // does not exist, so the settings window would list none of them.
-    //
-    // Derived from the running binary rather than compiled in, because an
-    // AppImage is unpacked to a different path on every launch and a fixed
-    // prefix cannot be right for it. `…/bin/cordial-shell` gives `…/share/
-    // cordial/plugins`, which is correct for /usr, for /usr/local, for /app and
-    // for whatever temporary directory an AppImage mounted itself at.
+    // Derived from the running binary (`<prefix>/bin/..` to `<prefix>/share/cordial/plugins`), not
+    // `/app`: the deb, rpm and Arch installs use other prefixes, and an AppImage mounts somewhere
+    // new on every launch.
     if let Ok(exe) = std::env::current_exe() {
         if let Some(prefix) = exe.parent().and_then(|bin| bin.parent()) {
             let beside = prefix.join("share/cordial/plugins");
@@ -289,16 +230,9 @@ pub fn system_plugin_root() -> PathBuf {
 
 /// Whether a string may be used as a plugin id.
 ///
-/// An id names directories — the plugin's own installed directory, and the one
-/// its settings live in inside a profile — and it is the key the broker, the
-/// event registry and the grants file all index by. Keeping it to boring
-/// characters is the whole reason `<profile>/plugins/<id>/settings.json` cannot
-/// be talked into being somewhere else: `..`, `/` and a leading `/` all fail
-/// here, so nothing downstream has to sanitise a path it was handed.
-///
-/// One definition on purpose. `settings.rs` calls this rather than writing a
-/// second copy, because two path checks guarding one directory is the pair that
-/// drifts and only one of them gets fixed.
+/// An id names directories (the install, and `<profile>/plugins/<id>/`) and keys the broker,
+/// events and grants, so `..` and `/` fail here and nothing downstream sanitises it. One
+/// definition on purpose, or two path checks would drift.
 pub fn is_valid_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
@@ -320,10 +254,7 @@ pub fn parse(text: &str, dir: &Path) -> Result<Plugin, String> {
             None => return Err(format!("unknown capability {name:?}")),
         }
     }
-    // Refused with the plugin rather than pruned, the same as an unknown
-    // capability above. A plugin whose page is quietly missing the one row it
-    // needed installs looking correct and then behaves strangely, and the
-    // author debugs their own code for it.
+    // Refused with the plugin, not pruned, or its page would quietly miss a row.
     crate::preferences::check_all(&manifest.preferences)?;
     let version = match &manifest.version {
         Some(v) => Some(Version::parse(v).map_err(|e| format!("version {v:?} is not a semantic version ({e})"))?),
@@ -339,18 +270,15 @@ pub fn parse(text: &str, dir: &Path) -> Result<Plugin, String> {
     Ok(Plugin { manifest, dir: dir.to_path_buf(), requested, version, dependencies })
 }
 
-/// Every plugin under `root`, one subdirectory each.
-///
-/// A plugin that fails to parse is reported and skipped, so one bad manifest does not stop the
-/// rest.
+/// Every plugin under `root`, one subdirectory each. One that fails to parse is reported and
+/// skipped.
 ///
 /// **Ids must be unique across the root.** Grants, the broker and the event namespace (ADR-006)
-/// are keyed by id, so a second claimant would inherit what was approved for the first. It is
-/// reported and skipped; the first in sorted directory order wins.
+/// are keyed by id, so a second claimant would inherit what was approved for the first. The first
+/// in sorted directory order wins.
 ///
-/// **A directory whose name begins with `.` is not looked at.** `unpack` builds an install in a
-/// dot-prefixed sibling and renames it when whole, so a half-written copy must stay invisible.
-/// `is_valid_id` refuses a `.`, so no real plugin is skipped.
+/// **A directory beginning with `.` is not looked at:** `unpack` stages installs in one, and a
+/// half-written copy must stay invisible.
 pub fn discover(root: &Path) -> Vec<Plugin> {
     let mut found = Vec::new();
     let mut seen_ids = BTreeSet::new();
@@ -460,11 +388,7 @@ mod tests {
 
     #[test]
     fn a_duplicate_plugin_id_across_directories_is_refused_not_merged() {
-        // The event registry namespaces by plugin id (ADR-006); if two
-        // directories could both present themselves as "flag-manager", the
-        // second would inherit the first's declared event types and grants
-        // just by claiming the same string. Discovery has to make that
-        // impossible before anything downstream ever sees an id.
+        // A second directory claiming an id would inherit the first's event types and grants.
         let root = std::env::temp_dir().join("cordial-manifest-duplicate-id-test");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("aaa-first")).unwrap();
@@ -509,10 +433,7 @@ mod tests {
 
     #[test]
     fn a_bare_version_requirement_is_refused_rather_than_guessed() {
-        // npm reads "1.2.0" as exact and Cargo reads it as caret. Picking
-        // either silently means an author from the other ecosystem writes a
-        // requirement that means the opposite of what they intended, and
-        // nothing ever tells them.
+        // npm and Cargo read a bare version differently, so an author must be told.
         let e = parse(r#"{"id":"a","entry":"m.ts","dependencies":{"b":"1.2.0"}}"#, &dir()).unwrap_err();
         assert!(e.contains("=1.2.0") && e.contains("^1.2.0"), "{e}");
     }
@@ -538,10 +459,7 @@ mod tests {
 
     #[test]
     fn a_plugin_without_a_version_still_loads() {
-        // Every plugin installed before versions existed has no such key.
-        // Refusing them would present as every plugin the user had silently
-        // vanishing, which is a far worse failure than one that cannot be
-        // published to an index.
+        // Refusing these would make every plugin installed before versions vanish.
         let p = parse(r#"{"id":"old","entry":"m.ts"}"#, &dir()).unwrap();
         assert!(p.version.is_none());
         assert!(p.dependencies.is_empty());
@@ -549,10 +467,8 @@ mod tests {
 
     #[test]
     fn a_staging_directory_is_not_discovered_as_a_plugin() {
-        // `unpack` builds an install in a dot-prefixed sibling and renames it
-        // into place whole. Delete the dot-prefix filter in `discover` and an
-        // interrupted install becomes a loadable plugin with a truncated entry
-        // module — which is the exact failure staging exists to prevent.
+        // Without the dot filter an interrupted install is a loadable plugin with a truncated
+        // entry module.
         let root = std::env::temp_dir().join("cordial-manifest-staging-test");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(".half-written-1234")).unwrap();

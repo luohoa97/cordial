@@ -1,19 +1,10 @@
-//! Turning the client's own log lines into `game.joined` and `game.left`.
+//! Turning the macOS client's log lines into `game.joined` and `game.left`. It
+//! runs the same engine as Android (see `game_log.rs`), so the same lines matter:
+//! `game_join_loadtime`, `leaveUGCGameInternal` and `! Joining game`, which names
+//! the server instance. They appear in the output Rosemary passes through.
 //!
-//! The Android runtime tails the engine's log file for these (`game_log.rs` in
-//! `cordial-runtime`). The macOS client runs the same engine, so the two lines
-//! that matter read the same, and this module understands only those: the join
-//! (`game_join_loadtime`, with place, universe and user ids) and
-//! `leaveUGCGameInternal`, plus the `! Joining game` line that names the server
-//! instance.
-//!
-//! The client writes them to the output Rosemary passes through as well as to
-//! its log file. Seen on 2026-12-23 in the archive attached to issue 413 and in two
-//! games joined here with Rosemary 0.5.31. The manifest still declares no events.
-//!
-//! A join is reported only with all three ids, and a leave only for the exact
-//! `leaveUGCGameInternal` marker, for the reason `game_log.rs` gives: a
-//! disconnect and a teleport are not leaving.
+//! A join is reported only with all three ids, and a leave only for that exact
+//! marker, because a disconnect and a teleport are not leaving.
 
 use cordial_protocol::msg::{GameJoined, GameLeft, SessionState};
 use cordial_runtime_core::game_log::{parse_line, Event};
@@ -31,11 +22,9 @@ pub enum Observed {
 /// (`servicemanagement::NOTICE` there; the two are separate repositories).
 const LOGIN_ITEM_NOTICE: &str = "rosemary-login-item:";
 
-/// The login items Roblox's own settings drive: the app itself
-/// (`mainAppService`, behind "Launch at login", measured on the laptop
-/// 2026-12-19) and its menu bar helper. Any other identifier is some other
-/// program's business and is not Cordial's to act on, which also keeps a game
-/// that prints this line for another name from touching the switch.
+/// The login items Roblox's own settings drive, the app and its menu bar helper.
+/// Any other identifier is not Cordial's to act on, so a game printing this line
+/// for another name cannot touch the switch.
 const ROBLOX_LOGIN_ITEMS: [&str; 2] = ["com.roblox.RobloxPlayer", "com.roblox.RobloxPlayer.MenuBar"];
 
 /// `enabled`/`disabled` from a login item notice for Roblox's own item.
@@ -60,10 +49,7 @@ pub struct LineParser {
 }
 
 impl LineParser {
-    /// Feed one line; `now_ms` is Unix milliseconds, passed in so tests are exact.
-    ///
-    /// The format knowledge is `cordial_runtime_core::game_log`, shared with
-    /// the Android runtime; this only turns its events into protocol messages.
+    /// Feed one line. `now_ms` is Unix milliseconds, passed in for tests.
     pub fn feed(&mut self, line: &str, now_ms: u64) -> Option<Observed> {
         if let Some(enabled) = login_item(line) {
             return Some(Observed::LoginItem(enabled));

@@ -25,26 +25,19 @@ const NEW: &str = ".probe headerbar { min-height: 30px; padding: 0 5px; } \
                        min-width: 24px; min-height: 24px; padding: 0; margin: 2px; \
                    }";
 
-/// The sheet shipped from 0.14.0 to 0.36.2: the first one with one pixel taken off the close button's right margin.
-/// Measured, across every variant tried here: the right gap comes out exactly
-/// one larger than the vertical one, because the horizontal inset is a sum of
-/// paddings while the vertical is whatever centring leaves after the bar's
-/// height is decided elsewhere. Trimming the margin is the smallest change
-/// that makes the three gaps equal without touching the bar's height.
+/// The sheet shipped from 0.14.0 to 0.36.2. The right gap comes out one larger
+/// than the vertical one, because the horizontal inset is a sum of paddings and
+/// the vertical is what centring leaves; trimming the right margin evens them.
 const TRIM: &str = ".probe headerbar { min-height: 30px; padding: 0 6px; } \
                     .probe headerbar windowcontrols button { \
                         min-width: 24px; min-height: 24px; padding: 0; \
                         margin: 2px 1px 2px 2px; \
                     }";
 
-/// The candidate that stops relying on centring. `windowhandle` is the node
-/// that actually insets the bar's contents -- measured, not assumed: it spans
-/// the full width while its `GtkCenterBox` child sits inset by an equal amount
-/// each side. Give it one uniform padding and zero everything that adds to it,
-/// and all four gaps are that padding by construction, rather than the right
-/// one being a sum and the vertical ones being whatever centring leaves over.
-/// What ships now does this one level in, on the `box`, whose own padding is
-/// what held the bar at 40 px; `tests/title_bar_window.rs` checks its gaps.
+/// The candidate that does not rely on centring: `windowhandle` insets the bar's
+/// contents, so one uniform padding there and zero elsewhere gives four equal
+/// gaps. What ships does this one level in, on the `box`, whose own padding held
+/// the bar at 40 px; `tests/title_bar_window.rs` checks its gaps.
 const UNIFORM: &str = ".probe headerbar { min-height: 0; padding: 0; } \
                        .probe headerbar windowhandle { padding: 4px; } \
                        .probe headerbar windowcontrols button { \
@@ -70,11 +63,8 @@ const ZERO: &str = ".probe headerbar { min-height: 30px; padding: 0; } \
                         min-width: 24px; min-height: 24px; padding: 0; margin: 8px; \
                     }";
 
-/// Depth-first walk for the close button. `windowcontrols` builds its children
-/// itself, so there is no handle to hold onto. The distinguishing mark is the
-/// `close` style class, not the icon name -- the button carries a `GtkImage`
-/// child rather than an icon-name property, so `icon_name()` reads empty on
-/// all three controls and matching on it finds nothing.
+/// Depth-first walk for the close button. Match on the `close` style class: the
+/// button holds a `GtkImage` child, so `icon_name()` is empty on all three.
 fn find_close(w: &gtk::Widget) -> Option<gtk::Button> {
     if let Some(b) = w.downcast_ref::<gtk::Button>() {
         if b.has_css_class("close") {

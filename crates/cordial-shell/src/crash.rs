@@ -1,28 +1,20 @@
-//! What the launcher shows when the client stops on its own.
+//! What the launcher shows when the client stops on its own: a status page,
+//! since an alert dialog cannot fold away a couple of hundred lines of output.
+//! The detail is behind an expander because the first question is "did it
+//! crash", not "why".
 //!
-//! A status page rather than an alert dialog, because it needs
-//! room for an exit status, a couple of hundred lines of the client's output
-//! and a copy button, and a dialog body cannot fold that away. Use libadwaita
-//! widgets (`AdwStatusPage`, `AdwExpanderRow`), not raw GTK ones. The detail is
-//! behind an expander because the first question is "did it crash", not "why".
-//!
-//! The output shown is not written anywhere new. `launch::pump` echoes the
-//! client's streams to the launcher's own and keeps a redacted copy in memory;
-//! `launch::redact` replaces `[cookies]` and `[identity]` lines at capture.
+//! The output shown is written nowhere new: `launch::pump` keeps a copy in
+//! memory, and `launch::redact` replaces `[cookies]` and `[identity]` lines at
+//! capture.
 
 use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
 
-/// Whether an exit means something went wrong.
-///
-/// Only a failing status counts. Closing Roblox's window, `SIGTERM`/`SIGINT` and
-/// `--run` expiring all exit zero. A signal death has no code and `success()` is
-/// false for it, which is what this most needs to catch.
-///
-/// Losing the X11 connection is the display server's doing, not a crash, and
-/// Xlib exits 1 with either `XIO: fatal IO error` or `X connection to :1 broken
-/// (explicit kill or server shutdown).`
+/// Whether an exit means something went wrong: a failing status, which includes
+/// death by signal. Closing the window, `SIGTERM`/`SIGINT` and `--run` expiring
+/// exit zero. Losing the X11 connection is the display server's doing although
+/// Xlib exits 1 for it.
 pub fn is_crash(status: &std::process::ExitStatus, output: &str) -> bool {
     if status.success() {
         return false;
@@ -35,31 +27,24 @@ pub fn is_crash(status: &std::process::ExitStatus, output: &str) -> bool {
         return true;
     }
 
-    // The teardown watchdog (issue #52) exits 124 after the user has already
-    // closed the game and cookies are saved: a hang on the way out, not a crash
-    // worth a page. It says so on stderr, and that line is required too, so a
-    // stray 124 from anything else still reaches the crash page.
+    // The teardown watchdog (issue #52) exits 124 after the user has closed the
+    // game and cookies are saved. Its stderr line is required too, so a stray
+    // 124 still reaches the crash page.
     if status.code() == Some(cordial_shell::TEARDOWN_TIMEOUT_EXIT)
         && output.contains(cordial_shell::TEARDOWN_TIMEOUT_MARKER)
     {
         return false;
     }
 
-    // The exact spacing in Xlib's `XIO` line varies between versions, while
-    // the connection-loss wording is stable. Keep this as a marker check
-    // rather than special-casing exit code 1: a loader failure also returns 1
-    // and must still reach the crash page.
+    // Match the stable connection-loss wording rather than exit code 1, which a
+    // loader failure also returns.
     let display_shutdown = (output.contains("XIO:") && output.contains("fatal IO error"))
         || (output.contains("X connection to ") && output.contains(" broken"));
     !display_shutdown
 }
 
-/// How the exit is described in one line, without making the user read it as a
-/// number.
-///
-/// `ExitStatus`'s own `Display` already spells out both shapes -- "exit status:
-/// 1" and "signal: 11 (SIGSEGV)" -- so this adds the sentence around it rather
-/// than reimplementing the formatting and getting the signal names wrong.
+/// The exit in one sentence. Signal names come from `ExitStatus`'s own
+/// `Display`.
 pub fn describe(status: &std::process::ExitStatus) -> String {
     match status.code() {
         Some(code) => format!("Roblox stopped on its own, with exit code {code}."),
@@ -67,12 +52,10 @@ pub fn describe(status: &std::process::ExitStatus) -> String {
     }
 }
 
-/// How long a pinned profile's client may run before an exit stops looking
-/// like Roblox refusing an old build. **INFERRED**: nobody has captured what
-/// the engine shows when the server refuses a client for being too old, only
-/// that it does and that Cordial cannot ask the minimum (`version.rs`). Sixty
-/// seconds covers loading and a join attempt; the hint's own wording is
-/// conditional, so a long window costs a sentence and not a wrong claim.
+/// How long a pinned profile's client may run before an exit stops looking like
+/// Roblox refusing an old build. **INFERRED**: what the engine shows on that
+/// refusal has not been captured. 60 s covers loading and a join attempt, and
+/// the hint is worded conditionally.
 pub const PINNED_HINT_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The one line a crash page adds for a pinned profile that stopped soon after
@@ -83,14 +66,9 @@ pub fn pinned_hint(pinned: bool, ran_for: std::time::Duration) -> Option<&'stati
         .then_some("This profile is pinned. If Roblox asked you to update, choose Latest.")
 }
 
-/// The line under the title: what happened, and -- only when the client's own
-/// output and the machine both say it applies -- a hint about the NVIDIA driver.
-///
-/// Both hints are silent unless the client reported that it rendered on an
-/// NVIDIA device (`cordial_shell::nvidia::crash_hint` reads that from the
-/// output) or the Flatpak is missing the driver the host runs, which is a fact
-/// about the install and not a guess about the crash. Each says "may". The
-/// wording, the evidence and the tests live in `cordial_shell::nvidia`.
+/// The line under the title, with an NVIDIA hint only when the client reported
+/// rendering on an NVIDIA device or the Flatpak lacks the host's driver. Each
+/// hint says "may"; wording and tests are in `cordial_shell::nvidia`.
 fn description(
     status: &std::process::ExitStatus,
     output: &str,
@@ -111,11 +89,8 @@ fn description(
     text
 }
 
-/// Show the crash, transient for `parent`.
-///
-/// `output` is what the client last printed, already redacted; `command_line`
-/// is what was run. Both go in the expander, in that order, because the output
-/// is what somebody is looking for and the command is context for it.
+/// Show the crash, transient for `parent`. `output` is what the client last
+/// printed, already redacted.
 pub fn present(
     parent: &impl IsA<gtk::Window>,
     status: &std::process::ExitStatus,
@@ -133,22 +108,14 @@ pub fn present(
     body.set_halign(gtk::Align::Fill);
 
     let detail = if output.trim().is_empty() {
-        // Said rather than shown as an empty box. A client killed before it
-        // wrote a line is a different situation from one that printed a panic,
-        // and an empty expander looks like the page failing to load its own
-        // content.
+        // Say so: an empty box looks like the page failed to load.
         format!("Roblox printed nothing before it stopped.\n\nIt was started with:\n{command_line}")
     } else {
         format!("{output}\n\nIt was started with:\n{command_line}")
     };
 
-    // **`AdwExpanderRow`, not a bare `GtkExpander`.** The first version of this
-    // page used the plain GTK widget -- a small triangle and a text label -- and
-    // it read as exactly what it was: GTK3-era chrome sitting inside an
-    // otherwise clean `AdwStatusPage`. libadwaita's own row gets the rounded
-    // card, the row height, the animated chevron and the typography that every
-    // other expandable thing in a GNOME application has, and none of that is
-    // worth reimplementing badly.
+    // `AdwExpanderRow`, not a bare `GtkExpander`, which looks GTK3-era inside
+    // an `AdwStatusPage`.
     let label = gtk::Label::builder()
         .label(&detail)
         .selectable(true)
@@ -157,13 +124,9 @@ pub fn present(
         .yalign(0.0)
         .css_classes(vec!["monospace".to_string()])
         .build();
-    // Monospace and not wrapped, so a path or a symbol name stays one line and
-    // the scroller deals with the width. A wrapped log is soup.
-    //
-    // Selectable but not focusable, which `instructions.rs` already paid for
-    // once: a selectable label takes the initial focus and selects itself
-    // entirely, so the window would open with the whole log highlighted as if
-    // somebody had dragged across it.
+    // Not wrapped, so a path or symbol name stays on one line. Not focusable,
+    // or the selectable label takes the initial focus and opens with the whole
+    // log highlighted.
     label.set_focus_on_click(false);
     label.set_can_focus(false);
     label.set_margin_top(8);
@@ -194,10 +157,8 @@ pub fn present(
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     buttons.set_halign(gtk::Align::Center);
 
-    // **Copies exactly what the expander shows**, which is the whole reason
-    // `launch::redact` runs at capture. A button that silently copied more than
-    // was on screen would put a signed-in username into somebody's paste
-    // without them ever having seen it.
+    // Copies exactly what the expander shows, never more: `launch::redact` runs
+    // at capture so that nothing unseen ends up in a paste.
     let copy = gtk::Button::with_label("Copy details");
     copy.add_css_class("pill");
     {
@@ -268,11 +229,8 @@ mod tests {
 
     #[test]
     fn a_signal_death_is_a_crash_and_is_not_described_as_an_exit_code() {
-        // The case the old three-second alert could never catch: an engine
-        // `SIGSEGV` twenty minutes into a session. There is no exit code here,
-        // and saying "exit code 0" -- which `code()` returning `None` would
-        // become under a careless `unwrap_or_default` -- would describe a crash
-        // as a clean shutdown.
+        // A `SIGSEGV` has no exit code, and must not be described as "exit code
+        // 0".
         let status = ExitStatus::from_raw(11); // SIGSEGV, no core flag
         assert!(is_crash(&status, ""));
         let line = describe(&status);

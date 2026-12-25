@@ -153,7 +153,6 @@ The usual case costs no round trip: the document arrives in the `cordial/init` h
 | `settings must be a JSON object` | An array, number or string |
 | `settings are 1234567 bytes; the limit is 1048576` | Capped at one mebibyte, measured on the pretty-printed text |
 | `<path> is not a JSON object` or `<path> is not usable (…)` | The file on disk is unreadable. Reported rather than answered as empty, so you do not overwrite what the user had. |
-| `settings.get needs an open profile; this Cordial has no settings store` | Only from the test `Session` built without a profile |
 
 A write goes to `settings.json.new` and is renamed, so a plugin killed mid-write leaves the previous document.
 

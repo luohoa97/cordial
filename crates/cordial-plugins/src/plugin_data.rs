@@ -1,9 +1,7 @@
 //! What a plugin leaves behind in a profile when its files are removed.
 //!
-//! Uninstalling removes the installed directory. What the *profile* remembers (settings,
-//! grants, whether it was switched off) is deliberately kept so reinstalling picks up where it
-//! left off. This module measures that so the Remove dialog can offer to delete it, and deletes
-//! it in one place.
+//! Uninstalling keeps what the profile remembers, so a reinstall picks up where it left off. This
+//! measures that so the Remove dialog can offer to delete it, and deletes it.
 //!
 //! ```text
 //! <profile>/plugins/<id>/         settings.json and anything else it saved
@@ -11,9 +9,7 @@
 //! <profile>/plugin-enabled.json   one entry, and only when switched off
 //! ```
 //!
-//! Only the first has a size worth quoting, so [`Footprint::bytes`] is that directory alone and
-//! [`Footprint::is_empty`] is not `bytes == 0`: a plugin with a grant and no settings still has
-//! data to delete.
+//! [`Footprint::bytes`] is the directory alone, so [`Footprint::is_empty`] is not `bytes == 0`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -37,23 +33,15 @@ pub struct Footprint {
 }
 
 impl Footprint {
-    /// Whether there is nothing to delete.
-    ///
-    /// **Not `bytes == 0`.** Grants are an entry in a shared file and weigh
-    /// nothing measurable, and they are the single most important thing on this
-    /// list to be able to clear: a reinstall that silently kept its old
-    /// permissions would be consent the user gave once and never renewed.
+    /// Whether there is nothing to delete. **Not `bytes == 0`:** a grant weighs nothing and is
+    /// the most important thing to be able to clear, or a reinstall silently keeps consent.
     pub fn is_empty(&self) -> bool {
         !self.has_settings && !self.has_grants && !self.has_enablement
     }
 }
 
-/// Measure what `profile_dir` is keeping for `id`.
-///
-/// An unreadable directory counts as absent rather than propagating an error.
-/// This exists to decide whether to draw a checkbox and what to write on it,
-/// and a dialog that refuses to open because a size could not be totalled would
-/// be worse than one that offers to delete something it under-measured.
+/// Measure what `profile_dir` is keeping for `id`. An unreadable directory counts as absent, so
+/// the dialog still opens.
 pub fn footprint(profile_dir: &Path, id: &str) -> Footprint {
     if !manifest::is_valid_id(id) {
         return Footprint::default();
@@ -70,14 +58,8 @@ pub fn footprint(profile_dir: &Path, id: &str) -> Footprint {
     }
 }
 
-/// Delete everything [`footprint`] counted.
-///
-/// Best-effort across all three rather than stopping at the first failure: a
-/// user who asked to delete their settings and their permissions should not end
-/// up with the settings gone and the permissions still granted because a
-/// shared file was briefly unwritable. Every failure is collected and reported
-/// together, so the caller can say what actually survived instead of implying
-/// the whole thing worked.
+/// Delete everything [`footprint`] counted, going on past failures and reporting them all, so
+/// permissions do not stay granted because an earlier step failed.
 pub fn forget(profile_dir: &Path, id: &str) -> Result<(), String> {
     if !manifest::is_valid_id(id) {
         return Err(format!("{id:?} is not a usable plugin id"));
@@ -115,11 +97,8 @@ pub fn forget(profile_dir: &Path, id: &str) -> Result<(), String> {
     }
 }
 
-/// `grants` has no "drop this plugin entirely", because `set` works one
-/// capability at a time and empties the entry as a side effect. Writing the
-/// document directly here rather than looping `set` over every capability: the
-/// loop would rewrite the file once per capability, and a process killed
-/// half way through it would leave a plugin holding some of what it had.
+/// Writes the document in one go: looping `grants::set` over each capability would rewrite the
+/// file repeatedly, and a kill half way would leave the plugin some of what it had.
 fn save_grants(path: &Path, all: &BTreeMap<String, std::collections::BTreeSet<Capability>>) -> std::io::Result<()> {
     let as_names: BTreeMap<&str, Vec<&str>> =
         all.iter().map(|(id, caps)| (id.as_str(), caps.iter().map(|c| c.name()).collect())).collect();
@@ -143,12 +122,8 @@ fn settings_dir(profile_dir: &Path, id: &str) -> PathBuf {
         .unwrap_or_else(|| profile_dir.join("plugins").join(id))
 }
 
-/// Total size of the files under `dir`.
-///
-/// Symlinks are counted by their own size and never followed, so a link into
-/// somewhere enormous cannot make a plugin's settings appear to be gigabytes.
-/// Plugin archives may not contain symlinks at all (`unpack`), but this walks a
-/// directory in the user's own profile, which nothing stops them putting one in.
+/// Total size of the files under `dir`. Symlinks count their own size and are never followed: this
+/// is a directory in the user's profile, where nothing stops one.
 fn dir_bytes(dir: &Path) -> u64 {
     let mut total = 0u64;
     let mut stack = vec![dir.to_path_buf()];
@@ -166,10 +141,7 @@ fn dir_bytes(dir: &Path) -> u64 {
     total
 }
 
-/// A size for a sentence, not a table.
-///
-/// Powers of ten and one decimal place, because this appears mid-label next to
-/// a checkbox and "12.4 kB" is read at a glance where "12,678 bytes" is not.
+/// A size for a sentence: powers of ten and one decimal place.
 pub fn human_bytes(bytes: u64) -> String {
     const UNITS: [(&str, u64); 3] = [("GB", 1_000_000_000), ("MB", 1_000_000), ("kB", 1_000)];
     for (unit, scale) in UNITS {
@@ -183,13 +155,7 @@ pub fn human_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-plugin-data-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::scratch;
 
     #[test]
     fn a_profile_holding_nothing_has_nothing_to_delete() {
@@ -256,14 +222,8 @@ mod tests {
         );
     }
 
-    /// **Uses a user-installed id, not a built-in one, and that matters.**
-    /// This read `fps-flex` when the name was an arbitrary fixture, and broke
-    /// the day `fps-flex` became a real plugin that ships disabled: switching
-    /// off something already off writes no entry, because `set_enabled` stores
-    /// only exceptions to a plugin's default. The property under test here is
-    /// about a plugin whose default is on, so it needs a name whose default is
-    /// on -- and a fixture that silently starts meaning something is worth a
-    /// sentence rather than a rename.
+    /// Uses an id whose default is on: switching off a ships-disabled one such as `fps-flex`
+    /// records nothing.
     #[test]
     fn being_switched_off_is_data_and_forgetting_restores_the_default() {
         let dir = scratch("disabled");

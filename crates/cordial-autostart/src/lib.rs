@@ -1,14 +1,8 @@
-//! Starting Cordial at login, for any runtime that wants it.
-//!
-//! The switch belongs to Cordial and not to a runtime: what a runtime knows is
-//! that its game asked for a login item, and what Cordial knows is how this
-//! install starts, which differs between a Flatpak (the Background portal, the
-//! only way a sandbox may start itself), an AppImage (the file it was run
-//! from, which moves) and a packaged install (`cordial-shell` on `PATH`). The
-//! entry always starts Cordial, never a runtime, so the user's settings,
-//! plugins and session wrapper apply to whatever they play next.
-//!
-//! Nothing here opens a window or joins a game; the entry is the launcher.
+//! Starting Cordial at login, for any runtime that asks. The switch is Cordial's
+//! because how an install starts differs: a Flatpak must use the Background
+//! portal, an AppImage is the file it was run from (which moves) and a package
+//! puts `cordial-shell` on `PATH`. The entry always starts the Cordial launcher,
+//! so the user's settings, plugins and session wrapper apply.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -82,10 +76,8 @@ impl Where {
     }
 }
 
-/// A command line word as the Desktop Entry spec wants it in `Exec`: quoted
-/// when it holds anything the spec reserves, with the four characters that
-/// are special inside quotes escaped. `%` is doubled because a lone one is a
-/// field code and the path is not.
+/// A command line word quoted as the Desktop Entry spec wants it in `Exec`. `%`
+/// is doubled because a lone one is a field code.
 pub fn quote(word: &str) -> String {
     let reserved = |c: char| " \t\n\"'\\><~|&;$*?#()`%".contains(c);
     if !word.chars().any(reserved) {
@@ -132,19 +124,9 @@ pub fn write_entry(dir: &Path, exec: Option<&str>) -> Result<(), String> {
     }
 }
 
-/// Whether the autostart file is there (native installs only; the portal keeps
-/// a Flatpak's state where the sandbox cannot see it).
-pub fn entry_present(dir: &Path) -> bool {
-    dir.join(ENTRY_NAME).is_file()
-}
-
 /// Ask the Background portal to start (or stop starting) this Flatpak at login.
-///
-/// INFERRED: not run against a real portal from here. The call is the
-/// documented `RequestBackground`; the reply arrives on a `Response` signal
-/// that is not waited for, because the entry is made by the portal service
-/// whatever happens to the request object, and a first request may put up a
-/// permission dialog that nobody is there to answer in the next second.
+/// INFERRED: not run against a real portal. The `Response` signal is not waited
+/// for, since a first request may show a permission dialog.
 pub fn portal(enabled: bool) -> Result<(), String> {
     use std::collections::HashMap;
     use zbus::zvariant::Value;
@@ -225,9 +207,9 @@ mod tests {
         let text = std::fs::read_to_string(d.join("config/autostart").join(ENTRY_NAME)).unwrap();
         assert!(text.contains(&format!("Exec={}\n", d.join("bin/cordial-shell").display())), "{text}");
         assert!(text.contains("X-GNOME-Autostart-enabled=true"));
-        assert!(entry_present(&d.join("config/autostart")));
+        assert!(d.join("config/autostart").join(ENTRY_NAME).is_file());
         set_in(&at, false, never).unwrap();
-        assert!(!entry_present(&d.join("config/autostart")));
+        assert!(!d.join("config/autostart").join(ENTRY_NAME).is_file());
         // Again: already off is still off.
         set_in(&at, false, never).unwrap();
         let _ = std::fs::remove_dir_all(&d);

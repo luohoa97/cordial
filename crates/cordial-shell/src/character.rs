@@ -101,11 +101,9 @@ fn note(line: &str, list: &Path) {
     }
 }
 
-/// A line in a file for as long as this lives, which is while the driver is
-/// tried. A driver that crashes takes the launcher with it, and the line stays.
-///
-/// Only Cordial's version is in it: the driver's name is not known before OpenGL
-/// was started, and that may be what crashes.
+/// A line in a file that exists while the driver is tried: a driver that
+/// crashes takes the launcher with it and leaves the line. It holds only
+/// Cordial's version, as asking for the driver's name may be what crashes.
 struct Mark(PathBuf);
 
 impl Mark {

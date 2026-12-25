@@ -1,15 +1,10 @@
-//! The closed set of settings a runtime can change in a running game.
+//! The closed set of settings a runtime can change in a running game (ADR-044),
+//! a fixed vocabulary and not a command channel: nothing runs code, reads a file
+//! or reaches the engine, and an unknown key is reported back.
 //!
-//! **A fixed vocabulary, not a command channel.** Each [`Update`] is one
-//! setting that a client reads on a hot path, or can act on in place, and can
-//! therefore change without a restart (ADR-044 has the classification and the
-//! reasons). There is no verb that runs anything, reads a file, or reaches the
-//! engine, and an unknown key is reported back rather than acted on.
-//!
-//! Values travel as the same words the launch environment already uses
-//! (`CORDIAL_POINTER_ACCEL=unlocked`, `CORDIAL_THROTTLE=off`), so a setting has
-//! one spelling whether it arrives at spawn or afterwards. The verb that carries
-//! them is `settings.set`, whose payload is the key-to-value object itself.
+//! Values are the words the launch environment uses (`CORDIAL_THROTTLE=off`), so
+//! a setting has one spelling. The verb is `settings.set`, whose payload is the
+//! key-to-value object.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -64,12 +59,9 @@ impl Throttle {
     }
 }
 
-// `TitleBar` came from `cordial-shell`, where it is also
-// the type behind a Settings row, so it lives here with the methods those
-// rows use (`index`, `from_index`, `LABELS`, `row_label`): pure data, no GTK.
-// The wire type and the row type are deliberately one type. An inherent method
-// cannot be added to a type re-exported from another crate, and a second copy
-// with a `From` between them is how two spellings of one setting drift.
+// `TitleBar` is both the wire type and the type behind a Settings row
+// (`index`, `from_index`, `LABELS`, `row_label`): an inherent method cannot be
+// added to a re-exported type, and two copies would drift.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TitleBar {

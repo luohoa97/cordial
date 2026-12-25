@@ -1,30 +1,13 @@
-//! The arm64 guest's `libaaudio.so`: the same AAudio bridge the phone build
-//! plays through (`native/aaudio.cpp`, over ADR-023's host backend), behind
-//! guest stubs.
+//! The arm64 guest's `libaaudio.so`: the phone build's AAudio bridge
+//! (`native/aaudio.cpp`, ADR-023) behind guest stubs. The Quest build's FMOD
+//! `dlopen`s it after `supportsAAudio()` says yes, and without it has no audio
+//! and no fallback.
 //!
-//! The Quest build does not import AAudio. Its FMOD asks
-//! `org.fmod.FMOD.supportsAAudio()` over JNI, which `audio_classes.cpp`
-//! answers yes, then `dlopen`s `libaaudio.so` and `dlsym`s each name. Before
-//! this module the guest had no library by that name -- only the host one,
-//! which the guest linker never sees -- so the `dlopen` returned null after
-//! FMOD had already committed to AAudio, and `System::init` failed with
-//! `FMOD_ERR_OUTPUT_INIT` (51): no audio at all, and no fallback, which is
-//! what `aaudio.cpp` measured FMOD doing when a stream is refused, too.
-//!
-//! Every function but two takes handles, scalars and out-pointers to
-//! `int32_t` or to a handle, which mean the same on both sides, so the generic
-//! call builder carries them to the native implementation. The two that do
-//! not are the callback setters: the data and error callbacks are guest
-//! functions, which the host backend will call from its own realtime thread,
-//! so each is handed over as a host entry (`cordial_guest::host_entry`)
-//! that runs it on that thread's own Jit. One entry per distinct callback,
-//! made once; FMOD installs the same two for every stream.
-//!
-//! The names are whatever `aaudio.cpp` exports, taken from the native table
-//! so the guest and the phone build get the same answer; a name with no
-//! signature here is left out of the guest library and said so, rather than
-//! guessed at -- a `dlsym` that returns null is a failure FMOD can report,
-//! and a call through the wrong signature is not.
+//! Handles, scalars and out-pointers go through the generic call builder. The
+//! data and error callbacks are guest functions the host calls from its realtime
+//! thread, so each gets a host entry (`cordial_guest::host_entry`). A name with no
+//! signature here is left out rather than guessed: FMOD can report a null
+//! `dlsym`, not a wrong call.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -36,11 +19,7 @@ use crate::symtab::{Source, SymbolTable, AAUDIO_LIBRARY_NAME};
 
 use Ty::{Ptr, I32, I64};
 
-/// The AAudio entry points by signature, from AOSP's `AAudio.h`. Enum
-/// arguments are `int32_t` typedefs there, so they are `I32` here.
-/// `waitForStateChange` is named in the Quest build and was not looked up in
-/// any run; `aaudio.cpp` does not implement it, so it is listed only for the
-/// day it does.
+/// The AAudio entry points by signature, from AOSP's `AAudio.h`.
 #[rustfmt::skip]
 const SIGS: &[(&str, &[Ty], Ret)] = &[
     ("AAudio_createStreamBuilder", &[Ptr], Ret::Int(I32)),
@@ -105,10 +84,8 @@ fn stubs(rt: &Arc<Runtime>, natives: impl Iterator<Item = (&'static str, usize)>
     out
 }
 
-/// `AAudioStreamBuilder_set{Data,Error}Callback(builder, callback, userData)`,
-/// with the guest's callback swapped for a host entry that runs it. Null
-/// stays null: FMOD's probe streams set none, and `aaudio.cpp` reads a null
-/// data callback as "fill with silence".
+/// Set{Data,Error}Callback with the guest's callback swapped for a host entry.
+/// Null stays null: `aaudio.cpp` reads it as "fill with silence".
 fn set_callback(name: &'static str, native: usize, label: &'static str, sig: (&'static [Ty], Ret)) -> Handler {
     // Keyed by kind as well as address: an entry carries its signature.
     static ENTRIES: Mutex<Option<HashMap<(&'static str, u64), u64>>> = Mutex::new(None);
@@ -246,12 +223,8 @@ mod tests {
         assert_eq!(SET.lock().unwrap().1, 0);
     }
 
-    /// The whole path on the real host: Cordial's AAudio over the session's
-    /// audio server, entered through the guest's stubs, pulled by the
-    /// server's own thread into an arm64 callback. The callback writes
-    /// 1e-6 of full scale (-120 dBFS: inaudible, but not zero), so the
-    /// `audio` trace counts non-silent frames. Opens a real playback stream
-    /// on the default output, so it is not in the default run:
+    /// The whole path on the real host. The callback writes -120 dBFS, inaudible
+    /// but non-zero. Opens a real stream:
     /// `CORDIAL_LOG=audio=trace cargo test -p cordial-runtime --lib
     /// guest_audio -- --ignored --nocapture`.
     #[test]

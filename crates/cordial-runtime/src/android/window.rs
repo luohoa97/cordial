@@ -1,31 +1,23 @@
-//! A host window, and `ANativeWindow_*` over it.
-//!
-//! Android hands the engine an `ANativeWindow` and it renders into that. On
-//! Linux the equivalent is a window-system surface, so this creates one and
-//! implements the ten `ANativeWindow_*` entry points Roblox imports against it.
-//!
-//! X11 is loaded with `dlopen` rather than linked, so that the loader and asset
-//! tests still start on machines with no display libraries (CI, containers, a
-//! remote shell) and "no window" is a runtime condition the caller can handle.
+//! A host window, and `ANativeWindow_*` over it: the ten entry points Roblox
+//! imports, implemented against an X11 window. X11 is loaded with `dlopen`, so
+//! machines with no display libraries can still run the loader and asset tests,
+//! and "no window" is a runtime condition.
 
 use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+use crate::ffi_util::HostLibrary;
 
 /// Android pixel formats, from `android/native_window.h`.
 pub const WINDOW_FORMAT_RGBA_8888: i32 = 1;
 
 /// KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask |
 /// PointerMotionMask | ExposureMask | StructureNotifyMask | FocusChangeMask,
-/// from X.h.
-/// ExposureMask is what makes a damaged window generate `Expose`, which
-/// `pump_input_events` turns into `onSurfaceRedrawNeededNative`.
-/// StructureNotifyMask (0x20000) is what delivers `ConfigureNotify` on resize;
-/// without it the engine keeps rendering at its startup size while X clears the
-/// window to its background colour, a black flash on every resize.
-///
-/// Module-level rather than local to `open()` so the redraw wiring can be
-/// checked (`EXPOSURE_MASK` bit present) without a live X server.
+/// from X.h. ExposureMask produces the `Expose` that becomes
+/// `onSurfaceRedrawNeededNative`, and StructureNotifyMask (0x20000) the
+/// `ConfigureNotify` on resize, without which every resize flashes black.
+/// Module-level so a test can check it without a live X server.
 const INPUT_EVENT_MASK: c_long = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x8000 | 0x20000 | 0x200000;
 
 /// `PointerMotionMask`, from X.h.
@@ -85,10 +77,8 @@ struct Xlib {
         *mut c_uint,
     ) -> c_int,
 
-    /// `XLookupString` doubles as the keysym lookup and the ASCII/Latin-1 text
-    /// lookup, and — unlike `XKeycodeToKeysym` — takes the event's `state` into
-    /// account, so Shift and the rest of the modifier state do not have to be
-    /// reimplemented by hand.
+    /// Keysym and Latin-1 text lookup in one, taking the event's `state` into
+    /// account, unlike `XKeycodeToKeysym`.
     lookup_string: unsafe extern "C" fn(*mut c_void, *mut c_char, c_int, *mut c_ulong, *mut c_void) -> c_int,
     // ---- cursor, so the host pointer does not double the engine's own ----
     create_bitmap_from_data: unsafe extern "C" fn(Display, Window, *const c_char, c_uint, c_uint) -> c_ulong,
@@ -110,74 +100,47 @@ struct XColor {
     pad: c_char,
 }
 
-extern "C" {
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-}
-const RTLD_NOW: c_int = 2;
-
 impl Xlib {
     fn load() -> Result<Self, String> {
-        // SAFETY: a literal soname; the handle is never closed.
-        let lib = unsafe { dlopen(c"libX11.so.6".as_ptr(), RTLD_NOW) };
-        if lib.is_null() {
-            return Err("libX11.so.6 is not available".into());
+        // SAFETY: libX11, and each name below is one of its documented exports,
+        // declared on the struct above with its Xlib signature.
+        unsafe {
+            let lib = HostLibrary::open(c"libX11.so.6")?;
+            Ok(Xlib {
+                open_display: lib.function(c"XOpenDisplay")?,
+                default_root_window: lib.function(c"XDefaultRootWindow")?,
+                create_simple_window: lib.function(c"XCreateSimpleWindow")?,
+                map_window: lib.function(c"XMapWindow")?,
+                store_name: lib.function(c"XStoreName")?,
+                flush: lib.function(c"XFlush")?,
+                destroy_window: lib.function(c"XDestroyWindow")?,
+                select_input: lib.function(c"XSelectInput")?,
+                set_wm_normal_hints: lib.function(c"XSetWMNormalHints")?,
+                set_class_hint: lib.function(c"XSetClassHint")?,
+                set_wm_hints: lib.function(c"XSetWMHints")?,
+                move_window: lib.function(c"XMoveWindow")?,
+                intern_atom: lib.function(c"XInternAtom")?,
+                set_wm_protocols: lib.function(c"XSetWMProtocols")?,
+                change_property: lib.function(c"XChangeProperty")?,
+                send_event: lib.function(c"XSendEvent")?,
+                sync: lib.function(c"XSync")?,
+                connection_number: lib.function(c"XConnectionNumber")?,
+                pending: lib.function(c"XPending")?,
+                next_event: lib.function(c"XNextEvent")?,
+                peek_event: lib.function(c"XPeekEvent")?,
+                check_mask_event: lib.function(c"XCheckMaskEvent")?,
+                detectable_autorepeat: lib.function(c"XkbSetDetectableAutoRepeat").ok(),
+                grab_pointer: lib.function(c"XGrabPointer")?,
+                ungrab_pointer: lib.function(c"XUngrabPointer")?,
+                warp_pointer: lib.function(c"XWarpPointer")?,
+                query_pointer: lib.function(c"XQueryPointer")?,
+                lookup_string: lib.function(c"XLookupString")?,
+                create_bitmap_from_data: lib.function(c"XCreateBitmapFromData")?,
+                create_pixmap_cursor: lib.function(c"XCreatePixmapCursor")?,
+                define_cursor: lib.function(c"XDefineCursor")?,
+                free_pixmap: lib.function(c"XFreePixmap")?,
+            })
         }
-        macro_rules! sym {
-            ($name:literal) => {{
-                let name = CString::new($name).unwrap();
-                // SAFETY: the handle is open and the names are Xlib's documented
-                // exports, so the signatures are the ones declared above.
-                let p = unsafe { dlsym(lib, name.as_ptr()) };
-                if p.is_null() {
-                    return Err(format!("libX11 has no {}", $name));
-                }
-                unsafe { std::mem::transmute(p) }
-            }};
-        }
-        Ok(Xlib {
-            open_display: sym!("XOpenDisplay"),
-            default_root_window: sym!("XDefaultRootWindow"),
-            create_simple_window: sym!("XCreateSimpleWindow"),
-            map_window: sym!("XMapWindow"),
-            store_name: sym!("XStoreName"),
-            flush: sym!("XFlush"),
-            destroy_window: sym!("XDestroyWindow"),
-            select_input: sym!("XSelectInput"),
-            set_wm_normal_hints: sym!("XSetWMNormalHints"),
-            set_class_hint: sym!("XSetClassHint"),
-            set_wm_hints: sym!("XSetWMHints"),
-            move_window: sym!("XMoveWindow"),
-            intern_atom: sym!("XInternAtom"),
-            set_wm_protocols: sym!("XSetWMProtocols"),
-            change_property: sym!("XChangeProperty"),
-            send_event: sym!("XSendEvent"),
-            sync: sym!("XSync"),
-            connection_number: sym!("XConnectionNumber"),
-            pending: sym!("XPending"),
-            next_event: sym!("XNextEvent"),
-            peek_event: sym!("XPeekEvent"),
-            check_mask_event: sym!("XCheckMaskEvent"),
-            detectable_autorepeat: {
-                // SAFETY: the handle is open and the name is XKB's documented
-                // export; null is mapped to `None`, never called.
-                let p = unsafe { dlsym(lib, c"XkbSetDetectableAutoRepeat".as_ptr()) };
-                if p.is_null() {
-                    None
-                } else {
-                    Some(unsafe { std::mem::transmute(p) })
-                }
-            },
-            grab_pointer: sym!("XGrabPointer"),
-            ungrab_pointer: sym!("XUngrabPointer"),
-            warp_pointer: sym!("XWarpPointer"),
-            query_pointer: sym!("XQueryPointer"),
-            lookup_string: sym!("XLookupString"),
-            create_bitmap_from_data: sym!("XCreateBitmapFromData"),
-            create_pixmap_cursor: sym!("XCreatePixmapCursor"),
-            define_cursor: sym!("XDefineCursor"),
-            free_pixmap: sym!("XFreePixmap"),
-        })
     }
 }
 
@@ -186,26 +149,21 @@ pub struct HostWindow {
     xlib: Xlib,
     display: Display,
     window: Window,
-    /// `XConnectionNumber(display)` — the socket Xlib reads the wire protocol
-    /// from. Polling this with a zero timeout is what lets input delivery avoid
-    /// ever calling into Xlib when there is nothing queued, which is what keeps
-    /// it from blocking the render loop (see `pump_input_events`, below).
+    /// `XConnectionNumber(display)`, polled with a zero timeout so that input
+    /// delivery need not call into Xlib, and cannot block the render loop.
     conn_fd: c_int,
     /// The two atoms a window manager's close request is spelled in, kept so
     /// the event pump can recognise one without a round trip to the server.
     wm_protocols: c_ulong,
     wm_delete_window: c_ulong,
-    /// Dimensions the engine asked for via `ANativeWindow_setBuffersGeometry`,
-    /// which override the window's own size in every query. Android reports the
-    /// buffer geometry, not the surface geometry, and the engine sizes its
-    /// framebuffers from the answer.
+    /// Dimensions set by `ANativeWindow_setBuffersGeometry`, which override the
+    /// window's own size in every query, as on Android.
     buffers: Mutex<Geometry>,
     input: Mutex<InputState>,
     pointer_lock: Mutex<PointerLockState>,
     fullscreen: AtomicBool,
-    /// Whether the server agreed to report auto-repeat as presses alone. When
-    /// it did not, a repeat arrives as a release and a press with one
-    /// timestamp and the release has to be recognised by its neighbour; see
+    /// Whether the server reports auto-repeat as presses alone. If not, a
+    /// repeat's release has to be recognised by its neighbour, see
     /// [`is_autorepeat_pair`].
     detectable_autorepeat: bool,
 }
@@ -215,10 +173,8 @@ pub struct HostWindow {
 struct InputState {
     /// Android `MotionEvent.BUTTON_*` bits currently held down.
     buttons: i32,
-    /// `uptimeMillis()` of the button that started the current gesture — reset
-    /// to the current time whenever `buttons` goes from zero to non-zero, and
-    /// left alone until it goes back to zero. Android's own `downTime` has this
-    /// exact meaning: constant across a MOVE/UP sequence, not per-event.
+    /// `uptimeMillis()` of the button that started the current gesture, like
+    /// Android's `downTime`: constant until all buttons are up.
     down_time_ms: i64,
     clock: std::time::Instant,
     /// Keys the engine has been told are down and not yet told are up, as
@@ -228,14 +184,10 @@ struct InputState {
 }
 
 /// Record that the key at `x_keycode` went down or up, so a focus loss can
-/// release whatever is still down. A repeat of a key already held is not held
-/// twice: auto-repeat sends KeyPress over and over, and one release per press
-/// would send the engine releases for a key it was only ever pressed once.
-///
-/// A held key is the physical one and nothing else, because its keysym changes
-/// under a modifier or a layout switch: 1 pressed and Shift-1 released is one
-/// key. Returns the Android keycode it was pressed as, which is what its
-/// release has to name, or `android` for a key not already held.
+/// release what is still down. A held key is not held twice, and it is
+/// identified by the physical keycode, because its keysym changes under a
+/// modifier or layout switch. Returns the Android keycode it was pressed as,
+/// which its release must name, or `android` for a key not already held.
 fn track_held_key(held: &mut Vec<(i32, Option<i32>)>, down: bool, x_keycode: i32, android: Option<i32>) -> Option<i32> {
     match held.iter().position(|k| k.0 == x_keycode) {
         Some(i) if !down => held.remove(i).1,
@@ -249,29 +201,20 @@ fn track_held_key(held: &mut Vec<(i32, Option<i32>)>, down: bool, x_keycode: i32
     }
 }
 
-/// Whether a KeyRelease is half of a server-generated auto-repeat rather than
-/// a person letting go.
-///
-/// Without detectable auto-repeat the X server reports each repeat as a release
-/// and a press that carry the same timestamp, and nothing else is queued
-/// between them. A real release and a real press of one key cannot share a
-/// millisecond, so the timestamp is what tells a repeat from a tap; the keycode
-/// is checked as well because two different keys can.
+/// Whether a KeyRelease is half of a server-generated auto-repeat: without
+/// detectable auto-repeat, each repeat is a release and a press with the same
+/// timestamp and key, which a real tap cannot be.
 ///
 /// `next` is the event after the release, `(type, time, keycode)`, or `None`
-/// when the queue is empty -- in which case the release is real, because a
+/// when the queue is empty, in which case the release is real, because a
 /// repeat's press is written to the connection with it.
 fn is_autorepeat_pair(release: (c_ulong, c_uint), next: Option<(c_int, c_ulong, c_uint)>) -> bool {
     matches!(next, Some((KEY_PRESS, time, key)) if time == release.0 && key == release.1)
 }
 
-/// Whether this press is a repeat of a key the engine already holds down.
-///
-/// A repeat is not forwarded to the engine as a second press. On Wayland the
-/// engine has only ever been given one press per physical hold and walks, jumps
-/// and holds prompts correctly on it; X11 now matches that. The text path still
-/// sees every repeat, which is how holding a letter in a text box types it
-/// again.
+/// Whether this press is a repeat of a key the engine already holds, which is
+/// not forwarded as a second press (Wayland only ever sends one). The text path
+/// still sees every repeat, so holding a letter types it again.
 fn is_key_repeat(held: &[(i32, Option<i32>)], down: bool, x_keycode: i32) -> bool {
     down && held.iter().any(|k| k.0 == x_keycode)
 }
@@ -305,18 +248,12 @@ enum LockStep {
 impl PointerLockState {
     /// Decide what one locked `MotionNotify` means, and what the camera is owed.
     ///
-    /// **Deltas are taken from the previous event's position, not from the
-    /// centre.** The recentring warp is a request, not an event: everything the
-    /// server had already queued carries the pre-warp path, and measuring each of
-    /// those against the centre counts the first event again inside every later one
-    /// (a 180 px flick came out as 1026 px on Xvfb, the camera snap in #41).
-    /// Against the previous position the backlog sums to exactly what the mouse
-    /// moved, and the warp's own echo, which lands on the centre, is the one event
-    /// that is not motion.
-    ///
-    /// The motion that predates the lock is not handled here; `lock_pointer`
-    /// removes it from the queue, which is the only way to tell it from the
-    /// camera moving.
+    /// **Deltas are from the previous event's position, not the centre.** The
+    /// recentring warp is only a request, and events already queued carry the
+    /// pre-warp path, so measuring them from the centre counts movement again in
+    /// each one (the camera snap in #41). The warp's echo, landing on the
+    /// centre, is the one event that is not motion. Motion from before the lock
+    /// is purged from the queue by `lock_pointer`.
     fn locked_motion(&mut self, pos: (i32, i32)) -> LockStep {
         if pos == self.centre && self.ignore_next_warp {
             self.ignore_next_warp = false;
@@ -345,10 +282,9 @@ unsafe impl Sync for HostWindow {}
 
 static WINDOW: OnceLock<HostWindow> = OnceLock::new();
 
-/// Set when the window manager delivers `WM_DELETE_WINDOW`, and only read by
-/// `looper::asked_to_stop` through `android::window_closed`. A flag rather
-/// than a call into the pump, so `CORDIAL_NO_CLOSE_EXIT` gates an X11 close
-/// exactly as it gates a Wayland one.
+/// Set on `WM_DELETE_WINDOW`, and read through `android::window_closed` by
+/// `looper::asked_to_stop`. A flag rather than a call into the pump, so
+/// `CORDIAL_NO_CLOSE_EXIT` gates X11 and Wayland closes alike.
 static WINDOW_CLOSED: AtomicBool = AtomicBool::new(false);
 
 /// `XSizeHints`. Only the leading fields matter here, but the struct has to be
@@ -376,9 +312,8 @@ struct XSizeHints {
 }
 
 /// `WM_CLASS`, whose second element must match `StartupWMClass` in
-/// `packaging/io.github.luohoa97.Cordial.desktop`. A mismatch is invisible in normal
-/// use and shows up as an unnamed window in OBS and portal capture pickers, and
-/// as a second unbranded taskbar entry. See ADR-009.
+/// `packaging/io.github.luohoa97.Cordial.desktop`, or the window is unnamed in
+/// capture pickers and a second taskbar entry (ADR-009).
 const WM_RES_NAME: &str = "cordial";
 const WM_RES_CLASS: &str = "Cordial";
 
@@ -401,33 +336,18 @@ struct XWMHints {
     window_group: c_ulong,
 }
 
-/// Where to put the window, in root coordinates.
-///
-/// A window created at 0,0 lands on the primary monitor, which is not where
-/// anyone wants a game window if they kept a second screen for exactly this.
-/// `CORDIAL_MONITOR=<n>` centres the window on the nth monitor reported by
-/// Xinerama (0 is the first); `CORDIAL_WINDOW_POS=<x>,<y>` overrides with
-/// explicit top-left coordinates and wins if both are set.
-///
-/// Centring rather than pinning to the monitor's corner, because a monitor
-/// origin is not a sensible place for a window — on a layout like
-/// `0,0 3440x1440` beside `3440,240 1920x1200`, the corner is where the bezel
-/// is.
-///
-/// Xinerama rather than RandR because the query is one call with no resource
-/// management, and every multi-head X server that supports RandR also answers
-/// Xinerama. Returns (0, 0) when nothing is configured or the query fails, which
-/// is exactly the previous behaviour.
+/// Where to put the window, in root coordinates. `CORDIAL_MONITOR=<n>` centres
+/// it on the nth Xinerama monitor (0 is the first) and
+/// `CORDIAL_WINDOW_POS=<x>,<y>` gives the top left, winning if both are set.
+/// (0, 0) when neither is set or the query fails.
 struct Placement {
     x: c_int,
     y: c_int,
     width: c_int,
     height: c_int,
     fullscreen: bool,
-    /// Which monitor was asked for, for `_NET_WM_FULLSCREEN_MONITORS`. A window
-    /// manager fullscreens onto whichever monitor it thinks the window is on,
-    /// and it does not have to agree with where the window was put — so naming
-    /// the monitor explicitly is the only reliable way to say which screen.
+    /// Which monitor was asked for, for `_NET_WM_FULLSCREEN_MONITORS`, since a
+    /// window manager need not agree about where the window is.
     monitor: Option<c_long>,
 }
 
@@ -464,19 +384,16 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
         height: i16,
     }
 
-    const RTLD_NOW: c_int = 2;
-    // SAFETY: dlopen/dlsym with literal names; every result is null-checked.
+    // SAFETY: libXinerama and its one query, declared with its `Xinerama.h` signature.
     unsafe {
-        let lib = dlopen(c"libXinerama.so.1".as_ptr(), RTLD_NOW);
-        if lib.is_null() {
+        let Ok(lib) = HostLibrary::open(c"libXinerama.so.1") else {
             tracing::warn!(target: "window", "CORDIAL_MONITOR needs libXinerama; ignoring");
             return p;
-        }
-        let query = dlsym(lib, c"XineramaQueryScreens".as_ptr());
-        if query.is_null() {
+        };
+        type Query = unsafe extern "C" fn(Display, *mut c_int) -> *mut XineramaScreenInfo;
+        let Ok(query) = lib.function::<Query>(c"XineramaQueryScreens") else {
             return p;
-        }
-        let query: unsafe extern "C" fn(Display, *mut c_int) -> *mut XineramaScreenInfo = std::mem::transmute(query);
+        };
         // The caller already has a display open; re-opening here would be a
         // second connection for one query, so this runs against the same one.
         let d = CURRENT_DISPLAY.load(std::sync::atomic::Ordering::Relaxed);
@@ -501,10 +418,7 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
         };
         p.monitor = Some(want.min(n as usize - 1) as c_long);
         if p.fullscreen {
-            // Cover the monitor exactly. The window manager fullscreens onto
-            // whichever monitor the window occupies, so filling it first is
-            // what pins fullscreen to the requested screen rather than the
-            // primary one.
+            // Cover the monitor exactly, which pins fullscreen to it.
             p.x = m.x_org as c_int;
             p.y = m.y_org as c_int;
             p.width = m.width as c_int;
@@ -523,35 +437,17 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
 /// connection rather than opening a second one for a single call.
 static CURRENT_DISPLAY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Open a window. Fails cleanly when there is no display, which is a normal
-/// condition rather than an error — the loader and asset paths do not need one.
-pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow, String> {
-    if let Some(w) = WINDOW.get() {
-        return Ok(w);
-    }
-    let xlib = Xlib::load()?;
-
-    // SAFETY: a null display name means $DISPLAY, per Xlib's contract.
-    let display = unsafe { (xlib.open_display)(std::ptr::null()) };
-    if display.is_null() {
-        return Err("no X display (is DISPLAY set?)".into());
-    }
-
-    // **Ask the server to report auto-repeat as presses alone.** Without this
-    // a held key is delivered as a KeyRelease and a KeyPress back to back, once
-    // per repeat, and the engine was told about every one of them as a real
-    // release. A hold-to-interact prompt (Doors' key on a lock, Grace) restarts
-    // its progress bar on each release, which is the report that holding E
-    // "randomly refreshes" near the end of the bar: the repeat delay is
-    // roughly the time it takes to get that far, and after it every repeat
-    // restarts the hold. Wayland never had this because the compositor does
-    // not repeat for the client at all. Per connection, so it changes nothing
-    // for any other X client.
-    //
-    // `CORDIAL_X11_NO_DETECTABLE_AUTOREPEAT=1` declines it, which is the only
-    // way to exercise the pairing fallback on a server that would have agreed.
+/// Whether the server now reports a held key as presses alone.
+///
+/// # Safety
+/// `display` is open.
+unsafe fn use_detectable_autorepeat(xlib: &Xlib, display: Display) -> bool {
+    // Without this a held key arrives as a release and a press per repeat, each
+    // release restarting a hold-to-interact prompt. Per connection.
+    // `CORDIAL_X11_NO_DETECTABLE_AUTOREPEAT=1` declines it, to exercise the
+    // pairing fallback.
     let declined = std::env::var_os("CORDIAL_X11_NO_DETECTABLE_AUTOREPEAT").is_some();
-    let detectable_autorepeat = match xlib.detectable_autorepeat {
+    let in_use = match xlib.detectable_autorepeat {
         Some(set) if !declined => {
             let mut supported: c_int = 0;
             // SAFETY: `display` is open and `supported` is a live out-pointer.
@@ -560,38 +456,32 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         }
         _ => false,
     };
-    if !detectable_autorepeat {
+    if !in_use {
         tracing::debug!(
             target: "window",
             "X11: detectable auto-repeat is not in use; pairing a release with the \
              press that follows it instead, so a held key is not read as many taps"
         );
     }
+    in_use
+}
 
-    // SAFETY: `display` is open; the geometry and border/background pixels are
-    // plain values.
-    CURRENT_DISPLAY.store(display as usize, std::sync::atomic::Ordering::Relaxed);
-    let place = placement(width as c_int, height as c_int);
-    // Reported always, not behind a trace flag: "the window opened on the wrong
-    // screen" is a user-visible complaint, and this line is what separates
-    // "Cordial computed the wrong position" from "the window manager ignored
-    // the one it was given".
-    tracing::debug!(
-        target: "window",
-        "window placement: {}x{} at {},{}{}",
-        place.width, place.height, place.x, place.y,
-        if place.fullscreen { " (fullscreen)" } else { "" }
-    );
-    let (ox, oy) = (place.x, place.y);
-    // Fullscreen resizes the surface as well as the window: the engine sizes
-    // its framebuffers from what `geometry()` reports, so a window covering a
-    // 1920x1200 monitor while the surface still says 1280x720 would render a
-    // corner of the screen.
-    let (width, height) = (place.width as u32, place.height as u32);
-
-    let (window, conn_fd, wm_protocols, wm_delete_window) = unsafe {
-        let root = (xlib.default_root_window)(display);
-        let w = (xlib.create_simple_window)(display, root, ox, oy, width, height, 0, 0, 0);
+/// Name, size hints, keyboard focus, the close protocol and `WM_CLASS`. Returns
+/// the `WM_PROTOCOLS` and `WM_DELETE_WINDOW` atoms.
+///
+/// # Safety
+/// `display` is open and `w` is a window on it.
+unsafe fn set_window_properties(
+    xlib: &Xlib,
+    display: Display,
+    w: Window,
+    title: &str,
+    place: &Placement,
+) -> (c_ulong, c_ulong) {
+    let (ox, oy, width, height) = (place.x, place.y, place.width as u32, place.height as u32);
+    // SAFETY: `display` and `w` as this function requires; every pointer
+    // handed to Xlib is to a local that outlives the call, which copies it.
+    unsafe {
         // XStoreName sets WM_NAME, which is XA_STRING — Latin-1, not UTF-8.
         // An em dash here renders as mojibake, so the title is kept ASCII
         // rather than encoded twice for a window caption.
@@ -599,16 +489,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         let name = CString::new(ascii).unwrap_or_default();
         (xlib.store_name)(display, w, name.as_ptr());
 
-        // Without WM hints a window manager is free to place this wherever it
-        // likes and to decide it does not take keyboard focus. Both were
-        // happening: the window landed on the primary monitor whatever
-        // `CORDIAL_MONITOR` said, and key events went elsewhere while mouse
-        // events still arrived, because ButtonPress is delivered by pointer
-        // position but KeyPress follows the focus.
-        //
-        // USPosition rather than PPosition: it means "the user asked for this
-        // position", which window managers honour where they routinely override
-        // a mere program preference.
+        // Without WM hints a window manager may place this anywhere and refuse
+        // it keyboard focus (mouse events still arrive, keys do not).
+        // USPosition is honoured where PPosition is routinely overridden.
         let mut hints = XSizeHints {
             flags: 1 << 0, // USPosition
             x: ox,
@@ -645,10 +528,8 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         };
         (xlib.set_wm_hints)(display, w, &mut wm);
 
-        // Advertise `WM_DELETE_WINDOW`, so the window manager asks us to close
-        // rather than severing the connection. Without it a close button ends
-        // the client in Xlib's fatal I/O handler with status 1, skipping the
-        // lifecycle teardown every other way out goes through.
+        // Without `WM_DELETE_WINDOW` a close button kills the connection and
+        // Xlib exits with status 1, skipping the lifecycle teardown.
         let wm_protocols = (xlib.intern_atom)(display, c"WM_PROTOCOLS".as_ptr(), 0);
         let wm_delete_window = (xlib.intern_atom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0);
         if wm_protocols != 0 && wm_delete_window != 0 {
@@ -656,33 +537,27 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
             (xlib.set_wm_protocols)(display, w, &mut protocol, 1);
         }
 
-        // WM_CLASS, so the window is addressable by rule in a tiling or
-        // scripted setup rather than only by title. It is also how a capture
-        // tool and the desktop entry resolve the window to the application
-        // (ADR-009), which is why the class is a constant with a test against
-        // the .desktop rather than a literal here.
+        // WM_CLASS, for window rules, capture tools and the desktop entry
+        // (ADR-009); a test holds it equal to the .desktop file.
         let res_name = CString::new(WM_RES_NAME).unwrap_or_default();
         let res_class = CString::new(WM_RES_CLASS).unwrap_or_default();
         let mut class =
             XClassHint { res_name: res_name.as_ptr() as *mut c_char, res_class: res_class.as_ptr() as *mut c_char };
         (xlib.set_class_hint)(display, w, &mut class);
+        (wm_protocols, wm_delete_window)
+    }
+}
 
-        // Hide the host pointer over this window.
-        //
-        // Roblox draws its own cursor, so the X11 one sits alongside it and the
-        // client shows two. Cordial cannot suppress the engine's — that would be
-        // reaching into its rendering — so the host's is the one that goes.
-        //
-        // `XDefineCursor` is scoped to this window: the pointer is invisible
-        // while it is over Cordial and completely untouched everywhere else on
-        // the desktop. That matters more than it sounds. The global alternatives
-        // (`XFixesHideCursor`, grabbing the pointer) change the cursor for the
-        // whole session, and this project has already hijacked the developer's
-        // real pointer once with `XTestFakeMotionEvent` — window-scoped is the
-        // rule here, not a preference.
-        //
-        // `CORDIAL_SHOW_CURSOR=1` puts it back, for debugging input where seeing
-        // where the host thinks the pointer is matters.
+/// # Safety
+/// `display` is open and `w` is a window on it.
+unsafe fn hide_host_cursor(xlib: &Xlib, display: Display, w: Window) {
+    // SAFETY: `display` and `w` as this function requires; the bitmap and
+    // colour are locals Xlib only reads during the call.
+    unsafe {
+        // Hide the host pointer over this window, since Roblox draws its own.
+        // `XDefineCursor` is scoped to this window: never use a session-wide
+        // route (`XFixesHideCursor`, a grab) here. `CORDIAL_SHOW_CURSOR=1` puts
+        // it back.
         if std::env::var_os("CORDIAL_SHOW_CURSOR").is_none() {
             // A 1x1 all-zero bitmap used as both source and mask: no pixels are
             // drawn and none are opaque, which is the portable "no cursor".
@@ -702,13 +577,21 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
                 (xlib.free_pixmap)(display, pixmap);
             }
         }
+    }
+}
 
+/// Map the window, then argue with the window manager about where it goes.
+///
+/// # Safety
+/// `display` is open and `w` is a window on it.
+unsafe fn map_and_place(xlib: &Xlib, display: Display, w: Window, place: &Placement) {
+    let (ox, oy) = (place.x, place.y);
+    // SAFETY: `display` and `w` as this function requires.
+    unsafe {
         (xlib.select_input)(display, w, INPUT_EVENT_MASK);
         (xlib.map_window)(display, w);
-        // Let the window manager finish its own placement before arguing with
-        // it. Moving before it has acted is a race that the window manager
-        // wins, which is exactly what happened: Cordial computed 3760,480 and
-        // the window still came up at 25,62.
+        // Let the window manager finish its own placement first: a move made
+        // before it has acted is overridden.
         (xlib.sync)(display, 0);
 
         let root = (xlib.default_root_window)(display);
@@ -725,7 +608,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         };
 
         if place.fullscreen {
-            set_compositor_bypass(&xlib, display, w, true);
+            set_compositor_bypass(xlib, display, w, true);
             // Name the monitor outright. `_NET_WM_STATE_FULLSCREEN` alone
             // fullscreens onto whichever monitor the window manager believes
             // the window occupies, which is the thing that was wrong.
@@ -746,7 +629,48 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         }
         (xlib.flush)(display);
         (xlib.sync)(display, 0);
+    }
+}
 
+/// Open a window. Fails cleanly when there is no display, which is a normal
+/// condition rather than an error — the loader and asset paths do not need one.
+pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow, String> {
+    if let Some(w) = WINDOW.get() {
+        return Ok(w);
+    }
+    let xlib = Xlib::load()?;
+
+    // SAFETY: a null display name means $DISPLAY, per Xlib's contract.
+    let display = unsafe { (xlib.open_display)(std::ptr::null()) };
+    if display.is_null() {
+        return Err("no X display (is DISPLAY set?)".into());
+    }
+
+    // SAFETY: `display` was just opened.
+    let detectable_autorepeat = unsafe { use_detectable_autorepeat(&xlib, display) };
+
+    CURRENT_DISPLAY.store(display as usize, std::sync::atomic::Ordering::Relaxed);
+    let place = placement(width as c_int, height as c_int);
+    // Always logged: it tells a wrong computation from a window manager that
+    // ignored the position.
+    tracing::debug!(
+        target: "window",
+        "window placement: {}x{} at {},{}{}",
+        place.width, place.height, place.x, place.y,
+        if place.fullscreen { " (fullscreen)" } else { "" }
+    );
+    // The surface is resized with the window: the engine sizes its framebuffers
+    // from `geometry()`.
+    let (width, height) = (place.width as u32, place.height as u32);
+
+    // SAFETY: `display` is open and `w` is the window made on it here; the
+    // geometry and border/background pixels are plain values.
+    let (window, conn_fd, wm_protocols, wm_delete_window) = unsafe {
+        let root = (xlib.default_root_window)(display);
+        let w = (xlib.create_simple_window)(display, root, place.x, place.y, width, height, 0, 0, 0);
+        let (wm_protocols, wm_delete_window) = set_window_properties(&xlib, display, w, title, &place);
+        hide_host_cursor(&xlib, display, w);
+        map_and_place(&xlib, display, w, &place);
         (w, (xlib.connection_number)(display), wm_protocols, wm_delete_window)
     };
 
@@ -768,13 +692,8 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         fullscreen: AtomicBool::new(place.fullscreen),
         detectable_autorepeat,
     };
-    // No touchscreen, and that is a statement about this backend rather than
-    // about the machine: X11 core input has no touch at all, XInput2's is a
-    // separate extension nothing here binds, and so a touchscreen on this host
-    // could not reach Cordial through this path however present it is. Saying
-    // false is therefore true of what the client can actually receive, which is
-    // what `isTouchDevice` is for. A user on a touchscreen who wants the mobile
-    // interface on X11 has `CORDIAL_INPUT_TOUCH=1`, which overrides this.
+    // X11 core input has no touch and nothing here binds XInput2's, so no
+    // touchscreen can reach this backend. `CORDIAL_INPUT_TOUCH=1` overrides.
     super::input::report_touchscreen(false, true);
     let host = WINDOW.get_or_init(|| host);
     // The editor is a GTK window over the focused box, so GTK has to be up on
@@ -784,19 +703,11 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
     Ok(host)
 }
 
-/// Whether the pointer lock should be held, given one pump's inputs.
+/// Whether the pointer lock should be held, given one pump's inputs, taken as
+/// values so it can be tested without an X server.
 ///
-/// Pulled out of `sync_pointer_lock` so the three independent reasons to want
-/// the lock — the engine's own request, a camera-button drag, and the forced
-/// override — are unit-testable without a live X server, the same reason
-/// [`is_final_expose`] and `input`'s
-/// `resolve_mouse_delta`/`touchscreen_reported` take their inputs as plain
-/// values rather than reading global state themselves.
-///
-/// Escape is not one of the inputs. It used to release the lock here and go no
-/// further, so opening Roblox's menu from first person took two presses. It
-/// now reaches the engine like any other key, as it does on Wayland: Roblox
-/// opens its menu, drops its own request, and the lock follows.
+/// Escape is not an input: it reaches the engine as any key does, Roblox opens
+/// its menu, drops its request, and the lock follows.
 fn pointer_lock_decision(engine_wants: bool, buttons: i32, no_drag_lock: bool, force: bool) -> bool {
     const CAMERA_BUTTONS: i32 = super::input::BUTTON_SECONDARY | super::input::BUTTON_TERTIARY;
     let dragging = !no_drag_lock && (buttons & CAMERA_BUTTONS) != 0;
@@ -826,18 +737,8 @@ impl HostWindow {
     }
 
     /// Ask the window manager to add or remove `_NET_WM_STATE_FULLSCREEN`, the
-    /// same message `open` sends when `--fullscreen` was asked for at startup.
-    ///
-    /// This exists for one reason and it is worth stating plainly: **the
-    /// fullscreen bug cannot be photographed on Wayland.** This GNOME session
-    /// refuses `org.gnome.Shell.Screenshot` and `ScreenshotWindow` with
-    /// `AccessDenied`, `grim` is wlroots-only, and `import` cannot see a native
-    /// Wayland surface. An X11 window can be photographed with
-    /// `import -window`, so the transition can at least be *looked at* on one
-    /// backend. It is not the same code path as the Wayland one — GTK and a
-    /// subsurface are not involved here — and a result from it says what the
-    /// engine does with a fullscreen-sized surface, not what
-    /// `sync_canvas_geometry` does.
+    /// message `open` sends for `--fullscreen`. Not the same code path as
+    /// Wayland's, so a result here says nothing about `sync_canvas_geometry`.
     pub fn set_fullscreen(&self, on: bool) {
         let xlib = &self.xlib;
         // SAFETY: `display`/`window` are this struct's own live handles, and
@@ -862,20 +763,15 @@ impl HostWindow {
         self.fullscreen.store(on, Ordering::Relaxed);
     }
 
-    /// Take or release the pointer to match what the engine and the mouse are
-    /// currently asking for. Called at both ends of `pump_input_events`, so a
-    /// button released mid-drain still ungrabs before the next frame.
+    /// Take or release the pointer to match what the engine and mouse ask for.
+    /// Called at both ends of `pump_input_events`, so a release mid-drain
+    /// ungrabs before the next frame.
     ///
-    /// This duplicates Wayland's `sync_pointer_lock` (`wayland/pointer_lock.rs`),
-    /// which is what ADR-024 asks not to happen. Not shared for now, because the two
-    /// compute different things: Wayland has the pre- and post-acceleration pair
-    /// from `zwp_relative_pointer_v1`, this backend warps the pointer back to a
-    /// fixed centre and filters out the warp's own `MotionNotify`.
-    ///
-    /// ADR-028 is the plan: take motion from `XI_RawMotion`, which gives the same
-    /// pair, and share the logic then. **The warp path stays** as the fallback for a
-    /// server that refuses `XIQueryVersion`, so `pointer_lock_decision` and
-    /// `PointerLockState::locked_motion` are not where that work belongs.
+    /// It duplicates Wayland's `sync_pointer_lock`, against ADR-024, because this
+    /// backend computes deltas differently (warp and filter). ADR-028 plans to
+    /// use `XI_RawMotion` and share the logic, keeping the warp path for servers
+    /// that refuse `XIQueryVersion`, so `pointer_lock_decision` and
+    /// `PointerLockState::locked_motion` are not where that work goes.
     fn sync_pointer_lock(&self) {
         let engine_wants = super::input::engine_wants_pointer_lock() == Some(true);
 
@@ -948,12 +844,8 @@ impl HostWindow {
         };
 
         if result != 0 {
-            // Printed unconditionally, not gated on `trace_mouse()`. The grab
-            // this replaces (`set_pointer_capture`) reported a refusal
-            // unconditionally too: another client already holding the
-            // pointer is a real failure of the lock the user asked for, and
-            // burying it behind a trace flag nobody has set by default is
-            // exactly the kind of silent stub AGENTS.md rules out.
+            // Logged whatever `trace_mouse()` says: a refused grab is a real
+            // failure of the lock the user asked for.
             tracing::warn!(target: "window", "X11 pointer lock was refused (XGrabPointer={result})");
             return;
         }
@@ -971,14 +863,9 @@ impl HostWindow {
         unsafe {
             (self.xlib.warp_pointer)(self.display, 0, self.window, 0, 0, 0, 0, centre.0, centre.1);
             (self.xlib.flush)(self.display);
-            // **Throw away every motion event that was queued before the warp
-            // took effect.** `XSync` returns once the server has processed the
-            // grab and the warp, and everything it generated before that is by
-            // then in this client's queue. None of it is camera movement, and
-            // it cannot be told apart from movement by position: read as a
-            // delta from the centre it is the 180 degree snap in #41.
-            // Discarding a fixed number of events leaked whenever the backlog
-            // was longer.
+            // Discard all motion queued before the warp took effect: it cannot
+            // be told from real movement by position (#41). `XSync` puts it all
+            // in our queue; discarding a fixed number leaked longer backlogs.
             (self.xlib.sync)(self.display, 0);
             let mut scratch = XEventBuf::new();
             let mut purged = 0u32;
@@ -1062,13 +949,9 @@ pub fn window_closed() -> bool {
     WINDOW_CLOSED.load(Ordering::Acquire)
 }
 
-/// `_NET_WM_BYPASS_COMPOSITOR`, only when `CORDIAL_COMPOSITOR_BYPASS=1`.
-///
-/// Opt-in because nothing about it has been measured here: it is a hint an
-/// Xorg compositor may use to unredirect a fullscreen window, and whether that
-/// saves a copy or a frame of latency on any given desktop is unknown. Cleared
-/// again on leaving fullscreen, so a compositor that caches the property does
-/// not go on treating a windowed client as a scanout candidate.
+/// `_NET_WM_BYPASS_COMPOSITOR`, only with `CORDIAL_COMPOSITOR_BYPASS=1`, because
+/// its effect is unmeasured. Cleared on leaving fullscreen, so a compositor that
+/// caches it does not keep treating a window as a scanout candidate.
 ///
 /// SAFETY: `display` and `window` must be live handles from `xlib`.
 unsafe fn set_compositor_bypass(xlib: &Xlib, display: Display, window: Window, on: bool) {
@@ -1102,23 +985,14 @@ unsafe fn set_compositor_bypass(xlib: &Xlib, display: Display, window: Window, o
 
 // ------------------------------------------------------------- input pump
 //
-// Mouse and keyboard, delivered to the engine through the same AGDK
-// `GameActivity` natives real Android input goes through, via
-// `cordial-linker-sys`'s `game_activity` module and `native/game_activity.cpp`.
-//
-// This must never block: it runs inside `looper::pump`'s loop, on the thread
-// that also owns the engine's message pump. `XNextEvent` blocks when nothing is
-// queued, so the drain pops only after `XPending` has counted an event. A
-// zero-timeout `poll(2)` on Xlib's connection fd is still the wake check, but an
-// idle socket does not mean an empty queue; see [`x11_pump_wakes`].
+// Mouse and keyboard, delivered through the AGDK `GameActivity` natives
+// (`native/game_activity.cpp`). This must never block: it runs inside
+// `looper::pump`, so the drain calls `XNextEvent` only after `XPending` has
+// counted an event. See [`x11_pump_wakes`].
 
-/// The common prefix shared by `XKeyEvent`, `XButtonEvent` and `XMotionEvent`.
-///
-/// Xlib deliberately lays these three structs out identically — that is
-/// documented behaviour, not a coincidence being relied on here — except for
-/// one field whose *meaning* differs: `keycode` for key events, `button` for
-/// button events, `is_hint` for motion. It is read generically as `detail` and
-/// interpreted according to `type_`.
+/// The common prefix of `XKeyEvent`, `XButtonEvent` and `XMotionEvent`, which
+/// Xlib documents as identical. `detail` is keycode, button or is_hint according
+/// to `type_`.
 #[repr(C)]
 struct XInputEvent {
     type_: c_int,
@@ -1149,15 +1023,10 @@ const EXPOSE: c_int = 12;
 const CONFIGURE_NOTIFY: c_int = 22;
 const CLIENT_MESSAGE: c_int = 33;
 
-/// Whether the X11 pump should drain the queue this tick instead of returning.
-///
-/// A `poll` that reports nothing does not prove the queue is empty (#167; input
-/// was delayed by hundreds of milliseconds, see
-/// `docs/adr/ADR-028-x11-input-comes-from-xinput2.md`). libX11 batch-reads the
-/// socket, and another user of the same `Display` (Mesa's Vulkan WSI) reads
-/// through the xcb connection underneath, so events sit client-side. `XPending`
-/// counts them; `XQLength` did not. `CORDIAL_X11_DRAIN=0` restores the
-/// socket-only check.
+/// Whether the X11 pump should drain the queue this tick. An idle socket does
+/// not mean an empty queue (#167, ADR-028): libX11 batch-reads it, and Mesa's
+/// Vulkan WSI reads it through xcb, so events sit client-side. `XPending` counts
+/// them, `XQLength` does not. `CORDIAL_X11_DRAIN=0` restores the socket check.
 fn x11_pump_wakes(ready: c_int, queued: c_int, queue_drain: bool) -> bool {
     ready > 0 || (queue_drain && queued > 0)
 }
@@ -1189,10 +1058,7 @@ struct XConfigureEvent {
     override_redirect: c_int,
 }
 
-/// `XExposeEvent`. A different layout from `XInputEvent` above — Expose
-/// carries a damaged rectangle and a batching `count`, not a pointer/keycode
-/// `detail` — so it gets its own struct rather than being folded into the
-/// shared one.
+/// `XExposeEvent`, whose layout differs from `XInputEvent`.
 #[repr(C)]
 struct XExposeEvent {
     type_: c_int,
@@ -1204,27 +1070,17 @@ struct XExposeEvent {
     y: c_int,
     width: c_int,
     height: c_int,
-    /// How many more `Expose` events follow for the same repaint, so a
-    /// window manager can deliver several damaged rectangles as a batch. 0 on
-    /// the last (or only) one — exactly the point at which the whole window
-    /// has finished telling us what it needs repainted, and the one point at
-    /// which `onSurfaceRedrawNeededNative` should actually fire. Firing on
-    /// every event in the batch would mean N redraw requests for one
-    /// exposure.
+    /// How many more `Expose` events follow for the same repaint;
+    /// `onSurfaceRedrawNeededNative` fires only at 0.
     count: c_int,
 }
 
-/// Storage for one `XEvent`, larger than any member of Xlib's union.
+/// Storage for one `XEvent`, larger than any member of Xlib's union. Aligned to
+/// 8, because members hold pointers and longs, and both Xlib's writes and our
+/// `&XInputEvent` reads need it.
 ///
-/// Aligned because the members hold pointers and longs. This was a bare
-/// `[u8; 256]`, which promises an alignment of 1, and both this file's reads
-/// through `&XInputEvent` and Xlib's own writes need 8: undefined behaviour
-/// that worked for as long as the stack happened to be kind.
-///
-/// The accessors do not check the event type, because soundness does not
-/// depend on it: every member is integers and a raw pointer, for which any
-/// bytes are a value. Asking for the wrong member reads nonsense, not memory
-/// that is not there.
+/// The accessors do not check the event type: every member is integers and a raw
+/// pointer, so the wrong one reads nonsense, not memory that is not there.
 #[repr(C, align(8))]
 struct XEventBuf([u8; 256]);
 
@@ -1322,22 +1178,17 @@ fn android_meta_state(x11_state: c_uint) -> i32 {
     m
 }
 
-// `android.view.MotionEvent.BUTTON_*` / `ACTION_*`, and the keysym table, now
-// live in `input` — shared with the Wayland backend. See its module doc for
-// why the keysym table in particular carries over unchanged: X11 keysyms and
-// XKB keysyms are the same numbering.
+// Shared with the Wayland backend, keysym table included, since X11 and XKB
+// keysyms use the same numbering.
 use super::input::{
     deliver_key, deliver_mouse, deliver_mouse_button, deliver_surface_redraw, edit_text_buffer, keysym_to_android,
     pass_key_event, pass_mouse_button, pass_mouse_move, pass_text, report_keyboard_state, Caret, Edit,
     ACTION_HOVER_MOVE, ACTION_MOVE, BUTTON_BACK, BUTTON_FORWARD, BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_TERTIARY,
 };
 
-/// X11 numbers buttons 1/2/3 as left/middle/right; Android's bit assignment
-/// puts secondary (right) before tertiary (middle). X11's conventional 8/9
-/// side buttons become Android's back/forward bits. Buttons 4-7 are the wheel
-/// and are handled by [`x11_button_to_wheel`] instead — they must not fall
-/// through to here, because delivering a scroll as some button press is worse
-/// than dropping it.
+/// X11 numbers buttons 1/2/3 left/middle/right, but Android puts secondary
+/// (right) before tertiary. 8/9 are back/forward. 4-7 are the wheel, handled by
+/// [`x11_button_to_wheel`], and must not fall through to here.
 fn x11_button_to_android(button: c_uint) -> Option<i32> {
     match button {
         1 => Some(BUTTON_PRIMARY),
@@ -1349,14 +1200,9 @@ fn x11_button_to_android(button: c_uint) -> Option<i32> {
     }
 }
 
-/// X11's representation of the wheel: four pseudo-buttons, one press-and-release
-/// pair per detent, in the order up/down/left/right.
-///
-/// Returns `(hscroll, vscroll)` in detents with Android's signs — positive
-/// away from the user, positive to the right — which is the unit
-/// [`super::input::wheel`] takes. One notch is exactly one here, with no
-/// conversion to guess at, which is the one thing X11 does better than
-/// `wl_pointer.axis`.
+/// X11's wheel: pseudo-buttons 4-7 (up, down, left, right), a press and release
+/// per detent. Returns `(hscroll, vscroll)` in detents with Android's signs, the
+/// unit [`super::input::wheel`] takes.
 fn x11_button_to_wheel(button: c_uint) -> Option<(f32, f32)> {
     match button {
         4 => Some((0.0, 1.0)),
@@ -1367,11 +1213,8 @@ fn x11_button_to_wheel(button: c_uint) -> Option<(f32, f32)> {
     }
 }
 
-// `*mut c_void` rather than a typed `*mut PollFd`, to match the `poll`
-// declaration `bionic::mod` already has for the emulated libc's own use of the
-// same host symbol — `rustc` warns (`clashing_extern_declarations`) about two
-// `extern "C" fn poll` with different signatures anywhere in the crate, since
-// both ultimately bind the one process-wide C symbol.
+// `*mut c_void` to match the `poll` declaration in `bionic`, or rustc warns
+// `clashing_extern_declarations`.
 extern "C" {
     fn poll(fds: *mut c_void, nfds: c_ulong, timeout_ms: c_int) -> c_int;
 }
@@ -1383,11 +1226,7 @@ struct PollFd {
 }
 const POLLIN: i16 = 0x001;
 
-/// Whether an `Expose` event is the last one in its batch — `count` is how
-/// many more follow for the same repaint, so 0 is the point at which the
-/// window has finished describing what it needs redrawn. Pulled out as its
-/// own function so the batching decision is unit-testable without a live X11
-/// connection.
+/// Whether an `Expose` is the last of its batch (`count` is how many follow).
 fn is_final_expose(count: c_int) -> bool {
     count == 0
 }
@@ -1399,10 +1238,8 @@ impl HostWindow {
     }
 
     fn dispatch_button(&self, handle: i64, ev: &XInputEvent, press: bool) {
-        // The wheel first. X11 sends a press *and* a release for every detent,
-        // and a wheel has no "released" state to report — sending both would
-        // scroll twice per notch, so the release half is discarded here rather
-        // than by the engine.
+        // The wheel first: it sends a press and a release per detent, and
+        // sending both would scroll twice.
         if let Some((hscroll, vscroll)) = x11_button_to_wheel(ev.detail) {
             if press {
                 let now = self.now_ms();
@@ -1434,10 +1271,8 @@ impl HostWindow {
         // comes up. See `mouse_button_events`.
         deliver_mouse_button(handle, press, before, android_button, x, y, now, down_time);
 
-        // The interface's own input path, alongside AGDK's — and every button,
-        // not only the primary one. The gate that used to stand here dropped
-        // right and middle before they reached Roblox at all, and a
-        // right-button drag is how a mouse turns the camera.
+        // The interface's own input path as well as AGDK's, for every button: a
+        // right drag turns the camera.
         pass_mouse_button(x, y, press, android_button);
     }
 
@@ -1454,10 +1289,8 @@ impl HostWindow {
                 };
                 let (cx, cy) = centre;
 
-                // Preserve the existing Android/AGDK motion path while the
-                // pointer is captured. The absolute position remains the
-                // capture centre, but Roblox still sees the same MotionEvent
-                // sequence it saw before pointer locking was introduced.
+                // The absolute position stays the capture centre, but Roblox
+                // still sees the same MotionEvent sequence as unlocked.
                 let input = self.input.lock().unwrap_or_else(|e| e.into_inner());
 
                 let buttons = input.buttons;
@@ -1503,10 +1336,8 @@ impl HostWindow {
         let now = state.clock.elapsed().as_millis() as i64;
         let (buttons, down_time) = (state.buttons, state.down_time_ms);
         drop(state);
-        // A held button makes this a drag — part of the gesture the DOWN
-        // started, hence ACTION_MOVE with the same down_time. No button held
-        // makes it a hover, which is what a mouse (as opposed to touch) sends
-        // when it moves without a button down.
+        // A held button makes this a drag (ACTION_MOVE, same down_time),
+        // otherwise it is a hover.
         let action = if buttons != 0 { ACTION_MOVE } else { ACTION_HOVER_MOVE };
         deliver_mouse(handle, action, x, y, buttons, 0, now, down_time);
         // And the path the interface reads. Both are driven: AGDK's contract is
@@ -1515,10 +1346,9 @@ impl HostWindow {
         pass_mouse_move(x, y);
     }
 
-    /// Whether the KeyRelease in `buf` is the first half of an auto-repeat the
-    /// server did not mark as one. Only ever true when detectable auto-repeat
-    /// was refused, and only after `pending` has said there is a following
-    /// event to look at, so `XPeekEvent` cannot block the pump.
+    /// Whether this KeyRelease is the first half of an unmarked auto-repeat.
+    /// Only when detectable auto-repeat was refused, and only after `pending` has
+    /// said another event is queued, so `XPeekEvent` cannot block.
     fn release_is_autorepeat(&self, buf: &XEventBuf) -> bool {
         if self.detectable_autorepeat {
             return false;
@@ -1536,18 +1366,15 @@ impl HostWindow {
     }
 
     /// A key the editor window received that the engine must also hear. Returns
-    /// whether it was consumed, so the editor does not act on it too.
+    /// whether it was consumed, so the editor does not act on it.
     ///
-    /// The editor holds X focus while a box is focused, which means the engine's
-    /// own connection hears nothing. Two keys cannot wait for the box to blur:
-    /// Escape, which is how the engine's `hideKeyboard` is reached from the
-    /// keyboard, and F11, because fullscreen is this backend's own and the editor
-    /// would otherwise swallow it. Everything else stays with
-    /// the widget -- the engine is not told a key was pressed in a text field,
-    /// as Android's `EditText` consumes them.
+    /// The editor holds X focus while a box is focused. Escape (which reaches the
+    /// engine's `hideKeyboard`) and F11 (this backend's own fullscreen) cannot
+    /// wait for the box to blur; everything else stays with the widget, as
+    /// Android's `EditText` consumes it.
     ///
-    /// `keyval` is a keysym and `keycode` an X keycode, which is what GDK's X11
-    /// backend reports; `state` carries the same modifier bits as an X event.
+    /// `keyval` is a keysym and `keycode` an X keycode, as GDK's X11 backend
+    /// reports them; `state` has the modifier bits of an X event.
     pub fn forward_editor_key(&self, keyval: u32, keycode: u32, state: u32, down: bool) -> bool {
         let meta = android_meta_state(state);
         if keyval == 0xffc8 {
@@ -1572,11 +1399,9 @@ impl HostWindow {
     fn dispatch_key(&self, handle: i64, buf: &mut XEventBuf, down: bool) {
         let mut keysym: c_ulong = 0;
         let mut text = [0u8; 8];
-        // SAFETY: `buf` holds the XKeyEvent `XNextEvent` just filled, laid out
-        // identically to `XInputEvent` above (that layout compatibility is
-        // documented Xlib behaviour). A null compose-status argument is
-        // documented to mean "skip compose-key processing", not "pass a valid
-        // pointer" — Xlib treats it as optional.
+        // SAFETY: `buf` holds the XKeyEvent `XNextEvent` just filled, laid out as
+        // `XInputEvent` (documented Xlib behaviour). A null compose-status
+        // argument is documented to skip compose processing.
         let n = unsafe {
             (self.xlib.lookup_string)(
                 buf.as_mut_ptr(),
@@ -1622,16 +1447,11 @@ impl HostWindow {
             );
         }
 
-        // Real per-key downTime tracking (one slot per held key) is not
-        // implemented; both fields use the current time on every call. That
-        // is a simplification, not a faithful `downTime`, and is called out in
-        // the report — it does not block a key reaching the engine, only the
-        // precision of one timing field most UI code does not consult.
-        // `deliver_key` wants an Android keycode and there is not one for every
-        // keysym: the shifted symbols, Cyrillic, Greek and Arabic letters, the
-        // numpad. `pass_key_event` wants only the evdev code, so every key
-        // reaches it, as on Wayland. Neither may `return`, or the text path
-        // below would drop the character.
+        // Per-key downTime is not tracked: both fields are the current time.
+        // `deliver_key` wants an Android keycode, which not every keysym has
+        // (shifted symbols, non-Latin letters, numpad), and `pass_key_event`
+        // only the evdev code, so every key reaches it. Neither may `return`, or
+        // the text path below would drop the character.
         let x_keycode = ev.detail as i32;
         let mapped = keysym_to_android(keysym);
         if mapped.is_none() {
@@ -1654,38 +1474,23 @@ impl HostWindow {
             pass_key_event(down, x_keycode - 8, meta);
         }
 
-        // And the text path. Android text fields are edited by state, not by
-        // keystrokes — delivering the key alone leaves the box empty, which is
-        // exactly what the login form did before this. Only on key-down: a
-        // release would deliver the same state twice.
+        // The text path: Android text fields are edited by state, so the key
+        // alone leaves the box empty. Key-down only, or the state goes twice.
         if down {
-            // Only when the engine has told us a box is focused, via
-            // `showKeyboard`. Sending text with no focused box means sending it
-            // to handle 0, which is not a box — the engine drops it, silently,
-            // which is exactly how this failed before.
+            // Only with a box focused (`showKeyboard`): text sent to handle 0 is
+            // silently dropped.
             let Some(which) = cordial_linker_sys::game_activity::focused_textbox() else {
                 return;
             };
-            // **The editor window owns the text while it holds the keyboard.**
-            // X delivers keys to one focus window, so this is rarely reached
-            // then -- a key typed in the few ticks between a box taking focus
-            // and the editor taking X focus still goes down the buffer path
-            // below, and the editor is seeded from that buffer when it shows.
-            // The guard is for the case where one arrives anyway, because
-            // inserting it here as well as in the widget is every character
-            // twice.
+            // The editor window owns the text while it holds the keyboard. A key
+            // that arrives anyway must not also be inserted here, or every
+            // character goes in twice.
             if super::x11_text::owns_keyboard() {
                 return;
             }
-            // Ctrl+V, before anything reads the character.
-            //
-            // There is no engine call to look for here and that is correct
-            // rather than missing: on Android the `EditText` over the GL
-            // surface handles the paste itself and the engine only ever sees
-            // text arrive through `gametextinput`. Cordial is that editor, so
-            // a paste is an insert through this same path — see
-            // `clipboard::paste_into_engine`, which does exactly what the loop
-            // below does with a typed character.
+            // Ctrl+V, before anything reads the character. No engine call is
+            // involved: on Android the `EditText` handles paste and the engine
+            // only sees text arrive, so this is an insert on the same path.
             if super::input::is_paste_shortcut(keysym, meta) {
                 if let Err(e) = super::clipboard::paste_into_engine(handle) {
                     super::trace(format_args!("clipboard paste failed: {e}"));
@@ -1721,10 +1526,8 @@ impl HostWindow {
     fn pump_input_events(&self, handle: i64) {
         self.sync_pointer_lock();
 
-        // GTK first, then the editor's placement: a keystroke typed into the
-        // editor arrives through GTK's own connection and is turned into an
-        // edit here, before the engine's connection is drained below. Ahead of
-        // the early return so an idle pump still runs it.
+        // GTK first: a keystroke in the editor arrives on GTK's connection and
+        // becomes an edit here. Ahead of the early return so an idle pump runs it.
         super::x11_text::pump(handle);
 
         // Before draining input: if the engine has opened or closed an editor
@@ -1792,14 +1595,11 @@ impl HostWindow {
                         std::mem::take(&mut state.held_keys)
                     };
 
-                    // **Let go of every key the engine still thinks is down.**
-                    // X only sends key events to the focused client, so a key
-                    // released while another window has focus never produces a
-                    // KeyRelease here, and the engine goes on walking (issue
-                    // #41). This arm is also where the camera's grab is released.
-                    // `INFERRED` that this is the whole of #41's second symptom,
-                    // which was reported on XFCE with a window manager this was
-                    // not run under; a release for a key that is up is harmless.
+                    // Release every key the engine still thinks is down: X sends
+                    // keys only to the focused client, so a release elsewhere
+                    // never arrives (#41). `INFERRED` that this is the whole of
+                    // #41's second symptom; releasing a key that is up is
+                    // harmless.
                     if !stranded.is_empty() {
                         let now = self.now_ms();
                         for (x_keycode, keycode) in stranded {
@@ -1843,25 +1643,15 @@ impl HostWindow {
         self.sync_pointer_lock();
     }
 
-    /// The window changed size. Update what the engine is told about it.
+    /// The window changed size. Returns early unless the size actually changed:
+    /// X sends `ConfigureNotify` for moves too, and a resize drag streams them.
     ///
-    /// X sends `ConfigureNotify` for moves as well as resizes, and a resize
-    /// drag produces a stream of them, so this returns early unless the size
-    /// actually changed; re-driving `onSurfaceChangedNative` for every pixel
-    /// would rebuild the engine's framebuffers dozens of times a second.
-    ///
-    /// `config::set_screen` is called here as well as at launch, so that
-    /// `AConfiguration_getScreenWidthDp`/`getScreenHeightDp` keep agreeing with
-    /// the render surface (`docs/analysis/platform-identity.md`).
-    ///
-    /// **What this does not close.** `native/init_params.cpp`'s
-    /// `DisplayMetrics` still reports 1280x720 at density 1.0 whatever the
-    /// window does. `set_display_size` does reach it (`bin/load/configure.rs`),
-    /// but only once `initializeNativeCode` has returned, and the engine reads
-    /// `DisplayMetrics` exactly once, from inside that call, so adding callers
-    /// will not help (`docs/analysis/log-platform.md`). `INFERRED` that either
-    /// contradiction affects the camera; nothing was run against the engine to
-    /// check.
+    /// `config::set_screen` is called so that `AConfiguration`'s dp size keeps
+    /// agreeing with the surface (`docs/analysis/platform-identity.md`).
+    /// `DisplayMetrics` still says 1280x720 at density 1.0: the engine reads it
+    /// once, inside `initializeNativeCode`, before `set_display_size` reaches it
+    /// (`docs/analysis/log-platform.md`). `INFERRED` that either contradiction
+    /// affects the camera.
     fn dispatch_configure(&self, handle: i64, width: i32, height: i32) {
         if width <= 0 || height <= 0 {
             return;
@@ -1897,11 +1687,8 @@ pub fn pump_input_events(handle: i64) {
 
 // ------------------------------------------------------- ANativeWindow_*
 
-/// The `ANativeWindow*` handed to the engine.
-///
-/// There is exactly one window, so the pointer is the `HostWindow` itself rather
-/// than a separately allocated handle. `acquire`/`release` are then genuinely
-/// no-ops instead of pretending to refcount something with a single owner.
+/// The `ANativeWindow*` handed to the engine: there is one window, so it is the
+/// `HostWindow` itself, and `acquire`/`release` are no-ops.
 fn handle() -> *mut c_void {
     WINDOW.get().map_or(std::ptr::null_mut(), |w| w as *const HostWindow as *mut c_void)
 }
@@ -1911,16 +1698,10 @@ fn as_window(p: *mut c_void) -> Option<&'static HostWindow> {
 }
 
 extern "C" fn native_window_from_surface(_env: *mut c_void, _surface: *mut c_void) -> *mut c_void {
-    // Cordial's Java `Surface` has no state of its own: there is one window and
-    // the Surface object exists only so `onSurfaceCreatedNative`'s signature can
-    // be satisfied. Returning the single window is therefore correct rather than
-    // a simplification.
+    // The Java `Surface` has no state, so the single window is the answer.
     let w = handle();
-    // The returned pointer is traced, not just the call. A null here means the
-    // engine was handed nothing to render into and every later step will fail
-    // for a reason that looks unrelated — and "the Surface has no native peer"
-    // is exactly the kind of plausible diagnosis that has been wrong before on
-    // this engine. Printing the value settles it instead of inviting the guess.
+    // The pointer is traced: a null here makes later steps fail for reasons that
+    // look unrelated.
     super::trace(format_args!("ANativeWindow_fromSurface -> {w:?}"));
     w
 }
@@ -1945,10 +1726,8 @@ extern "C" fn native_window_get_format(window: *mut c_void) -> i32 {
     as_window(window).map_or(0, |w| w.geometry().2)
 }
 
-/// The engine states the buffer size and format it wants. Android resizes the
-/// underlying buffers; here the values are recorded and reported back, because
-/// the EGL surface is sized by the X window and the engine only needs the two to
-/// agree.
+/// The buffer size and format the engine wants. They are only recorded and
+/// reported back, since the EGL surface is sized by the X window.
 extern "C" fn native_window_set_buffers_geometry(window: *mut c_void, width: i32, height: i32, format: i32) -> i32 {
     let Some(w) = as_window(window) else {
         return -22; // -EINVAL
@@ -1967,12 +1746,8 @@ extern "C" fn native_window_set_buffers_geometry(window: *mut c_void, width: i32
     0
 }
 
-/// Direct software access to the window's pixels.
-///
-/// Roblox renders through GLES, so this is not on its path. Returning an error
-/// rather than a fake buffer is deliberate: a caller that gets a buffer will
-/// write to it and expect the result on screen, and silently discarding that
-/// would be far harder to diagnose than a refused lock.
+/// Software access to the window's pixels, not on Roblox's GLES path. It fails
+/// rather than hand out a buffer whose writes would be silently discarded.
 extern "C" fn native_window_lock(_window: *mut c_void, _buffer: *mut c_void, _dirty: *mut c_void) -> i32 {
     -38 // -ENOSYS
 }
@@ -1981,15 +1756,9 @@ extern "C" fn native_window_unlock_and_post(_window: *mut c_void) -> i32 {
     -38 // -ENOSYS
 }
 
-/// `eglCreateWindowSurface`, with the native window translated.
-///
-/// Android's EGL takes an `ANativeWindow*`; the host's, on X11, takes a `Window`
-/// XID. Passed the pointer unchanged, Mesa answers `EGL_BAD_ALLOC` (3003) and
-/// the engine logs `RenderView is NULL`. The substitution belongs here rather
-/// than in `glcount` because it is not diagnostic.
-///
-/// There is exactly one window in this runtime, so the argument is replaced
-/// unconditionally.
+/// `eglCreateWindowSurface` with the native window translated: Android's EGL
+/// takes an `ANativeWindow*`, the host's a `Window` XID, and passing the pointer
+/// gives `EGL_BAD_ALLOC`. There is one window, so it is replaced unconditionally.
 extern "C" fn egl_create_window_surface(
     dpy: *mut c_void,
     config: *mut c_void,
@@ -2008,14 +1777,11 @@ extern "C" fn egl_create_window_surface(
     f(dpy, config, win, attribs)
 }
 
-/// `eglSwapInterval`, with the requested interval clamped to 0.
-///
-/// The engine asks for 1, and honouring that on Xwayland made every
-/// `eglSwapBuffers` block for a whole second, the ~1 fps GLES fallback
-/// (`docs/analysis/log-window-graphics.md`). The fix is scoped to the engine's
-/// own call rather than exporting `vblank_mode=0`, which would disable vsync for
-/// every GL user in the process, including the probes in `gl.rs`. The engine
-/// still paces itself, so this does not hand it a runaway frame rate.
+/// `eglSwapInterval` clamped to 0. Honouring the engine's 1 on Xwayland blocked
+/// every `eglSwapBuffers` for a second, the ~1 fps GLES fallback
+/// (`docs/analysis/log-window-graphics.md`). Done here rather than with
+/// `vblank_mode=0`, which would affect every GL user in the process; the engine
+/// still paces itself.
 extern "C" fn egl_swap_interval(dpy: *mut c_void, _interval: c_int) -> u32 {
     // libEGL is in the global scope by the time the engine reaches this call.
     let Some(f) = crate::bionic::host_symbol(c"eglSwapInterval") else {
@@ -2052,14 +1818,9 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
     ]
 }
 
-/// The character a key typed when `XLookupString` could not say, or `None`.
-///
-/// `XLookupString` only ever produces Latin-1, so on a Cyrillic layout it
-/// returns no bytes and the letter was lost. The keysym still names it, so it
-/// is used then -- and only then. It must not win over bytes Xlib did produce,
-/// and must not fire under Control or Alt: Ctrl+A's keysym is still `a`, and
-/// letting it through inserted the letter into a focused TextBox where Xlib had
-/// correctly reported a control character or nothing at all.
+/// The character a key typed when `XLookupString`, which only produces Latin-1,
+/// returned nothing (a Cyrillic layout, say). Never over bytes Xlib produced,
+/// and never under Control or Alt, or Ctrl+A inserts an `a`.
 fn keysym_text_fallback(lookup_len: c_int, x11_state: c_uint, keysym: c_ulong) -> Option<char> {
     const CONTROL_MASK: c_uint = 1 << 2;
     const MOD1_MASK: c_uint = 1 << 3;
@@ -2218,10 +1979,8 @@ mod tests {
         assert_eq!(state.locked_motion((640, 360)), LockStep::Real(-5, 2));
     }
 
-    /// Feed a sequence of `MotionNotify` positions through the locked path the
-    /// way `dispatch_motion` does, and return the total delta the camera was
-    /// handed. A real event is followed by a recentring warp, so the next
-    /// echo is expected.
+    /// Feed `MotionNotify` positions through the locked path as
+    /// `dispatch_motion` does, and total the delta the camera got.
     fn camera_total(state: &mut PointerLockState, events: &[(i32, i32)]) -> (i32, i32) {
         let mut total = (0, 0);
         for &pos in events {
@@ -2248,16 +2007,9 @@ mod tests {
 
     #[test]
     fn a_backlog_of_motion_is_counted_once_not_once_per_event() {
-        // #41 and the camera snap it reports: the pump drains X events in
-        // batches, so after a hitch dozens of `MotionNotify` are already queued
-        // when the first one is read. Every one of them was generated before the
-        // recentring warp that the first one triggers, so all carry positions
-        // along the original path -- 3 px apart here -- and none sits near the
-        // centre. Reading each as an offset from the centre counted the first
-        // event again inside every later one: a 60-event, 180 px flick was
-        // reported as 1026 px (measured on Xvfb with the client stopped while 60
-        // XTest motions were queued), and a gaming mouse after a 100 ms hitch
-        // would turn the camera several times over.
+        // #41: after a hitch, dozens of `MotionNotify` are already queued, all
+        // from before the first one's recentring warp, so none sits near the
+        // centre. Read as offsets from it, a 180 px flick came out as 1026 px.
         let mut state = engaged_lock();
         let mut events: Vec<(i32, i32)> = (1..=60).map(|i| (640 + 3 * i, 360)).collect();
         // The warp's own echo comes last, in server order.
@@ -2290,10 +2042,8 @@ mod tests {
 
     #[test]
     fn the_wheel_pseudo_buttons_are_not_clicks() {
-        // X11 has no wheel; it has buttons 4-7. Letting them fall through to
-        // `x11_button_to_android` is how a scroll would arrive as some button
-        // press, and the two tables have to stay disjoint for that not to
-        // happen — hence both assertions, not just the wheel one.
+        // The wheel and button tables must stay disjoint, or a scroll arrives as
+        // a click.
         for b in 4..=7 {
             assert!(x11_button_to_wheel(b).is_some(), "button {b} is the wheel");
             assert!(x11_button_to_android(b).is_none(), "button {b} must not also be a click");
@@ -2313,13 +2063,8 @@ mod tests {
 
     #[test]
     fn input_event_mask_watches_for_expose() {
-        // ExposureMask (0x8000, X.h) is what makes a damaged window generate
-        // `Expose` at all — without it in the mask `open()` passes to
-        // `XSelectInput`, `onSurfaceRedrawNeededNative` would never have
-        // anything to react to. Checked against the real constant, not a
-        // re-derived copy, so a future edit that drops the bit fails this
-        // test rather than only failing silently against a live window
-        // manager.
+        // Without ExposureMask no `Expose` arrives, so
+        // `onSurfaceRedrawNeededNative` never fires.
         const EXPOSURE_MASK: c_long = 0x8000;
         assert_eq!(INPUT_EVENT_MASK & EXPOSURE_MASK, EXPOSURE_MASK);
         // The previously-driven input classes stay watched too — this is an
@@ -2330,13 +2075,8 @@ mod tests {
 
     #[test]
     fn wm_class_matches_the_desktop_entry() {
-        // A capture tool, the taskbar and the portal picker all resolve a
-        // window to its application by matching WM_CLASS against
-        // StartupWMClass. When they disagree nothing errors — Cordial just
-        // shows up in OBS and GNOME as a nameless, iconless window, which is
-        // exactly the kind of break nobody notices until a user reports it.
-        // ADR-009 commits to this staying true, so it is checked rather than
-        // asserted in prose.
+        // ADR-009: a WM_CLASS that differs from StartupWMClass errors nowhere,
+        // the window just shows up nameless and iconless.
         let desktop = include_str!("../../../../packaging/io.github.luohoa97.Cordial.desktop");
         let declared = desktop
             .lines()

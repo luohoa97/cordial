@@ -1,14 +1,8 @@
-//! The half of the doctor that needs the launcher's own state, and the
-//! `cordial --doctor` command.
+//! The half of the doctor that needs the launcher's own state, and the `cordial
+//! --doctor` command. The machine checks are in `cordial_shell::doctor`.
 //!
-//! The machine checks live in `cordial_shell::doctor`, because the report
-//! screen and this command both show them and the argv path runs before any
-//! `GApplication` exists. What is here reads things only this binary holds:
-//! where `cordial-run` is, the shell configuration, and which Roblox archive
-//! the launcher would use. **It never calls `install::resolve`**, which may
-//! verify an entry's signature: a report screen that stalled to say whether the
-//! engine was present would be worse than the problem it was opened for. It
-//! reads the store's entries and what each records, exactly as
+//! Never calls `install::resolve`, which may verify a signature and stall the
+//! report screen; it reads what the store's entries record, as
 //! `diagnostics::roblox` does.
 
 use crate::install;
@@ -32,11 +26,9 @@ pub fn checks(offline: bool) -> Vec<Check> {
     out
 }
 
-/// Cordial (rosemary) (ADR-066): its runtime, a Rosemary to run, and a kept
-/// macOS build. Silent unless the user chose it or it is installed, because a
-/// doctor that lists three missing pieces of something nobody asked for reads
-/// as a broken launcher (the same rule as the VR lines). Chosen and incomplete
-/// is `Fail`: Play would refuse.
+/// Cordial (rosemary) (ADR-066): its runtime, a Rosemary to run and a kept
+/// macOS build. Silent unless chosen or installed; chosen and incomplete is
+/// `Fail`, because Play would refuse.
 fn rosemary(chosen: bool) -> Vec<Check> {
     let runtime = crate::launch::rosemary_runtime_path();
     if !chosen && runtime.is_err() {
@@ -168,9 +160,8 @@ fn store_checks(entries: &[Entry], overridden: Option<&std::path::Path>) -> (Vec
 }
 
 /// The newest build any source can supply, or `None` if nothing answered in
-/// `limit`. The request runs on its own thread, which is left to finish or die
-/// with the process if it overruns: `--doctor` is about to exit and the report
-/// screen never asks.
+/// `limit`. An overrunning request thread is left to die with the process,
+/// which `--doctor` is about to end; the report screen never asks.
 fn newest_online(limit: Duration) -> Option<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

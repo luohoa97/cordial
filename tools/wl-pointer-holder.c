@@ -1,19 +1,11 @@
 // A virtual pointer that stays alive, for driving Cordial's own widgets in a
 // nested compositor.
 //
-// This exists because nothing else here can click. `cordial_click` goes to the
-// engine's input entry points, one layer below the display server, so it can
-// never reach a GTK widget -- which is most of what the text editor now is.
-// `wlrctl pointer` binds zwlr_virtual_pointer_v1, sends the motion and exits
-// immediately, and the device is destroyed before the compositor acts on it:
-// measured under both cage and sway by compositing the cursor into a
-// screenshot and diffing, zero pixels changed either time. sway's own
-// `swaymsg seat - cursor set` does nothing for the same underlying reason --
-// a headless seat has `capabilities: 0`, so there is no pointer to move until
-// something provides one and keeps providing it.
-//
-// So: create the pointer, then block on stdin and keep it. One command per
-// line, so a shell script can drive a whole interaction:
+// `cordial_click` enters below the display server, so it never reaches a GTK
+// widget. `wlrctl pointer` exits at once and the device is destroyed before the
+// compositor acts (zero pixels changed under cage and sway), and a headless seat
+// has no pointer for `swaymsg seat - cursor` to move. So: create the pointer,
+// then block on stdin and keep it. One command per line:
 //
 //     move <x> <y>            absolute, in output coordinates
 //     rel <dx> <dy>           relative motion, which is what a camera turn is
@@ -21,18 +13,9 @@
 //     scroll <notches>        vertical wheel; negative scrolls up (zooms in)
 //     quit
 //
-// Scroll is here because first person is behind it. Roblox zooms the camera in
-// on the wheel, and first person is the only state where the engine asks for
-// the pointer of its own accord -- so without a wheel the engine-driven half
-// of pointer capture cannot be reached at all on a machine with no real mouse.
-//
-// **The button argument is not a convenience.** Left was the only one this
-// sent, and left is the one button Cordial's pointer lock deliberately does
-// *not* capture for -- a left drag is how every slider and scrollbar in
-// Roblox's own interface is used. So the capture path could not be driven
-// from here at all: the right-button camera drag, the lock it takes and the
-// stale request it leaves behind were all untestable with the instrument
-// that existed, which is why they shipped on reading alone.
+// Scroll reaches first person, the only state where the engine asks for the
+// pointer itself. The right button matters because Cordial's pointer lock does
+// not capture for a left drag, which sliders use.
 //
 // Prints "ok" per command so a caller can synchronise instead of sleeping.
 #include <linux/input-event-codes.h>

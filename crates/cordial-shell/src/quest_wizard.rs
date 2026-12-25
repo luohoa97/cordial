@@ -1,15 +1,10 @@
-//! "Get it from your Quest": the step-by-step pages that copy Roblox off the
-//! user's own headset over USB (ADR-053).
+//! "Get it from your Quest": the pages that copy Roblox off the user's headset
+//! (ADR-053), as subpages of the Settings dialog so its back button steps back.
+//! Each step checks for itself, since a cable can be pulled between two clicks.
 //!
-//! Subpages of the Settings dialog, pushed one after another, the way a
-//! plugin's own page is (`plugin_preferences::push`): the dialog's back button
-//! goes back a step and nothing floats free of Settings. Each step checks for
-//! itself rather than trusting the one before -- a cable can be pulled between
-//! two clicks -- and says what is wrong and what to do about it.
-//!
-//! Every `adb` call runs on a worker; the first one starts adb's server and
-//! takes a second or two, and a headset that is slow to answer must not freeze
-//! the window. Nothing is ever changed on the headset: see `quest_adb`.
+//! Every `adb` call runs on a worker: the first starts adb's server, and a slow
+//! headset must not freeze the window. Nothing on the headset is changed
+//! (`quest_adb`).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

@@ -1,17 +1,11 @@
-//! What Roblox's web window decides, with no toolkit in it.
-//!
-//! Any runtime that shows one of these windows (Android's `cordial-shell`
-//! dialog today, Rosemary's next) asks this crate rather than keeping its own
-//! copy of a rule, so the two cannot drift.
+//! What Roblox's web window decides, with no toolkit, so that runtimes share the
+//! rules.
 
 pub mod captcha;
 
-/// The title a web window shows.
-///
-/// `showDomainAsTitle` exists because a user in a payment flow needs to see who
-/// they are actually talking to, so when the engine asks for it the host wins
-/// over whatever title the page would like to call itself. Otherwise the title
-/// the engine sent is used, and the host when it sent none.
+/// The title a web window shows. With `showDomainAsTitle` the host wins over the
+/// page's title, so a user in a payment flow sees who they are talking to.
+/// Otherwise the engine's title, or the host when it sent none.
 pub fn dialog_title(show_domain_as_title: bool, requested: Option<&str>, host: &str) -> String {
     if show_domain_as_title {
         return host.to_string();

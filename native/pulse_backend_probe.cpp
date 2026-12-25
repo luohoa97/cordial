@@ -1,10 +1,8 @@
 // Does the PulseAudio backend open, get pulled and produce sound? Standalone,
-// because the engine does not open audio on every launch, so a silent client run
-// distinguishes nothing.
+// because the engine does not open audio on every launch.
 //
-// It plays a quiet 440 Hz tone. `getXRunCount` reads zero on a perfect stream and
-// on one underrunning every cycle; a frame count climbing at the sample rate is
-// the evidence.
+// It plays a quiet 440 Hz tone. `getXRunCount` reads zero even when underrunning
+// every cycle; a frame count climbing at the sample rate is the evidence.
 //
 // Build and run by hand; needs a live PulseAudio server (`pipewire-pulse` will
 // do):
