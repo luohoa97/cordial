@@ -16,7 +16,7 @@ installs it only if Roblox's own signing certificate signed it.
 Roblox publishes no Android binary of its own -- its endpoint answers
 supportsAndroidBinaries: false -- so the build comes from a third-party
 mirror, and Cordial keeps its own copy of it. If you would rather use Sober's
-build, or an APK you already have, Settings > Roblox can copy either in. Cordial
+build, or an APK you already have, Settings > Version can copy either in. Cordial
 does not follow Sober's updates after that.
 
 Start it by typing `cordial`, or from your application list. `cordial-run`

@@ -188,10 +188,9 @@ when there is one, and gets the same signature check either way.
 Run it by typing `cordial`.
 
 Cordial is early. You can sign in, load an experience, play with a keyboard and
-mouse, type into text fields and hear sound. Voice chat does not work, and on
-roughly one launch in three a signed-in client reaches the home screen and
-freezes; reopening usually works. The project's README says which claims were
-measured and how.
+mouse, type into text fields, hear sound and use voice chat. Roblox can still
+crash while starting or when joining a game. What works and what does not:
+https://github.com/luohoa97/cordial/blob/main/docs/status.md
 
 %prep
 %autosetup -n %{name}-%{version} -N -a 1
