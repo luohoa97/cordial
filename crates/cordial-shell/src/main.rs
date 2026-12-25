@@ -42,6 +42,7 @@ mod runtime_versions;
 mod settings;
 mod shell_config;
 mod sleigh;
+mod snow;
 mod updater;
 mod vr_settings;
 mod window;

@@ -84,6 +84,13 @@ only to somebody signed in.
     file is `unfinished-3d-standing-starts`. Where it cannot be drawn, or with the
     switch off, Roblox's public picture of the player is there instead, asked for
     without the account. So decision 9's "nothing is asked" is true of the shelf only.
+14. **On Frostbite days it snows** (2026-12-24). The snow on the logo is a picture
+    rendered beforehand with the logo's own camera (`tools/sleigh/snow.py`), so it is
+    on the flat logo too, and costs no second pass of the solid. What falls is GTK's to
+    draw (`snow.rs`), 30 times a second, under everything that is read or clicked. It
+    is under decision 8's rules for what moves, but not the **3D logo** switch, because
+    it needs no 3D: no game running, no power saver, animations on. The snow on the
+    shelf gets deeper with time and is not kept for the next start.
 
 ## Evidence
 

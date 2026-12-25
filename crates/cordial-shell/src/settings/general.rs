@@ -83,8 +83,8 @@ fn theme_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> 
         "Needs a signed-in profile. The launcher asks Roblox for your character with your saved login and keeps a copy.\n\n\
          The logo stays flat on a slow graphics card, in power saver mode, and when your desktop's animations are \
          off.\n\n\
-         On Frostbite days (21 to 25 December and 1 April) it has winter colours, and your character rides in a \
-         sleigh on it.\n\n\
+         On Frostbite days (21 to 25 December and 1 April) it has winter colours and snow, and your character \
+         rides in a sleigh on it.\n\n\
          In the other launcher layouts your character stands beside your games. Without 3D they have Roblox's \
          picture of it.",
     ));
