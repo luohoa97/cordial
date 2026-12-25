@@ -97,6 +97,7 @@ pub struct UpdatableRuntime {
 
 /// Every runtime with something to update, for the check at launch.
 pub fn updatable(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> Vec<UpdatableRuntime> {
+    let roblox = macos_roblox(&config.borrow(), &config_path);
     all(config, config_path)
         .into_iter()
         .filter(|r| r.detected())
@@ -108,7 +109,49 @@ pub fn updatable(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> Vec<
                 install: r.update_job()?,
             })
         })
+        .chain(roblox)
         .collect()
+}
+
+/// What a waiting macOS Roblox build is filed under in `runtime_update`.
+const MACOS_ROBLOX: &str = "Roblox for macOS";
+
+/// Roblox's macOS client, whose own updater Cordial removes
+/// (`mac::install::remove_updater`), so nothing else would fetch a new one. Only
+/// when Play would run what is fetched: with Cordial (rosemary) chosen, a build
+/// kept and none pinned. The first download is the Play button's.
+fn macos_roblox(config: &ShellConfig, config_path: &std::path::Path) -> Option<UpdatableRuntime> {
+    let root = cordial_update::store::macos_root();
+    let playing = crate::launch::effective_runtime(config.game_runtime.as_deref()) == Some("rosemary");
+    let using = macos_build_followed(playing, config.rosemary_build.as_deref(), &root)?;
+    let config_path = config_path.to_path_buf();
+    Some(UpdatableRuntime {
+        title: MACOS_ROBLOX.into(),
+        label: format!("Build {using}"),
+        check: Box::new(|| {
+            cordial_update::mac::newer_than_kept(&cordial_update::store::macos_root())
+                .map(|found| found.map(|v| v.version))
+                .map_err(|e| e.to_string())
+        }),
+        install: Box::new(move |report, cancel| {
+            let upload = rosemary_download_job()(report, cancel)?;
+            // Read again: a build may have been pinned while this one downloaded.
+            let pinned = crate::shell_config::load(&config_path).rosemary_build;
+            cordial_update::mac::install::filed_automatically(
+                &cordial_update::store::macos_root(),
+                &upload,
+                pinned.as_deref(),
+            );
+            Ok(format!("Updated to {upload}. The next Play uses it."))
+        }),
+    })
+}
+
+/// The newest kept build, if that is what Play runs.
+fn macos_build_followed(playing: bool, pinned: Option<&str>, root: &std::path::Path) -> Option<String> {
+    let newest = cordial_update::mac::install::kept(root).pop()?;
+    let used = cordial_update::mac::install::playable(root, pinned)?;
+    (playing && pinned != Some(used.as_str())).then_some(newest)
 }
 
 /// The expander rows for every runtime here, other than Android.
@@ -512,6 +555,9 @@ impl Runtime for Rosemary {
     fn latest(&self) -> Option<String> {
         let root = cordial_update::store::macos_root();
         Some(match cordial_update::mac::install::kept(&root).last() {
+            Some(upload) if crate::runtime_update::pending(MACOS_ROBLOX).is_some() => {
+                format!("Roblox macOS {upload}. A newer build is available: use Download a build below.")
+            }
             Some(upload) => format!("Roblox macOS {upload}, and newer builds as they are downloaded"),
             None => "The newest build Cordial has, and newer builds as they are downloaded".into(),
         })
@@ -614,6 +660,7 @@ pub fn rosemary_download_job() -> DownloadJob {
         .map_err(|e| e.to_string())
         .map(|installed| {
             pretranslate_shaders(&installed.app);
+            crate::runtime_update::set_pending(MACOS_ROBLOX, None);
             installed.upload
         })
     })
@@ -723,5 +770,26 @@ impl Runtime for AndroidVr {
 
     fn acquire(&self, dialog: &adw::PreferencesDialog, done: Rc<dyn Fn()>) {
         crate::quest_wizard::open(dialog, Rc::new(move |_version: String| done()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::macos_build_followed;
+
+    #[test]
+    fn macos_roblox_is_only_updated_for_someone_who_plays_the_newest_kept_build() {
+        let root = std::env::temp_dir().join(format!("cordial-mac-followed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(macos_build_followed(true, None, &root), None, "the first download is Play's");
+        let build = "version-0123456789abcdef";
+        std::fs::create_dir_all(root.join(build).join("RobloxPlayer.app/Contents/MacOS")).unwrap();
+        std::fs::write(root.join(build).join("RobloxPlayer.app/Contents/MacOS/RobloxPlayer"), b"x").unwrap();
+        std::fs::write(root.join(build).join("verified"), b"").unwrap();
+        assert_eq!(macos_build_followed(true, None, &root).as_deref(), Some(build));
+        assert_eq!(macos_build_followed(true, Some("version-ff"), &root).as_deref(), Some(build), "a pin that is gone");
+        assert_eq!(macos_build_followed(true, Some(build), &root), None, "pinned");
+        assert_eq!(macos_build_followed(false, None, &root), None, "another runtime is played");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -67,6 +67,11 @@ pub fn latest_player() -> Result<ClientVersion, Unreachable> {
     parse_client_version(&crate::http::get_json(&url)?, &url)
 }
 
+/// The build Roblox serves now, if it is not kept under `root` yet.
+pub fn newer_than_kept(root: &std::path::Path) -> Result<Option<ClientVersion>, Unreachable> {
+    latest_player().map(|v| install::installed_app(root, &v.upload).is_none().then_some(v))
+}
+
 /// The archive's URL for `upload`, or `None` if the key is not one the CDN
 /// serves.
 pub fn archive_url(upload: &str) -> Option<String> {

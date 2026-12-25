@@ -276,6 +276,33 @@ pub fn flatpak_library_path(conf: &Path, user: Option<&OsStr>) -> Option<OsStrin
     std::env::join_paths(dirs).ok()
 }
 
+/// Forgets an update Roblox's own updater downloaded into `prefix`. The client
+/// would hand over to it and exit, and [`sweep`] then ends it half way, so every
+/// later start did the same. Letting it finish is no better: it puts a client
+/// nobody verified beside the kept build. Cordial downloads the new one itself.
+/// Run with no client on `prefix`.
+///
+/// The status file goes first, being what the client acts on; the rest is about
+/// 600 MB nothing reads again.
+pub fn forget_staged_update(prefix: &Path) {
+    let Ok(users) = std::fs::read_dir(prefix.join("root/Users")) else { return };
+    for dir in users.flatten().map(|user| user.path().join("Library/Roblox")) {
+        let status = dir.join("RobloxPlayerInstaller/InstallerInfo.log");
+        let (bundle, zip) = (dir.join("UnzippedBundle"), dir.join("RobloxPlayer.zip"));
+        for (path, gone) in [
+            (&status, std::fs::remove_file(&status)),
+            (&bundle, std::fs::remove_dir_all(&bundle)),
+            (&zip, std::fs::remove_file(&zip)),
+        ] {
+            match gone {
+                Ok(()) => tracing::info!(target: "launch", "removed Roblox's own update, {}", path.display()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => tracing::warn!(target: "launch", "could not remove {}: {e}", path.display()),
+            }
+        }
+    }
+}
+
 /// Processes of this user whose environment names `prefix` as their Rosemary
 /// prefix and which are running Rosemary: the client and the `rosemary server`
 /// that outlives it. Both tests are needed, or a browser started by `xdg-open`
@@ -359,6 +386,29 @@ mod tests {
             std::env::var_os("ROSEMARY_PREFIX_SETUP").is_some()
                 || env.contains(&("ROSEMARY_PREFIX_SETUP", "download".into()))
         );
+    }
+
+    #[test]
+    fn a_staged_update_is_forgotten_and_nothing_else_is() {
+        let prefix = std::env::temp_dir().join(format!("cordial-rose-staged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&prefix);
+        forget_staged_update(&prefix);
+        let roblox = prefix.join("root/Users/someone/Library/Roblox");
+        for file in [
+            "RobloxPlayerInstaller/InstallerInfo.log",
+            "UnzippedBundle/RobloxPlayer.app/x",
+            "RobloxPlayer.zip",
+            "LocalStorage/appStorage.json",
+        ] {
+            std::fs::create_dir_all(roblox.join(file).parent().unwrap()).unwrap();
+            std::fs::write(roblox.join(file), b"x").unwrap();
+        }
+        forget_staged_update(&prefix);
+        assert!(!roblox.join("RobloxPlayerInstaller/InstallerInfo.log").exists());
+        assert!(!roblox.join("UnzippedBundle").exists());
+        assert!(!roblox.join("RobloxPlayer.zip").exists());
+        assert!(roblox.join("LocalStorage/appStorage.json").exists(), "the player's own data stays");
+        let _ = std::fs::remove_dir_all(&prefix);
     }
 
     #[test]
