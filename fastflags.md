@@ -106,7 +106,7 @@ Flags come from several sources and each owns its own file. From lowest preceden
 |---|---|---|
 | Roblox's settings | The client-settings document from Roblox | The base everything else is merged into. |
 | Cordial's default | Built in | Only `FFlagUserLaunchedWithBloxstrap`, see the table below. |
-| Graphics optimisation | **Settings → General → Graphics** | The "more cores" and "fewer cores" choices set thread-count flags. Balanced sets none. |
+| Graphics optimisation | **Settings → General → Graphics** | The "more cores" and "fewer cores" choices set thread-count flags. The others set none. |
 | Plugins | `<plugin>/flags.json`, alphabetical | A plugin switched off contributes nothing. |
 | Display refresh | Built in | Sets `DFIntTaskSchedulerTargetFps` to your monitor's rate when it is above 60 Hz. A plugin or your flags beat it. |
 | Your flags | `<profile>/flags.json` | Always wins. |
@@ -131,14 +131,14 @@ Besides Roblox's own flags, these names mean something to Cordial. The `Cordial`
 | `DFIntTaskSchedulerTargetFps` | whole number | The engine's own frame target. Cordial sets it to your monitor's rate above 60 Hz; your value here beats that. The **Frame rate** row sets it. |
 | `CordialPresentMode` | `off`, `auto`, `mailbox`, `immediate`, `uncapped`, `fifo`, `fifo-relaxed` | Vulkan present mode. The **Frame pacing** row sets it. A mode the driver does not offer leaves the engine's own choice. |
 | `CordialGraphicsBackend` | `automatic`, `vulkan`, `gles` | Which graphics backend to offer the engine. The **Graphics** row beats a plugin's request. |
-| `CordialDeviceProfile` | `pc-windows-11`, `roblox-app`, `android-tablet`, `meta-quest` | Which device Cordial says it is. Takes effect at the next launch. `CORDIAL_DEVICE_PROFILE`, which some Graphics optimisation modes set, wins over it, and a VR launch stays `meta-quest` whatever a flag layer says. |
+| `CordialDeviceProfile` | `roblox-app` (default), `pc-windows-11`, `android-tablet`, `meta-quest` | Which device Cordial says it is. Takes effect at the next launch. `CORDIAL_DEVICE_PROFILE`, which some Graphics optimisation modes set, wins over it, and a VR launch stays `meta-quest` whatever a flag layer says. |
 
 Graphics optimisation sets these flags, sized to your physical core count:
 
 <Accordion title="What the more-cores and fewer-cores choices set">
 
 
-"Windows PC - more cores" (`CORDIAL_PERFORMANCE=throughput`):
+"Roblox app - more cores" (`CORDIAL_PERFORMANCE=throughput`):
 
 | Flag | Value |
 |---|---|
@@ -150,7 +150,7 @@ Graphics optimisation sets these flags, sized to your physical core count:
 | `FFlagMovePrerenderV2` | `True` |
 | `DFIntSimMidPhaseContactPipelineBatchSize` | `128` |
 
-"Windows PC - fewer cores" (`CORDIAL_PERFORMANCE=latency`) sets only `DFIntSimMidPhaseContactPipelineBatchSize` to `128` and `FIntTaskSchedulerThreadMin` to `0`.
+"Roblox app - fewer cores" (`CORDIAL_PERFORMANCE=latency`) sets only `DFIntSimMidPhaseContactPipelineBatchSize` to `128` and `FIntTaskSchedulerThreadMin` to `0`.
 
 None of these is measured on this project's hardware, which is why Balanced, which sets nothing, is the default.
 
