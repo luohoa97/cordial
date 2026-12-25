@@ -184,6 +184,10 @@ peer at a time; a slow daemon gets a note saying the request is still in flight.
 A daemon that declines, or is not there (the ordinary case), leaves the client
 unregistered and the reply says why.
 
+In a Flatpak the calls go to `org.freedesktop.portal.GameMode` instead, because
+the pid is the sandbox's and gamemoded would read it as a host pid. There is no
+fallback to the direct call. **INFERRED:** not run in a Flatpak.
+
 Checked against the session's real `gamemoded`, asking it `QueryStatus` for the
 test process afterwards: 0 before, 2 (registered) after a live enable, 0 after a
 live disable. The rest is unit tests against a fake daemon: one `RegisterGame`
