@@ -266,6 +266,9 @@ pub extern "C" fn observe_logout() {
         Ok(()) => {}
         Err(e) => tracing::warn!(target: "identity", "[identity] could not remove the saved identity: {e}"),
     }
+    if let Err(e) = crate::cookies::erase(&dir) {
+        tracing::warn!(target: "identity", "[identity] could not remove the saved cookies: {e}");
+    }
 }
 
 /// Hand a saved identity to the mirrors, and say whether there was one.
