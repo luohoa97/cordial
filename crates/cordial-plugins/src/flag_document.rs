@@ -93,9 +93,7 @@ const LISTS: [&str; 4] = ["_PlaceFilter", "_UniverseFilter", "_DataCenterFilter"
 
 pub fn kind_of(name: &str) -> Kind {
     let bare = name.strip_prefix('D').or_else(|| name.strip_prefix('S')).unwrap_or(name);
-    if bare.starts_with('F') && LISTS.iter().any(|ending| name.ends_with(ending)) {
-        Kind::Text
-    } else if bare.starts_with("FFlag") {
+    let kind = if bare.starts_with("FFlag") {
         Kind::Bool
     } else if bare.starts_with("FInt") {
         Kind::Int
@@ -105,6 +103,12 @@ pub fn kind_of(name: &str) -> Kind {
         Kind::Text
     } else {
         Kind::Unknown
+    };
+    // Only with a real prefix, so that a misspelt one is still listed as unrecognised.
+    if kind != Kind::Unknown && LISTS.iter().any(|ending| name.ends_with(ending)) {
+        Kind::Text
+    } else {
+        kind
     }
 }
 
@@ -451,6 +455,7 @@ mod tests {
         let got = import(text).unwrap();
         assert!(got.skipped.is_empty(), "{:?}", got.skipped);
         assert_eq!(got.flags, parse(text).unwrap());
+        assert_eq!(kind_of("FFalgA_PlaceFilter"), Kind::Unknown);
         // Only as a suffix.
         assert!(check("FFlagPlaceFilter", "True;1818").is_err());
     }
