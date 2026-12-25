@@ -774,6 +774,14 @@ returns `Ok(Some(()))` and changes nothing — still 1.0 per second. Do not spen
 another session on the focus native; `native/game_activity.cpp` already sends it
 once at surface handoff and that call is doing its job.
 
+**Only `nativePassMouseMove` holds it off.** Tried one at a time with
+`CORDIAL_SCRIPT` on the landing page, signed out: a held key (`key-on`), the
+same key resent every tick (`keyrepeat-on`) and AGDK touch events (`touch-on`)
+all collapse at about 15 s, as with no input. A zero-delta `pass_mouse_move` at
+a fixed position every tick (`ping-on`) holds 60.0/s, and the rate falls within
+about a second of stopping. This is why `input::idle_keepalive` sends a hover
+while a key is held.
+
 **What this does and does not say about 45 fps against Sober's 70.** Measured
 here, with continuous input:
 

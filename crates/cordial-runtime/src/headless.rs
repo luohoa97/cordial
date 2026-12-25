@@ -1,41 +1,21 @@
-//! `--headless`: run the client inside a nested compositor of its own, so a
-//! test run never appears on the developer's screen or takes their focus.
+//! `--headless`: run the client inside a nested compositor, so a test run never
+//! appears on the developer's screen.
 //!
-//! **The compositor has to be the parent process, which is why this re-execs.**
-//! A Wayland client cannot create a compositor for itself after it has connected
-//! to one, and by the time `main` has parsed its arguments GTK is already talking
-//! to `WAYLAND_DISPLAY`. So: strip the flag, put `cage` in front, and hand the
-//! process over, before anything else happens.
-//!
-//! `cage --backend headless` works, and depends on Cordial checking the seat's
-//! capabilities before asking for a pointer, because wlroots' headless seat has
-//! none and `wl_seat.get_pointer` then kills the client.
-//!
-//! **Xvfb is not an alternative and no fallback to it should be written**: Mesa
-//! has no DRI3 there and Vulkan's X11 WSI has no other path, so nothing is
-//! presented. `mutter --headless` dies within a second of the engine presenting
-//! and takes the client with it.
+//! **The compositor has to be the parent process, so this re-execs** under `cage
+//! --backend headless` before GTK connects to anything. That relies on Cordial
+//! checking seat capabilities first, since the headless seat has no pointer.
+//! **Do not add an Xvfb fallback**: Vulkan presents nothing there, and `mutter
+//! --headless` dies when the engine presents.
 
 use std::ffi::OsString;
 
-/// Set on the child so the re-exec happens once rather than forever.
-///
-/// A marker in the environment rather than an extra argument, because the
-/// argument list is the thing being rewritten and a flag that has to survive
-/// its own removal is a puzzle nobody needs.
+/// Set on the child so the re-exec happens once.
 pub const MARKER: &str = "CORDIAL_HEADLESS_CHILD";
 
-/// The compositor. Chosen because it is the one that was actually measured
-/// working here; `WLR_BACKENDS=headless` is a wlroots setting, so a different
-/// wlroots-family compositor would very likely do, but "very likely" is not
-/// what this file is for.
+/// The compositor, the one measured working.
 pub const COMPOSITOR: &str = "cage";
 
-/// The argv for the nested run, or `None` if `--headless` was not asked for.
-///
-/// Pure so the rewriting can be tested without a compositor, which matters
-/// because the failure mode being guarded against -- the flag silently not
-/// taking effect -- looks exactly like success from inside the process.
+/// The argv for the nested run, or `None` without `--headless`. Pure, for tests.
 pub fn nested_argv(argv: &[OsString]) -> Option<Vec<OsString>> {
     let wanted = argv.iter().skip(1).any(|a| a == "--headless");
     if !wanted {
@@ -50,13 +30,8 @@ pub fn nested_argv(argv: &[OsString]) -> Option<Vec<OsString>> {
     Some(out)
 }
 
-/// The environment the nested compositor needs, as (key, value-or-unset) pairs.
-///
-/// `WAYLAND_DISPLAY` and `DISPLAY` are cleared rather than left alone, and that
-/// is the whole difference between a nested compositor and a second window on
-/// the developer's screen: with either still set, cage nests into the running
-/// session and renders there, which is precisely what `--headless` was asked
-/// to avoid.
+/// The environment the nested compositor needs. `WAYLAND_DISPLAY` and `DISPLAY`
+/// are cleared, or cage nests into the running session and shows up on screen.
 pub fn nested_env() -> Vec<(&'static str, Option<&'static str>)> {
     vec![
         ("WLR_BACKENDS", Some("headless")),
@@ -74,14 +49,8 @@ pub fn is_child() -> bool {
     std::env::var_os(MARKER).is_some()
 }
 
-/// Replace this process with the same command under a nested compositor.
-///
-/// Returns only on failure. **It does not fall back to a visible window**, and
-/// that is deliberate: somebody who passed `--headless` did so to avoid being
-/// interrupted, and a run that quietly appears on their screen instead has
-/// failed at the one thing it was asked to do while reporting success. A stub
-/// that returns success it did not achieve is the shape AGENTS.md rules out,
-/// and this is the same mistake wearing a window.
+/// Re-exec under a nested compositor; returns only on failure. **No fallback to a
+/// visible window**: that would report success at what was not done.
 pub fn exec_nested() -> Result<std::convert::Infallible, String> {
     use std::os::unix::process::CommandExt;
 

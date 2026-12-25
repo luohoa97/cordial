@@ -1,9 +1,7 @@
-//! Every `shell.json` key, described once: when a change to it applies, the
-//! variable the launch passes it in, and why Cordial (rosemary) cannot use it.
-//!
-//! The settings rows, the launch and the live-settings code all look a setting
-//! up here by its key. In the library so the runtime's tests can check their own
-//! list against it. To add one, see "Adding a setting" in CONTRIBUTING.md.
+//! Every `shell.json` key, described once: when a change applies, the variable
+//! the launch passes it in and why Cordial (rosemary) cannot use it. In the
+//! library so the runtime's tests can check their list against it. To add one,
+//! see "Adding a setting" in CONTRIBUTING.md.
 
 /// When a change to a `shell.json` key reaches the thing it configures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,10 +27,8 @@ pub struct Setting {
     /// client is not told about, and for one that is not one variable; those
     /// have a comment here and are written out in `launch.rs`.
     pub env: Option<&'static str>,
-    /// Why Cordial (rosemary) cannot honour it, which greys its row out and is
-    /// shown under it (ADR-071). Only for a setting read where that runtime has
-    /// no equivalent, or one the launcher applies for every runtime and that
-    /// does not work there (`mangohud`).
+    /// Why Cordial (rosemary) cannot honour it, shown under its greyed row
+    /// (ADR-071).
     pub rosemary_cannot: Option<&'static str>,
 }
 

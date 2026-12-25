@@ -1,21 +1,14 @@
 //! AAPCS64 arguments in, a SysV x86-64 call out.
 //!
-//! Design §3.1 proposed one fixed mapping -- x0..x5 to rdi..r9, x6 and x7 to
-//! the stack, v0..v7 to xmm0..7 -- and a descriptor only for fix-ups. That
-//! mapping is right for a call whose floating-point arguments all fit in
-//! registers, and wrong once one overflows: both ABIs put overflowed
-//! arguments on the stack in argument order, but they overflow *different*
-//! arguments (SysV runs out of integer registers at six, AAPCS64 at eight),
-//! so a ninth double passed before the seventh integer lands above it in
-//! SysV and below it in AAPCS64. The M1 snprintf test is built to hit exactly
-//! that. So every call is classified argument by argument from its type
-//! list, and the fixed mapping falls out as the common case rather than
-//! being assumed.
+//! Every call is classified argument by argument from its type list. Design
+//! §3.1's fixed register mapping is wrong once arguments overflow to the stack,
+//! because the ABIs overflow different ones (SysV has six integer registers,
+//! AAPCS64 eight): a ninth double passed before the seventh integer lands above
+//! it on SysV and below it on AAPCS64. The M1 snprintf test hits exactly that.
 //!
-//! Variadic arguments need no separate treatment on this side: AAPCS64 on
-//! Linux (unlike Apple's) passes them exactly like named ones, and SysV's
-//! only difference, `%al`, is set to 8 by the trampoline. What a variadic
-//! thunk adds is the type list, which comes from the format string.
+//! Variadic arguments need nothing extra: Linux AAPCS64 passes them like named
+//! ones, and the trampoline sets SysV's `%al` to 8. A variadic thunk only adds
+//! the type list, from the format string.
 
 use crate::ffi::{cg_host_call_guarded, HostRet};
 use crate::jit::{Call, Fault};
@@ -149,10 +142,9 @@ pub unsafe fn invoke(name: &str, f: *const std::ffi::c_void, args: &[Ty], vals: 
     }
     let mut out = HostRet::default();
     let mut err = [0u8; 256];
-    // SAFETY: `f` is a host function whose SysV signature the caller has
-    // described by `args`; the image built above is that signature's
-    // register and stack assignment. That correspondence is the whole of the
-    // contract and is what the M1 tests check against native calls.
+    // SAFETY: the caller describes `f` by `args`, and the image above is that
+    // signature's register and stack assignment. The M1 tests check it against
+    // native calls.
     let rc = unsafe {
         cg_host_call_guarded(f, &gpr, &xmm, buf.as_ptr(), nstack as u64, &mut out, err.as_mut_ptr().cast(), err.len())
     };

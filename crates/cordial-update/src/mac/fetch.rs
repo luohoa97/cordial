@@ -1,14 +1,12 @@
 //! Downloading the macOS Player archive, from the CDN's hosts in turn.
 //!
-//! The streaming loop mirrors [`crate::download`]'s: a size cap on bytes as they arrive, a
-//! `.partial` file removed on any failure, and a name chosen here and never by the server. Unlike
-//! the Android download there is no published hash, so a successful fetch proves only that bytes
-//! arrived: the caller has to run [`super::codesign`] on what is inside before anything runs, and
-//! [`fetch_archive`] returns a path and nothing that reads as "verified".
+//! As [`crate::download`] streams: a size cap on bytes that arrive, a `.partial` file removed on
+//! failure, a name chosen here. But there is no published hash, so success proves only that bytes
+//! arrived: the caller **must** run [`super::codesign`] on what is inside before anything runs,
+//! and [`fetch_archive`] returns nothing that reads as "verified".
 //!
-//! The CDN answers `Range` requests with 206, so a cut-off transfer resumes from its `.partial`.
-//! The object's `etag` is probably its MD5 (INFERRED, S3's rule for single-part uploads), which
-//! would catch a damaged transfer and nothing more, and no manifest is served.
+//! The CDN answers `Range` with 206, so a cut transfer resumes from its `.partial`. The object's
+//! `etag` is probably its MD5 (INFERRED, S3's rule), which would catch only damage.
 
 use super::{ClientVersion, ARCHIVE_HOST};
 use crate::provider::Cancel;

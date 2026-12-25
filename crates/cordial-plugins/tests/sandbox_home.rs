@@ -1,10 +1,8 @@
-//! A Deno installed inside the home directory must not bring the home directory
-//! into the plugin sandbox with it: `~/.local/bin/deno` used to bind `~/.local`,
-//! Cordial's profiles and the login in them included.
+//! A Deno installed inside the home directory must not bring the home directory into the plugin
+//! sandbox: binding `~/.local` for `~/.local/bin/deno` would expose Cordial's profiles and login.
 //!
-//! **One test in its own file, because it sets `HOME` and `PATH`** for the whole
-//! process, which the other tests' spawns would see. Everything happens in a
-//! scratch home.
+//! **One test in its own file, because it sets `HOME` and `PATH`** process-wide. Everything
+//! happens in a scratch home.
 
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;

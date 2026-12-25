@@ -18,8 +18,8 @@
 // activity -- which is why it can live in a manifest and in a text field
 // rather than anywhere more careful.
 //
-// One honest limitation, stated rather than hidden: `push_lifecycle`'s payload
-// is currently empty (see host.rs), because Cordial does not yet thread which
+// One honest limitation, stated rather than hidden: the lifecycle push's payload
+// is currently empty, because Cordial does not yet thread which
 // game or place is running through to the lifecycle push -- that lives in
 // cordial-runtime and this plugin was built without touching it. The
 // `details`/`state` text below is therefore generic ("Using Cordial") rather

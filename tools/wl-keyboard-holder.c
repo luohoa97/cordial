@@ -1,29 +1,12 @@
 // A virtual keyboard that stays alive, for typing real keys at Cordial in a
-// nested compositor.
+// nested compositor. The keyboard half of `wl-pointer-holder.c`.
 //
-// This is the keyboard half of `wl-pointer-holder.c` and it exists for two
-// reasons, one of which was learned the expensive way.
-//
-// The first is the same as the pointer's: a device that is created and
-// destroyed in the same breath is not a device. `wlrctl keyboard type` binds
-// zwp_virtual_keyboard_manager_v1, sends the key and exits, and whether the
-// compositor got there first is a race. `docs/analysis/log-text-entry.md` recorded four wlrctl
-// calls that did land, which reads as proof that it works; it is proof that it
-// worked four times.
-//
-// The second reason is the one that matters. **A headless seat with no input
-// device advertises `capabilities: 0`, and Cordial binds its own
-// `wl_keyboard` only when the seat has a keyboard.** So under a compositor
-// whose seat never had one, Cordial never binds it -- and Cordial's key
-// path, including the guard that stops GDK and Cordial both inserting the same
-// character, never runs at all. Every text-entry result taken that way was
-// taken with half the code under test switched off, which is why `docs/analysis/log-text-entry.md`
-// labelled the double-insert guard `INFERRED` rather than measured.
-//
-// Holding the keyboard open from before the client starts until after it exits
-// makes the seat look like a real one for the whole run, so the guard is
-// exercised. If it is wrong, every character appears twice and the assertions
-// in `tools/text-input-e2e.sh` say so.
+// `wlrctl keyboard type` sends and exits, racing the compositor. Worse, a
+// headless seat with no device advertises `capabilities: 0`, and Cordial binds
+// its `wl_keyboard` only when the seat has a keyboard, so its key path,
+// including the guard against GDK and Cordial both inserting a character, never
+// runs. Hold the keyboard from before the client starts until after it exits;
+// `tools/text-input-e2e.py` then sees every character twice if the guard fails.
 //
 // One command per line; prints "ok" per command so a caller can synchronise
 // instead of sleeping:
@@ -95,12 +78,8 @@ static void send_mods(uint32_t mask) {
     zwp_virtual_keyboard_v1_modifiers(kbd, mask, 0, 0, 0);
 }
 
-// A single pending press, for `down`/`up`, which exist to put a controllable
-// gap between a key's down and its up -- `press()` below hardcodes 12ms and
-// that is not the thing under test. Added to verify commit 22127ba (pairing a
-// forwarded press's release regardless of a focus change landing in between):
-// the caller sleeps between `down` and `up` in the harness rather than in this
-// process, so the gap is whatever the harness asks for, not a compiled-in one.
+// A single pending press for `down`/`up`, so the caller controls the gap (to
+// test a release landing after a focus change).
 static uint32_t pending_kc;
 static uint32_t pending_mask;
 static int has_pending;

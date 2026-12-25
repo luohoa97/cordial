@@ -1,20 +1,14 @@
-//! The two hybrid-bridge commands a Roblox security-check page sends, and the
-//! reply it waits for.
-//!
-//! The sign-in security check (`/captcha/app/login`) tells the host about
-//! itself with `Navigation.navigateToFeature` commands: `CaptchaShown` when the
-//! challenge is on screen and `CaptchaSuccess` when the user passed it. Each
-//! carries a `callbackID`, and the page does not carry on until the host
-//! answers it by calling `Roblox.Hybrid.Bridge.nativeCallback(id, true, {})`.
-//! Cordial forwarded these commands to the engine and answered nobody, so the
-//! page sat at "Verification complete" with its window open (#83).
+//! The two hybrid-bridge commands a Roblox security-check page sends
+//! (`CaptchaShown`, `CaptchaSuccess`, as `Navigation.navigateToFeature`) and the
+//! reply it waits for. The page does not carry on until the host calls
+//! `Roblox.Hybrid.Bridge.nativeCallback(id, true, {})` with the command's
+//! `callbackID`, or it sits at "Verification complete" (#83). Free of WebKit so
+//! it is testable.
 //!
 //! The command shape, the reply and the rule that a success closes the window
 //! are taken from mocktail's `webview_helper_policy.cc` (Copyright 2026
 //! komaruworld, Apache-2.0; see `NOTICE` and `third_party/mocktail-webview/`),
-//! rewritten here rather than translated. Like [`crate::webview_policy`] this is
-//! kept free of WebKit so the parts that decide what is acted on are testable
-//! without a browser engine or a display.
+//! rewritten here.
 
 /// Longest `moduleID`/`functionName`/`feature` accepted. mocktail's bound.
 const MAX_IDENTIFIER_BYTES: usize = 128;
@@ -55,10 +49,8 @@ fn bounded<'a>(object: &'a serde_json::Map<String, serde_json::Value>, key: &str
     (text.len() <= max && !text.bytes().any(|b| b < 0x20 || b == 0x7f)).then_some(text)
 }
 
-/// Recognise a captcha event in a bridge command, or `None` for anything else.
-///
-/// Every other command (a game launch, a purchase) returns `None` and is left
-/// for the engine alone; only these two get a reply from the host.
+/// Recognise a captcha event in a bridge command. Anything else is `None`, left
+/// to the engine, and gets no reply from the host.
 pub fn parse_captcha_event(command: &str) -> Option<CaptchaEvent> {
     let value: serde_json::Value = serde_json::from_str(command).ok()?;
     let message = value.as_object()?;
@@ -82,12 +74,9 @@ pub fn parse_captcha_event(command: &str) -> Option<CaptchaEvent> {
     Some(CaptchaEvent { kind, callback_id })
 }
 
-/// The script that answers a command, or `None` when it carried no id.
-///
-/// The id is embedded as a JSON string literal, so a quote or backslash in a
-/// page-chosen value cannot end the literal and run as script. The script
-/// returns `true` only when `nativeCallback` was really there to call, which is
-/// what lets the log tell "answered" from "the page had nothing to answer".
+/// The script that answers a command, or `None` without an id. The page-chosen
+/// id is embedded as a JSON string literal, so it cannot break out and run. The
+/// script returns `true` only if `nativeCallback` was there to call.
 pub fn callback_script(callback_id: &str) -> Option<String> {
     if callback_id.is_empty() {
         return None;

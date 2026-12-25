@@ -1,6 +1,7 @@
 //! The Roblox page's stored data, and the build rows the Version page borrows.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -9,18 +10,17 @@ use libadwaita::glib;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
 
+use crate::download_progress::Meter;
 use crate::install;
 use crate::shell_config::ShellConfig;
 use cordial_shell::profile;
 use cordial_shell::secrets::{self, Choice};
 
-use super::choose_file;
+use super::{choose_file, notice, offer_destructive, suffix_button};
 
-/// The two lines under "Roblox build": which build a profile on Latest runs, and
-/// how it came to be in the store -- a fact read off the entry, not a guess.
-///
-/// `overridden` is `CORDIAL_APK`, which replaces the store for a run and is said
-/// first because it changes what the rest of the line means.
+/// The lines under "Roblox build": which build a profile on Latest runs and how
+/// it came to be in the store. `overridden` (`CORDIAL_APK`) replaces the store
+/// for a run, so it is said first.
 fn build_subtitle(latest: Option<&cordial_update::store::Entry>, overridden: bool) -> String {
     let mut lines = Vec::new();
     if overridden {
@@ -38,35 +38,24 @@ fn build_subtitle(latest: Option<&cordial_update::store::Entry>, overridden: boo
     lines.join("\n")
 }
 
-/// The build row: what Latest runs, how to get a newer one, and the two imports.
-///
-/// Returns the progress meter too, for the caller to put under the row: a bar
-/// inside an `AdwActionRow` fights the suffix buttons for width. Every action
-/// calls the one `refresh` closure when it ends, or the row goes stale.
-///
-/// A file or Sober's build is *imported* into the store, never followed
-/// (ADR-054). **Import from Sober is offered only when Sober's directory holds a
-/// build the store does not**, and nothing here says Cordial depends on Sober.
-pub(crate) fn build_build_row(
-    window: &gtk::Window,
-    on_changed: Rc<dyn Fn()>,
-) -> (Vec<adw::ActionRow>, Rc<crate::download_progress::Meter>) {
+/// The build row and its imports. Returns the progress meter for the caller to
+/// put under the row, as a bar in an `AdwActionRow` fights the suffix buttons.
+/// Every action ends by calling `refresh`. A file or Sober's build is imported
+/// into the store, never followed (ADR-054); Import from Sober is offered only
+/// when Sober holds a build the store does not.
+pub(crate) fn build_build_row(window: &gtk::Window, on_changed: Rc<dyn Fn()>) -> (Vec<adw::ActionRow>, Rc<Meter>) {
     let row = adw::ActionRow::builder().title("Roblox build").build();
 
     // Three rows, not three buttons on one: a row's suffixes are not given the
     // width they ask for before its title and subtitle are, and with three
     // buttons beside them the build's own line wrapped to one word a row.
-    let download = gtk::Button::with_label("Download Roblox");
-    download.set_valign(gtk::Align::Center);
-    row.add_suffix(&download);
+    let download = suffix_button(&row, "Download Roblox");
 
     let file_row = adw::ActionRow::builder()
         .title("Import from a file")
         .subtitle("Copy an APK you already have into Cordial. It is checked like a download.")
         .build();
-    let import_file = gtk::Button::with_label("Import…");
-    import_file.set_valign(gtk::Align::Center);
-    file_row.add_suffix(&import_file);
+    let import_file = suffix_button(&file_row, "Import…");
 
     let sober_row = adw::ActionRow::builder()
         .title("Import from Sober")
@@ -75,11 +64,9 @@ pub(crate) fn build_build_row(
              and Cordial does not follow Sober's updates.",
         )
         .build();
-    let import_sober = gtk::Button::with_label("Import…");
-    import_sober.set_valign(gtk::Align::Center);
-    sober_row.add_suffix(&import_sober);
+    let import_sober = suffix_button(&sober_row, "Import…");
 
-    let meter = crate::download_progress::Meter::new();
+    let meter = Meter::new();
     meter.widget().set_margin_top(8);
     meter.widget().set_margin_bottom(8);
     meter.widget().set_margin_start(12);
@@ -96,10 +83,9 @@ pub(crate) fn build_build_row(
             let blocked = install::updates_blocked().is_some();
             download.set_sensitive(!blocked);
             import_file.set_sensitive(!blocked);
-            // Off the GTK thread, hidden until it answers: `sober_offer` streams
-            // Sober's 116 MB engine past a version scanner, which blocked
-            // opening Settings for about half a second whenever Sober is
-            // installed (about 0.4 ms when it is not).
+            // Off the GTK thread: `sober_offer` streams Sober's 116 MB engine
+            // past a version scanner, about half a second when Sober is
+            // installed.
             sober_row.set_visible(false);
             let sober_row = sober_row.clone();
             crate::updater::on_worker(
@@ -116,105 +102,119 @@ pub(crate) fn build_build_row(
     // One flag for every action on the row: they all write the store's one
     // install directory, and the second would be refused by its lock with a
     // sentence about "another Cordial".
-    let busy: Rc<std::cell::Cell<bool>> = Rc::new(std::cell::Cell::new(false));
+    let busy = Rc::new(Cell::new(false));
 
-    // One handler, two meanings, decided by whether a download is running --
-    // `Some` while it is, holding the token that stops it. Two handlers (one to
-    // start, one connected later to cancel) both fire on the second press, and
-    // the first of them starts another download.
+    wire_download(&download, &import_sober, &import_file, &meter, &refresh, &busy);
+    let import = importer([download, import_sober.clone(), import_file.clone()], &meter, &refresh, &busy);
+    wire_imports(window, &import_sober, &import_file, import);
+
+    (vec![row, file_row, sober_row], meter)
+}
+
+/// One handler for both meanings: `Some` while a download runs, holding the
+/// token that stops it. With two handlers the second press fires both, and the
+/// first starts another download.
+fn wire_download(
+    download: &gtk::Button,
+    import_sober: &gtk::Button,
+    import_file: &gtk::Button,
+    meter: &Rc<Meter>,
+    refresh: &Rc<dyn Fn()>,
+    busy: &Rc<Cell<bool>>,
+) {
     let running: Rc<RefCell<Option<Arc<cordial_update::provider::Cancel>>>> = Rc::new(RefCell::new(None));
-    {
-        let (meter, refresh, busy) = (meter.clone(), refresh.clone(), busy.clone());
-        let (import_sober, import_file) = (import_sober.clone(), import_file.clone());
-        download.connect_clicked(move |button| {
-            if let Some(cancel) = running.borrow().as_ref() {
-                cancel.stop();
-                button.set_sensitive(false);
-                button.set_label("Stopping...");
-                return;
-            }
-            if busy.get() {
-                return;
-            }
-            busy.set(true);
-            let cancel = Arc::new(cordial_update::provider::Cancel::new());
-            *running.borrow_mut() = Some(cancel.clone());
-            meter.start();
-            button.set_label("Cancel");
-            import_sober.set_sensitive(false);
-            import_file.set_sensitive(false);
+    let (meter, refresh, busy) = (meter.clone(), refresh.clone(), busy.clone());
+    let (import_sober, import_file) = (import_sober.clone(), import_file.clone());
+    download.connect_clicked(move |button| {
+        if let Some(cancel) = running.borrow().as_ref() {
+            cancel.stop();
+            button.set_sensitive(false);
+            button.set_label("Stopping...");
+            return;
+        }
+        if busy.get() {
+            return;
+        }
+        busy.set(true);
+        let cancel = Arc::new(cordial_update::provider::Cancel::new());
+        *running.borrow_mut() = Some(cancel.clone());
+        meter.start();
+        button.set_label("Cancel");
+        import_sober.set_sensitive(false);
+        import_file.set_sensitive(false);
 
-            let (button, meter_done, refresh, running, busy) =
-                (button.clone(), meter.clone(), refresh.clone(), running.clone(), busy.clone());
-            let meter_step = meter.clone();
-            crate::updater::on_worker_reporting(
-                move |report: &dyn Fn(cordial_update::provider::Progress)| {
-                    // `Newest`, the same as the Updates page. The mirror is the
-                    // only source (ADR-054): pressing this downloads the newest
-                    // build and never copies Sober's.
-                    cordial_update::provider::update_store(
-                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
-                        &cancel,
-                        &mut |p| report(p),
-                    )
-                    .map_err(|e| e.to_string())
-                },
-                move |step| meter_step.step(&step),
-                move |outcome| {
-                    *running.borrow_mut() = None;
-                    busy.set(false);
-                    button.set_sensitive(true);
-                    button.set_label("Download Roblox");
-                    match outcome {
-                        Ok(version) => meter_done.finish(&version),
-                        // A stop is not a failure and must not be drawn as one;
-                        // `updater.rs` makes the same distinction.
-                        Err(why) if why == cordial_update::Unreachable::Cancelled.to_string() => meter_done.stopped(),
-                        Err(why) => meter_done.failed(&why),
-                    }
-                    // After the outcome either way: a failed install can still
-                    // have left the row's answer different from what it was.
-                    refresh();
-                },
-            );
-        });
-    }
+        let (button, meter_done, refresh, running, busy) =
+            (button.clone(), meter.clone(), refresh.clone(), running.clone(), busy.clone());
+        let meter_step = meter.clone();
+        crate::updater::on_worker_reporting(
+            move |report: &dyn Fn(cordial_update::provider::Progress)| {
+                // `Newest`, the same as the Updates page. The mirror is the
+                // only source (ADR-054): pressing this downloads the newest
+                // build and never copies Sober's.
+                cordial_update::provider::update_store(
+                    &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
+                    &cancel,
+                    &mut |p| report(p),
+                )
+                .map_err(|e| e.to_string())
+            },
+            move |step| meter_step.step(&step),
+            move |outcome| {
+                *running.borrow_mut() = None;
+                busy.set(false);
+                button.set_sensitive(true);
+                button.set_label("Download Roblox");
+                match outcome {
+                    Ok(version) => meter_done.finish(&version),
+                    // A stop is not a failure and must not be drawn as one;
+                    // `updater.rs` makes the same distinction.
+                    Err(why) if why == cordial_update::Unreachable::Cancelled.to_string() => meter_done.stopped(),
+                    Err(why) => meter_done.failed(&why),
+                }
+                // After the outcome either way: a failed install can still
+                // have left the row's answer different from what it was.
+                refresh();
+            },
+        );
+    });
+}
 
-    // Both imports end the same way and differ only in what they file.
-    let import: Rc<dyn Fn(Box<dyn FnOnce() -> Result<String, String> + Send>)> = {
-        let (meter, refresh, busy) = (meter.clone(), refresh.clone(), busy.clone());
-        let buttons = [download.clone(), import_sober.clone(), import_file.clone()];
-        Rc::new(move |work| {
-            if busy.get() {
-                return;
-            }
-            busy.set(true);
-            meter.start();
-            for b in &buttons {
-                b.set_sensitive(false);
-            }
-            let (meter_done, refresh, busy, buttons) = (meter.clone(), refresh.clone(), busy.clone(), buttons.clone());
-            let meter_step = meter.clone();
-            crate::updater::on_worker_reporting(
-                move |report: &dyn Fn(cordial_update::provider::Progress)| {
-                    let _ = report;
-                    work()
-                },
-                move |step| meter_step.step(&step),
-                move |outcome| {
-                    busy.set(false);
-                    for b in &buttons {
-                        b.set_sensitive(true);
-                    }
-                    match outcome {
-                        Ok(version) => meter_done.finish(&version),
-                        Err(why) => meter_done.failed(&why),
-                    }
-                    refresh();
-                },
-            );
-        })
-    };
+/// An import, whichever kind: what it files is the closure's business.
+type Import = Rc<dyn Fn(Box<dyn FnOnce() -> Result<String, String> + Send>)>;
+
+/// Both imports end the same way and differ only in what they file.
+fn importer(buttons: [gtk::Button; 3], meter: &Rc<Meter>, refresh: &Rc<dyn Fn()>, busy: &Rc<Cell<bool>>) -> Import {
+    let (meter, refresh, busy) = (meter.clone(), refresh.clone(), busy.clone());
+    Rc::new(move |work| {
+        if busy.get() {
+            return;
+        }
+        busy.set(true);
+        meter.start();
+        for b in &buttons {
+            b.set_sensitive(false);
+        }
+        let (meter_done, refresh, busy, buttons) = (meter.clone(), refresh.clone(), busy.clone(), buttons.clone());
+        let meter_step = meter.clone();
+        crate::updater::on_worker_reporting(
+            move |_: &dyn Fn(cordial_update::provider::Progress)| work(),
+            move |step| meter_step.step(&step),
+            move |outcome| {
+                busy.set(false);
+                for b in &buttons {
+                    b.set_sensitive(true);
+                }
+                match outcome {
+                    Ok(version) => meter_done.finish(&version),
+                    Err(why) => meter_done.failed(&why),
+                }
+                refresh();
+            },
+        );
+    })
+}
+
+fn wire_imports(window: &gtk::Window, import_sober: &gtk::Button, import_file: &gtk::Button, import: Import) {
     {
         let import = import.clone();
         import_sober.connect_clicked(move |_| {
@@ -251,8 +251,6 @@ pub(crate) fn build_build_row(
             });
         });
     }
-
-    (vec![row, file_row, sober_row], meter)
 }
 
 /// The row's choices, in the order it shows them.
@@ -333,31 +331,19 @@ fn sign_in_row(window: &gtk::Window) -> adw::ComboRow {
             row.set_selected(saved());
             show_where_sign_in_is_kept(&row);
             if let Some(why) = failed {
-                let alert = adw::AlertDialog::builder()
-                    .heading("The sign-in was not moved")
-                    .body(format!("It is still where it was: {why}"))
-                    .build();
-                alert.add_response("ok", "OK");
-                alert.present(Some(&window));
+                notice(&window, "The sign-in was not moved", &format!("It is still where it was: {why}"));
             }
         });
     });
     row
 }
 
-/// "Roblox" — where the build is.
-///
-/// The whole reason `cordial-shell` could not launch anything: nothing
-/// persisted where a Roblox build lived, so the only route to a running client
-/// was a hand-typed command line. Both rows here are *overrides* — left empty,
-/// which is the normal state, `install::locate` looks for a build every time,
-/// because a remembered "yes it is installed" goes stale the moment somebody
-/// moves it.
+/// The "Roblox" page: the chosen profile's stored data. The build lives on the
+/// Version page.
 pub(super) fn build_roblox_page(
     parent: &impl IsA<gtk::Window>,
     config: Rc<RefCell<ShellConfig>>,
 ) -> adw::PreferencesPage {
-    let _ = parent;
     let page =
         adw::PreferencesPage::builder().title("Roblox").name("roblox").icon_name("applications-games-symbolic").build();
 
@@ -365,26 +351,8 @@ pub(super) fn build_roblox_page(
     // list of builds live on the Version page now, inside the Cordial (android)
     // row, so there is one place for everything about a build.
 
-    // The update settings were a group on this page, on the argument that they
-    // govern the build the two rows above point at. They are a page of their own
-    // now, and the argument did not survive what it produced: a dropdown, two
-    // switches, a conditional warning row and six lines of description sitting
-    // on top of the two path rows this page exists for, so that "where is my
-    // Roblox build" and "when does Cordial look for a new one" were answered by
-    // one scroll. Two questions, two tabs, and libadwaita draws the tab.
-
-    // The profile used to be a third row here, a text entry, and it is
-    // deliberately not replaced by anything. It lives in the header bar now —
-    // see `profile_switcher.rs` — because choosing one is a thing done on the
-    // way to launching rather than a setting to go and find, and because two
-    // controls writing `ShellConfig.profile` would be two things to keep
-    // agreeing with each other.
-
     // ---- stored data --------------------------------------------------------
-    //
-    // Here rather than in General because it is Roblox's data, not Cordial's,
-    // and because this page is where somebody already goes to think about the
-    // build.
+    // Here rather than in General because it is Roblox's data, not Cordial's.
     let data_group = adw::PreferencesGroup::builder()
         .title("Stored data")
         .description(
@@ -397,7 +365,18 @@ pub(super) fn build_roblox_page(
 
     let profile_name = config.borrow().profile.clone();
     let profile_dir = cordial_shell::profile::dir(&profile_name).ok();
-    let bytes = profile_dir.as_ref().map(|d| cordial_shell::profile::engine_data_bytes(d)).unwrap_or(0);
+    data_group.add(&clear_data_row(parent.as_ref(), &profile_name, profile_dir.as_deref()));
+    if let Some(dir) = profile_dir {
+        data_group.add(&history_row(parent.as_ref(), dir, &profile_name));
+    }
+    page.add(&data_group);
+
+    page
+}
+
+/// Deletes the profile's engine data, unless a client has the profile open.
+fn clear_data_row(window: &gtk::Window, profile_name: &str, profile_dir: Option<&Path>) -> adw::ActionRow {
+    let bytes = profile_dir.map(cordial_shell::profile::engine_data_bytes).unwrap_or(0);
 
     let clear_row = adw::ActionRow::builder()
         .title("Clear Roblox's stored data")
@@ -411,35 +390,29 @@ pub(super) fn build_roblox_page(
         })
         .build();
 
-    let clear = gtk::Button::with_label("Clear");
-    clear.set_valign(gtk::Align::Center);
+    let clear = suffix_button(&clear_row, "Clear");
     clear.add_css_class("destructive-action");
     // Nothing to clear is not a reason to draw a button that cannot work, the
     // same rule the plugin gear and the remove-dialog checkbox already follow.
     clear.set_sensitive(bytes > 0 && profile_dir.is_some());
-    clear_row.add_suffix(&clear);
     {
-        let window = parent.as_ref().clone();
-        let name = profile_name.clone();
+        let window = window.clone();
+        let name = profile_name.to_string();
         let row = clear_row.clone();
         let clear_btn = clear.clone();
         clear.connect_clicked(move |_| {
-            // A client holding the profile has these files open, and deleting
-            // them under it is how a profile gets half-removed while something
-            // is still writing to it. ADR-012's lock is what answers "is
-            // anything using this", so ask it rather than guessing from a
-            // process list.
+            // A client holding the profile has these files open; ADR-012's lock
+            // says whether anything is using them.
             if let Err(e) = cordial_shell::profile::acquire(&name) {
-                let busy = adw::AlertDialog::builder()
-                    .heading("Roblox is open")
-                    .body(format!(
+                notice(
+                    &window,
+                    "Roblox is open",
+                    &format!(
                         "Close the client using the {name} profile first, then clear its data.
 
 {e}"
-                    ))
-                    .build();
-                busy.add_response("ok", "OK");
-                busy.present(Some(&window));
+                    ),
+                );
                 return;
             }
 
@@ -451,11 +424,7 @@ pub(super) fn build_roblox_page(
 You stay signed in, and your plugins and what you allowed them to do are untouched.",
                 )
                 .build();
-            dialog.add_response("cancel", "Cancel");
-            dialog.add_response("clear", "Clear");
-            dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
-            dialog.set_default_response(Some("cancel"));
-            dialog.set_close_response("cancel");
+            offer_destructive(&dialog, "clear", "Clear");
 
             let row = row.clone();
             let clear_btn = clear_btn.clone();
@@ -480,18 +449,12 @@ You stay signed in, and your plugins and what you allowed them to do are untouch
             dialog.present(Some(&window));
         });
     }
-    data_group.add(&clear_row);
-    if let Some(dir) = profile_dir {
-        data_group.add(&history_row(parent.as_ref(), dir, &profile_name));
-    }
-    page.add(&data_group);
-
-    page
+    clear_row
 }
 
 /// Clears what the launcher's cards and search rows show. Works while a client
 /// runs: the client reads the file again before it adds to it.
-fn history_row(window: &gtk::Window, dir: std::path::PathBuf, profile: &str) -> adw::ActionRow {
+fn history_row(window: &gtk::Window, dir: PathBuf, profile: &str) -> adw::ActionRow {
     use cordial_shell::play_history;
 
     let none = format!("Nothing played on the {profile} profile yet.");
@@ -504,19 +467,16 @@ fn history_row(window: &gtk::Window, dir: std::path::PathBuf, profile: &str) -> 
             n => format!("{n} games, with your time in each. It is only on this computer."),
         })
         .build();
-    let clear = gtk::Button::builder().label("Clear").valign(gtk::Align::Center).sensitive(games > 0).build();
+    let clear = suffix_button(&row, "Clear");
+    clear.set_sensitive(games > 0);
     clear.add_css_class("destructive-action");
-    row.add_suffix(&clear);
     let (window, shown) = (window.clone(), row.clone());
     clear.connect_clicked(move |clear| {
         let dialog = adw::AlertDialog::builder()
             .heading("Clear play history?")
             .body("The games you played on this profile, your time in them and how they ran are deleted. This cannot be undone.")
-            .default_response("cancel")
-            .close_response("cancel")
             .build();
-        dialog.add_responses(&[("cancel", "Cancel"), ("clear", "Clear")]);
-        dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
+        offer_destructive(&dialog, "clear", "Clear");
         let (dir, none, row, clear) = (dir.clone(), none.clone(), shown.clone(), clear.clone());
         dialog.connect_response(Some("clear"), move |_, _| match play_history::clear(&dir) {
             Ok(()) => {
@@ -533,7 +493,6 @@ fn history_row(window: &gtk::Window, dir: std::path::PathBuf, profile: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn the_sign_in_row_says_where_each_choice_keeps_it() {

@@ -1,18 +1,12 @@
-//! Turning any plugin's declared schema into a real preferences page.
+//! Turning any plugin's declared schema into a preferences page. A plugin is a
+//! separate process with no toolkit (ADR-003) that gets effects, never channels
+//! (ADR-007), so it declares and this file draws every widget
+//! ([ADR-020](../../../docs/adr/ADR-020-declarative-plugin-preferences.md)).
+//! Nothing here knows any particular plugin.
 //!
-//! A plugin is a separate process with no toolkit or display (ADR-003), and gets
-//! effects, never channels (ADR-007). So the plugin declares and this file draws
-//! every widget, from data already through
-//! `cordial_plugins::preferences::check_all`. See
-//! [ADR-020](../../../docs/adr/ADR-020-declarative-plugin-preferences.md).
-//!
-//! **Nothing here knows any particular plugin**, and its tests use a fabricated
-//! schema for that reason.
-//!
-//! **Plugin text is never markup.** `AdwPreferencesRow` reads its title as Pango
-//! markup by default and an `AdwActionRow` subtitle always does, so a plugin
-//! could restyle the launcher's chrome. Titles get `use-markup` off; subtitles,
-//! which have no such switch, are escaped.
+//! Plugin text is never markup: a row title is Pango markup by default and an
+//! `AdwActionRow` subtitle always, so titles get `use-markup` off and subtitles
+//! are escaped.
 
 use adw::prelude::*;
 use cordial_plugins::manifest::Plugin;
@@ -21,23 +15,16 @@ use libadwaita as adw;
 use libadwaita::gtk;
 use std::path::{Path, PathBuf};
 
-/// Whether this plugin has a preferences page at all.
-///
-/// The declaration is the whole signal — there is no manifest key and no
-/// capability saying "I have settings", because a second fact about the same
-/// thing is a fact that can disagree with the first. A plugin has a page
-/// exactly when it declares a field.
+/// Whether this plugin has a preferences page: exactly when it declares a
+/// field.
 pub fn has_page(plugin: &Plugin) -> bool {
     !plugin.manifest.preferences.is_empty()
 }
 
-/// The gear for one plugin row, or `None` when it declares nothing: a greyed-out
-/// button reads as broken.
-///
-/// `update_available` paints it in the accent colour, not warning orange, since
-/// an update is information rather than a fault. **Nothing passes `true` yet**:
-/// Cordial has no plugin update detection. When it does, those downloads must go
-/// through `cordial_update::metered` like every other.
+/// The gear for one plugin row, or `None` when it declares nothing.
+/// `update_available` paints it in the accent colour; nothing passes `true`
+/// yet, as there is no update detection. Downloads it adds must go through
+/// `cordial_update::metered`.
 pub fn gear_for(
     window: &adw::PreferencesDialog,
     plugin: &Plugin,
@@ -68,12 +55,8 @@ pub fn gear_for(
     Some(button)
 }
 
-/// Open this plugin's page as a subpage of the Settings window.
-///
-/// A subpage rather than a separate window, because it is the same window's
-/// back button that gets the user out of it and libadwaita already draws that.
-/// It is also the honest shape: this page belongs to Cordial's settings, and a
-/// free-floating window would suggest the plugin owns something it does not.
+/// Open this plugin's page as a subpage of the Settings window, not a window of
+/// its own: the page belongs to Cordial's settings.
 pub fn push(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Option<&Path>) {
     let title = if plugin.manifest.name.is_empty() { plugin.manifest.id.clone() } else { plugin.manifest.name.clone() };
 
@@ -85,20 +68,16 @@ pub fn push(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Optio
     window.push_subpage(&page);
 }
 
-/// The page itself: one group per declared group, in declaration order.
-///
-/// Split from [`push`] so a reset can rebuild the rows without a second copy of
-/// how they are built.
+/// The page: one group per declared group, in order. Split from [`push`] so a
+/// reset can rebuild the rows.
 fn build_page(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Option<&Path>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let fields = &plugin.manifest.preferences;
     let id = plugin.manifest.id.clone();
 
     let Some(dir) = profile_dir else {
-        // The same posture the grants switches take: with nowhere to write, say
-        // so rather than offering controls that silently keep nothing. A page
-        // of switches that forget everything on close is the stub that lies,
-        // in widget form.
+        // With nowhere to write, say so rather than offering controls that keep
+        // nothing.
         let group = adw::PreferencesGroup::new();
         group.add(
             &adw::ActionRow::builder()
@@ -113,10 +92,8 @@ fn build_page(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Opt
     let store = preferences::Store::new(dir);
     let values = match store.effective_for(&id, fields) {
         Ok(v) => v,
-        // A document that exists and will not parse. Reported rather than
-        // replaced with defaults, because drawing the defaults would invite
-        // the first switch touched to write straight over answers that may
-        // still be recoverable by hand.
+        // Unparsable is reported, not replaced with defaults, or the first
+        // switch touched writes over answers still recoverable by hand.
         Err(why) => {
             let group = adw::PreferencesGroup::new();
             let row = adw::ActionRow::builder()
@@ -152,12 +129,8 @@ fn build_page(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Opt
         page.add(&group);
     }
 
-    // Offered because a page built from a declaration is a page whose defaults
-    // are a real, named thing the plugin author chose — unlike a hand-written
-    // settings page, where "the default" is whatever the code happened to do.
-    // Deleting the file rather than writing the defaults into it, so a later
-    // version of the plugin that changes a default governs a preference the
-    // user never set.
+    // Deletes the file rather than writing defaults into it, so a later
+    // version's changed default governs what the user never set.
     let reset_group = adw::PreferencesGroup::new();
     let reset_row = adw::ActionRow::builder()
         .title("Restore defaults")
@@ -191,12 +164,11 @@ fn build_page(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Opt
     page
 }
 
-/// A switch whose position is written to disk as it is flipped. `save` answers
-/// false when the write failed, and the switch goes back to what the file still
-/// says. Putting it back notifies too, and saving that failed on the same full
-/// disk and flipped it again, for ever. Blocking the handler would not do: that
-/// notify arrives after the handler has returned. So what the file holds is
-/// remembered, and a switch resting there has nothing to save.
+/// A switch written to disk as it is flipped. `save` answers false when the
+/// write failed and the switch goes back. Putting it back notifies too, so the
+/// value on disk is remembered and a switch resting there has nothing to save,
+/// or a full disk loops for ever. Blocking the handler would not do: that
+/// notify arrives after it returns.
 pub fn on_switched(row: &adw::SwitchRow, save: impl Fn(&adw::SwitchRow, bool) -> bool + 'static) {
     let saved = std::cell::Cell::new(row.is_active());
     row.connect_active_notify(move |row| {
@@ -212,13 +184,10 @@ pub fn on_switched(row: &adw::SwitchRow, save: impl Fn(&adw::SwitchRow, bool) ->
     });
 }
 
-/// One declared field as one row.
-///
-/// Every arm saves through [`preferences::Store::set`], which re-checks the
-/// value against the declaration before it writes. That check is not redundant
-/// with the widget's own bounds: a `Choice` row maps an index back to a value,
-/// and an index that has drifted from the options list is exactly the bug that
-/// would otherwise write a plausible-looking wrong answer.
+/// One declared field as one row. Every arm saves through
+/// [`preferences::Store::set`], which re-checks against the declaration: a
+/// `Choice` index that drifted from the options would otherwise write a
+/// plausible wrong answer.
 fn build_row(
     field: &Declaration,
     value: &serde_json::Value,
@@ -269,10 +238,8 @@ fn build_row(
             row.connect_value_notify(move |row| {
                 let n = row.value().round() as i64;
                 if !save(serde_json::Value::from(n)) {
-                    // Nothing to revert to that is better than leaving the
-                    // number the user typed on screen: the file still holds
-                    // the old one, and the next open shows it. Reverting here
-                    // would fight the user's cursor mid-edit.
+                    // Not reverted on failure, which would fight the cursor
+                    // mid-edit; the next open shows what the file holds.
                 }
             });
             row.upcast()
@@ -312,11 +279,9 @@ fn build_row(
     }
 }
 
-/// Show `row`'s chosen value whole, on more than one line when it has to be.
-///
-/// The label libadwaita makes for it gives way before the subtitle does, so a
-/// row with a sentence under its title read "Au..." for Automatic. The list that
-/// opens keeps libadwaita's own rows, which have the tick on them.
+/// Show `row`'s chosen value whole, wrapping if need be: libadwaita's own label
+/// gives way before the subtitle, showing "Au..." for Automatic. The popup list
+/// keeps libadwaita's rows, with their tick.
 pub fn show_whole_value(row: &adw::ComboRow) {
     if row.list_factory().is_some() {
         return;
@@ -340,12 +305,9 @@ pub fn show_whole_value(row: &adw::ComboRow) {
     row.set_factory(Some(&factory));
 }
 
-/// The two things every row needs and neither of which is its value.
-///
-/// `use-markup` off is the important half: the title is the plugin author's
-/// string, and libadwaita would otherwise parse `<b>` and `<span>` in it. The
-/// subtitle has no such property, so it is escaped instead — the same words,
-/// drawn literally, by whichever route each widget allows.
+/// What every row needs besides its value. The title is the plugin author's
+/// string, so `use-markup` is off; the subtitle has no such property and is
+/// escaped.
 fn decorate(row: &impl IsA<adw::PreferencesRow>, field: &Declaration) {
     let row = row.as_ref();
     row.set_use_markup(false);
@@ -367,10 +329,8 @@ fn decorate(row: &impl IsA<adw::PreferencesRow>, field: &Declaration) {
 mod tests {
     use super::*;
 
-    /// A schema that belongs to no real plugin, on purpose.
-    ///
-    /// A renderer tested against whichever plugin its author happened to be
-    /// writing grows to fit that plugin. These exercise the contract.
+    /// Belongs to no real plugin, on purpose, so the renderer is not fitted to
+    /// one.
     fn fabricated() -> Vec<Declaration> {
         serde_json::from_value(serde_json::json!([
             {"key": "loud", "type": "bool", "title": "Be loud", "default": true},
@@ -396,10 +356,8 @@ mod tests {
             .expect("the fabricated manifest should parse")
     }
 
-    /// A save that fails puts the switch back and stops. It used to save the
-    /// reverted position too, fail again and flip it again without end, so the
-    /// count below makes the directory writable after ten flips: without that
-    /// the old code hangs here instead of failing.
+    /// A save that fails puts the switch back and stops. The directory is made
+    /// writable after ten flips, or a regression hangs here instead of failing.
     #[test]
     #[ignore = "needs a display; run alone with --ignored"]
     fn a_switch_that_cannot_be_saved_goes_back_and_stops_there() {
@@ -435,14 +393,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Build the real widgets for the fabricated schema, on a real display.
-    ///
-    /// `#[ignore]` because it needs one, and a headless CI runner has none --
-    /// run it with `cargo test -p cordial-shell -- --ignored`. It is here
-    /// because everything else in this file tests the rules *around* the
-    /// rendering, and a page that panics on its first `AdwSpinRow` would pass
-    /// all of them. Every field shape is in `fabricated()` precisely so this
-    /// touches each arm of `build_row` once.
+    /// Builds the real widgets for every field shape, so each arm of
+    /// `build_row` runs once. Ignored because it needs a display: `cargo test
+    /// -p cordial-shell -- --ignored`.
     #[test]
     #[ignore = "needs a display; run with --ignored"]
     fn every_field_shape_actually_builds_a_widget() {
@@ -460,10 +413,8 @@ mod tests {
         let page = build_page(&window, &plugin, Some(&dir));
         assert!(page.is::<adw::PreferencesPage>());
 
-        // And once with answers saved, which is the path that reads a value
-        // back out of the store and into a widget -- including the combo row
-        // mapping a stored value to a list index, the one place a drift
-        // between the two would write a plausible wrong answer.
+        // Again with answers saved, which reads values back from the store into
+        // widgets, including the combo's index mapping.
         let store = preferences::Store::new(&dir);
         let fields = &plugin.manifest.preferences;
         store.set("fabricated", fields, "mode", serde_json::json!("fast")).unwrap();
@@ -495,10 +446,7 @@ mod tests {
 
     #[test]
     fn the_manifest_carries_the_declaration_through_parsing_intact() {
-        // The renderer reads `plugin.manifest.preferences`, so this is the
-        // join between the schema contract and the page. If the manifest
-        // dropped a field the page would simply be missing a row, which is
-        // the silent failure worth a test rather than a comment.
+        // A field the manifest dropped would be a silently missing row.
         let plugin = plugin_with(serde_json::to_value(fabricated()).unwrap());
         let declared = &plugin.manifest.preferences;
         assert_eq!(declared.len(), 4);

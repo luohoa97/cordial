@@ -1,39 +1,28 @@
 //! Fetching the official Roblox Android build, at the user's request.
 //!
-//! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md) draws the line: Cordial may
-//! **download** the official build to the user's own machine and may never **ship** one (nothing
-//! committed, vendored, bundled in a release artefact, served to a third party, or modified on the
-//! way through). Nothing in this crate writes a Roblox byte anywhere but the user's own
-//! directories, and nothing re-serves one. A mirror is permitted only with signature
-//! verification ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)).
+//! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md): Cordial may **download** the
+//! official build to the user's own machine and may never **ship** one (nothing committed,
+//! vendored, bundled in a release, served to a third party, or modified on the way through).
+//! Nothing here writes a Roblox byte outside the user's own directories. A mirror is permitted
+//! only with signature verification
+//! ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)).
 //!
-//! [`version`] asks Roblox what the current build is, in the background after the window is up,
-//! because a slow network must delay the answer rather than the window. [`changelog`] fetches the
-//! release notes. [`engine`] reads the installed engine's version out of `libroblox.so` without a
-//! network at all.
+//! [`version`] asks Roblox what the current build is, after the window is up so that a slow
+//! network delays the answer and not the window; [`changelog`] fetches the notes; [`engine`] reads
+//! the installed version out of `libroblox.so` offline. [`settings`] and [`metered`] govern when a
+//! download may run, [`apk`] applies ADR-014's extraction refusals, [`install`] owns where the
+//! result goes and the order that keeps a working build working, and [`cache`] stamps the
+//! extracted engine with its APK.
 //!
-//! [`download`] is the expensive half and the only part [`settings`] governs, together with
-//! [`metered`]. [`apk`] applies ADR-014's extraction refusals to what arrived, [`install`] owns
-//! where the result goes and the order that keeps a working build working, and [`cache`] stamps
-//! the extracted engine with the APK it came from.
+//! Roblox hosts no Android download (`cargo run -p cordial-update --example update_probe`
+//! re-measures), so this crate ships no URL for one.
 //!
-//! Roblox serves a version for `WindowsPlayer`, `MacPlayer` and `WindowsStudio64`, answers HTTP
-//! 500 for `AndroidApp`, and hosts no Android download, so this crate ships no URL for one.
-//! `cargo run -p cordial-update --example update_probe` re-measures the endpoints.
-//!
-//! ## Failure names what it could not reach
-//!
-//! Every fallible entry point returns a value carrying the URL, bus name or path it could not get
-//! an answer from. ADR-015 requires it: a fetcher that reports success on a URL Roblox has moved
-//! leaves the user debugging a build that is quietly six months old.
+//! Every fallible entry point names the URL, bus name or path it got no answer from, as ADR-015
+//! requires: success on a URL Roblox has moved would leave a build quietly months old.
 
-// The one `unsafe` this crate ever had was `libc::flock` in
-// `provider::exclusive`, and it is gone -- `rustix::fs::flock` does the same
-// syscall safely. `forbid` rather than `deny` so a future contributor cannot
-// quietly reopen this with a local `#[allow(unsafe_code)]`; reopening it
-// takes removing this line, which is a change
-// [ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md)
-// asks be justified on its own.
+// `forbid` rather than `deny`, so a local `#[allow(unsafe_code)]` cannot reopen it: removing this
+// line needs its own justification
+// ([ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md)).
 #![forbid(unsafe_code)]
 
 pub mod apk;
@@ -54,44 +43,27 @@ pub mod store;
 pub mod url_policy;
 pub mod version;
 
-/// Public so the probe can ask a URL this crate deliberately does *not* fetch
-/// from — Roblox's deployment CDN — with Cordial's own truthful user agent
-/// rather than a second ad-hoc client built beside it. That the CDN has no
-/// Android path is the claim [`download::Source::official`] rests on, and a
-/// claim nothing re-measures is a claim that decays without anybody noticing.
+/// Public so `update_probe` can ask a URL this crate does not fetch from, Roblox's CDN, with
+/// Cordial's own user agent. [`download::Source::official`] rests on what it finds.
 pub mod http;
 
 mod sha256;
 
 pub use sha256::Sha256Hash;
 
-/// Why something Cordial had to reach did not answer.
-///
-/// One type for every network call in this crate, because the three ways a
-/// fetch fails want telling apart by whoever reads the message: nothing
-/// answered, something answered with a refusal, or something answered with a
-/// body that was not what this code knows how to read. The URL is in all three,
-/// which is the requirement ADR-015 states.
+/// Why something Cordial had to reach did not answer. Every network call uses it, to tell no
+/// answer from a refusal from an unreadable body, and each names the URL (ADR-015).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unreachable {
     /// Nothing answered: DNS, TLS, connection, timeout.
     Transport { url: String, why: String },
     /// Something answered, and it was not a success.
     Status { url: String, status: u16, body: String },
-    /// Something answered successfully with a body this code cannot read.
-    /// Distinct from [`Unreachable::Status`] on purpose: a 200 whose shape
-    /// changed is Roblox having moved something, which is the failure ADR-015
-    /// says must not present as "no update available".
+    /// Something answered with a body this code cannot read. Distinct from
+    /// [`Unreachable::Status`]: a changed 200 must not present as "no update available" (ADR-015).
     Malformed { url: String, why: String },
-    /// The archive arrived intact and was refused.
-    ///
-    /// **Distinct from every other variant here on purpose.** The rest describe
-    /// a network that did not deliver; this one describes a delivery that was
-    /// rejected, which is the single outcome ADR-025 exists to produce and the
-    /// one a user must not read as "try again in a minute". Reported through
-    /// `Malformed` it looked like a transport glitch, which is the most
-    /// misleading possible framing for "somebody served bytes Roblox did not
-    /// sign".
+    /// The archive arrived intact and was refused (ADR-025). Separate so that "somebody served
+    /// bytes Roblox did not sign" never reads as a transport glitch to retry.
     Refused { what: String, why: String },
     /// The user asked to stop. Not a failure: nothing is wrong, and the
     /// message must not read as though something is.
@@ -130,14 +102,27 @@ impl std::fmt::Display for Unreachable {
 
 impl std::error::Error for Unreachable {}
 
-/// One line of a server's body, capped.
-///
-/// An error page is occasionally an entire HTML document, and a message that
-/// pastes one into a dialog is a message nobody reads.
+/// One line of a server's body, capped: an error page can be a whole HTML document.
 fn first_line(body: &str) -> String {
     let line = body.lines().next().unwrap_or_default().trim();
     match line.char_indices().nth(200) {
         Some((cut, _)) => format!("{}…", &line[..cut]),
         None => line.to_string(),
     }
+}
+
+/// An empty directory under the temp dir for one test. The same test gets the
+/// same one on every run, so that nothing piles up in a `/tmp` that is RAM, and
+/// another checkout gets its own, so that two testing at once cannot empty each
+/// other's.
+#[cfg(test)]
+pub(crate) fn scratch(tag: &str) -> std::path::PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut checkout = std::collections::hash_map::DefaultHasher::new();
+    env!("CARGO_MANIFEST_DIR").hash(&mut checkout);
+    let test = std::thread::current().name().unwrap_or("main").replace("::", ".");
+    let dir = std::env::temp_dir().join(format!("cordial-update-tests-{:x}", checkout.finish())).join(test).join(tag);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }

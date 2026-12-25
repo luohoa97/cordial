@@ -33,14 +33,9 @@ impl HostEnv for SessionEnv {
         vec![manifest::system_plugin_root(), manifest::plugin_root()]
     }
 
-    /// The plugin layers and the user's own file, in that order, later winning.
-    ///
-    /// **Not the Android runtime's answer.** `cordial-runtime` also folds in
-    /// its built-in and performance layers, which are tuned for the Android
-    /// engine's flag set; there is no measurement that they mean anything to
-    /// the macOS client, so they are not carried over. What a flag here
-    /// reports is what a plugin or the user wrote, nothing about what the
-    /// engine does with it.
+    /// The plugin layers then the user's file, later winning. Unlike
+    /// `cordial-runtime`, no built-in or performance layers: they are tuned for
+    /// the Android engine and unmeasured on macOS.
     fn resolved_flags(&self) -> Vec<FlagEntry> {
         mac_stage::resolve_flags(&self.profile)
             .into_iter()
@@ -68,10 +63,8 @@ impl HostEnv for SessionEnv {
         self.tracker.state()
     }
 
-    /// There is no asset layer to overlay on a runtime that does not expose
-    /// one, so this does nothing, and `assets.override` answers `ok` as it does
-    /// for every registration. Reporting the gap to the plugin would need the
-    /// protocol's `assets.overlay.set`, which `cordial-rosemary` does not offer.
+    /// Nothing to overlay on this runtime, so `assets.override` answers `ok` and
+    /// nothing happens: `cordial-rosemary` offers no `assets.overlay.set`.
     fn register_overlay(&self, _id: &str, _dir: PathBuf) {}
     fn unregister_overlay(&self, _id: &str) {}
 

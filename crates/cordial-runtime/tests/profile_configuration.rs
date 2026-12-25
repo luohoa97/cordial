@@ -1,13 +1,6 @@
-//! What ADR-013 claims about a *running* client, checked by running one half of
-//! it rather than by reading the code.
-//!
-//! Two things here cannot be tested from `src`: `flags::collect` migrates the
-//! legacy overrides file behind a `std::sync::Once`, and `plugin_host::start_all`
-//! resolves the profile through `profile::set_active`, which is a `OnceLock`.
-//! Both are per-process facts, so each needs a process that has not already
-//! decided them — which is what an integration test is. The two live in one
-//! file, and one test, for exactly that reason: a second test in this binary
-//! would be sharing both.
+//! What ADR-013 claims about a *running* client. `flags::collect`'s migration
+//! (`Once`) and `profile::set_active` (`OnceLock`) are per-process, so this needs
+//! its own process and is one test.
 
 use std::time::{Duration, Instant};
 
@@ -51,14 +44,9 @@ fn a_launch_reads_its_flags_and_grants_from_the_profile_it_was_given() {
     let legacy_flags = config.join("cordial/flags.json");
     std::fs::write(&legacy_flags, r#"{"FIntTaskSchedulerAutoThreadLimit":"8"}"#).unwrap();
 
-    // An approval made in a *different* profile, and none in this one. This is
-    // the control for the assertion further down: the first `start_all` must
-    // refuse to start the plugin, and the only difference between the two calls
-    // is which profile directory the grant is written into.
-    //
-    // Writing the grant to the old global location would not be a control,
-    // because `start_all` migrates a legacy file into the profile before
-    // reading it — a distinction that cost this test one wrong version.
+    // The control: an approval in a *different* profile must not start the
+    // plugin. The grant must not go in the old global location, which
+    // `start_all` migrates into the profile.
     let neighbour = root.join("profiles/main");
     std::fs::create_dir_all(&neighbour).unwrap();
     std::fs::write(neighbour.join("plugin-grants.json"), r#"{"profile-demo":["settings.read","settings.write"]}"#)

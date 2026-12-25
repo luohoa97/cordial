@@ -1,11 +1,6 @@
-// Android's liblog, implemented against the client's log subscriber: every call
-// becomes a `CORDIAL_LOG` line under target `engine` (ADR-075). Roblox narrates
-// its own startup through it.
-//
-// Nothing parses this channel. `cordial_runtime::bloxstrap_rpc` reads the engine's
-// own log file under `appData/logs/`, which has a settled format.
-//
-// C++ because three of the six entry points are variadic.
+// Android's liblog: every call becomes a `CORDIAL_LOG` line under target
+// `engine` (ADR-075). Nothing parses this channel. C++ because three of the six
+// entry points are variadic.
 
 #include "cordial_log.h"
 
@@ -34,11 +29,9 @@ enum {
 
 namespace {
 
-/// The `CORDIAL_LOG` level (ADR-075) for an Android priority, under target
-/// `engine`. The default is `engine=debug`: INFO hides lines such as the flag
-/// provider's registration, whose absence then reads as a failure
-/// (docs/analysis/flag-init.md §41), and DEBUG is not much noisier. VERBOSE is
-/// genuinely chatty; `CORDIAL_LOG=engine=trace` shows it.
+/// The `CORDIAL_LOG` level for an Android priority. The default `engine=debug`
+/// matters: INFO hides lines whose absence reads as failure
+/// (docs/analysis/flag-init.md §41). VERBOSE needs `engine=trace`.
 int level_of(int prio) {
     switch (prio) {
         case ANDROID_LOG_VERBOSE: return CORDIAL_LOG_TRACE;
@@ -124,14 +117,11 @@ void android_set_abort_message(const char* msg) {
 
 } // namespace
 
-/// Table of everything above, for the Rust symbol table to install.
+/// Table of everything above, for the Rust symbol table.
 ///
-/// The functions have internal linkage on purpose. Cordial links the AOSP bionic
-/// linker into the same binary and it defines `__android_log_write` and
-/// `android_set_abort_message` for its own logging; exporting a second copy is a
-/// duplicate-symbol error. Roblox never resolves these by name through the host
-/// linker anyway — they reach it through this table and Cordial's virtual
-/// `liblog.so`, which is the only path that matters.
+/// The functions have internal linkage on purpose: the AOSP linker in the same
+/// binary defines `__android_log_write` and `android_set_abort_message`, and a
+/// second export is a duplicate symbol. Roblox reaches these through this table.
 extern "C" struct CordialSymbol {
     const char* name;
     void* addr;

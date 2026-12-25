@@ -1,26 +1,18 @@
 //! `memcpy`, `memmove`, `memset` and `memcmp` for small sizes, as guest code.
 //!
-//! In game these four are about 0.9 M of the engine's 1.85 M stub calls a
-//! second, and nearly all of them are short: a struct, a key, a few vertices.
-//! Through a stub each is a translator exit, a host dispatch and a glibc call
-//! whose own work is a handful of loads and stores (M7 second pass,
-//! docs/vr/dynarmic-design.md §9.9). So up to 128 bytes they run here, in
-//! the stub page, the way `keys.rs` runs `pthread_getspecific`; past that the
-//! same code branches to the host function's ordinary stub, where glibc's
-//! vector loops are faster than anything the translator makes of a guest
-//! loop. Nothing the engine executes is changed.
+//! In game these are about 0.9 M of the engine's 1.85 M stub calls a second,
+//! nearly all short, and the translator exit costs far more than the work
+//! (`docs/vr/dynarmic-design.md` §9.9). So up to 128 bytes they run in the stub
+//! page. Past that they branch to the host function's stub, where glibc's vector
+//! loops beat translated guest loops. Nothing the engine executes is changed.
 //!
-//! The technique is the usual one for short copies: a load from each end of
-//! the range, overlapping in the middle, so every size in a class takes the
-//! same path. Every byte is loaded before any is stored, which makes the copy
-//! overlap-safe at every size it handles and lets `memmove` be the same code.
-//! `memcmp` returns -1, 0 or 1 from its word compare and the byte difference
-//! from its byte loop; C asks only for the sign, and glibc returns either
-//! depending on the path too.
+//! Each size class loads from both ends, overlapping in the middle, and loads
+//! every byte before storing any, so copies are overlap-safe and `memmove` is
+//! the same code. `memcmp` promises only the sign, which is all C asks.
 //!
-//! The arm64 below was written for this and assembled with clang
-//! (`--target=aarch64-linux-android26`). It uses x3--x8, x16 and v0--v7,
-//! all caller-saved in AAPCS64, as for any call to these.
+//! The arm64 was written for this and assembled with clang
+//! (`--target=aarch64-linux-android26`). It clobbers only x3--x8, x16 and
+//! v0--v7, all caller-saved in AAPCS64.
 
 use crate::jit::Runtime;
 

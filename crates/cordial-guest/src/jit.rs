@@ -1,30 +1,16 @@
 //! The Jit per thread, the stub page, and calls in both directions.
 //!
-//! **Guest to host.** Every host function the guest can reach is a 16-byte
-//! stub in a page Cordial owns: `svc #id; ret`. dynarmic hands the immediate
-//! to `CallSVC`, which looks the id up and runs its handler with the guest's
-//! registers in reach, and the `ret` then returns to the guest caller as
-//! though the stub had been the function. A stub is recognised by where the
-//! SVC is as well as by its immediate: only the SVC at the start of a
-//! registered slot reaches a handler, and any other -- the engine's own
-//! `svc #0`, or an `svc #n` anywhere outside the page -- is a Linux syscall,
-//! as on arm64 Linux, which ignores the immediate. Unused slots hold zero
-//! words (`udf #0`), so a jump to a stub that was never registered stops
-//! with a fault rather than doing anything. dynarmic's decoder has no UDF
-//! entry, so that fault arrives as `InterpreterFallback`, not as the
-//! `UnallocatedEncoding` exception design §8 expected.
+//! Every host function the guest can reach is a 16-byte stub in a page Cordial
+//! owns: `svc #id; ret`. Only the SVC at the start of a registered slot reaches
+//! a handler; any other is a Linux syscall, whose immediate arm64 Linux
+//! ignores. Unused slots are zero (`udf #0`), so a jump to one faults, as
+//! `InterpreterFallback` because dynarmic decodes no UDF. A host-to-guest call
+//! points x30 at the `svc #RET` stub and runs until that halts it.
 //!
-//! **Host to guest.** The registers are loaded, x30 is pointed at the one
-//! `svc #RET` stub, and the Jit runs until that stub halts it.
-//!
-//! **Re-entry.** dynarmic's `Run` may not recurse, and a host function the
-//! guest called -- `qsort` with a guest comparator, a JNI up-call, `dlopen`
-//! running constructors -- may need to call the guest back while this
-//! thread's Jit is still inside the SVC. So each thread has a small stack of
-//! Jits and a call at depth *n* runs on the *n*th, created on first use. The
-//! nested call's guest stack continues below the outer Jit's SP, as the
-//! callee's frame would on hardware. Design §4 marked "distinct Jit
-//! instances nest safely" INFERRED; `tests/m1.rs` is the test of it.
+//! dynarmic's `Run` may not recurse, yet a host function may call the guest
+//! back (`qsort`, a JNI up-call, constructors). So each thread has a stack of
+//! Jits, and a call at depth n runs on the nth, its guest stack continuing below
+//! the outer Jit's SP. `tests/m1.rs` checks that they nest.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -55,7 +41,7 @@ pub enum MonitorMode {
 #[derive(Clone, Debug)]
 pub struct Options {
     pub monitor: MonitorMode,
-    /// Per Jit. Design §4 proposed 64 MiB to start and measuring.
+    /// Per Jit.
     pub code_cache: usize,
     /// Per guest thread. Android's main thread gets 8 MiB.
     pub stack_size: usize,
@@ -139,18 +125,15 @@ pub enum Fault {
         pc: u64,
         kind: Exception,
     },
-    /// An instruction dynarmic's decoder has no entry for. That covers
-    /// system registers it does not model (CNTVCT_EL0, MIDR_EL1), but also
-    /// every instruction family it does not implement -- LSE atomics, UDF --
-    /// which design §1.3 expected to arrive as `UnallocatedEncoding`. Not
-    /// emulated, so it stops rather than continuing with a made-up value.
+    /// An instruction dynarmic's decoder has no entry for: system registers it does
+    /// not model (CNTVCT_EL0, MIDR_EL1) and whole families it does not implement
+    /// (LSE atomics, UDF). It stops rather than inventing a value.
     InterpreterFallback {
         pc: u64,
         count: u64,
     },
-    /// An SVC outside the stub page -- a raw Linux syscall with arm64
-    /// numbering, whatever its immediate -- on a runtime with no handler for
-    /// them (`Runtime::set_syscall_handler`).
+    /// An SVC outside the stub page, whatever its immediate (a raw Linux syscall in
+    /// arm64 numbering), with no handler set (`Runtime::set_syscall_handler`).
     Syscall {
         pc: u64,
     },
@@ -176,11 +159,9 @@ pub enum Fault {
         function: String,
         status: i32,
     },
-    /// `pthread_exit(value)`: not a fault, but the one way to leave every
-    /// guest frame on the thread at once without unwinding through the
-    /// translator's, which have no unwind information (design §4). It
-    /// travels up like a fault to the thread's start routine, which returns
-    /// `value` as the thread's result.
+    /// `pthread_exit(value)`. Not a fault, but it travels up like one, which leaves
+    /// every guest frame without unwinding through the translator's (they have no
+    /// unwind information). The thread's start routine returns `value`.
     ThreadExit {
         value: u64,
     },
@@ -221,18 +202,10 @@ struct Entry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct StubId(u32);
 
-/// One thread's stub call counts, indexed by stub id: id 0 is the raw
-/// `svc #0`, and the `RET_ID` slot, which is never counted as a call, holds
-/// the thread's total. Each is written only by its own thread, with a plain
-/// load and store rather than a locked add.
-///
-/// These used to be one `AtomicU64` per stub and one per runtime, bumped by
-/// every thread. In game the engine makes 6--7 M stub calls a second from a
-/// dozen threads, 5 M of them `pthread_getspecific`, and the cache line
-/// holding that one counter moved between cores on nearly every call; with
-/// the `RwLock` read and the `Arc` clone around each lookup it made
-/// `on_svc` and `Runtime::entry` 40--65 % of the busiest threads' samples
-/// under perf (M7, docs/vr/dynarmic-design.md §9.8).
+/// One thread's stub call counts, by stub id: id 0 is the raw `svc #0`, and the
+/// `RET_ID` slot holds the thread's total. Only the owning thread writes, so no
+/// locked add: at 6 M calls a second, shared counters were a large part of the
+/// busiest threads' time (`docs/vr/dynarmic-design.md` §9.8).
 struct Counts(Box<[AtomicU64]>);
 
 impl Counts {
@@ -347,11 +320,10 @@ impl Runtime {
         at
     }
 
-    /// Writes guest code into consecutive stub slots and returns its
-    /// address, for an import answered by guest instructions rather than an
-    /// SVC (`keys.rs`). The first slot is named `name`, so `stub_name` and
-    /// fault reports still say what it is; its handler is never reached,
-    /// since the code holds no SVC.
+    /// Writes guest code into consecutive stub slots and returns its address, for an
+    /// import answered by guest instructions rather than an SVC (`keys.rs`). The
+    /// first slot is named `name`, so fault reports still say what it is; its
+    /// handler is never reached.
     pub fn register_code(&self, name: &str, words: &[u32]) -> u64 {
         let _w = self.stub_write.lock().unwrap();
         let at = self.stub_addr(StubId(self.next_id.load(Ordering::Relaxed)));
@@ -373,14 +345,11 @@ impl Runtime {
         at
     }
 
-    /// The one place a handler is attached to anything. It is keyed by a
-    /// slot of this runtime's stub page and nothing else: `at` must be the
-    /// next unused slot, with room for `slots` of them below the `svc #RET`
-    /// stub. ADR-053 keeps the translator inside ADR-001 on the condition
-    /// that dispatch is never keyed on an engine address; this refusal is
-    /// what makes that a property of the code rather than of its callers,
-    /// since no address outside the page can become a key. Called with
-    /// `stub_write` held.
+    /// The one place a handler is attached to anything: `at` must be the next unused
+    /// slot of this runtime's stub page, with room for `slots` below the `svc #RET`
+    /// stub. ADR-053 keeps the translator inside ADR-001 only if dispatch is never
+    /// keyed on an engine address, and this refusal makes that true whatever callers
+    /// do. Called with `stub_write` held.
     fn install(&self, at: u64, slots: u32, entry: Entry) -> Result<StubId, String> {
         let next = self.next_id.load(Ordering::Relaxed);
         let id = self.slot_at(at).ok_or_else(|| format!("{at:#x} is not a slot of the stub page"))?;
@@ -420,10 +389,8 @@ impl Runtime {
         (id != 0 && id != RET_ID).then_some(StubId(id))
     }
 
-    /// The registered stub an `svc #imm` at `pc` is: only the SVC a stub
-    /// itself holds, at the start of its own slot. The immediate alone is
-    /// not enough, because the guest can execute an `svc` with any
-    /// immediate anywhere in its own code.
+    /// The registered stub an `svc #imm` at `pc` is. The immediate alone is not
+    /// enough: the guest can execute any `svc` anywhere in its own code.
     #[inline]
     fn stub_for_svc(&self, pc: u64, imm: u32) -> Option<(StubId, &Entry)> {
         let id = self.slot_at(pc)?;
@@ -433,11 +400,9 @@ impl Runtime {
         Some((id, self.entry(id)?))
     }
 
-    /// Installs the handler for raw `svc #0`: the guest's own Linux syscall
-    /// instruction (any SVC outside the stub page), x8 the arm64 number, x0..x5 the arguments. The handler
-    /// leaves the kernel's answer in x0 (a negative errno on failure, errno
-    /// itself untouched), and execution continues at the next instruction,
-    /// as it does after a real syscall. Once per runtime.
+    /// Installs the handler for raw `svc #0` (any SVC outside the stub page): x8 is
+    /// the arm64 number, x0..x5 the arguments. It leaves the kernel's answer in x0
+    /// (a negative errno on failure, `errno` untouched). Once per runtime.
     pub fn set_syscall_handler(&self, handler: Handler) {
         let e = Entry { name: "svc #0".into(), handler };
         if self.syscall.set(e).is_err() {
@@ -634,12 +599,9 @@ struct Shared {
 static INVALIDATIONS: AtomicU64 = AtomicU64::new(0);
 
 impl JitBox {
-    /// Into translated code: before `cg_jit_run` and on leaving a callback.
-    /// Both are followed by a check of the Jit's halt flag before any
-    /// translated block runs -- `Run` performs requested invalidations on
-    /// entry, and every callback the translator emits (SVC, exception, cache
-    /// operation, fallback) ends its block with `CheckHalt` or a return to
-    /// the dispatcher, which checks it too.
+    /// Into translated code: before `cg_jit_run` and on leaving a callback. Both are
+    /// followed by a check of the halt flag before any translated block runs, so a
+    /// requested invalidation is seen first.
     #[inline]
     fn enter(&self) {
         let s = &self.shared.state;
@@ -678,10 +640,9 @@ struct Live {
     tid: i32,
 }
 
-// SAFETY: `raw` is only used under the LIVE lock, through dynarmic's
-// `InvalidateCacheRange`, which takes the Jit's own invalidation mutex and
-// sets its halt flag atomically -- the call dynarmic's users make on other
-// cores' Jits (yuzu, for one). The Jit is removed from LIVE before it is
+// SAFETY: `raw` is only used under the LIVE lock, for invalidate and halt, which
+// dynarmic guards with the Jit's invalidation mutex and an atomic flag, so they
+// are safe on another thread's Jit. The Jit is removed from LIVE before it is
 // freed.
 unsafe impl Send for Live {}
 
@@ -761,10 +722,9 @@ extern "C" fn on_svc(user: *mut c_void, jit: *mut CgJit, imm: u32) {
         unsafe { cg_jit_halt(jit, HALT_RETURNED) };
         return;
     }
-    // A stub is found from where the SVC is, not from its immediate alone:
-    // an `svc #n` anywhere outside the stub page is the guest's own system
-    // call, whatever `n` is, as it is to arm64 Linux, which ignores the
-    // immediate. So no instruction the engine holds can reach a handler.
+    // Found from where the SVC is, not from its immediate alone: an `svc #n` outside
+    // the stub page is the guest's own system call, so no instruction the engine
+    // holds can reach a handler.
     let (id, entry): (u32, &Entry) = match jb.rt.stub_for_svc(pc, imm) {
         Some((id, e)) => (id.0, e),
         None if (jb.rt.stubs.addr()..jb.rt.stubs.addr() + jb.rt.stubs.len() as u64).contains(&pc) => {
@@ -775,11 +735,10 @@ extern "C" fn on_svc(user: *mut c_void, jit: *mut CgJit, imm: u32) {
             None => return jb.fault(Fault::Syscall { pc }),
         },
     };
-    // Past the guard the guest would fault inside translated code, with no
-    // guest PC to name; this catches the usual cause, runaway recursion
-    // through a call, while there is still stack to say so. Only on the
-    // thread's own stack: the engine also runs on stacks it maps itself
-    // (fibers), whose extent nothing here knows.
+    // Past the guard the guest faults inside translated code with no guest PC to
+    // name; this catches runaway recursion while there is still stack to say so.
+    // Only on the thread's own stack: the engine also runs on fiber stacks of
+    // unknown extent.
     // SAFETY: inside this Jit's own callback.
     let sp = unsafe { cg_jit_get_sp(jit) };
     if sp < jb.stack_low + (64 << 10) && sp + (64 << 10) >= jb.stack_low {
@@ -834,14 +793,10 @@ extern "C" fn on_exception(user: *mut c_void, _jit: *mut CgJit, pc: u64, kind: u
     let jb = unsafe { &*(user as *const JitBox) };
     let _out = InCallback::new(jb);
     let kind = Exception::from_raw(kind);
-    // The hints. This dynarmic raises them whatever `hook_hint_instructions`
-    // says -- `a64_interface.cpp` builds its TranslationOptions without that
-    // field, whose default there is true -- so a WFE in a contended guest
-    // spinlock stopped the process (M7: a thread's key destructor at exit,
-    // one run in about a dozen). Architecturally WFE may complete at once and
-    // YIELD, SEV and SEVL have no effect a single core can observe, so each
-    // completes here; the translator has already set the PC past it. WFE
-    // gives up the host CPU, since the guest only reaches it while waiting.
+    // The hints. This dynarmic raises them whatever `hook_hint_instructions` says
+    // (`a64_interface.cpp` does not pass it on), so a WFE in a contended guest
+    // spinlock would stop the process. Each may simply complete, and the PC is
+    // already past it. WFE gives up the host CPU, since the guest is waiting.
     match kind {
         Exception::WaitForEvent => return std::thread::yield_now(),
         Exception::Yield => return std::hint::spin_loop(),
@@ -851,12 +806,10 @@ extern "C" fn on_exception(user: *mut c_void, _jit: *mut CgJit, pc: u64, kind: u
     jb.fault(Fault::Exception { pc, kind });
 }
 
-/// The virtual counter, CNTVCT_EL0, which dynarmic does not model (design
-/// §1.3: 11 sites in the engine). It reads the same clock as the physical
-/// counter dynarmic does model (`GetCNTPCT` in `native/shim.cpp`), at the
-/// same 600 MHz dynarmic reports as CNTFRQ_EL0, with a virtual offset of
-/// zero, as Linux sets it. This is CPU emulation of a register the guest
-/// reads, not a change to anything it executes (design §7).
+/// CNTVCT_EL0, which dynarmic does not model: the same clock as its CNTPCT
+/// (`GetCNTPCT` in `native/shim.cpp`) at its 600 MHz CNTFRQ_EL0, with a virtual
+/// offset of zero, as Linux sets it. Emulating a register the guest reads changes
+/// nothing it executes (design §7).
 fn cntvct() -> u64 {
     let mut ts = [0i64; 2];
     extern "C" {
@@ -906,30 +859,22 @@ extern "C" fn on_icache(user: *mut c_void, _jit: *mut CgJit, op: u32, va: u64) {
 /// to reach a halt check before it gives up and says so.
 const INVALIDATE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Drops every Jit's translations of guest code overlapping `ranges`
-/// (`[start, end)` each), and returns once none of them can execute one.
-/// Callers hold `code`'s lock, so there is one of these at a time.
+/// Drops every Jit's translations of guest code overlapping `ranges` (`[start,
+/// end)` each) and returns once none can execute one. Callers hold `code`'s lock,
+/// so only one of these runs at a time.
 ///
-/// dynarmic's `InvalidateCacheRange` only records the range and sets the
-/// Jit's halt flag; the Jit performs it on its own thread, on entering
-/// `Run` or on leaving it. Recording is safe from any thread, and is the
-/// call dynarmic's users make on other cores' Jits. A Jit that is stopped,
-/// or inside a callback -- the caller's own is inside the stub that called
-/// here -- checks the flag before it runs another translated block. One
-/// executing translated code right now may not, for a while: a return (the
-/// return stack) and an indirect branch (the fast dispatch table) go
-/// straight to cached code without checking it, so until it reaches a
-/// direct branch or a callback it could still jump into a stale block. Each
-/// of those is waited for, until it leaves translated code or enters `Run`
-/// having read this request's number, which was published after the ranges
-/// were recorded. The flag is set again after publishing, so a Jit that
-/// took the first one and re-entered before the number was out leaves
-/// again and reads it.
+/// `InvalidateCacheRange` only records the range and sets the halt flag; the Jit
+/// performs it on entering or leaving `Run`. A stopped Jit, or one in a
+/// callback, checks the flag before its next block. One running translated code
+/// may not for a while, because returns and indirect branches jump to cached
+/// blocks unchecked. So each of those is waited for, until it leaves translated
+/// code or enters `Run` having read this request's number. The number is
+/// published after the ranges, and the flag set again after it, so a Jit that
+/// re-entered too early leaves again.
 ///
-/// Reading a Jit's state after setting its flag is a store-then-load on
-/// each side, which x86 may reorder; `membarrier` puts a full barrier on
-/// every thread of the process between the two, so the hot path pays only
-/// two plain stores per callback.
+/// Reading a Jit's state after setting its flag is a store-then-load on both
+/// sides, which x86 may reorder; `membarrier` puts the barrier on every thread,
+/// leaving the hot path two plain stores per callback.
 pub(crate) fn invalidate_everywhere(ranges: &[(u64, u64)]) -> Result<Invalidated, String> {
     let mut done = Invalidated::default();
     if ranges.is_empty() {
@@ -1096,9 +1041,8 @@ impl GuestThread {
     fn new(rt: Arc<Runtime>) -> Box<GuestThread> {
         let mut tls = vec![0u64; crate::keys::TLS_WORDS].into_boxed_slice();
         tls[5] = rt.opts.stack_guard;
-        // bionic's TLS_SLOT_THREAD_ID holds the thread's pthread_internal_t.
-        // There is none for a guest thread; the host pthread_t is the one
-        // identity it has, and it is at least unique and stable.
+        // bionic's TLS_SLOT_THREAD_ID holds a pthread_internal_t. A guest thread has
+        // none; the host pthread_t is at least unique and stable.
         tls[1] = pthread_self();
         let tpidr = Box::new(tls.as_mut_ptr() as u64);
         let stack = match NEXT_STACK.with(|s| s.take()) {

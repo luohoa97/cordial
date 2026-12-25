@@ -1,8 +1,7 @@
 // The engine's cookie jar, and the persisting Cordial has to do for it.
 //
-// **The engine never writes its cookies to disk.** It holds them in memory and
-// expects the app's Java side to persist them, so without this a sign-in is lost
-// on restart. No shutdown path can flush a file that is never written.
+// **The engine never writes its cookies to disk.** It expects the app's Java
+// side to persist them, so without this a sign-in is lost on restart.
 //
 // Three natives, from the dex and confirmed exported:
 //
@@ -14,9 +13,8 @@
 // The exported `JNICookieManager_*` family is dead: no dex file names the class.
 //
 // **Nothing in this file logs, prints or traces a cookie value**, at any
-// verbosity. `onSetCookie`'s first argument goes straight back to the engine's
-// jar. Only the *host* of the URL leaves this file, extracted first, because the
-// query can carry a one-time ticket.
+// verbosity. Only the URL's *host* leaves this file, since the query can carry a
+// one-time ticket.
 
 #include <jnivm.h>
 
@@ -42,25 +40,16 @@ static auto to_jni(jnivm::ENV* env, const std::shared_ptr<T>& p) {
 
 namespace {
 
-/// Where an observed host is handed to the Rust store. Null until
-/// `cordial_cookies_set_host_sink` installs one, which is the state a run with
-/// cookie persistence switched off stays in — the class is still registered so
-/// the engine's callback resolves, but nothing is recorded.
+/// Where an observed host is handed to the Rust store. Null when cookie
+/// persistence is off; the class is still registered.
 void (*g_host_sink)(const char*) = nullptr;
 
-/// The handler object the engine holds. Kept alive here for the life of the
-/// process on purpose: the engine stores the reference and calls back into it
-/// from its own HTTP thread whenever a response carries `Set-Cookie`, which is
-/// long after the registering call has returned and every local frame that
-/// might otherwise have owned it has gone.
+/// The handler object the engine holds, kept alive for the process: it calls
+/// back from its HTTP thread long after registering returned.
 std::shared_ptr<Object> g_handler;
 
-/// The host out of a URL, and nothing else.
-///
-/// Deliberately not a URL parser. Everything after the authority is dropped
-/// without being examined, because a Roblox URL's query string can carry a
-/// one-time authentication ticket and this value's whole purpose is to be
-/// recorded somewhere Cordial can see it later.
+/// The host out of a URL. Not a parser: the rest is dropped unexamined, since a
+/// Roblox query can carry a one-time ticket and this value gets recorded.
 std::string host_of(const std::string& url) {
     auto start = url.find("://");
     start = (start == std::string::npos) ? 0 : start + 3;
@@ -91,26 +80,16 @@ void sync_cookies() {
 
 /// `com.roblox.universalapp.cookie.JNICookieProtocol$OnSetCookieHandler`
 ///
-/// The interface the engine calls back through. The `$` is not decoration —
-/// the dex declares this as a nested interface of `JNICookieProtocol`, and
-/// libjnivm matches on the exact binary name, so registering the top-level
-/// spelling would leave the engine holding an object whose method never
-/// resolves. That failure is silent and looks precisely like cookies simply
-/// not arriving.
+/// libjnivm matches the exact binary name, `$` included; the top-level spelling
+/// would fail silently and look like cookies not arriving.
 class OnSetCookieHandler : public Object {
 public:
     /// `onSetCookie([Ljava/lang/String;Ljava/lang/String;)V`
     ///
-    /// The cookies argument is the live session and is deliberately never
-    /// read. The engine already holds these in its own jar — this callback is
-    /// a notification that the jar changed, not the only copy of it — so the
-    /// useful thing to take is which host changed, and to read the jar back
-    /// properly through `nativeGetCookiesForDomain` at a moment of our own
-    /// choosing rather than reassembling it from `Set-Cookie` headers here.
-    ///
-    /// Reading it back rather than parsing it here also avoids calling into
-    /// the engine from inside the engine's own callback, on its own HTTP
-    /// thread.
+    /// The cookies argument is the live session and is never read. Only the host
+    /// is taken, and the jar is read back later through
+    /// `nativeGetCookiesForDomain`, which also avoids calling into the engine
+    /// from inside its own callback on its HTTP thread.
     static void onSetCookie(ENV*, Object*, std::shared_ptr<jnivm::Array<String>>,
                             std::shared_ptr<String> url) {
         if (!g_host_sink || !url) {
@@ -145,22 +124,15 @@ void register_cookie_classes(jnivm::ENV* env) {
 extern "C" {
 
 /// Install the sink observed hosts are reported to, or clear it with null.
-///
-/// Separate from registration so that the control run — same binary, cookie
-/// persistence switched off — differs in exactly one thing: whether anything
-/// is listening. The class stays registered either way, so a difference in
-/// behaviour cannot be confused with the engine failing to resolve the
-/// callback.
+/// Separate from registration so the control run differs only in whether
+/// anything listens, not in whether the callback resolves.
 void cordial_cookies_set_host_sink(void (*sink)(const char*)) {
     cordial::g_host_sink = sink;
 }
 
-/// `JNICookieProtocol.updateOnSetCookieHandler(OnSetCookieHandler)`.
-///
-/// Hands the engine an object to call when its jar changes. Verified firing
-/// four times in the Waydroid capture, on a *logged-out* cold start — the
-/// device and tracking cookies exercise the identical plumbing an auth cookie
-/// does, which is what makes this testable without an account.
+/// `JNICookieProtocol.updateOnSetCookieHandler(OnSetCookieHandler)`: hands the
+/// engine an object to call when its jar changes. It fires logged out too (four
+/// times in the Waydroid capture), so it is testable without an account.
 int cordial_cookies_register_handler(void* fn, char* err, size_t err_len) {
     using Call = void (*)(JNIEnv*, jobject, jobject);
     auto* env = cordial::process_env();
@@ -190,15 +162,12 @@ int cordial_cookies_register_handler(void* fn, char* err, size_t err_len) {
     }
 }
 
-/// A static native taking one `String` and returning one —
-/// `nativeGetCookiesForDomain` and `nativeGetCookiesInNetscapeFormat`.
+/// A static native taking one `String` and returning one
+/// (`nativeGetCookiesForDomain`, `nativeGetCookiesInNetscapeFormat`).
 ///
-/// Writes into a caller-supplied buffer and reports the length it wanted in
-/// `needed`. **Truncation is an error, not a short answer.** A cookie jar cut
-/// off mid-value would still parse as a list of cookies, and handing that back
-/// to the engine on the next launch is the "half-token that parses" failure —
-/// it presents as an invalid session rather than as a Cordial bug, which is
-/// the worst place for it to present.
+/// Writes into the caller's buffer and reports the length wanted in `needed`.
+/// **Truncation is an error**: a jar cut mid-value still parses, and restored it
+/// presents as an invalid session.
 int cordial_cookies_get_for_domain(void* fn, const char* class_name, const char* domain,
                                    char* out, size_t out_len, size_t* needed,
                                    char* err, size_t err_len) {

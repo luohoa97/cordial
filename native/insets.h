@@ -1,14 +1,12 @@
 #pragma once
 
-/// `androidx.core.graphics.Insets`, shared between the two files that need it.
+/// `androidx.core.graphics.Insets`, in a header so a hook can *return* it: a
+/// `shared_ptr<Object>` hook silently fails to bind to
+/// `()Landroidx/core/graphics/Insets;`.
 ///
-/// **It is in a header so a hook can *return* it.** libjnivm derives the JNI
-/// descriptor from the C++ signature, so a hook declared `shared_ptr<Object>`
-/// silently fails to bind to `()Landroidx/core/graphics/Insets;`.
-///
-/// Zero on every edge is the correct answer: Cordial's window has no system bars,
-/// cutout or gesture areas. The fields are registered too, because an unresolved
-/// field is not the same as one that reads zero.
+/// Zero on every edge is correct, Cordial's window having no system bars or
+/// cutout. The fields are registered too: an unresolved field is not one that
+/// reads zero.
 
 #include <jnivm.h>
 
@@ -25,23 +23,18 @@ public:
 
     static std::shared_ptr<Insets> Create(jnivm::ENV* env) {
         auto p = std::make_shared<Insets>();
-        // The same registration step every other class here performs on
-        // construction. Spelled out rather than calling the `to_jni` helper
-        // each .cpp defines privately: this header is included by both of
-        // them, and a third copy of a one-line template is worse than the
-        // call it wraps.
+        // Spelled out: each .cpp has a private `to_jni`, and a third copy is
+        // worse than the call.
         jnivm::JNITypes<std::shared_ptr<Insets>>::ToJNIType(env, p);
         return p;
     }
 
     /// Make the class known without hooking anything on it.
     ///
-    /// **Order matters.** `jni_shim.cpp` registers GameActivity before the
-    /// init-params classes, and libjnivm must resolve this class while deriving
-    /// `getWaterfallInsets`' descriptor. Without it, it throws across Rust's
-    /// `extern "C"` boundary and the process dies just after `JNI_OnLoad`, naming
-    /// no class. Separate from `Register` because the fields must be hooked
-    /// exactly once.
+    /// **Order matters.** `jni_shim.cpp` registers GameActivity first, and
+    /// deriving `getWaterfallInsets`' descriptor without this class throws across
+    /// Rust's `extern "C"`, killing the process after `JNI_OnLoad` with no class
+    /// named. Separate from `Register`, which must run exactly once.
     static void Declare(jnivm::ENV* env) {
         env->GetClass<Insets>("androidx/core/graphics/Insets");
     }

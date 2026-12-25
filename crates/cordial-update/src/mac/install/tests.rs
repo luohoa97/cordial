@@ -4,14 +4,8 @@
 
 use super::*;
 use crate::provider::Cancel;
+use crate::scratch;
 use std::io::Write;
-
-fn tmp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("cordial-mac-install-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 
 fn zip_with(path: &Path, files: &[(&str, &[u8])]) {
     let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
@@ -24,9 +18,17 @@ fn zip_with(path: &Path, files: &[(&str, &[u8])]) {
 
 const UPLOAD: &str = "version-0123456789abcdef";
 
+/// Unlocks and then closes. Closing alone is not enough to assert on: another
+/// test starting a process holds a copy of the descriptor until it execs, and
+/// the lock lasts as long as any copy, so `remove` straight afterwards was
+/// refused now and then. The launcher must not unlock, see [`hold_in_use`].
+fn release(held: std::fs::File) {
+    drop(crate::store::Held(held));
+}
+
 #[test]
 fn a_key_that_is_not_a_cdn_build_name_is_never_joined_to_a_path() {
-    let root = tmp("badkey");
+    let root = scratch("badkey");
     for bad in ["../x", "version-", "version-zz", "x/y", ""] {
         assert!(
             matches!(
@@ -42,7 +44,7 @@ fn a_key_that_is_not_a_cdn_build_name_is_never_joined_to_a_path() {
 
 #[test]
 fn an_unsigned_executable_is_refused_and_nothing_is_left_installed() {
-    let root = tmp("unsigned");
+    let root = scratch("unsigned");
     let zip = root.join("p.zip");
     zip_with(&zip, &[("RobloxPlayer.app/Contents/MacOS/RobloxPlayer", b"not a mach-o at all")]);
     let err = install_archive(&root, UPLOAD, &zip, &Trust::ROBLOX).unwrap_err();
@@ -55,7 +57,7 @@ fn an_unsigned_executable_is_refused_and_nothing_is_left_installed() {
 
 #[test]
 fn a_bundle_without_the_executable_is_refused_by_name() {
-    let root = tmp("noexe");
+    let root = scratch("noexe");
     let zip = root.join("p.zip");
     zip_with(&zip, &[("RobloxPlayer.app/Contents/Info.plist", b"<plist/>")]);
     assert!(matches!(install_archive(&root, UPLOAD, &zip, &Trust::ROBLOX), Err(InstallError::NoExecutable)));
@@ -64,7 +66,7 @@ fn a_bundle_without_the_executable_is_refused_by_name() {
 
 #[test]
 fn a_failed_install_does_not_leave_an_earlier_marker_standing() {
-    let root = tmp("stale");
+    let root = scratch("stale");
     let dir = root.join(UPLOAD);
     std::fs::create_dir_all(dir.join(APP_NAME).join("Contents/MacOS")).unwrap();
     std::fs::write(dir.join(APP_NAME).join(EXECUTABLE), b"x").unwrap();
@@ -106,7 +108,7 @@ fn live_install_keeps_a_verified_build_and_reuses_it() {
 
 #[test]
 fn a_second_download_is_refused_while_one_runs() {
-    let root = tmp("busy");
+    let root = scratch("busy");
     let version = ClientVersion { version: "0.1".into(), upload: UPLOAD.into() };
     // Stopped already, so that nothing here can reach the network.
     let cancel = Cancel::new();
@@ -129,7 +131,7 @@ fn fake_kept(root: &Path, upload: &str) {
 
 #[test]
 fn playable_follows_the_pin_and_falls_back_to_the_newest_kept() {
-    let root = tmp("playable");
+    let root = scratch("playable");
     let (old, new) = ("version-aaaaaaaaaaaaaaaa", "version-bbbbbbbbbbbbbbbb");
     fake_kept(&root, old);
     // Distinct filed times: `kept` orders by directory mtime.
@@ -142,12 +144,12 @@ fn playable_follows_the_pin_and_falls_back_to_the_newest_kept() {
         Some(new),
         "a pin that is gone follows Latest"
     );
-    assert_eq!(playable(&tmp("empty"), Some(old)), None);
+    assert_eq!(playable(&scratch("empty"), Some(old)), None);
 }
 
 #[test]
 fn a_build_in_use_is_not_removed_and_playing_one_does_not_make_it_the_newest() {
-    let root = tmp("in-use");
+    let root = scratch("in-use");
     let (old, new) = ("version-aaaaaaaaaaaaaaaa", "version-bbbbbbbbbbbbbbbb");
     fake_kept(&root, old);
     std::thread::sleep(std::time::Duration::from_millis(30));
@@ -157,19 +159,19 @@ fn a_build_in_use_is_not_removed_and_playing_one_does_not_make_it_the_newest() {
     let first = hold_in_use(&app).unwrap();
     let second = hold_in_use(&app).expect("two clients may run one build");
     assert_eq!(kept(&root), [old, new], "holding a build does not refile it");
-    drop(first);
+    release(first);
     let refused = remove(&root, old).unwrap_err();
     assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock, "{refused}");
     assert!(app.join(EXECUTABLE).is_file(), "nothing was deleted");
     remove(&root, new).expect("another build is not in use");
-    drop(second);
+    release(second);
     remove(&root, old).expect("nobody runs it now");
     assert!(kept(&root).is_empty());
 }
 
 #[test]
 fn a_damaged_build_is_downloaded_again_unless_a_client_runs_it() {
-    let root = tmp("damaged");
+    let root = scratch("damaged");
     fake_kept(&root, UPLOAD);
     let version = ClientVersion { version: "0.1".into(), upload: UPLOAD.into() };
     // Stopped already, so that reaching the download is all this can do.
@@ -179,7 +181,7 @@ fn a_damaged_build_is_downloaded_again_unless_a_client_runs_it() {
     let held = hold_in_use(&app).unwrap();
     let refused = install_player(&root, &version, &cancel, &mut |_, _| {}).unwrap_err();
     assert!(refused.to_string().contains("running in a client"), "{refused}");
-    drop(held);
+    release(held);
     let asked = install_player(&root, &version, &cancel, &mut |_, _| {}).unwrap_err();
     assert!(matches!(asked, InstallError::Fetch(Unreachable::Cancelled)), "{asked}");
     assert!(installed_app(&root, UPLOAD).is_some(), "a download that did not happen takes nothing away");
@@ -188,7 +190,7 @@ fn a_damaged_build_is_downloaded_again_unless_a_client_runs_it() {
 
 #[test]
 fn a_build_started_during_its_repair_download_stays_listed() {
-    let root = tmp("repair-started");
+    let root = scratch("repair-started");
     fake_kept(&root, UPLOAD);
     let zip = root.join("p.zip");
     zip_with(&zip, &[("RobloxPlayer.app/Contents/MacOS/RobloxPlayer", b"bad")]);

@@ -1,12 +1,7 @@
-//! Settings → VR: Play in VR, the Quest build and the OpenXR runtime.
-//!
-//! The launcher carries only the Play button, so this page is where VR is
-//! started from (ADR-053, decision 7). Below the button, two groups for the two
-//! things "Play in VR" needs that a user supplies. The Quest build comes from the user's own headset -- Cordial
-//! ships no Roblox code and downloads no Quest build from anywhere -- either
-//! as an APK file they already have or pulled over `adb`. The runtime is
-//! chosen here and handed to one launch at a time; the system's active runtime
-//! is read and never written.
+//! Settings → VR, where VR is started from (ADR-053, decision 7): Play in VR,
+//! the Quest build (from the user's own headset or APK; Cordial ships and
+//! downloads none) and the OpenXR runtime, chosen per launch and never written
+//! to the system.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -44,13 +39,9 @@ pub fn build_vr_page(
     let (runtime_group, fill_runtimes) = build_runtime_group(parent, config.clone(), config_path, refresh_play.clone());
     page.add(&runtime_group);
 
-    // **The machine scan runs on a worker, not while Settings is built.** It
-    // asks `flatpak info` where WiVRn lives, a subprocess that takes anywhere
-    // from nothing to seconds, and it ran on the GTK thread every time the
-    // dialog was built, so opening Settings hung for as long as Flatpak took.
-    // Nothing on this page may look at `Places` before this has answered: the
-    // answer is cached per process, and a GTK-thread call that arrived first
-    // would block on that cache while the worker was still filling it.
+    // The machine scan runs on a worker: it asks `flatpak info`, which can take
+    // seconds. Nothing on this page may read `Places` before it answers, or a
+    // GTK-thread call blocks on the per-process cache the worker is filling.
     let setting = config.borrow().vr_openxr_runtime.clone();
     crate::updater::on_worker_reporting(
         move |_: &dyn Fn(())| {
@@ -66,14 +57,9 @@ pub fn build_vr_page(
     page
 }
 
-/// "Play in VR", with the reason under it when it cannot start.
-///
-/// A row with the sentence on screen rather than a bare insensitive button,
-/// because an unavailable control that cannot say why is the failure
-/// `settings::detail` exists to avoid. The returned closure re-reads the
-/// Quest build, the runtime and WiVRn's server; the other groups call it after
-/// they change one of those, so the button never describes a page that has
-/// since moved on.
+/// "Play in VR" with the reason under it when it cannot start. The returned
+/// closure re-reads the build, runtime and WiVRn server; groups call it after
+/// changing one.
 fn build_play_group(
     dialog: &adw::PreferencesDialog,
     parent: &gtk::Window,
@@ -90,10 +76,8 @@ fn build_play_group(
         let dialog = dialog.clone();
         let parent = parent.clone();
         button.connect_clicked(move |_| {
-            // Closed first: the launch reports its failures as toasts and
-            // alerts on the main window, which a Settings dialog would cover.
-            // The same action the launcher button called, so there is still
-            // one launch path (`win.launch-vr`).
+            // Closed first: launch failures show on the main window.
+            // `win.launch-vr` stays the one launch path.
             dialog.close();
             let _ = parent.activate_action("win.launch-vr", None);
         });
@@ -153,11 +137,8 @@ fn build_quest_group(
     let status = adw::ActionRow::builder().title("Quest build").subtitle(quest_status()).build();
     group.add(&status);
 
-    // First and recommended: the steps that copy it off the headset, which is
-    // where the user's own copy is.
-    // The same steps update it. Roblox stops accepting an old build after it
-    // updates, and the fix is always the same: update on the headset, copy
-    // again. Said here because no signal for it reaches Cordial (ADR-053).
+    // First and recommended. The same steps update it: Roblox stops accepting
+    // an old build, and no signal for that reaches Cordial (ADR-053).
     let pull = adw::ActionRow::builder()
         .title("Get It from Your Quest")
         .subtitle(if quest::current().is_some() {
@@ -384,9 +365,7 @@ fn build_runtime_group(
             let refresh_play = refresh_play.clone();
             choose_file(&parent, "Choose an OpenXR runtime manifest", false, move |path| {
                 let path = path.display().to_string();
-                // Rebuilt rather than patched: the list is short, and one
-                // construction site cannot disagree with itself. The ids go
-                // first, so the selection handler that `set_model` and
+                // Ids first, so the selection handler that `set_model` and
                 // `set_selected` fire reads the new list.
                 let options = choices(Some(&path), &vr::Places::of_this_machine());
                 *ids.borrow_mut() = options.iter().map(|(_, id)| id.clone()).collect();

@@ -1,22 +1,11 @@
-//! Optional logging wrappers around the libc calls that reveal what Roblox is
-//! trying to do.
+//! Optional logging wrappers around libc calls, to see what Roblox is trying to
+//! do, in order. Enabled with `CORDIAL_TRACE=1`.
 //!
-//! There is no `strace` in the target environment and the process has no frame
-//! pointers, so an unwound backtrace past the innermost frame is guesswork.
-//! Cordial owns the symbol table, though, which means any import can be
-//! intercepted. That is a better instrument than a debugger here: it says what
-//! was called, with what, in order.
-//!
-//! Enabled with `CORDIAL_TRACE=1`. Off by default, and **not merely because it
-//! is loud**: `open64`, `openat`, `prctl` and `syscall` are variadic, and these
-//! wrappers declare them with fixed arity. That is not ABI-safe — the callee
-//! reads `al` for the vector-register count and walks the register save area
-//! differently — and turning this on has been observed to make Roblox abort
-//! where it otherwise runs. Treat any behaviour seen under it as suspect until
-//! reproduced without it.
-//!
-//! `CORDIAL_ANDROID_TRACE=1` is the safe counterpart: the Android API has no
-//! variadic entry points, so wrapping it changes nothing.
+//! **Off by default, and not only for the noise**: `open64`, `openat`, `prctl`
+//! and `syscall` are variadic and are declared here with fixed arity, which is
+//! not ABI-safe and has made Roblox abort. Reproduce anything seen under it
+//! without it. `CORDIAL_ANDROID_TRACE=1` is the safe counterpart, since the
+//! Android API has no variadic entry points.
 
 use super::{cstr as s, die_with};
 use std::ffi::{c_char, c_int, c_long, c_void};
@@ -127,10 +116,8 @@ fn log_assert_report(tag: &str, cond: &str, msg: &str) -> String {
     format!("\n*** Roblox log-assert ***\n    tag:       {tag}\n    condition: {cond}\n    message:   {msg}")
 }
 
-// All three end in `super::die_with`, which prints, lists the stubs hit so far
-// and calls the host's `abort` through `std::process::abort` -- the same
-// `abort(3)` the extern declaration above reached, without an `unsafe` block to
-// say so.
+// All three end in `super::die_with`, which prints, lists the stubs hit and
+// aborts.
 
 extern "C" fn t_abort() -> ! {
     die_with(ABORT_REPORT)
@@ -210,10 +197,7 @@ mod tests {
 
     #[test]
     fn the_verbose_set_still_holds_the_variadic_wrappers_it_is_off_by_default_for() {
-        // `CORDIAL_TRACE=1` is unsafe because these are declared with fixed
-        // arity; if one were dropped from the table the warning in the module
-        // doc would be about nothing, and if one were converted this test is
-        // the prompt to reread it.
+        // These are the reason `CORDIAL_TRACE=1` is unsafe (module doc).
         let names: Vec<_> = verbose().into_iter().map(|(n, _)| n).collect();
         for variadic in ["open64", "openat", "prctl", "syscall"] {
             assert!(names.contains(&variadic), "{variadic}");

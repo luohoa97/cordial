@@ -304,6 +304,11 @@ web view is available to Cordial and is the better answer to
 "the communities view opens as a separate window", which
 [ADR-001](../adr/ADR-001-in-process-hooking.md) lists as a motivating gap.
 
+The window is an `AdwDialog` attached to the client rather than a toplevel: the
+engine exports `getHideHeaderKey`, `getShowDomainAsTitleKey` and
+`getBackButtonVisibleKey`, which is chrome for an in-app overlay, not for a
+browser window.
+
 A separate process becomes the right answer if WebKit's own crashes start taking
 the engine down with them. That is a measurement, not a prediction, and nothing
 here has measured it.

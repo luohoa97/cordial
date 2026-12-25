@@ -1,50 +1,18 @@
 //! What the arm64 guest's imports resolve to (docs/vr/dynarmic-design.md §2,
-//! §3.1): the table handed to the bionic linker when the Quest build's
-//! `libroblox.so` is linked into an x86-64 process for the translator to run.
+//! §3.1): the table handed to the bionic linker when the Quest build is linked
+//! into an x86-64 process for the translator.
 //!
 //! **Every function import resolves to a stub in `cordial-guest`'s stub page,
-//! never to a host function pointer.** The guest runs arm64 instructions; a
-//! host address handed to it would be jumped to as arm64 code by the
-//! translator, or, worse, called as x86 code by something that trusted the
-//! table. The linker enforces the same line from its side (`patches/0006`:
-//! a guest object binds only to libraries marked guest), so a symbol missing
-//! here fails the load by name rather than finding a host definition.
-//!
-//! What sits behind each stub is one of:
-//!
-//! * **a Cordial or host implementation**, reached through the generic
-//!   AAPCS64-to-SysV call builder, for a function whose signature is written
-//!   down in `FUNCS` below and whose arguments mean the same thing on both
-//!   sides. The implementation is whatever `symtab::build` picks for the
-//!   native x86-64 path, so the guest and the native engine get the same
-//!   answer. The table is deliberately a vetted list and not "everything
-//!   Cordial implements": `stat`, `sigaction`, `epoll_event` and the `O_*`
-//!   flags are laid out or numbered differently on arm64 (design §3.1), and a
-//!   Cordial implementation written for the x86-64 phone build would be
-//!   silently wrong there.
-//! * **a hand-written thunk**: from `cordial_guest::thunks` (printf-family
-//!   calls, `qsort`, `pthread_create`), or from `guest_libc`, for the calls
-//!   the M3 constructors and `JNI_OnLoad` reached that need more than a
-//!   register move -- the CPU's hwcaps, guest callbacks, the linker's own
-//!   `dl*`, bionic's locale model, `va_list`, scanf, arm64's `struct stat`
-//!   and `O_*` numbers, syscall numbering, and executable mappings.
-//! * **the host's OpenXR loader**, for the guest's `libopenxr_loader.so`,
-//!   which is never loaded itself (§2): `guest_xr` bridges each command to
-//!   `libopenxr_loader.so.1` and on to the runtime it selects (M6).
-//! * **Cordial's AAudio**, for the guest's `libaaudio.so`, which the engine
-//!   `dlopen`s rather than imports: `guest_audio` forwards each entry point
-//!   and hands the data and error callbacks to the host as host entries.
-//! * **the Meta platform loader's honest failure**, for the guest's
-//!   `libovrplatformloader.so`: `guest_ovr` answers each `ovr_*` name as a
-//!   host with no Meta platform services, every request failing through the
-//!   message queue.
-//! * **a stop.** Everything else is registered as a stub that halts the guest with a
-//!   `Fault` naming the function and saying what is missing. It never
-//!   returns a made-up value. Calling one is where the next piece of work is.
-//!
-//! Data imports get host storage, which works because guest and host
-//! addresses are the same (§2), and only where the layout is the one bionic
-//! has on arm64. See `data_answer`.
+//! never to a host pointer**, which would be run as arm64 code; the linker
+//! enforces it too (`patches/0006`). Behind a stub is the native path's
+//! implementation reached through the AAPCS64 call builder (only for signatures
+//! vetted in `FUNCS`, since arm64 lays out `stat`, `sigaction`, `epoll_event` and
+//! the `O_*` flags differently), a hand-written thunk (`guest_libc`,
+//! `cordial_guest::thunks`), the host's OpenXR loader (`guest_xr`), Cordial's
+//! AAudio (`guest_audio`), Meta's platform failing honestly (`guest_ovr`), or
+//! **a stop** that halts with a `Fault` naming the function, never a made-up
+//! value. Data imports get host storage, only where bionic's arm64 layout
+//! matches (`data_answer`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_char, c_void};
@@ -124,18 +92,10 @@ impl GuestTable {
 
 use Ty::{Ptr, F32, F64, I32, I64, U32, U64};
 
-/// Functions the generic call builder can reach, with their C signatures.
-///
-/// A name belongs here only when every argument is a scalar or a pointer to
-/// memory laid out identically for arm64 bionic and for the implementation
-/// that answers it: byte strings, `timespec`/`timeval`/`tm`, bionic's LP64
-/// pthread types (the same on arm64 and x86-64, which is why the native
-/// path's answer is the guest's too), and `FILE*` values the guest only ever
-/// passes back. `CORDIAL_ONLY` narrows that to Cordial's own translation
-/// where the host's constants differ from bionic's.
-///
-/// The return types are what the callee writes; narrow integers are extended
-/// by the call builder either way.
+/// Functions the generic call builder can reach, with their C signatures. A name
+/// belongs here only when every argument is a scalar or a pointer to memory laid
+/// out identically for arm64 bionic and the implementation answering it.
+/// `CORDIAL_ONLY` narrows that where the host's constants differ.
 #[rustfmt::skip]
 const FUNCS: &[(&str, &[Ty], Ret)] = &[
     // libm. Scalars only, or out-pointers to plain floats and ints.
@@ -353,10 +313,9 @@ const FUNCS: &[(&str, &[Ty], Ret)] = &[
     // callbacks are wrapped when registered (`guest_sys`, `ALooper_addFd`).
     ("ALooper_pollOnce", &[I32, Ptr, Ptr, Ptr], Ret::Int(I32)),
 
-    // M4. Cordial's semaphores wrap bionic's 16-byte sem_t, the same size on
-    // arm64 (`bionic/pthread.rs`); epoll's descriptors take flags whose
-    // numbers are the same (EPOLL_CLOEXEC is O_CLOEXEC on both); the
-    // attr getters read an attr the host filled (`guest_sys`).
+    // Cordial's semaphores wrap bionic's 16-byte sem_t, the same on arm64;
+    // EPOLL_CLOEXEC is the same on both; the attr getters read a host-filled
+    // attr (`guest_sys`).
     ("sem_init", &[Ptr, I32, U32], Ret::Int(I32)), ("sem_destroy", &[Ptr], Ret::Int(I32)),
     ("sem_post", &[Ptr], Ret::Int(I32)), ("sem_wait", &[Ptr], Ret::Int(I32)),
     ("sem_trywait", &[Ptr], Ret::Int(I32)),
@@ -366,10 +325,8 @@ const FUNCS: &[(&str, &[Ty], Ret)] = &[
     ("pthread_attr_getguardsize", &[Ptr, Ptr], Ret::Int(I32)),
 ];
 
-/// Where only Cordial's translation is right, because the host's own
-/// constants differ from bionic's: `AI_*`/`EAI_*` for the resolver, the
-/// `_SC_*` selectors for `sysconf`. Answered by the host, these would be a
-/// wrong answer rather than a missing one, so they stop instead.
+/// Where only Cordial's translation is right, because `AI_*`/`EAI_*` and `_SC_*`
+/// differ. The host's answer would be wrong rather than missing, so these stop.
 const CORDIAL_ONLY: &[&str] = &["getaddrinfo", "freeaddrinfo", "gai_strerror", "sysconf"];
 
 /// Why a function has no dispatch yet, by what is missing. The first match
@@ -424,11 +381,9 @@ fn stop(name: &str, why: String) -> Handler {
     Box::new(move |_| Err(Fault::Unsupported { thunk: name.clone(), why: why.clone() }))
 }
 
-/// `eglGetProcAddress(name)`: the native answer, which is a host function,
-/// handed to the guest as a stub whose signature comes from the generated
-/// table -- made once per name. A name the table does not cover gets null,
-/// which is what EGL returns for a function it does not have, and is said
-/// once on stderr: the guest would otherwise jump to x86 code.
+/// `eglGetProcAddress`: the native answer handed to the guest as a stub, made
+/// once per name. A name the generated table does not cover gets null, or the
+/// guest would jump to x86 code.
 fn egl_get_proc_address(native: usize) -> Handler {
     use std::sync::Mutex;
     static MADE: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
@@ -472,10 +427,8 @@ struct CStrPtr(*const c_char);
 // SAFETY: points at a 'static string literal and is never written.
 unsafe impl Sync for CStrPtr {}
 
-/// libmediandk's `AMEDIAFORMAT_KEY_*` are `const char*` variables. Their
-/// values are the keys `android.media.MediaFormat` documents, which is what
-/// the Quest's libmediandk holds. The native path has no data for these at
-/// all; it is not a precedent.
+/// libmediandk's `AMEDIAFORMAT_KEY_*` variables, valued as
+/// `android.media.MediaFormat` documents. The native path has no data for them.
 static AMEDIAFORMAT_KEYS: [(&str, CStrPtr); 10] = [
     ("AMEDIAFORMAT_KEY_MIME", CStrPtr(c"mime".as_ptr())),
     ("AMEDIAFORMAT_KEY_WIDTH", CStrPtr(c"width".as_ptr())),
@@ -489,25 +442,19 @@ static AMEDIAFORMAT_KEYS: [(&str, CStrPtr); 10] = [
     ("AMEDIAFORMAT_KEY_SAMPLE_RATE", CStrPtr(c"sample-rate".as_ptr())),
 ];
 
-/// Host storage for a data import, and what it is.
-///
-/// Only names whose layout is known to match bionic's on arm64 are answered;
-/// anything else is `None`, and the load fails naming it.
+/// Host storage for a data import, and what it is. Only names whose layout matches
+/// bionic's on arm64; `None` fails the load by name.
 fn data_answer(name: &str, native: Option<&(String, *mut c_void, Source)>) -> Option<(*mut c_void, String)> {
     if let Some((_, v)) = AMEDIAFORMAT_KEYS.iter().find(|(n, _)| *n == name) {
         return Some((v as *const CStrPtr as *mut c_void, "const char* to MediaFormat's key string".into()));
     }
     let what = match name {
-        // Cordial's own. `__sF` is three 152-byte legacy FILEs, which is
-        // sizeof(struct __sFILE) on every LP64 bionic; Cordial's FILE
-        // functions map them to the host's streams. The guard is one word;
-        // M3 must put the same value in each guest thread's TLS slot 5.
+        // Cordial's own. `__sF` is three 152-byte legacy FILEs; the guard word
+        // must also be in each guest thread's TLS slot 5.
         "__sF" => "Cordial's legacy __sF[3], LP64 layout",
         "__stack_chk_guard" => "Cordial's canary word",
-        // The host's own variables, each a pointer, an int, a long or a
-        // 16-byte in6_addr: the same on both sides. The functions that read
-        // or write them (getopt_long, tzset) run on the host too, so each
-        // pair stays consistent.
+        // Host variables, the same size on both sides, read and written by
+        // functions that also run on the host.
         "stdin" | "stdout" | "stderr" => "host FILE* variable",
         "environ" => "host char** variable",
         "optarg" | "optind" => "host getopt state",
@@ -521,13 +468,10 @@ fn data_answer(name: &str, native: Option<&(String, *mut c_void, Source)>) -> Op
     }
 }
 
-/// Builds the guest's table. `native` is the table the x86-64 path would
-/// use, and decides which implementation a dispatching stub calls;
-/// `imports` and `data` are the engine's own (`elf::undefined_symbols`,
-/// `elf::undefined_data_symbols`); `needed` its `DT_NEEDED` list, each of
-/// which is registered even when empty so the linker never goes looking for
-/// the real file; `omit` is left out entirely, which is the control that a
-/// missing stub fails the load by name.
+/// Builds the guest's table. `native` is the x86-64 path's, deciding which
+/// implementation a stub calls; `needed` libraries are registered even when empty
+/// so the linker never looks for the real file; `omit` is left out, the control
+/// that a missing stub fails the load by name.
 pub fn build(
     rt: &Arc<Runtime>,
     native: &SymbolTable,
@@ -604,13 +548,9 @@ pub fn build(
             Some((if name == "pthread_getspecific" { get } else { set }) as *mut c_void)
         } else {
             let (handler, answer, note) = function_handler(rt, &answers, name, native_answer, &funcs);
-            // A weak import is never given a stop stub. The engine tests its
-            // address, so a stub says the thing is there. Build 2.747 imports
-            // `__start_ls_rbx_dyninit1` and `__stop_...`, the bounds of a
-            // section it does not have: with stubs, JNI_OnLoad read the 16
-            // bytes between them as function pointers and called the stub's
-            // own `svc; ret` (#154). Left unregistered, both are null, as on
-            // the x86-64 path.
+            // A weak import gets no stop stub: the engine tests its address, so a
+            // stub says the thing is there, and JNI_OnLoad once called into the
+            // stub page through one (#154).
             if answer == Answer::Stop && *binding == Binding::Weak {
                 row.answer = Answer::WeakNull;
                 row.note = "weak, and nothing here provides it".into();
@@ -620,10 +560,8 @@ pub fn build(
             row.answer = answer;
             row.note = note;
             let stub = rt.register(name, handler);
-            // Short copies, fills and compares, and CLOCK_MONOTONIC from the
-            // counter, as guest code that falls back to the stub just
-            // registered for everything else (cordial-guest string.rs and
-            // clock.rs, M7).
+            // Short copies and CLOCK_MONOTONIC run as guest code that falls back
+            // to the stub just registered (cordial-guest string.rs, clock.rs).
             if crate::guest_libc::guest_string() && cordial_guest::STRING_FUNCTIONS.contains(&name.as_str()) {
                 row.note = format!("guest code up to 128 bytes, then {}", row.note);
                 rt.string_function(name, stub).map(|a| a as *mut c_void)
@@ -640,10 +578,8 @@ pub fn build(
         }
         table.rows.push(row);
     }
-    // Vulkan is not imported; the engine `dlopen`s it (§3.2, M5). The guest
-    // library exports what the native virtual one does, `vkGetInstanceProcAddr`
-    // alone, over the same Cordial implementation, so `VK_KHR_android_surface`,
-    // the swapchain's present mode and the capture keep working behind it.
+    // The engine `dlopen`s Vulkan. The guest library exports
+    // `vkGetInstanceProcAddr` alone, over the native path's implementation.
     let native_gipa = native
         .libraries
         .iter()
@@ -865,12 +801,8 @@ mod tests {
         }
     }
 
-    /// ADR-053's first condition, from the table's side: every address a
-    /// function import resolves to is one of the runtime's registered stubs,
-    /// so the guest can only ever reach a handler through Cordial's own stub
-    /// page. Run over every import the x86-64 engine has
-    /// (`docs/analysis/undefined-symbols.tsv`), every described signature,
-    /// and the OpenXR and Meta loaders' names, so each kind of answer is in it.
+    /// ADR-053's first condition: every function import resolves to a registered
+    /// stub, so the guest only reaches handlers through Cordial's stub page.
     #[test]
     fn every_function_import_resolves_to_a_registered_stub() {
         let tsv = include_str!("../../../docs/analysis/undefined-symbols.tsv");
@@ -903,10 +835,8 @@ mod tests {
         }
     }
 
-    /// A weak import nothing provides stays null, where a stop stub made
-    /// JNI_OnLoad branch into the stub page (#154); one with an answer keeps
-    /// it. An omitted import and a data import with no known layout are not
-    /// registered at all, which is what makes the link fail naming them.
+    /// A weak import nothing provides stays null (#154); an omitted or
+    /// unknown-layout import is not registered, so the link fails naming it.
     #[test]
     fn what_is_not_answered_is_not_registered() {
         let (_rt, t) = table_for(

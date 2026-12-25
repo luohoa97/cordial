@@ -1,20 +1,14 @@
 //! Open Sound System output, for machines with no sound daemon (ADR-023).
 //!
-//! `/dev/dsp` is a file: three `ioctl`s to agree a format, then `write()`. The
-//! device is **exclusive on most drivers**, so while Cordial holds it nothing else
-//! gets sound; that is why it is opt-in behind `CORDIAL_AUDIO_HOST=oss`.
+//! `/dev/dsp` is a file: three `ioctl`s, then `write()`. It is **exclusive on
+//! most drivers**, so it is opt-in behind `CORDIAL_AUDIO_HOST=oss`.
 //!
-//! ## The write is the clock
+//! `write()` blocking on a full buffer is the pacing. Everything reached from
+//! `fill_` obeys `pipewire_backend.h`'s realtime rule, and the buffer is sized
+//! once in `open`.
 //!
-//! `write()` blocking on a full buffer is the pacing, so the loop has no callback
-//! or sleep. Everything reachable from `fill_` obeys `pipewire_backend.h`'s
-//! realtime rule (no lock, no allocation, no logging), and the buffer is sized
-//! once in `open` for that reason.
-//!
-//! ## Format
-//!
-//! `AFMT_S16_NE` is the one format every implementation supports, so float frames
-//! are multiplied and clamped on the audio thread.
+//! `AFMT_S16_NE` is the one format every implementation supports, so float
+//! frames are multiplied and clamped on the audio thread.
 
 #include "pipewire_backend.h"
 #include "cordial_log.h"
@@ -96,10 +90,8 @@ void OssStream::writer() {
     while (!quit_.load(std::memory_order_relaxed)) {
         if (running_.load(std::memory_order_relaxed) && fill_) {
             if (!fill_(buffer_.data(), period_, user_)) {
-                // The engine asked to stop being pulled. Silence from here
-                // rather than a teardown, for the reason `set_running` gives:
-                // this may be reached from inside the engine's own callback and
-                // closing the device underneath it would deadlock.
+                // Silence, not teardown: this may be inside the engine's own
+                // callback, where closing the device deadlocks.
                 running_.store(false, std::memory_order_relaxed);
             }
         } else {
@@ -120,10 +112,8 @@ void OssStream::writer() {
             ssize_t wrote = ::write(fd_, out, left);
             if (wrote < 0) {
                 if (errno == EINTR) continue;
-                // Unlike ALSA there is no recover() to call: an OSS write that
-                // fails for anything but a signal has lost the device, and
-                // retrying into it would spin. Reported once, then the stream
-                // stops -- a gap that says so beats one that busy-loops.
+                // No recover() in OSS: anything but a signal means the device is
+                // lost, and retrying would spin. Report once and stop.
                 cordial_logf(CORDIAL_LOG_ERROR, "audio",
                     "write to %s failed: %s; the stream is stopping.",
                     device_path(), std::strerror(errno));
@@ -144,10 +134,8 @@ bool OssStream::open(uint32_t, bool, const char*, const char*, FillCallback cb, 
         return false;
     }
 
-    // **Order matters and is not arbitrary**: OSS requires format, then
-    // channels, then rate. Setting the rate first and the format after lets a
-    // driver reset the rate underneath you, which presents as audio at the
-    // wrong pitch rather than as an error.
+    // **OSS requires format, then channels, then rate**, or a driver may reset
+    // the rate and play at the wrong pitch.
     int fmt = AFMT_S16_NE;
     if (::ioctl(fd_, SNDCTL_DSP_SETFMT, &fmt) < 0 || fmt != AFMT_S16_NE) {
         cordial_logf(CORDIAL_LOG_WARN, "audio",
@@ -169,10 +157,8 @@ bool OssStream::open(uint32_t, bool, const char*, const char*, FillCallback cb, 
         return false;
     }
 
-    // **What came back, not what was asked for.** OSS negotiates by writing
-    // through its argument, so a driver that only does 44100 says so here and
-    // nowhere else. Reporting the requested rate instead is how a stream ends
-    // up playing at the wrong speed with nothing in the log.
+    // **What came back, not what was asked for**: OSS negotiates by writing
+    // through its argument.
     channels_ = static_cast<uint32_t>(ch);
     rate_ = static_cast<uint32_t>(rate);
     period_ = kPeriod;
@@ -207,15 +193,9 @@ void OssStream::close() {
 } // namespace
 
 bool oss_available() {
-    // Opening the device is the only thing that proves it is there and free.
-    // ADR-023 requires a probe this trustworthy because `supportsAAudio()` is a
-    // one-way door: a backend that says yes and then cannot open leaves the
-    // session silent with no fallback.
-    //
-    // **And on OSS the probe is more intrusive than elsewhere**, because the
-    // device is usually exclusive: this open briefly takes sound away from
-    // whatever holds it. Cached for that reason as much as for cost, and it is
-    // another reason this backend is only reached when asked for by name.
+    // Only opening proves the device is there and free, and `supportsAAudio()`
+    // is a one-way door (ADR-023). The open briefly takes sound from whatever
+    // holds an exclusive device, hence cached.
     static const bool ok = [] {
         int fd = ::open(device_path(), O_WRONLY | O_CLOEXEC);
         if (fd < 0) return false;

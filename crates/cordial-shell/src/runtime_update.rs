@@ -1,14 +1,9 @@
-//! Runtime updates under the same settings as Roblox builds.
-//!
-//! A runtime's own release (Rosemary today) follows `Auto update` and
-//! `Download on metered connection` through `updater::update_settings`, the
-//! policy Roblox builds use, so there is no second set of rules to keep in step:
-//! Manual never asks the network, Ask opens a dialog and waits, and Background
-//! installs only when the connection allows it. Nothing here swaps a runtime
-//! that the settings did not say may be swapped.
-//!
-//! The answer is kept per runtime for the process, so the launch check and the
-//! Version page's section show the same pending update.
+//! Runtime updates (Rosemary today) under the same settings as Roblox builds,
+//! through `updater::update_settings`: Manual never asks the network, Ask waits
+//! on a dialog, Background installs only when the connection allows. Nothing
+//! swaps a runtime those settings did not allow. The answer is kept for the
+//! process, so the launch check and the Version page show the same pending
+//! update.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

@@ -1,17 +1,13 @@
 //! Turning an index source into an install, without a second install path
 //! ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
 //!
-//! Given an index source ([`crate::source`]) and, if there is one, a key ([`crate::sign`]),
-//! this resolves the request ([`crate::resolve`]), fetches the archives the plan needs and
-//! installs each through [`crate::unpack::install`]. It never parses an archive, checks a path
-//! or writes a plugin file itself: that all stays in `unpack`, and no new extraction path
-//! belongs here.
+//! This resolves a request against an index ([`crate::resolve`]), fetches the archives the plan
+//! needs and hands each to [`crate::unpack::install`]. It never parses an archive, checks a path
+//! or writes a plugin file, and no new extraction path belongs here.
 //!
-//! ## Verification is required to install
-//!
-//! [`open`] parses an index with no key ([`Trust::Unconfigured`]) so a UI can show what a
-//! source offers. [`install`] refuses, before fetching a byte, an index opened without a
-//! verified signature: a content hash supplied by the same unverified index vouches for
+//! **Verification is required to install.** [`open`] parses an index with no key
+//! ([`Trust::Unconfigured`]) so a UI can browse it, and [`install`] refuses, before fetching a
+//! byte, one without a verified signature: a content hash from an unverified index vouches for
 //! nothing. See `crate::sign` for why no key is configured by default.
 
 use crate::capability::Capability;
@@ -28,11 +24,8 @@ use std::path::{Path, PathBuf};
 
 /// What to check an opened index's signature against, if anything.
 ///
-/// `Unconfigured` is the seam ADR-014 leaves open on purpose: Cordial ships no
-/// default key, because shipping one means picking whose index is trusted out
-/// of the box, and that is the hosting decision ADR-014 declines to make.
-/// Nothing upgrades an `Unconfigured` source into a trusted one by itself —
-/// see [`install`].
+/// Cordial ships no default key on purpose (ADR-014): that would pick whose index is trusted out
+/// of the box. Nothing upgrades `Unconfigured` to trusted; see [`install`].
 #[derive(Debug, Clone, Copy)]
 pub enum Trust<'a> {
     Unconfigured,
@@ -53,10 +46,8 @@ pub struct Opened {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenRefusal {
     Source(String),
-    /// A key was configured and the signature did not check out, or there was
-    /// none to check. Distinct from a plain source failure: this is the index
-    /// actively failing the one check that exists for it, not merely being
-    /// unreachable.
+    /// A key was configured and the signature did not check out, or there was none: the index
+    /// failing its check, not merely being unreachable.
     Signature(String),
     Parse(String),
 }
@@ -71,15 +62,9 @@ impl fmt::Display for OpenRefusal {
     }
 }
 
-/// Fetch an index from `source` and, when `trust` names a key, check its
-/// signature before a byte of it is parsed — the order [`sign::verify`]
-/// documents and ADR-014 specifies.
-///
-/// With [`Trust::Unconfigured`] the index is still parsed — with
-/// [`Index::parse_unverified`], named that way for the same reason it always
-/// has been — so a source can be *browsed* with no key at all. [`install`] is
-/// what refuses to act on the result; this function's job is only to say,
-/// truthfully, whether what it returns was checked.
+/// Fetch an index from `source` and, when `trust` names a key, check its signature before a byte
+/// of it is parsed (ADR-014). With [`Trust::Unconfigured`] it is parsed by
+/// [`Index::parse_unverified`] for browsing, and [`install`] refuses it.
 pub fn open(source: &dyn IndexSource, trust: Trust<'_>) -> Result<Opened, OpenRefusal> {
     let fetched = source.fetch_index().map_err(|e: SourceRefusal| OpenRefusal::Source(e.to_string()))?;
     match trust {
@@ -104,10 +89,7 @@ pub fn open(source: &dyn IndexSource, trust: Trust<'_>) -> Result<Opened, OpenRe
 /// Why a plan built from an opened index was not installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallRefusal {
-    /// [`open`] returned an index whose signature was never checked. Named
-    /// apart from every refusal below because this one is decided before
-    /// either of them is even reached — nothing is resolved and nothing is
-    /// fetched.
+    /// The index's signature was never checked. Decided before anything is resolved or fetched.
     Unverified,
     Resolve(ResolveRefusal),
     Fetch {
@@ -134,18 +116,12 @@ impl fmt::Display for InstallRefusal {
     }
 }
 
-/// Resolve `wanted` against `opened.index`, refuse anything the plan asks for
-/// that `granted` does not cover, fetch every step [`Plan::pending`] says is
-/// missing from `plugin_root`, and install each one with
-/// [`crate::unpack::install`] — never a second extraction path.
+/// Resolve `wanted` against `opened.index`, refuse anything the plan asks for that `granted` does
+/// not cover, then fetch and [`crate::unpack::install`] each step [`Plan::pending`] says is
+/// missing from `plugin_root`.
 ///
-/// `plugin_root` is the machine-wide plugin directory
-/// ([`crate::manifest::plugin_root`] in production), not anything scoped to a
-/// profile: installing is a machine-level act exactly as it already is for
-/// `install_local` (ADR-013's "installing is a machine-level act; approving
-/// is an account-level one"). This function grants nothing — the returned
-/// plugins are on disk and, per ADR-003, still hold no capabilities until a
-/// user approves them in some profile.
+/// `plugin_root` is machine-wide ([`crate::manifest::plugin_root`]), since installing is a
+/// machine-level act and approving an account-level one (ADR-013). Grants nothing.
 pub fn install(
     source: &dyn IndexSource,
     opened: &Opened,
@@ -178,16 +154,10 @@ fn installed_versions(root: &Path) -> BTreeMap<String, semver::Version> {
 mod tests {
     use super::*;
     use crate::registry::ContentHash;
+    use crate::scratch;
     use crate::sign::fixtures;
     use crate::source::LocalFileSource;
     use std::io;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-marketplace-test-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     fn tar_zst(manifest: &str) -> Vec<u8> {
         let mut b = tar::Builder::new(Vec::new());
@@ -207,10 +177,8 @@ mod tests {
 
     const MANIFEST: &str = r#"{"id":"demo","name":"Demo","version":"1.0.0","entry":"main.ts","capabilities":["log"]}"#;
 
-    /// A directory that is a complete, self-consistent local index: an
-    /// `index.json` naming one plugin, its archive at the matching content
-    /// hash, and — when `key` is given — a valid signature over the exact
-    /// index bytes.
+    /// A complete local index: `index.json` naming one plugin, its archive at the matching hash,
+    /// and with `key` a valid signature over the exact index bytes.
     fn built_source(tag: &str, key: Option<&fixtures::Keypair>) -> (PathBuf, LocalFileSource) {
         let dir = scratch(tag);
         std::fs::create_dir_all(dir.join("archives")).unwrap();
@@ -282,10 +250,8 @@ mod tests {
 
     #[test]
     fn install_refuses_an_unverified_index_before_fetching_or_unpacking_anything() {
-        // The refusal this whole module exists for: a real archive, a
-        // matching content hash, a satisfiable plan and a full grant are all
-        // present, and it still must not install, because nothing has
-        // checked that the index itself is what it claims to be.
+        // Archive, hash, plan and grant are all good, and it still must not install: nothing has
+        // checked the index itself.
         let (dir, source) = built_source("install-unverified", None);
         let opened = open(&source, Trust::Unconfigured).unwrap();
         let root = scratch("install-unverified-root");

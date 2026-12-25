@@ -1,17 +1,9 @@
-//! Where the socket lives, and how both sides reach it when the path is too
-//! long (spec sections 2 and 9).
-//!
-//! The launcher creates `<profile>/runtime/<session>/` with mode `0700`; the
-//! runtime listens on `ctl.sock` inside it and the launcher connects. A
-//! `sockaddr_un` holds 108 bytes including the NUL, and a profile directory
-//! under a Flatpak or beside a long `XDG_DATA_HOME` can use most of that before
-//! the session name is added, so a path that does not fit is reached through
-//! `/proc/self/fd/<dirfd>/ctl.sock` instead: open the directory, and name the
-//! socket relative to the descriptor. Both [`bind`] and [`connect`] do this
-//! themselves, because a listener that fell back and a launcher that did not
-//! would each be fine alone and unable to find one another.
-//!
-//! Only `std`, and nothing here is `unsafe`.
+//! Where the socket lives (spec sections 2 and 9). The launcher creates
+//! `<profile>/runtime/<session>/` with mode `0700`, the runtime listens on
+//! `ctl.sock` in it and the launcher connects. A `sockaddr_un` holds 108 bytes
+//! with the NUL, so a longer path is reached through
+//! `/proc/self/fd/<dirfd>/ctl.sock`. [`bind`] and [`connect`] both do this, or
+//! the two sides could not find each other.
 
 use std::fs::File;
 use std::io;
@@ -40,10 +32,8 @@ pub fn fits(path: &Path) -> bool {
     path.as_os_str().len() < SUN_PATH_LEN
 }
 
-/// A fresh session name: eight lowercase hex digits from the kernel's random
-/// source, falling back to the clock and process id if `/dev/urandom` cannot be
-/// read. Unguessable is not the property wanted, the directory is `0700` for
-/// that; distinct across the launches one profile will see is.
+/// A fresh session name, eight hex digits from `/dev/urandom`, or clock and pid.
+/// It needs to be distinct, not unguessable: the directory is `0700`.
 pub fn session_id() -> String {
     use std::io::Read;
     let mut raw = [0u8; 4];
@@ -63,20 +53,16 @@ pub fn is_session_id(name: &str) -> bool {
     name.len() == SESSION_LEN && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Create `dir` (and its parents) with mode `0700`, and narrow it if it already
-/// existed wider. The permission lives on the directory because a socket takes
-/// the process umask at `bind`, and a `chmod` after it leaves a window; making
-/// the path unreachable to anyone else first closes it.
+/// Create `dir` with mode `0700`, narrowing an existing one. The permission is on
+/// the directory because a socket takes the umask at `bind`, and a later
+/// `chmod` leaves a window.
 pub fn prepare_dir(dir: &Path) -> io::Result<()> {
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
 }
 
-/// Listen on `ctl.sock` in `session_dir`, replacing a stale socket file.
-///
-/// The caller owns the directory: a socket left by a runtime that was killed is
-/// removed here, which is only safe because the profile lock has already
-/// established that no other runtime owns it.
+/// Listen on `ctl.sock` in `session_dir`, removing a stale socket file. Safe only
+/// because the profile lock has established that no other runtime owns it.
 pub fn bind(session_dir: &Path) -> io::Result<UnixListener> {
     let path = socket_path(session_dir);
     let _ = std::fs::remove_file(&path);

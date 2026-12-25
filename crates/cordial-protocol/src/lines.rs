@@ -1,10 +1,6 @@
-//! A line reader with a ceiling.
-//!
-//! `BufRead::read_line` grows its buffer until it finds a newline, so a peer
-//! that sends noise without one makes the reader allocate for as long as the
-//! noise lasts. This reads at most [`MAX_LINE`] bytes of a line, and on
-//! overflow throws the rest of that line away and says so, so one oversized
-//! line costs the receiver a bounded buffer and one protocol error.
+//! A line reader with a ceiling. `BufRead::read_line` grows its buffer until a
+//! newline, so this reads at most [`MAX_LINE`] bytes, discards the rest of an
+//! oversized line and reports it.
 
 use std::io::{self, Read};
 
@@ -29,11 +25,8 @@ pub enum Next {
     Eof,
 }
 
-/// Reads `\n`-terminated lines from any [`Read`], bounded.
-///
-/// It buffers internally, so hand it the stream itself rather than a second
-/// layer of buffering. A read timeout on the underlying stream surfaces as the
-/// `io::Error` it is; this type has no clock of its own.
+/// Reads `\n`-terminated lines from any [`Read`], bounded. It buffers, so hand it
+/// the stream itself. It has no clock: a read timeout surfaces as `io::Error`.
 pub struct LineReader<R> {
     inner: R,
     cap: usize,

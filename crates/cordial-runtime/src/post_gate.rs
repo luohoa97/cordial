@@ -1,28 +1,14 @@
 //! The late post-settings call waits for the engine's first render step (#92).
 //!
-//! On a launch with no usable flag cache the engine answers Cordial's bootstrap
-//! with `onFlagsFailed`, waits for `nativePostClientSettingsLoadedInitialization3`
-//! and only then fetches its flags and starts its Lua app. The startup freeze is
-//! that call landing *before* the render job's first step
-//! (`stepDataModelJob: No DM yet`) and the first app's teardown still being
-//! under way when the step arrives; a call that lands after the step has never
-//! frozen (docs/analysis/log-startup.md, ADR-065).
+//! With no usable flag cache, `nativePostClientSettingsLoadedInitialization3`
+//! restarts the Lua app, and a post that lands before the render job's first step
+//! freezes startup (docs/analysis/log-startup.md, ADR-065). So this waits on the
+//! engine, not on the clock.
 //!
-//! Which side of the step the call falls on used to be an accident of the
-//! clock: Home arrives at a different time every launch and the call is made a
-//! fixed 250 ms after the handoff. This waits on the engine instead of on the
-//! clock.
-//!
-//! **The marker is read from the engine's own log file, not from liblog.**
-//! FLog lines reach `appData/logs/*_Player_*.log` and not `__android_log_print`:
-//! of 395 lines of Cordial's stderr in a signed-in launch, none was a render
-//! step, and the only engine tags that passed through liblog were
-//! `rbx.JNIRobloxSettings`, `GameActivity` and three others. The file is the
-//! channel `game_log` already follows, for the same reason it is not a hook:
-//! the engine writes a file into a directory Cordial made and Cordial reads it.
-//!
-//! The gate runs on a thread of its own and never sleeps the pump: a pump held
-//! for 330 ms or more stalls the window for good (docs/analysis/log-startup.md).
+//! **The marker is read from the engine's log file**: FLog lines do not pass
+//! through `__android_log_print`. The gate runs on its own thread and **never
+//! sleeps the pump**, since a pump held 330 ms or more stalls the window for
+//! good.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -37,22 +23,14 @@ pub const MARKERS: [&str; 2] = ["stepDataModelJob: No DM yet", "Bind workspace n
 /// How long to wait for the step before posting anyway.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// How long to look for the engine's log before giving up on reading one.
-///
-/// The engine has been logging for a quarter of a second by the time the gate
-/// starts, so a log that is not there after this is not coming, and waiting out
-/// the whole timeout for a marker nobody can see would only delay the post.
+/// How long to look for the engine's log before giving up. It exists by the time
+/// the gate starts, or never.
 const FIND_LOG_FOR: Duration = Duration::from_millis(1000);
 
 const TICK: Duration = Duration::from_millis(1);
 
-/// How long to let the step get under way before the post follows it.
-///
-/// The marker is the *start* of the step: it is logged before the workspace is
-/// bound, 40 to 100 microseconds ahead of "Bind workspace now". Every healthy
-/// first-regime launch measured had the post 24 to 46 ms behind it, so this
-/// reproduces that margin, 10 ms of it, rather than posting in the same
-/// millisecond. `CORDIAL_POST_GATE_SETTLE_MS` overrides it (0 for none).
+/// The marker is logged at the *start* of the step, and healthy launches posted
+/// tens of ms after it. `CORDIAL_POST_GATE_SETTLE_MS` overrides.
 const SETTLE: Duration = Duration::from_millis(10);
 
 /// What an unset `CORDIAL_POST_GATE` means. The variable is parsed by the loader's
@@ -119,11 +97,8 @@ pub enum Outcome {
     NoLog { waited: Duration },
 }
 
-/// Wait for `probe` to say [`Probe::Seen`].
-///
-/// The first probe is made before any sleep, which is what makes "the step
-/// came before the gate started" cost nothing. `nap` is how the caller sleeps,
-/// so the logic can be exercised without a clock.
+/// Wait for `probe` to say [`Probe::Seen`], probing before the first sleep. `nap`
+/// is the caller's sleep, so tests need no clock.
 pub fn wait(
     mut probe: impl FnMut() -> Probe,
     timeout: Duration,
@@ -209,10 +184,8 @@ fn newest_since(dir: &Path, since: SystemTime) -> Option<PathBuf> {
     best.map(|(_, p)| p)
 }
 
-/// Hold the calling thread until the engine's first render step, or until it is
-/// clear it will not be seen. Prints one line saying which.
-///
-/// Call it from a thread that is not the pump.
+/// Hold the calling thread until the first render step or giving up, and say
+/// which. Never call it from the pump.
 pub fn hold(logs_dir: &Path) -> Outcome {
     let since = STARTED.get().copied().unwrap_or_else(|| SystemTime::now() - Duration::from_secs(120));
     let mut p = LogProbe::new(logs_dir, since);
@@ -232,21 +205,14 @@ const HOME_WITHIN: Duration = Duration::from_secs(2);
 /// `CORDIAL_POST_INTERACTIVE_MS` overrides it.
 const INTERACTIVE_WITHIN: Duration = Duration::from_secs(30);
 
-/// Whether the post should wait for the home page rather than the first render
-/// step (ADR-076).
-///
-/// Not when a link is waiting. The post restarts the engine's Lua app, and the
-/// link is published only once the restarted app has signed in, so holding the
-/// post would hold the join as long.
+/// Whether the post should wait for the home page instead (ADR-076). Not when a
+/// link is waiting: the join would be held as long.
 pub fn waits_for_home(signed_in_at_start: bool, has_link: bool) -> bool {
     signed_in_at_start && !has_link
 }
 
-/// Hold the calling thread until the home page is interactive, so the post does
-/// not land while a slow network still has startup HTTP outstanding (ADR-076).
-/// A session that does not announce Home falls back to [`hold`].
-///
-/// Call it from a thread that is not the pump.
+/// Hold the calling thread until the home page is interactive (ADR-076), falling
+/// back to [`hold`]. Never call it from the pump.
 pub fn hold_for_home(logs_dir: &Path) {
     use cordial_linker_sys::game_activity::{home_interactive, home_ready};
     let until = |count: fn() -> u32, limit: Duration| {
