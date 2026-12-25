@@ -399,6 +399,8 @@ const ABS_Z: usize = 0x02;
 const ABS_RX: usize = 0x03;
 const ABS_RY: usize = 0x04;
 const ABS_RZ: usize = 0x05;
+const ABS_GAS: usize = 0x09;
+const ABS_BRAKE: usize = 0x0a;
 const ABS_HAT0X: usize = 0x10;
 const ABS_HAT0Y: usize = 0x11;
 const AXIS_X: i32 = 0;
@@ -480,6 +482,9 @@ fn abs_to_android(code: usize) -> Option<i32> {
         ABS_RX => AXIS_Z,
         ABS_RY => AXIS_RZ,
         ABS_RZ => AXIS_RTRIGGER,
+        // Where Xbox pads over Bluetooth put their triggers.
+        ABS_GAS => AXIS_RTRIGGER,
+        ABS_BRAKE => AXIS_LTRIGGER,
         ABS_HAT0X => AXIS_HAT_X,
         ABS_HAT0Y => AXIS_HAT_Y,
         _ => return None,
