@@ -151,6 +151,8 @@ fn half_a_login_is_not_left_behind() {
         assert!(sign_in_with(Store::Keyring, false, scratch.path(), &login(), &|a| fake.ask(a)).is_err());
         assert!(fake.items.borrow().is_empty(), "{refused:?}");
         assert!(signed_out_with(Store::Keyring, false, scratch.path(), &|a| fake.ask(a)));
+        // And with the keyring locked by the next try, where only an unused profile will do.
+        assert!(signed_out_with(Store::File, false, scratch.path(), &no_keyring), "{refused:?}");
     }
 }
 

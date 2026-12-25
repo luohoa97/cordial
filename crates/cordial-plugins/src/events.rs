@@ -73,6 +73,12 @@ impl EventRegistry {
         Ok(())
     }
 
+    /// Drop what `plugin` subscribed to, once it has ended. Another version under the same id asks
+    /// for itself. What it declared stays its own.
+    pub fn unsubscribe(&mut self, plugin: &str) {
+        self.subscriptions.remove(plugin);
+    }
+
     /// Every plugin that should receive `event_type`, in the order they
     /// subscribed to anything (stable, since `BTreeMap` iterates by key).
     pub fn subscribers(&self, event_type: &str) -> Vec<&str> {

@@ -126,8 +126,10 @@ pub(super) fn settle(
     let id = want.plugin.manifest.id.clone();
     match outcome {
         Spawn::Started => {
-            shared.blocked.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-            shared.updating.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            let mut blocked = shared.blocked.lock().unwrap_or_else(|e| e.into_inner());
+            if blocked.get(&id).is_some_and(|e| *e.blocked.kind() != BlockKind::Transient) {
+                blocked.remove(&id);
+            }
             true
         }
         Spawn::Failed { kind, detail } => {
@@ -138,7 +140,7 @@ pub(super) fn settle(
             let mut map = shared.blocked.lock().unwrap_or_else(|e| e.into_inner());
             let blocked = Blocked::record(kind.clone(), map.get(&id).map(|e| &e.blocked), want, now);
             match kind {
-                BlockKind::RuntimeMissing => {}
+                BlockKind::RuntimeMissing | BlockKind::Finished => {}
                 BlockKind::Permanent => {
                     say(&format!("plugin {id}: {detail}; not retrying until its files or grant change"))
                 }
@@ -153,6 +155,41 @@ pub(super) fn settle(
             false
         }
     }
+}
+
+/// How long a plugin has to run for a crash to count as the first and not the next.
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Record that a plugin ended without being asked to, `after` it started, so
+/// that the next tick does not start it again. Called before `serve` takes it
+/// out of [`Shared::running`]. Nothing for a plugin that is being stopped, or
+/// that the reconciler does not run.
+pub(super) fn note_ended(shared: &Shared, id: &str, finished: bool, after: std::time::Duration, health_path: &Path) {
+    use cordial_plugins::reconcile::{BlockKind, Blocked};
+    if shared.stopping.lock().unwrap_or_else(|e| e.into_inner()).contains(id) {
+        return;
+    }
+    let Some(snapshot) =
+        shared.running.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|running| running.snapshot.clone())
+    else {
+        return;
+    };
+    let kind = if finished { BlockKind::Finished } else { BlockKind::Transient };
+    let mut map = shared.blocked.lock().unwrap_or_else(|e| e.into_inner());
+    let earlier = map.get(id).filter(|_| after < SETTLED).map(|e| &e.blocked);
+    let blocked = Blocked::record_running(kind, earlier, &snapshot, std::time::Instant::now());
+    if finished {
+        tracing::info!(target: "plugins", "plugin {id}: finished; not starting it again until its files or grant change");
+    } else {
+        let wait = blocked.wait().as_secs();
+        tracing::warn!(target: "plugins", "plugin {id}: stopped unexpectedly; starting it again in {wait}s");
+        let _ = cordial_plugins::health::record(
+            health_path,
+            id,
+            "It stopped unexpectedly. Cordial starts it again by itself, waiting longer each time.",
+        );
+    }
+    map.insert(id.to_string(), BlockedEntry { blocked, announced: false });
 }
 
 /// Where [`settle`] and [`announce_waiting`] report: both only ever say that a
@@ -248,17 +285,20 @@ pub(super) fn spawn_one(
 
             // The reconciler's own record, fingerprinted afresh because
             // `start_all` has no `Desired` to hand over.
-            shared.running.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                id.clone(),
-                RunningPlugin {
-                    pid,
-                    snapshot: cordial_plugins::reconcile::Snapshot {
-                        fingerprint: cordial_plugins::reconcile::fingerprint_of(plugin),
-                        granted: tracked_granted,
-                        version: plugin.manifest.version.clone(),
+            if !unpacked {
+                shared.running.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                    id.clone(),
+                    RunningPlugin {
+                        pid,
+                        snapshot: cordial_plugins::reconcile::Snapshot {
+                            fingerprint: cordial_plugins::reconcile::fingerprint_of(plugin),
+                            granted: tracked_granted,
+                            version: plugin.manifest.version.clone(),
+                        },
+                        ceiling: ceiling.clone(),
                     },
-                },
-            );
+                );
+            }
 
             let mut broker = Broker::new();
             broker.grant(&id, effective_granted);

@@ -172,6 +172,12 @@ fn events_publish(id: &str, req: &Request, shared: &Shared) -> Response {
         events.subscribers(event_type).into_iter().map(str::to_string).collect::<Vec<_>>()
     };
     let payload = req.params.get("payload").cloned().unwrap_or(serde_json::Value::Null);
+    // Asked for once and kept, so checked against what each may have now.
+    let subscribers: Vec<String> = {
+        let listeners = shared.listeners.lock().unwrap_or_else(|e| e.into_inner());
+        let allowed = |s: &String| listeners.get(s).is_some_and(|l| l.granted.contains(&Capability::EventsSubscribe));
+        subscribers.into_iter().filter(allowed).collect()
+    };
     // Straight down the `Writer`, not through the core bus's `Pump`: the
     // publisher is the plugin's own serving thread, so blocking holds up nothing
     // else and publishes are not lossy. The writers are cloned out so no write

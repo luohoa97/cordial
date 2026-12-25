@@ -61,6 +61,9 @@ struct RunningPlugin {
     /// would read as a permanent `Regrant` (see
     /// `cordial_plugins::reconcile::Desired::snapshot`).
     snapshot: cordial_plugins::reconcile::Snapshot,
+    /// What an updated plugin's new manifest asks for, which its grant may not
+    /// exceed. `None` for a plugin that got its raw grant.
+    ceiling: Option<BTreeSet<Capability>>,
 }
 
 /// State shared by every plugin's serving thread within one Cordial run, fresh
@@ -77,7 +80,9 @@ struct Shared {
     /// down a `Writer`.
     listeners: Arc<Mutex<BTreeMap<String, Listener>>>,
     /// The reconciler's view of what is running. An entry is added and removed
-    /// together with those in `writers` and `listeners`, so the three agree.
+    /// together with those in `writers` and `listeners`, except that an unpacked
+    /// plugin has none: it is Deno's to restart, and one that the reconciler does
+    /// not find among the installed ones would be stopped.
     running: Arc<Mutex<BTreeMap<String, RunningPlugin>>>,
     /// Ids `stop_one` has signalled but not yet seen leave `running`. A kill can
     /// outlast the wait, and a plugin re-enabled meanwhile would otherwise read
@@ -85,17 +90,19 @@ struct Shared {
     /// both sides of the next `diff`, since two processes must never share one,
     /// and `reconcile_tick` re-sends `SIGKILL` on every tick.
     stopping: Arc<Mutex<BTreeSet<String>>>,
-    /// Wanted plugins that failed to start, and what they failed against, so they
-    /// are not retried every second (`cordial_plugins::reconcile::Blocked`).
-    /// Written by [`settle`], cleared on success, and pruned for ids the profile
-    /// no longer wants.
+    /// Wanted plugins that failed to start or have ended by themselves, and what
+    /// they ran with, so they are not retried every second
+    /// (`cordial_plugins::reconcile::Blocked`). Written by [`settle`] and
+    /// [`note_ended`], and pruned for ids the profile no longer wants. A running
+    /// plugin's record of earlier crashes stays, to count the next one with.
     blocked: Arc<Mutex<BTreeMap<String, BlockedEntry>>>,
     /// Plugins whose files changed while running and have not come back up.
     /// However many ticks it takes, one may only be started with the grant
     /// narrowed to what its new manifest requests: after the old process stops
     /// the next tick sees a plain `Start`, which would hand it the raw grant.
-    /// Inserted before the old process is stopped, removed when a spawn
-    /// succeeds, pruned for ids the profile no longer wants.
+    /// Inserted before the old process is stopped and pruned for ids the profile
+    /// no longer wants. Not removed when a spawn succeeds, because a plugin that
+    /// crashes later is started again by the same plain `Start`.
     updating: Arc<Mutex<BTreeSet<String>>>,
 }
 
