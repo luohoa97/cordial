@@ -1,10 +1,12 @@
 //! What the runtime said about the two eyes, kept so `xrEndFrame`'s log line can
 //! say whether the engine submitted the same (issue 154).
 //!
-//! Views change only with `CORDIAL_XR_PARALLEL_VIEWS=1`, which gives both eyes
-//! one orientation and the same vertical angles, as a Quest does. SteamVR may
-//! not, and an engine assuming the Quest's shape draws that wrongly. If the
-//! double image goes away with the switch, that assumption is the cause.
+//! The engine is given both eyes with one orientation and the same vertical
+//! angles, as a Quest gives them. A Steam Frame's differ by 0.6 degrees up and
+//! down, and one eye's picture was seen higher than the other's: a double image,
+//! gone with the eyes made level. INFERRED: the engine uses one eye's vertical
+//! angles for both, which would put them 1.9 degrees apart.
+//! `CORDIAL_XR_PARALLEL_VIEWS=0` passes the runtime's own through.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -36,6 +38,10 @@ struct Located {
 /// ends this one.
 static LOCATED: Mutex<VecDeque<Located>> = Mutex::new(VecDeque::new());
 
+pub(super) fn wanted_parallel() -> bool {
+    std::env::var_os("CORDIAL_XR_PARALLEL_VIEWS").is_none_or(|v| v != "0")
+}
+
 /// After `xrLocateViews`: note the two views, replacing them first when
 /// `make_parallel`.
 ///
@@ -61,7 +67,7 @@ pub(super) unsafe fn located(info: u64, n: u32, views: u64, make_parallel: bool)
             static SAID: std::sync::Once = std::sync::Once::new();
             SAID.call_once(|| {
                 super::say(format!(
-                    "CORDIAL_XR_PARALLEL_VIEWS: the runtime's eyes [{}] are given to the engine as [{}]",
+                    "the runtime's eyes [{}] are given to the engine level, as [{}] (CORDIAL_XR_PARALLEL_VIEWS=0 stops this)",
                     pair_text(&v),
                     pair_text(&p)
                 ))
@@ -135,7 +141,7 @@ pub(super) fn pair_text(v: &[View; 2]) -> String {
 /// The two views with the orientation halfway between them and the same
 /// vertical angles, each still covering all it covered. `None` when the
 /// orientations are not usable.
-fn parallel(v: [View; 2]) -> Option<[View; 2]> {
+pub(super) fn parallel(v: [View; 2]) -> Option<[View; 2]> {
     let (a, b) = (rot(v[0]), rot(v[1]));
     let sign = if (0..4).map(|i| a[i] * b[i]).sum::<f32>() < 0.0 { -1.0 } else { 1.0 };
     let q: [f32; 4] = std::array::from_fn(|i| a[i] + sign * b[i]);

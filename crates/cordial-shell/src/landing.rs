@@ -35,6 +35,7 @@ use crate::game_search::{self, Asker, Failed, Game};
 use crate::played::{self, Shelf};
 use crate::shell_config::{LauncherLayout, ShellConfig};
 use crate::sleigh::{self, Sleigh};
+use crate::snow::Snow;
 
 mod layout;
 mod others;
@@ -340,6 +341,8 @@ struct Parts {
     character: character::View,
     /// The character in Frostbite's sleigh.
     rider: character::View,
+    /// Only on Frostbite days.
+    snow: Snow,
     title: gtk::Label,
     text: gtk::Box,
     /// The games played, and the row with the last one in its place.
@@ -525,13 +528,15 @@ mod imp {
             }
             let sleigh = self.sleigh.borrow();
             // Not on the small icon of the other layouts.
-            let sleigh_at = self.logo_at.get().filter(|_| other.is_none()).map(|logo| sleigh::on_logo(&logo));
+            let logo_at = self.logo_at.get().filter(|_| other.is_none());
             let mut next = self.obj().first_child();
             while let Some(child) = next {
                 self.obj().snapshot_child(&child, snapshot);
                 // On the solid logo and around its rider, but under the text.
-                if let (Some(p), Some(sleigh), Some(at)) = (self.parts.get(), &*sleigh, sleigh_at) {
+                if let (Some(p), Some(sleigh), Some(logo)) = (self.parts.get(), &*sleigh, logo_at) {
+                    let at = sleigh::on_logo(&logo);
                     if child == p.character {
+                        sleigh.draw_snow(snapshot, &logo);
                         sleigh.draw_back(snapshot, &at, p.rider.is_solid());
                     } else if child == p.rider {
                         sleigh.draw_front(snapshot, &at);
@@ -596,6 +601,8 @@ mod imp {
                 place(child, (mirrored(x, w), y, w, h));
             };
 
+            place(p.snow.upcast_ref(), (0.0, 0.0, w, h));
+            p.snow.set_shelf(at.shelf.map(|(_, y, ..)| y as f32));
             // Neither the logo nor the sleigh is turned round right to left.
             let logo = at.art.map(|(x, y, side, _)| [mirrored(x, side), y, side]);
             let rect = |[x, y, side]: [f64; 3]| graphene::Rect::new(x as f32, y as f32, side as f32, side as f32);
@@ -919,6 +926,8 @@ impl Page {
         // In this order, so Play is drawn over the field it slides into.
         character.set_parent(&page);
         rider.set_parent(&page);
+        let snow = Snow::new();
+        snow.set_parent(&page);
         for view in [&rider, &figure] {
             let weak = page.downgrade();
             view.connect_visible_notify(move |view| {
@@ -955,6 +964,7 @@ impl Page {
             home,
             character,
             rider,
+            snow,
             title,
             text,
             played,
@@ -1183,7 +1193,9 @@ impl Page {
         let imp = self.imp();
         let in_sleigh = branding::current() == Brand::Frostbite;
         let saving = imp.power.get().is_some_and(|power| power.is_power_saver_enabled());
-        let solid = self.config().borrow().logo_3d && self.settings().is_gtk_enable_animations() && !saving;
+        let moves = self.settings().is_gtk_enable_animations() && !saving;
+        self.parts().snow.set_visible(in_sleigh && moves);
+        let solid = self.config().borrow().logo_3d && moves;
         let character = &self.parts().character;
         // Frostbite's needs nobody signed in: nobody sits on it.
         if in_sleigh && !solid {
