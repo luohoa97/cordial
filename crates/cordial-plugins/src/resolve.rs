@@ -429,6 +429,21 @@ mod tests {
     }
 
     #[test]
+    fn a_dependency_of_a_rejected_version_is_not_installed() {
+        // `a` 1.1.0 is chosen first and needs `b`; `c` then holds `a` at 1.0.0,
+        // which does not.
+        let i = index(&[
+            ("app", "1.0.0", &[], &[("a", "^1.0.0"), ("c", "^1.0.0")]),
+            ("a", "1.0.0", &[], &[]),
+            ("a", "1.1.0", &[], &[("b", "^1.0.0")]),
+            ("b", "1.0.0", &[], &[]),
+            ("c", "1.0.0", &[], &[("a", "=1.0.0")]),
+        ]);
+        let p = resolve(&i, &want("app", "^1.0.0")).unwrap();
+        assert_eq!(ids(&p), ["a", "c", "app"]);
+    }
+
+    #[test]
     fn a_diamond_resolves_to_one_shared_copy() {
         // ADR-006 is explicit that a dependency is "resolved once, shared, not
         // restarted per dependent"; the plan has to say the same.
