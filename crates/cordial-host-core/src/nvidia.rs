@@ -38,9 +38,10 @@ pub fn is_nvidia(vendor_id: u32) -> bool {
 /// Whether `driverVersion` is in NVIDIA's own packing. Mesa's NVK reports
 /// NVIDIA's vendor id too, but packs as Vulkan does, and its major is Mesa's
 /// (26), where the proprietary driver has been past 300 since before Vulkan. The
-/// major sits in the same bits either way.
+/// major sits in the same bits either way. The Switch's Tegra driver is series 32
+/// and packs as NVIDIA does: read the Vulkan way, 32.7.04 logged as 32.28.256.
 fn nvidia_packed(vendor_id: u32, major: u32) -> bool {
-    is_nvidia(vendor_id) && major >= 100
+    is_nvidia(vendor_id) && (major >= 100 || major == 32)
 }
 
 /// A driver version as NVIDIA packs it into
@@ -585,6 +586,11 @@ mod tests {
         for major in [470, 525, 545, 555, 560, 565, 570, 575, 580, 590, 595, 610] {
             assert!(driver_advisory(major).is_none(), "{major} has no reports behind it");
         }
+    }
+
+    #[test]
+    fn the_tegra_driver_is_read_as_nvidia_packs_it() {
+        assert_eq!(gate(VENDOR_ID, pack(32, 7, 4), None).driver.text(), "32.7.04");
     }
 
     #[test]
