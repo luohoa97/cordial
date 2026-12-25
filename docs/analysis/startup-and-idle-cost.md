@@ -838,3 +838,32 @@ threads), `RBX Worker` nice lowered by 5, six runs each way: frames over 100 ms
 fell from 4-8 a run to 0-3, hitches of 12 to 25 ms at the return to the menu rose
 from 5-12 to 19-43, and hitches while the camera flew did not change. Hence
 `CORDIAL_WORKER_NICE` is off unless asked for (`worker_nice.rs`).
+
+## A web page waited on the pump whenever it asked the window something
+
+GTK is only iterated from Cordial's looper pump, which slept up to 50 ms and did
+not watch the descriptor GLib signals when another thread or process queues work
+for GTK. A page that reads `window.outerWidth` stops until WebKit's UI side
+answers, so every read waited for the pump. The pump now watches that descriptor
+on Wayland (`watch_glib_wakeups`).
+
+200 reads in a row, signed out, build 2.749.0.1427, 2026-12-25, main and the fix
+taking turns:
+
+| | median read | 200 reads |
+|---|---|---|
+| WebKitGTK's own MiniBrowser | 0 ms | 6 to 36 ms |
+| Cordial before, window animating or idle | 16 to 17 ms, 50 ms | 2,143 to 9,444 ms |
+| Cordial after | 0 ms | 5 to 7 ms, up to 122 ms while a build ran |
+
+`window.innerWidth`, which the page answers itself, took 0 ms throughout.
+
+The cost, both builds running side by side for 60 s, two rounds each:
+
+| | CPU before | CPU after | pumps a second |
+|---|---|---|---|
+| No web window | 2.5, 2.2% | 2.4, 2.3% | 20, 20 |
+| Idle page | 3.4, 1.8% | 3.1, 1.9% | 20, 20 |
+| Animated page | 4.3, 4.1% | 4.3, 4.3% | 181, about 238 |
+
+Not measured in a game.
