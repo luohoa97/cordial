@@ -13,6 +13,12 @@ use std::sync::{Mutex, OnceLock};
 /// Calls to `pollOnce`, counted only under `CORDIAL_INSTR`.
 pub static POLLS: AtomicU64 = AtomicU64::new(0);
 
+/// [`POLLS`], or `None` when nothing was counting: a zero nobody measured must
+/// not be printed as one.
+pub fn polls_counted() -> Option<u64> {
+    census::on().then(|| POLLS.load(Ordering::Relaxed))
+}
+
 /// Set when Cordial itself asked for a join (`--join-url`, the shell's Play
 /// button), so the join watchdog has something to wait for. A join started
 /// inside the app shell is invisible here.
