@@ -55,6 +55,10 @@ pub struct PresencePayload {
     /// needs it to join *this* server rather than start a new one.
     #[serde(default)]
     pub job_id: Option<String>,
+    /// What `cordial/game.presence` says about its own lines. Accepted so that a plugin handing
+    /// the event straight back is not refused; nothing reads it and it never reaches Discord.
+    #[serde(default)]
+    pub cordial: Option<serde::de::IgnoredAny>,
 }
 
 /// Discord's own limit on `details` and `state`; rejecting past it here

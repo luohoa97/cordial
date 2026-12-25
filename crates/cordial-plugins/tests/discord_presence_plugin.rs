@@ -10,7 +10,7 @@ use cordial_plugins::core_events::{self, CoreEvent};
 use cordial_plugins::host::{authorise, Plugin};
 use cordial_plugins::presence::{DiscordPresence, PresencePayload};
 use cordial_plugins::protocol::{Push, Response};
-use cordial_plugins::{capability::Capability, manifest, settings};
+use cordial_plugins::{capability::Capability, manifest, preferences, settings};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -184,4 +184,171 @@ fn discord_presence_follows_lifecycle_events_all_the_way_to_the_wire() {
     assert!(clear_activity["args"]["activity"].is_null(), "clearing must send a null activity: {clear_activity}");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Runs the shipped plugin with `answers` saved as its preferences, and returns what it asked
+/// `presence.set` for after each of `games`, each one a `cordial/game.presence` payload.
+fn presences(label: &str, answers: Value, games: &[Value]) -> Vec<Value> {
+    let found = manifest::discover(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins"));
+    let plugin = found.iter().find(|p| p.manifest.id == "discord-presence").unwrap();
+    let declared = &plugin.manifest.preferences;
+
+    let dir = std::env::temp_dir().join(format!("cordial-discord-presence-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // `set` refuses a key or a value the manifest does not declare, so this also checks the schema.
+    let saved = preferences::Store::new(&dir);
+    for (key, value) in answers.as_object().unwrap() {
+        saved.set("discord-presence", declared, key, value.clone()).unwrap();
+    }
+
+    let mut broker = Broker::new();
+    broker.grant("discord-presence", plugin.requested.iter().copied());
+    let mut proc = Plugin::spawn("discord-presence", &plugin.entry_path().unwrap()).expect("deno should start");
+    let store = settings::Store::new(&dir);
+    proc.push(&settings::init_push(Some(&store), declared, "discord-presence", &broker.granted("discord-presence")))
+        .unwrap();
+
+    let launch = CoreEvent::new(core_events::CLIENT_LAUNCH, Value::Null).wire_name();
+    let game = CoreEvent::new(core_events::GAME_PRESENCE, Value::Null).wire_name();
+    let mut games = games.iter();
+    let mut sent = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while let Some(Ok(req)) = proc.next_request() {
+        assert!(std::time::Instant::now() < deadline, "only {} presences in 60s: {sent:?}", sent.len());
+        proc.reply(&Response::Ok { id: req.id, result: Value::Null }).unwrap();
+        match req.method.as_str() {
+            "lifecycle.subscribe" => proc.push(&Push { event: launch.clone(), payload: Value::Null }).unwrap(),
+            "presence.set" => {
+                authorise(&mut broker, "discord-presence", &req).expect("the plugin holds presence.set");
+                PresencePayload::parse(&req.params).expect("the broker should accept what the plugin sends");
+                sent.push(req.params);
+                let Some(next) = games.next() else { break };
+                proc.push(&Push { event: game.clone(), payload: next.clone() }).unwrap();
+            }
+            _ => {}
+        }
+    }
+    proc.kill();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(games.next().is_none() && !sent.is_empty(), "the plugin stopped early: {sent:?}");
+    // The first is the launch, before any game.
+    sent.remove(0);
+    sent
+}
+
+/// An experience as `cordial-runtime`'s `game_log` publishes it, with `set` being what the game
+/// printed itself.
+fn in_game(name: &str, creator: &str, set: Value) -> Value {
+    let mut event = serde_json::json!({"place_id": 7, "job_id": "3182c122-8e1c-4f50-b0ac-6fb67ba0082f",
+        "small_image_key": "roblox", "small_text": "Roblox"});
+    let mut filled = vec!["small_text"];
+    let mut own = serde_json::json!({ "experience": name });
+    let mut ours = vec![("details", name.to_string())];
+    if !creator.is_empty() {
+        own["creator"] = creator.into();
+        ours.push(("state", format!("by {creator}")));
+    }
+    for (key, text) in ours {
+        event[key] = text.into();
+        filled.push(key);
+    }
+    for (key, value) in set.as_object().unwrap() {
+        event[key.as_str()] = value.clone();
+        filled.retain(|k| k != key);
+    }
+    own["filled"] = filled.into();
+    event["cordial"] = own;
+    event
+}
+
+/// The three lines the templates reach, `null` where nothing was sent.
+fn lines(sent: &Value) -> [Value; 3] {
+    ["details", "state", "small_text"].map(|k| sent[k].clone())
+}
+
+#[test]
+fn templates_replace_cordials_own_lines_and_nothing_a_game_said() {
+    if std::process::Command::new("deno").arg("--version").output().is_err() {
+        eprintln!("skipping: deno is not installed");
+        return;
+    }
+    use serde_json::json;
+    let games = [
+        in_game("Obby", "Ann", json!({})),
+        in_game("Obby", "Ann", json!({"details": "Lobby", "small_text": "Level 3"})),
+        in_game("Obby", "Ann", json!({"details": "", "state": ""})),
+        in_game("Obby", "", json!({})),
+        // Twenty emoji of two UTF-16 units each, to straddle the cut.
+        in_game(&"\u{1F3AE}".repeat(20), "Ann", json!({})),
+        // Left the game.
+        json!({}),
+        // A game that sets everything else the plugin forwards.
+        in_game(
+            "Obby",
+            "Ann",
+            json!({"large_image_key": "a1", "large_text": "Map", "small_image_key": "a2",
+                "small_text": "Level 3", "start": 100, "end": 200}),
+        ),
+    ];
+
+    // The control: with nothing set, the whole payload is the event's own fields under Cordial's
+    // application id. `start` is the plugin's clock unless the event names one.
+    let sent = presences("defaults", json!({}), &games);
+    assert_eq!(sent.len(), games.len());
+    for (mut sent, event) in sent.into_iter().zip(&games) {
+        let mut expected = event.clone();
+        let expected_fields = expected.as_object_mut().unwrap();
+        expected_fields.remove("cordial");
+        expected_fields.insert("client_id".into(), "1543200871767212062".into());
+        if !expected_fields.contains_key("start") {
+            let clock = sent.as_object_mut().unwrap().remove("start");
+            assert!(clock.is_some_and(|s| s.is_u64()), "no timer: {sent}");
+        }
+        assert_eq!(sent, expected, "defaults changed the payload");
+    }
+
+    let sent = presences(
+        "templates",
+        json!({
+            "details_template": "{experience} by {creator}",
+            "state_template": "by {creator}",
+            "small_text_template": "In {experience}",
+        }),
+        &games,
+    );
+    let got: Vec<_> = sent.iter().map(lines).collect();
+    assert_eq!(got[0], [json!("Obby by Ann"), json!("by Ann"), json!("In Obby")]);
+    assert_eq!(got[1], [json!("Lobby"), json!("by Ann"), json!("Level 3")]);
+    assert_eq!(got[2], [json!(""), json!(""), json!("In Obby")]);
+    // No creator: neither template that needs one is used, so no "by " is published.
+    assert_eq!(got[3], [json!("Obby"), Value::Null, json!("In Obby")]);
+    assert_eq!(got[5], [Value::Null, Value::Null, Value::Null]);
+
+    // 121 characters before the name, so the 128th falls inside the run of emoji.
+    let long = "x".repeat(121);
+    let sent = presences(
+        "long",
+        json!({"details_template": format!("{long}{{experience}}"), "state_template": "{experiense}"}),
+        &games[4..5],
+    );
+    assert_eq!(sent[0]["details"], format!("{long}{}", "\u{1F3AE}".repeat(7)));
+    // A misspelt placeholder is not printed raw.
+    assert_eq!(sent[0]["state"], "by Ann");
+
+    // Text without a placeholder shows outside a game too.
+    let sent = presences("plain", json!({"state_template": "On Linux"}), &games[5..]);
+    assert_eq!(sent[0]["state"], "On Linux");
+}
+
+#[test]
+fn switching_the_game_button_off_withholds_what_the_broker_builds_it_from() {
+    if std::process::Command::new("deno").arg("--version").output().is_err() {
+        eprintln!("skipping: deno is not installed");
+        return;
+    }
+    let games = [in_game("Obby", "Ann", serde_json::json!({}))];
+    let sent = presences("button", serde_json::json!({"game_button": false}), &games);
+    assert!(sent[0].get("place_id").is_none() && sent[0].get("job_id").is_none(), "got: {}", sent[0]);
+    assert_eq!(sent[0]["details"], "Obby");
 }

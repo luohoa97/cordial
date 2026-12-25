@@ -41,7 +41,46 @@ let fromGame: {
   large_text?: string;
   small_image_key?: string;
   small_text?: string;
-} = {};
+  // Cordial's own lookup of the experience, and which lines above it wrote
+  // itself. The templates replace only those.
+  experience?: string;
+  creator?: string;
+  filled: string[];
+} = { filled: [] };
+
+// The user's own wording, blank for Cordial's, and the switch for the game's
+// button. Read once, at the handshake.
+const templates = { details: "", state: "", small_text: "" };
+let gameButton = true;
+
+// A template naming a value that is not there is not used at all, which is what
+// keeps "by {creator}" from publishing "by ". Cut by code points, as
+// presence.rs counts, so an emoji is not split; under two, Discord takes none.
+function fill(template: string): string | undefined {
+  let missing = false;
+  const text = template.replace(/\{(\w+)\}/g, (_, name) => {
+    const value = name === "experience"
+      ? fromGame.experience
+      : name === "creator"
+      ? fromGame.creator
+      : undefined;
+    if (!value) missing = true;
+    return value ?? "";
+  });
+  const chars = [...text.trim()];
+  if (missing || chars.length < 2) return undefined;
+  return chars.slice(0, 128).join("");
+}
+
+// One line of the activity. A line the game set or cleared is the game's.
+function line(key: keyof typeof templates) {
+  const ours = fromGame[key] === undefined || fromGame.filled.includes(key);
+  // A tooltip with no picture to hover over would be published for nothing.
+  const usable = key !== "small_text" || !!fromGame.small_image_key;
+  const value = (ours && usable ? fill(templates[key]) : undefined) ??
+    fromGame[key];
+  return value === undefined ? {} : { [key]: value };
+}
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -70,6 +109,10 @@ function adoptPreferences(preferences: Record<string, unknown> | null) {
   // Nothing to say about it: refusing the capability is a legitimate choice and
   // the default still works.
   if (preferences === null || preferences === undefined) return;
+  for (const key of ["details", "state", "small_text"] as const) {
+    templates[key] = String(preferences[`${key}_template`] ?? "");
+  }
+  gameButton = preferences["game_button"] !== false;
   const chosen = preferences["client_id"];
   if (chosen === undefined || chosen === "") return;
   if (usableClientId(chosen)) {
@@ -232,14 +275,19 @@ async function pushPresence(reason: string) {
   // round means that, and Cordial's session clock would be wrong for it.
   const res = await call("presence.set", {
     client_id: clientId,
-    ...(fromGame.details !== undefined ? { details: fromGame.details } : {}),
-    ...(fromGame.state !== undefined ? { state: fromGame.state } : {}),
+    ...line("details"),
+    ...line("state"),
     ...(fromGame.end !== undefined ? { end: fromGame.end } : {}),
     // The broker turns these into the buttons; this plugin never builds a URL.
     // A plugin that could would be publishing an arbitrary link under
     // Cordial's name and icon, which is not what `presence.set` grants.
-    ...(fromGame.place_id !== undefined ? { place_id: fromGame.place_id } : {}),
-    ...(fromGame.job_id !== undefined ? { job_id: fromGame.job_id } : {}),
+    // Without a place id the broker publishes only Cordial's own button.
+    ...(gameButton && fromGame.place_id !== undefined
+      ? { place_id: fromGame.place_id }
+      : {}),
+    ...(gameButton && fromGame.job_id !== undefined
+      ? { job_id: fromGame.job_id }
+      : {}),
     // **The game's picture instead of Cordial's icon, when it set one.** With
     // no assets on the activity Discord falls back to the application's own
     // icon, so a game that asked for cover art got Cordial's logo -- which is
@@ -254,9 +302,7 @@ async function pushPresence(reason: string) {
     ...(fromGame.small_image_key !== undefined
       ? { small_image_key: fromGame.small_image_key }
       : {}),
-    ...(fromGame.small_text !== undefined
-      ? { small_text: fromGame.small_text }
-      : {}),
+    ...line("small_text"),
     start: fromGame.start ?? startedAt,
   });
   // Logged only when the answer changes. At one send every twenty seconds an
@@ -279,7 +325,11 @@ async function pushPresence(reason: string) {
 
 async function onGamePresence(payload: unknown) {
   const p = (payload ?? {}) as Record<string, unknown>;
+  const own = (p.cordial ?? {}) as Record<string, unknown>;
   fromGame = {
+    experience: typeof own.experience === "string" ? own.experience : undefined,
+    creator: typeof own.creator === "string" ? own.creator : undefined,
+    filled: Array.isArray(own.filled) ? own.filled : [],
     details: typeof p.details === "string" ? p.details : undefined,
     state: typeof p.state === "string" ? p.state : undefined,
     start: typeof p.start === "number" ? p.start : undefined,
