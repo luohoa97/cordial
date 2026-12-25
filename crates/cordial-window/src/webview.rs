@@ -598,8 +598,9 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
 fn page_languages<S: AsRef<str>>(names: &[S]) -> Vec<String> {
     let mut languages: Vec<String> = Vec::new();
     for name in names.iter().map(AsRef::as_ref) {
-        // Each also comes with its encoding and variant, and `C` ends the list.
-        if name.contains(['.', '@']) || matches!(name, "C" | "POSIX") {
+        // Each also comes with its encoding and variant, and `C` ends the list. A
+        // stray colon in `LANGUAGE` makes an empty one.
+        if name.contains(['.', '@']) || matches!(name, "" | "C" | "POSIX") {
             continue;
         }
         let language = name.replace('_', "-");
@@ -1828,6 +1829,7 @@ mod tests {
         assert_eq!(told(&["fr_CA", "fr", "en_CA", "en", "C"]), "fr-CA,fr,en-CA,en");
         assert_eq!(told(&["sr_RS@latin", "sr@latin", "sr_RS", "sr", "C"]), "sr-RS,sr");
         assert_eq!(told(&["en_CA", "en", "en_US", "en", "C"]), "en-CA,en,en-US");
+        assert_eq!(told(&["fr_CA", "fr", "", "C"]), "fr-CA,fr", "`LANGUAGE=fr_CA:`");
         assert_eq!(told(&["C"]), "");
     }
 
