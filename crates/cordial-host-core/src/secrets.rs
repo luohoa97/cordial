@@ -405,12 +405,14 @@ fn erase_with(store: Store, dir: &Path, kind: Kind, ask: &dyn Fn(Ask) -> Answer)
     // signed in for a cookie the server has thrown away. The keyring is only
     // touched under `Store::Keyring`.
     let file = dir.join(kind.name());
-    let had = file.exists();
-    if had {
+    // A signed-out jar is what a launch with the keyring locked saves, and is
+    // nothing to sign out of.
+    let signed_in = is_marker(&file) || read_file(&file).is_some_and(|old| holds_session(kind, &old));
+    if file.exists() {
         shred(&file)?;
     }
     // `file`, with nothing saved here, has nothing to have signed out of.
-    if store == Store::File && !had {
+    if store == Store::File && !signed_in {
         return Ok(());
     }
     // Left before the keyring is asked, and kept unless it answers.

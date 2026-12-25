@@ -335,7 +335,9 @@ file, and adopting it used to overwrite the signed-in item. A file without
 `.ROBLOSECURITY` is now discarded when the item has one. A sign-out still wins:
 a save that would take the session out of the file writes the empty marker
 instead, and later signed-out saves keep it. No sign-out notification is needed,
-and none has been seen to fire. A save into the keyring has no such guard,
+and none has been seen to fire. When one does arrive, the marker is left if
+somebody was signed in, with or without a file, and not for a signed-out jar
+alone. A save into the keyring has no such guard,
 because without a notification that write is all that records the sign-out.
 
 **Deleting a profile with the keyring unreachable** leaves a

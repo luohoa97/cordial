@@ -498,3 +498,15 @@ fn a_session_leaving_the_file_is_a_sign_out_without_any_event() {
     assert_eq!(load_with(Store::Keyring, &dir, Kind::Cookies, &ask), None);
     assert!(fake.item.borrow().is_none(), "the older login must not come back");
 }
+
+#[test]
+fn a_logout_with_nobody_signed_in_leaves_nothing() {
+    let dir = scratch("guest-logout");
+    let fake = Fake::holding(SIGNED_IN);
+    let ask = |request| fake.ask(request);
+    // The signed-out jar a launch with the keyring locked has already saved.
+    save_with(Store::File, &dir, Kind::Cookies, SIGNED_OUT, &ask).unwrap();
+    erase_with(Store::File, &dir, Kind::Cookies, &ask).unwrap();
+    assert!(!dir.join("cookies").exists());
+    assert_eq!(load_with(Store::Keyring, &dir, Kind::Cookies, &ask).as_deref(), Some(SIGNED_IN));
+}
