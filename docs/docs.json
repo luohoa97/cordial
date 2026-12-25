@@ -213,7 +213,8 @@
           "adr/ADR-084-the-logo-is-drawn-in-3d-with-the-players-character",
           "adr/ADR-085-new-accounts-start-on-the-system-theme",
           "adr/ADR-086-early-frames-can-be-held-for-an-even-beat",
-          "adr/ADR-087-dbus-login-from-a-flatpak"
+          "adr/ADR-087-dbus-login-from-a-flatpak",
+          "adr/ADR-089-sign-in-with-your-browser"
         ]
       }
     ]

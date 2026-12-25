@@ -1,0 +1,95 @@
+# ADR-089: The browser's sign-in can become a profile's, if the user says so
+
+**Status:** accepted, 2026-12-25. Not yet confirmed with a real account.
+**Supersedes:** one sentence of [ADR-035](ADR-035-browser-account-routing.md), "It is never copied into a saved profile".
+**Related:** [ADR-012](ADR-012-profiles-and-instances.md), [ADR-013](ADR-013-per-profile-configuration.md), [ADR-007](ADR-007-host-resources-are-brokered.md), [ADR-058](ADR-058-partydeck-and-gamescope.md)
+**User page:** [Profiles](../settings.md#sign-in-with-your-browser)
+
+## Decision
+
+When the browser's Play arrives for an account that no profile is signed in as,
+Cordial asks whether to sign that account in. On yes it keeps the session the ticket
+was redeemed for as the profile's saved sign-in, and joins the game. On no, nothing
+is kept and the link waits for a profile, as before.
+
+The launcher also says how to start this: a banner while nobody is signed in on the
+profile, and **Sign In with Browser…** in the profile menu. Both open roblox.com.
+
+## Why ADR-035's sentence goes
+
+ADR-035 redeemed the ticket only to learn whose it was, and threw the session away,
+because a profile it could match already had one. That left out the person with no
+sign-in at all. They got a list of profiles to choose from, none of which could help,
+and then Roblox's sign-in page, where the "press and hold" check has refused real
+people (see [status](../status.md#what-is-broken)). They are already signed in, in
+the browser that sent the link.
+
+Roblox's own desktop client signs in with this ticket. Nothing new is asked of
+Roblox: ADR-035 already redeems it on every Play. What changes is what happens to
+the answer.
+
+The other choice was to read the browser's cookies. That is refused for good. It
+would take a session nobody handed over, and the code that does it is what an
+account stealer is made of.
+
+## A page signing you in to somebody else's account
+
+This is the main threat. Any page can open a `roblox-player:` link with a ticket of
+the attacker's own. Whoever is then signed in as the attacker may type, buy or chat
+on an account that somebody else reads. The link carries nothing that Cordial could
+check to learn who opened it: the ticket and the place are all Roblox puts in it. So
+Cordial **cannot prove** that the user pressed Play, and the question is the only
+defence:
+
+- Nothing is written before a yes. `Offer::accept` is the one place that writes, and
+  the question's button is the one caller.
+- It names the **@username**, which is one of a kind, and the profile. The display
+  name is left out, because an attacker can choose the victim's. A username with
+  anything but visible ASCII is not offered at all.
+- Cancel is the default and what Escape does. Yes cannot be pressed for the first
+  second, so that a page cannot time its link to land under a click.
+- A newer link, Discard, or starting Roblox by hand takes the question away, answered
+  no. A yes to one account cannot count for the next.
+
+What is left is somebody who reads another person's name and presses Sign In anyway.
+
+## A sign-in that is already there
+
+It is never replaced. `secrets::signed_out` has to be certain, twice: when the
+profile is chosen and again under its lock. A keyring that is locked, slow or broken
+is "not certain". `snapshot`, which ADR-035 uses, cannot answer this, because it
+returns nothing for "no sign-in" and for "could not look" alike.
+
+- An account goes back to the profile it was signed out of, then to the selected
+  profile if nobody is signed in there, then to a new one named after the username.
+- If a profile already belongs to the account and its session was refused, or could
+  not be checked, Cordial does not offer. A second profile would be no answer.
+- Without a usable keyring, `auto` keeps sign-ins in files. A file written there is
+  taken over the keyring's copy later (ADR-012), so a profile that has ever been used
+  is not certain either and a new one is made. On a computer that never had a keyring
+  that costs one extra profile, once.
+- A profile that is open keeps its lock. Its client would save its own signed-out
+  cookies over the new ones, so Cordial asks for its window to be closed first.
+
+## How it is kept
+
+In the same store and the same format as the client's own (`cookies.rs`,
+`identity.rs`), and read back before it counts. If the second half cannot be saved,
+the first is removed. The cookies that name the device stay, as they do when somebody
+signs in inside Roblox.
+
+Only the ID, username and display name are saved, which is what
+`/v1/users/authenticated` says. The client also keeps an age group, a country and a
+membership. Roblox's `age-bracket` answer is a number with no published meaning, so
+Cordial does not guess: those fields are left out, and the client writes them itself
+when Roblox tells it who signed in, which it does on every signed-in launch
+([sign-in](../design/sign-in.md) 9.2). Until then it reads them as a signed-out client
+does, which for the age group is "not under 13". What an account may do is decided
+by Roblox's servers, not by this.
+
+Kept from ADR-035: the ticket leaves the link before it is sent anywhere, answers
+have a size limit, redirects are not followed, and neither the ticket nor the session
+reaches a command line, an environment, a log or a report. The types that hold them
+have no `Debug`.
+
+`CORDIAL_BROWSER_ACCOUNT_ROUTING=0` turns all of it off, the banner included.

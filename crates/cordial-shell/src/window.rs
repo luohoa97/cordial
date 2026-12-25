@@ -34,7 +34,7 @@ use cordial_shell::profile;
 use cordial_shell::refresh_watch;
 
 mod browser_join;
-mod browser_sign_in;
+pub(crate) mod browser_sign_in;
 
 #[cfg(test)]
 #[path = "window/browser_lifecycle_tests.rs"]
@@ -272,6 +272,7 @@ pub fn build(
     // Empty and hidden until the desktop hands over a link, which on most runs
     // is never; `AdwBanner` takes no space while it is not revealed.
     let join = PendingJoin::new();
+    let signed_out = browser_sign_in::SignedOutBar::new(config.clone(), join.banner());
     let lifecycle = LaunchLifecycle { links: Some(join.clone()), ..Default::default() };
 
     // The header bar's start, a labelled menu button (`profile_switcher.rs`).
@@ -288,21 +289,27 @@ pub fn build(
     // Settings can change the pin and the runtime, and the header bar the
     // profile; each changes which Roblox the page has to name.
     let refresh_profile_row: Rc<dyn Fn()> = {
-        let (refresh, page) = (switcher.refresh.clone(), page.clone());
+        let (refresh, page, signed_out) = (switcher.refresh.clone(), page.clone(), signed_out.clone());
         Rc::new(move || {
             refresh();
             page.describe();
+            signed_out.refresh();
         })
     };
     if let Some(name) = profile_button.child() {
-        let page = page.clone();
-        name.connect_notify_local(Some("label"), move |_, _| page.describe());
+        let (page, signed_out) = (page.clone(), signed_out.clone());
+        name.connect_notify_local(Some("label"), move |_, _| {
+            page.describe();
+            signed_out.refresh();
+        });
     }
+    signed_out.refresh();
 
     // Above the page rather than inside it, so a queued join reads as about the
     // window.
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
     body.append(join.banner());
+    body.append(signed_out.banner());
     body.append(&page);
     toasts.set_child(Some(&body));
 
@@ -334,7 +341,7 @@ pub fn build(
     // The page says the version. The window's real title keeps the commit too,
     // for the task switcher and for a bug report.
     host.header().set_show_title(false);
-    let refresh_profile_row = follow_header_bar(&host, &page, join.banner().clone(), refresh_profile_row);
+    let refresh_profile_row = follow_header_bar(&host, &page, join.banner(), signed_out.banner(), refresh_profile_row);
 
     let window = host.window().clone().downcast::<adw::Window>().expect("the launcher draws its own bar");
     // `HostWindow` is deliberately application-less — the runtime has no
@@ -383,11 +390,20 @@ pub fn build(
     let closed_action = gtk::gio::SimpleAction::new("game-closed", None);
     {
         let page = page.clone();
-        closed_action.connect_activate(move |_, _| page.look_again());
+        closed_action.connect_activate(move |_, _| {
+            page.look_again();
+            signed_out.refresh();
+        });
+    }
+    let sign_in_action = gtk::gio::SimpleAction::new("browser-sign-in", None);
+    {
+        let window = window.clone();
+        sign_in_action.connect_activate(move |_, _| browser_sign_in::explain(&window));
     }
 
     let actions = gtk::gio::SimpleActionGroup::new();
     actions.add_action(&closed_action);
+    actions.add_action(&sign_in_action);
     actions.add_action(&about_action);
     actions.add_action(&report_action);
     actions.add_action(&launch_action);
@@ -456,12 +472,13 @@ fn primary_menu_button() -> gtk::MenuButton {
 }
 
 /// Put the page under the header bar when its layout asks for that, and keep it
-/// there as the join banner and the bar come and go. Returns `refresh_profile_row` with
+/// there as the banners and the bar come and go. Returns `refresh_profile_row` with
 /// the same re-check added to it.
 fn follow_header_bar(
     host: &HostWindow,
     page: &crate::landing::Page,
-    join_banner: adw::Banner,
+    join_banner: &adw::Banner,
+    signed_out: &adw::Banner,
     refresh_profile_row: Rc<dyn Fn()>,
 ) -> Rc<dyn Fn()> {
     // The layouts chosen in Settings go up under the header bar, which has no colour
@@ -469,9 +486,10 @@ fn follow_header_bar(
     // The page also hears here of a waiting link, which changes what its Play does.
     host.header().add_css_class("launcher-bar");
     let under_the_bar: Rc<dyn Fn()> = {
-        let (toolbar, page, banner) = (host.toolbar().clone(), page.clone(), join_banner.clone());
+        let (toolbar, page) = (host.toolbar().clone(), page.clone());
+        let (banner, signed_out) = (join_banner.clone(), signed_out.clone());
         Rc::new(move || {
-            let under = page.goes_under_the_bar() && !banner.is_revealed();
+            let under = page.goes_under_the_bar() && !banner.is_revealed() && !signed_out.is_revealed();
             toolbar.set_extend_content_to_top_edge(under);
             page.set_top(if under { toolbar.top_bar_height() } else { 0 });
             page.set_link_waiting(banner.is_revealed());
@@ -485,9 +503,9 @@ fn follow_header_bar(
             under_the_bar();
         })
     };
-    {
+    for banner in [join_banner, signed_out] {
         let under_the_bar = under_the_bar.clone();
-        join_banner.connect_revealed_notify(move |_| under_the_bar());
+        banner.connect_revealed_notify(move |_| under_the_bar());
     }
     // Said in the middle of placing the page, which cannot be placed anew just then.
     host.toolbar().connect_top_bar_height_notify(move |_| {
@@ -901,7 +919,7 @@ fn persist_window_size(config: &Rc<RefCell<ShellConfig>>, window: &adw::Window) 
     }
 }
 
-/// `CORDIAL_SHELL_PRESENT=settings,settings=updates,update,report,about,launch,launch-vr,bar=<text>,join=<text>,maximise,fullscreen`
+/// `CORDIAL_SHELL_PRESENT=settings,settings=updates,update,report,about,browser-sign-in,launch,launch-vr,bar=<text>,join=<text>,maximise,fullscreen`
 /// opens those windows at startup and sets those states: a test seam for
 /// photographing windows without synthesising input, through the same actions a
 /// click uses. `settings=<page>` takes an `AdwPreferencesPage` name; an unknown
@@ -930,6 +948,9 @@ fn open_on_start(window: &adw::Window, update_button: &gtk::Button, page: &crate
                 }
                 "about" => {
                     let _ = window.activate_action("win.about", None);
+                }
+                "browser-sign-in" => {
+                    let _ = window.activate_action(browser_sign_in::ACTION, None);
                 }
                 "launch" => {
                     let _ = window.activate_action("win.launch", None);
