@@ -354,9 +354,18 @@ impl Holder {
         pids
     }
 
-    /// Whether any process of the family is still running.
+    /// The game behind a holder that is only its wrapper (`cordial-session`,
+    /// `cordial-rosemary`). Neither has `ROSEMARY_PREFIX` itself, so forcing one
+    /// closed left the game running and the profile busy.
+    fn wrapped_game(&self) -> Vec<u32> {
+        let Some((_, rest)) = self.command.split_once("--profile-dir ") else { return Vec::new() };
+        let dir = rest.split(" --").next().unwrap_or(rest);
+        rosemary_processes(&Path::new(dir).join("rosemary").join("prefix"))
+    }
+
+    /// Whether any process of the family, or a wrapped game, is still running.
     pub fn family_running(&self) -> bool {
-        self.family().iter().any(|pid| Path::new(&format!("/proc/{pid}")).exists())
+        self.family().into_iter().chain(self.wrapped_game()).any(|pid| Path::new(&format!("/proc/{pid}")).exists())
     }
 
     /// Roughly how long it has been up, for a sentence rather than a log line.
@@ -403,7 +412,7 @@ impl Holder {
         Ok(())
     }
 
-    /// `SIGKILL` the holder and its family. Only after [`Self::ask_to_stop`] has
+    /// `SIGKILL` the holder, its family and a wrapped game. Only after [`Self::ask_to_stop`] has
     /// had its chance (`window.rs` escalates): the engine gets none to finish
     /// writing `rbx-storage.db` or a cookie. Guarded like `ask_to_stop`.
     pub fn force_stop(&self) -> Result<(), String> {
@@ -413,7 +422,7 @@ impl Holder {
                 self.pid, self.command
             ));
         }
-        for pid in self.family() {
+        for pid in self.family().into_iter().chain(self.wrapped_game()) {
             // SAFETY: as in `ask_to_stop`.
             if unsafe { kill(pid as c_int, SIGKILL) } != 0 {
                 let e = std::io::Error::last_os_error();
@@ -454,6 +463,40 @@ impl Holder {
         }
         Some(raw.to_string())
     }
+}
+
+/// Processes of this user whose environment names `prefix` as their Rosemary
+/// prefix and which are running Rosemary: the client and the `rosemary server`
+/// that outlives it. Both tests are needed, or a browser started by `xdg-open`
+/// from the game, which inherits the variable, would be killed too. Through
+/// `/proc`, since `cordial-rosemary` may not hold the unsafe code a subreaper
+/// needs (ADR-036).
+pub fn rosemary_processes(prefix: &Path) -> Vec<u32> {
+    let want = format!("ROSEMARY_PREFIX={}", prefix.display());
+    let me = std::process::id();
+    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+    dir.flatten()
+        .filter_map(|e| e.file_name().to_string_lossy().parse::<u32>().ok())
+        .filter(|pid| *pid != me)
+        .filter(|pid| {
+            std::fs::read(format!("/proc/{pid}/environ"))
+                .map(|raw| raw.split(|b| *b == 0).any(|entry| entry == want.as_bytes()))
+                .unwrap_or(false)
+        })
+        .filter(|pid| runs_rosemary(*pid))
+        .collect()
+}
+
+/// Whether `pid` has a program called `rosemary` mapped. Not `/proc/<pid>/exe`,
+/// which is the dynamic loader when the AppImage uses its own glibc. The second
+/// name is what the Nix package's wrapper runs.
+fn runs_rosemary(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/maps")).is_ok_and(|maps| {
+        String::from_utf8_lossy(&maps).lines().any(|line| {
+            let line = line.trim_end_matches(" (deleted)");
+            line.ends_with("/rosemary") || line.ends_with("/.rosemary-wrapped")
+        })
+    })
 }
 
 /// Which process has `path` open, if it can be told. Not from `/proc/locks`,
@@ -1482,6 +1525,39 @@ mod tests {
             Holder { pid: 649889, command: "/usr/bin/grep -r something".into(), running_for: None, prefix: None };
         let err = holder.force_stop().expect_err("a stranger's process must be refused");
         assert!(err.contains("not a Cordial client"), "{err}");
+    }
+
+    #[test]
+    fn forcing_a_wrapper_closed_ends_the_game_behind_it_and_not_the_browser() {
+        let (root, _g) = scratch("wrapped");
+        let dir = root.join("default");
+        // Anything with a file called `rosemary` mapped counts as Rosemary.
+        let rosemary = root.join("rosemary");
+        std::fs::copy("/usr/bin/sleep", &rosemary).unwrap();
+        let start = |program: &Path| {
+            let mut command = std::process::Command::new(program);
+            command.arg("30").env("ROSEMARY_PREFIX", dir.join("rosemary").join("prefix"));
+            command.spawn().unwrap()
+        };
+        let (mut game, mut browser) = (start(&rosemary), start(Path::new("sleep")));
+        let mut wrapper = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let command = format!("cordial-session --profile-dir {} --runtime-id x", dir.display());
+        let holder = Holder { pid: wrapper.id(), command, running_for: None, prefix: None };
+
+        holder.force_stop().unwrap();
+        let _ = wrapper.wait();
+        let started = std::time::Instant::now();
+        while game.try_wait().unwrap().is_none() && started.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let game_ended = game.try_wait().unwrap().is_some();
+        let browser_running = browser.try_wait().unwrap().is_none();
+        for child in [&mut game, &mut browser] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert!(game_ended, "the game outlived the force close");
+        assert!(browser_running, "the browser was killed with the game");
     }
 
     #[test]
