@@ -40,9 +40,16 @@ points Cordial at a different repository.
 
 ## Roblox builds
 
-Roblox serves only its current macOS build, so Cordial keeps each one you
-download. On the Version page, pick a kept build to pin Play to it; **Latest**
-follows the newest kept build again. Removing a pinned build clears the pin.
+Cordial keeps the macOS builds it downloads. On the Version page, pick a kept
+build to pin Play to it; **Latest** follows the newest kept build again. Removing
+a pinned build clears the pin.
+
+> [!WARNING]
+> Roblox serves only its current macOS build, so a build that is gone cannot be
+> downloaded again. Cordial removes builds an automatic update downloaded once two
+> newer ones are kept. Pin one to keep it. A build you downloaded yourself always
+> stays.
+
 Roblox's test channels refuse anonymous requests (HTTP 401, measured on
 2026-12-18), so Cordial cannot offer them.
 
@@ -80,9 +87,9 @@ the window is in the background), not in Cordial.
 
 ## Updates
 
-Cordial's own copy of Rosemary follows the same **Auto update** and **Download on
-metered connection** settings as Roblox builds. At launch it asks the releases
-list whether a newer stable release exists:
+Cordial's own copy of Rosemary, and the macOS Roblox build, follow the same **Auto
+update** and **Download on metered connection** settings as Android Roblox builds.
+At launch Cordial asks whether a newer one of either exists:
 
 - **Manual**: it asks nothing. The Check button on the Rosemary section of the
   Version page still works.
@@ -97,6 +104,14 @@ if the new release fails a check, nothing changes and the installed copy keeps
 running. Downloading a macOS build never updates Rosemary.
 Set `CORDIAL_ROSEMARY_UPDATE=0` to turn the check off. A Rosemary named by
 `CORDIAL_ROSEMARY` or found on `PATH` is never updated.
+
+The macOS build is only checked while Cordial (rosemary) is the runtime you play
+with and no build is pinned. A new one is about 160 MB, and the next Play uses it.
+With **Manual**, use **Download a build…** on the Version page.
+
+Roblox's own updater is switched off, because it made Roblox close a few seconds
+after every Play once it had downloaded an update. Why:
+[ADR-066](adr/ADR-066-cordial-rosemary-runtime.md).
 
 ## What is checked
 
