@@ -150,3 +150,103 @@ fn web_windows_share_cookies_until_the_account_changes() {
     visit(&window, None, &set(".ROBLOSECURITY=fake-c"));
     assert_eq!(visit(&window, None, READ), "");
 }
+
+/// Another account can open a window while WebKit is still answering what the
+/// last jar holds. WebKit crashes if that answer outlives the jar.
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn web_windows_cookies_can_be_forgotten_while_they_are_read() {
+    adw::init().unwrap();
+    gtk4::Settings::default().expect("settings").set_gtk_enable_animations(false);
+    let window = gtk4::Window::new();
+    window.present();
+    for _ in 0..10 {
+        let request = cordial_window::webview::WindowRequest { url: "about:blank".into(), ..Default::default() };
+        let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows about:blank");
+        let session = page_in(&dialog).network_session().expect("a session");
+        close_and_expect_freed(dialog, "a window");
+        let changed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let jar = session.cookie_manager().expect("a cookie jar");
+        let seen = changed.clone();
+        jar.connect_changed(move |_| seen.set(true));
+        let cookie = webkit6::soup::Cookie::new("visitor", "1", ".roblox.com", "/", -1);
+        jar.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, |_| ());
+        drop(jar);
+        while !changed.get() {
+            glib::MainContext::default().iteration(true);
+        }
+        drop(session);
+        cordial_window::webview::forget_cookies();
+        run(1, || false);
+    }
+    // Also so that a session is left: without one, WebKit aborts in the test
+    // harness's `exit`, which is not on GTK's thread. The client uses `_exit`.
+    assert_eq!(visit(&window, None, "document.cookie"), "");
+}
+
+/// The same for a window closed the moment it opens, with its first cookies
+/// still on their way.
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn web_windows_can_close_before_they_have_their_cookies() {
+    adw::init().unwrap();
+    gtk4::Settings::default().expect("settings").set_gtk_enable_animations(false);
+    for wait in 0..20 {
+        let window = gtk4::Window::new();
+        window.present();
+        let request = cordial_window::webview::WindowRequest {
+            url: "about:blank".into(),
+            roblox_session_cookie: Some("fake-login".into()),
+            device_cookies: vec![("GuestData", "fake".into(), false)],
+            theme: Some("dark"),
+            ..Default::default()
+        };
+        let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows about:blank");
+        for _ in 0..wait {
+            glib::MainContext::default().iteration(false);
+        }
+        dialog.close();
+        drop(dialog);
+        window.destroy();
+        cordial_window::webview::forget_cookies();
+        run(1, || false);
+        println!("closed after {wait} turns of the main loop");
+    }
+
+    // And one closed while its page loads, from a server that never answers.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let proxy = format!("http://{}", server.local_addr().unwrap());
+    for wait in [0, 20, 100, 400] {
+        let window = gtk4::Window::new();
+        window.present();
+        let mut request = cordial_window::webview::WindowRequest { url: "about:blank".into(), ..Default::default() };
+        let first = cordial_window::webview::open(&window, &request).expect("the policy allows about:blank");
+        let session = page_in(&first).network_session().expect("a session");
+        let settings = webkit6::NetworkProxySettings::new(Some(&proxy), &[]);
+        session.set_proxy_settings(webkit6::NetworkProxyMode::Custom, Some(&settings));
+        drop(session);
+        request.url = "https://www.roblox.com/".into();
+        request.roblox_session_cookie = Some("fake-login".into());
+        let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows roblox.com");
+        let asked = std::cell::RefCell::new(None);
+        run(10, || {
+            asked.replace_with(|had| had.take().or_else(|| server.accept().ok()));
+            asked.borrow().is_some()
+        });
+        assert!(asked.borrow().is_some(), "the page never asked the server");
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        assert!(page_in(&dialog).is_loading());
+        first.close();
+        dialog.close();
+        drop((first, dialog));
+        window.destroy();
+        cordial_window::webview::forget_cookies();
+        run(1, || false);
+        println!("closed {wait} ms into a load");
+    }
+    // As in the test above.
+    let window = gtk4::Window::new();
+    window.present();
+    assert_eq!(visit(&window, None, "document.cookie"), "");
+}
