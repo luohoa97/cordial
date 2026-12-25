@@ -58,7 +58,8 @@ serde_json = "1"
 gtk4 = { version = "0.11", features = ["v4_12"] }
 libadwaita = { version = "0.9", features = ["v1_5"] }
 # Optional: see [features] above.
-webkit6 = { version = "0.6", optional = true }
+# `v2_42` for reading the whole cookie jar.
+webkit6 = { version = "0.6", features = ["v2_42"], optional = true }
 # `gdk_wayland_surface_get_wl_surface`/`gdk_wayland_display_get_wl_display`,
 # which is all `host_window` wants from it — the raw pointers the runtime's
 # hand-marshalled Wayland code needs to parent the engine's surface to this

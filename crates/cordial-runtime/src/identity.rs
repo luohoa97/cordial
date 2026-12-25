@@ -106,6 +106,12 @@ pub fn where_kept() -> String {
     secrets::where_kept(secrets::active(), &crate::profile::active(), KIND)
 }
 
+/// The account last known to be signed in, for telling accounts apart. Nothing
+/// may print it.
+pub fn current_user_id() -> Option<i64> {
+    CURRENT.lock().ok()?.as_ref().map(Identity::user_id)
+}
+
 /// Pull an identity out of the engine's field names, for both the notification and
 /// the disk.
 ///
@@ -234,6 +240,10 @@ pub unsafe extern "C" fn observe_login(data: *const std::ffi::c_char) {
         *current = Some(id.clone());
     }
     publish(&id);
+    crate::web_cookies::signed_in(id.user_id);
+    // Or a web window opened in the next half minute would be given the login
+    // from before this one.
+    crate::cookies::mark_dirty();
 
     // Written even when unchanged: the store may have been removed since it was
     // read, and the log line shows the notification reached here.
@@ -265,6 +275,9 @@ pub extern "C" fn observe_logout() {
         Ok(()) if had => tracing::info!(target: "identity", "[identity] signed out; the saved identity is gone"),
         Ok(()) => {}
         Err(e) => tracing::warn!(target: "identity", "[identity] could not remove the saved identity: {e}"),
+    }
+    if had {
+        crate::web_cookies::forget();
     }
     if let Err(e) = crate::cookies::erase(&dir, had) {
         tracing::warn!(target: "identity", "[identity] could not remove the saved cookies: {e}");

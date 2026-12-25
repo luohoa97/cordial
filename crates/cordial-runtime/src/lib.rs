@@ -82,4 +82,5 @@ pub mod storage;
 pub mod stubs;
 pub mod symtab;
 pub mod unimplemented;
+pub mod web_cookies;
 pub mod webview;

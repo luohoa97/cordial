@@ -37,7 +37,9 @@ pub(crate) fn proxy_socket(address: &Address) -> Option<&Path> {
     }
 }
 
-pub(crate) async fn connect(path: &Path) -> zbus::Result<Connection> {
+/// The connection and its name on the bus. `Connection::unique_name` stays `None`:
+/// zbus learns it only from a `Hello` of its own, and only a bus may set it.
+pub(crate) async fn connect(path: &Path) -> zbus::Result<(Connection, String)> {
     let stream = UnixStream::connect(path)?;
     let guid = log_in(&stream)?;
     let stream = zruntime::net::unix::UnixStream::from_std(&SharedRuntime::current()?, stream)?;
@@ -45,8 +47,9 @@ pub(crate) async fn connect(path: &Path) -> zbus::Result<Connection> {
     // zbus says Hello only on a connection it logged in itself, and the bus
     // answers nothing else before it.
     const BUS: &str = "org.freedesktop.DBus";
-    bus.call_method(Some(BUS), "/org/freedesktop/DBus", Some(BUS), "Hello", &()).await?;
-    Ok(bus)
+    let hello = bus.call_method(Some(BUS), "/org/freedesktop/DBus", Some(BUS), "Hello", &()).await?;
+    let name = hello.body().deserialize()?;
+    Ok((bus, name))
 }
 
 /// The D-Bus login as this user, one line at a time. Returns the server's GUID.
@@ -160,7 +163,8 @@ mod tests {
         let listener = UnixListener::bind(&path).unwrap();
         let server = std::thread::spawn(move || strict_bus(listener));
 
-        let bus = zbus::block_on(connect(&path)).unwrap();
+        let (bus, name) = zbus::block_on(connect(&path)).unwrap();
+        assert_eq!(name, ":1.7");
         let answer: String = crate::call(&bus, "a.b", "/a", "a.b", "C", &()).unwrap();
         assert_eq!(answer, ":1.7");
 

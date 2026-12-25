@@ -1,13 +1,17 @@
 use libadwaita as adw;
 use libadwaita::glib;
+use libadwaita::gtk::gio;
 use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use crate::browser_account::{self, LaunchTicket, ProfileMatch};
+use super::browser_sign_in;
+use crate::browser_account::{self, LaunchTicket, Offer, ProfileMatch, Resolved};
 use crate::deep_link;
 use crate::shell_config::ShellConfig;
+use cordial_shell::profile;
 use cordial_shell::secrets::Store;
 
 /// A desktop join held until the browser account resolves or the user launches,
@@ -16,32 +20,38 @@ use cordial_shell::secrets::Store;
 pub struct PendingJoin {
     url: Rc<RefCell<Option<Rc<String>>>>,
     profile_match: Rc<RefCell<Option<ProfileMatch>>>,
+    /// The question whether to sign the browser's account in, while it is asked.
+    question: Rc<RefCell<Option<adw::AlertDialog>>>,
     banner: adw::Banner,
 }
 
 impl PendingJoin {
     pub(super) fn new() -> Self {
         let banner = adw::Banner::builder().revealed(false).button_label("Discard").build();
-        let url = Rc::new(RefCell::new(None));
-        let profile_match = Rc::new(RefCell::new(None));
+        let join = PendingJoin {
+            url: Rc::default(),
+            profile_match: Rc::default(),
+            question: Rc::default(),
+            banner: banner.clone(),
+        };
         {
             // A queued join the user cannot get rid of is a trap: the next
             // launch would carry a link they have changed their mind about, and
             // the only way out would be closing the launcher.
-            let url = url.clone();
-            let profile_match = profile_match.clone();
+            let (url, profile_match) = (join.url.clone(), join.profile_match.clone());
             banner.connect_button_clicked(move |banner| {
                 *url.borrow_mut() = None;
                 *profile_match.borrow_mut() = None;
                 banner.set_revealed(false);
             });
         }
-        PendingJoin { url, profile_match, banner }
+        join
     }
 
     /// Show a link as waiting. Replaces whatever was queued: two links means the
     /// second click is the one the user is looking at.
     pub fn queue(&self, url: String) {
+        self.withdraw_question();
         self.banner.set_title(&banner_line(&url));
         self.banner.set_revealed(true);
         *self.url.borrow_mut() = Some(Rc::new(url));
@@ -56,12 +66,14 @@ impl PendingJoin {
     }
 
     pub(super) fn clear(&self) {
+        self.withdraw_question();
         *self.url.borrow_mut() = None;
         *self.profile_match.borrow_mut() = None;
         self.banner.set_revealed(false);
     }
 
     pub(super) fn invalidate_lookup(&self, selected_profile: &str) {
+        self.withdraw_question();
         if let Some(url) = self.peek() {
             // The lookup's answer is dropped from here on, so a banner still
             // saying it is checking would say so for good after a failed launch.
@@ -96,6 +108,52 @@ impl PendingJoin {
     pub(super) fn banner(&self) -> &adw::Banner {
         &self.banner
     }
+
+    /// Whether `request` is still the link that is waiting. Discard, a launch by
+    /// hand and a newer click each end it, the same place clicked twice included.
+    fn is_waiting(&self, request: &Rc<String>) -> bool {
+        self.url.borrow().as_ref().is_some_and(|url| Rc::ptr_eq(url, request))
+    }
+
+    /// Take the question away with the link it was about, answered no. Otherwise
+    /// a page could open a second link and have one account's yes count for
+    /// another's.
+    fn withdraw_question(&self) {
+        let question = self.question.take();
+        if let Some(question) = question {
+            question.force_close();
+        }
+    }
+
+    /// Ask whether to sign `offer` in and do it, for as long as `request` waits.
+    /// `None` is a no, or a failure that has been said.
+    async fn sign_in(&self, window: &adw::Window, offer: Offer, request: &Rc<String>) -> Option<ProfileMatch> {
+        // Most likely by the client that the user could not sign in to.
+        let mut in_use = profile::is_held(offer.profile());
+        let offer = Arc::new(offer);
+        loop {
+            let question = browser_sign_in::question(&offer, in_use);
+            self.question.replace(Some(question.clone()));
+            let answer = question.choose_future(Some(window)).await;
+            if !self.is_waiting(request) {
+                return None;
+            }
+            self.question.take();
+            if answer != browser_sign_in::YES {
+                return None;
+            }
+            let accepting = offer.clone();
+            match gio::spawn_blocking(move || accepting.accept()).await {
+                Ok(Ok(profile_match)) => return Some(profile_match),
+                Ok(Err(profile::Error::Busy(..))) => in_use = true,
+                Ok(Err(e)) => {
+                    super::alert(window.upcast_ref(), "The account was not signed in", &e.to_string());
+                    return None;
+                }
+                Err(_) => return None,
+            }
+        }
+    }
 }
 
 /// What the banner says about a waiting link. `AdwBanner`'s title is Pango
@@ -118,16 +176,17 @@ pub struct Shell {
 impl Shell {
     /// Resolve browser joins without opening the picker unless a choice is needed.
     pub fn queue_join(&self, url: String) {
-        let _task = self.queue_with_lookup(url, |ticket| browser_account::resolve(ticket).map(Into::into));
+        let selected = self.config.borrow().profile.clone();
+        let _task =
+            self.queue_with_lookup(url, move |ticket| browser_account::resolve(ticket, &selected).map(Into::into));
     }
 
     pub(super) fn queue_with_lookup(
         &self,
         url: String,
-        lookup: impl FnOnce(LaunchTicket) -> Option<ResolvedProfile> + Send + 'static,
+        lookup: impl FnOnce(LaunchTicket) -> Option<Found> + Send + 'static,
     ) -> Option<glib::JoinHandle<()>> {
-        let enabled = std::env::var("CORDIAL_BROWSER_ACCOUNT_ROUTING").as_deref() != Ok("0");
-        let ticket = enabled.then(|| LaunchTicket::parse(&url)).flatten();
+        let ticket = browser_account::enabled().then(|| LaunchTicket::parse(&url)).flatten();
         match ticket {
             None => {
                 self.join.queue(url);
@@ -139,7 +198,7 @@ impl Shell {
                 // Roblox consumed the ticket, so even fallback must not reuse it.
                 self.join.queue(ticket.join_url.clone());
                 self.join.banner.set_title("Checking browser account…");
-                let request = self.join.url.borrow().clone();
+                let request = self.join.url.borrow().clone()?;
                 let join = self.join.clone();
                 let config = self.config.clone();
                 let chosen = config.borrow().profile.clone();
@@ -147,40 +206,49 @@ impl Shell {
                 let refresh = self.refresh_profiles.clone();
                 let window = self.window.downgrade();
                 Some(glib::MainContext::default().spawn_local(async move {
-                    let result = adw::gtk::gio::spawn_blocking(move || lookup(ticket)).await;
+                    let result = gio::spawn_blocking(move || lookup(ticket)).await;
                     let Some(window) = window.upgrade() else {
                         return;
                     };
-                    let current = join.url.borrow().clone();
-                    // Discard, manual launch and a newer browser click invalidate
-                    // this exact request, including two links to the same place.
-                    let active = match (&request, &current) {
-                        (Some(request), Some(current)) => Rc::ptr_eq(request, current),
-                        (None, _) | (_, None) => false,
-                    };
-                    if !active {
+                    if !join.is_waiting(&request) {
                         return;
                     }
-                    let selected = result.unwrap_or_default();
-                    match selected {
-                        Some(profile) if config.borrow().profile == chosen => {
-                            config.borrow_mut().profile = profile.name.clone();
-                            if let Some(evidence) = profile.evidence {
-                                join.set_profile_match(evidence);
-                            }
+                    // Another profile chosen meanwhile is the user's own answer.
+                    let found = result.unwrap_or_default().filter(|_| config.borrow().profile == chosen);
+                    let profile = match found {
+                        Some(Found::Profile(name, evidence)) => Some((name, evidence)),
+                        Some(Found::Account(offer)) => {
+                            window.present();
+                            join.sign_in(&window, offer, &request)
+                                .await
+                                .map(|kept| (kept.name().to_string(), Some(kept)))
+                        }
+                        None => None,
+                    };
+                    let waiting = join.is_waiting(&request);
+                    match profile {
+                        Some((name, evidence)) => {
+                            config.borrow_mut().profile = name;
                             crate::settings::persist(&config, &path);
                             refresh();
+                            if !waiting {
+                                return;
+                            }
+                            if let Some(evidence) = evidence {
+                                join.set_profile_match(evidence);
+                            }
                             tracing::debug!(target: "launch", "browser account matched; launching saved profile");
                             if window.activate_action("win.launch", None).is_err() {
                                 join.banner.set_title("Roblox link waiting — press Play to join");
                                 window.present();
                             }
                         }
-                        Some(_) | None => {
+                        None if waiting => {
                             tracing::info!(target: "launch", "browser account routing needs a profile choice");
                             join.banner.set_title("Roblox link waiting — choose a profile and press Play");
                             window.present();
                         }
+                        None => {}
                     }
                 }))
             }
@@ -199,21 +267,33 @@ impl Shell {
     }
 }
 
-pub(super) struct ResolvedProfile {
-    name: String,
-    evidence: Option<ProfileMatch>,
+/// What a lookup found.
+pub(super) enum Found {
+    /// A profile to launch, with what it is checked by.
+    Profile(String, Option<ProfileMatch>),
+    /// An account to ask about.
+    Account(Offer),
 }
 
-impl From<ProfileMatch> for ResolvedProfile {
+impl From<Resolved> for Found {
+    fn from(resolved: Resolved) -> Self {
+        match resolved {
+            Resolved::Match(profile_match) => profile_match.into(),
+            Resolved::SignIn(offer) => Found::Account(offer),
+        }
+    }
+}
+
+impl From<ProfileMatch> for Found {
     fn from(profile_match: ProfileMatch) -> Self {
-        ResolvedProfile { name: profile_match.name().to_string(), evidence: Some(profile_match) }
+        Found::Profile(profile_match.name().to_string(), Some(profile_match))
     }
 }
 
 #[cfg(test)]
-impl From<&str> for ResolvedProfile {
+impl From<&str> for Found {
     fn from(name: &str) -> Self {
-        ResolvedProfile { name: name.to_string(), evidence: None }
+        Found::Profile(name.to_string(), None)
     }
 }
 
@@ -224,3 +304,7 @@ mod tests;
 #[cfg(test)]
 #[path = "browser_visibility_tests.rs"]
 mod visibility_tests;
+
+#[cfg(test)]
+#[path = "browser_sign_in_tests.rs"]
+mod sign_in_tests;

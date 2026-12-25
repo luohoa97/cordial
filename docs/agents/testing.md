@@ -120,6 +120,11 @@ that needs the virtual keyboard and pointer needs sway; one that only needs a
 window and a screenshot runs under either. See
 [ADR-077](../adr/ADR-077-headless-harnesses-ask-for-capabilities-not-a-compositor.md).
 
+**To see what a client sends to Roblox, use `tools/traffic_recorder.py`.** It
+records a signed-out Cordial or browser without the secrets, and compares two
+recordings. [What it cannot show](../analysis/traffic-recorder.md) matters more
+than what it can.
+
 **To type real keys at Cordial's own widgets, hold the device open.**
 `tools/build-wl-holders.sh` builds two small clients that create a virtual
 keyboard and a virtual pointer inside a nested compositor and *keep* them:

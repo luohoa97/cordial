@@ -20,6 +20,7 @@ use libadwaita::prelude::*;
 
 use crate::settings::persist;
 use crate::shell_config::ShellConfig;
+use crate::window::browser_sign_in;
 use cordial_shell::profile;
 
 /// The most characters a profile name may give the row. Names can be 64 long,
@@ -210,6 +211,9 @@ impl Switcher {
         self.menu.append_section(None, &profiles);
 
         let actions = gio::Menu::new();
+        if crate::browser_account::enabled() {
+            actions.append(Some(browser_sign_in::START), Some(browser_sign_in::ACTION));
+        }
         actions.append(Some("_New Profile…"), Some("profile.new"));
         actions.append(Some("_Delete Profile…"), Some("profile.delete"));
         self.menu.append_section(None, &actions);

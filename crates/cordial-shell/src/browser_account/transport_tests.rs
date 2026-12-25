@@ -42,7 +42,7 @@ fn redeemed_session_identifies_account_without_forwarding_ticket_again() {
                 assert!(headers.contains(".ROBLOSECURITY=FAKE-SESSION"));
                 assert!(!headers.contains("FAKE-TICKET"));
                 socket
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\n{\"id\":34}")
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 54\r\nConnection: close\r\n\r\n{\"id\":34,\"name\":\"fake_name\",\"displayName\":\"Fake Name\"}")
                     .unwrap();
             }
         }
@@ -50,9 +50,10 @@ fn redeemed_session_identifies_account_without_forwarding_ticket_again() {
     let endpoints = Endpoints { redeem: &format!("{base}/redeem"), authenticated: &format!("{base}/authenticated") };
     let ticket = LaunchTicket { secret: "FAKE-TICKET".into(), join_url: "unused".into() };
     // When using the production HTTP adapter against that peer.
-    let result = lookup_at(&ticket, &endpoints);
+    let Redeemed { session, user } = redeem_at(&ticket, &endpoints).unwrap();
     // Then the authenticated account, not ticket contents, determines identity.
-    assert_eq!(result.map(|id| id.0.get()), Some(34));
+    assert_eq!((user.id.0.get(), user.name.as_str(), user.display_name.as_str()), (34, "fake_name", "Fake Name"));
+    assert_eq!(session.value(), "FAKE-SESSION");
     server.join().unwrap();
 }
 
@@ -71,7 +72,7 @@ fn refused_redemption_does_not_retry_or_request_identity() {
     let endpoints = Endpoints { redeem: &base, authenticated: "http://127.0.0.1:1/must-not-request" };
     let ticket = LaunchTicket { secret: "FAKE".into(), join_url: "unused".into() };
     // When redeeming, then no account is claimed from the error response.
-    assert!(lookup_at(&ticket, &endpoints).is_none());
+    assert!(redeem_at(&ticket, &endpoints).is_none());
     server.join().unwrap();
 }
 

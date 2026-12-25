@@ -25,7 +25,8 @@ use libadwaita as adw;
 use libadwaita::glib;
 use webkit6::prelude::*;
 
-use crate::{webview_captcha, webview_policy};
+pub use crate::web_session::{forget as forget_cookies, keep_cookies_in, CookieStore};
+use crate::{web_session, webview_captcha, webview_policy};
 use cordial_webview_core::report::{bump, check_outcome, check_provider, counted, Counts, Hold, Refusals};
 
 /// The bridge's message handler, and the method the page calls on
@@ -242,6 +243,12 @@ pub struct WindowRequest {
     pub user_agent: Option<String>,
 }
 
+/// The `User-Agent` WebKitGTK gives itself here: this system, and its own version.
+/// Asked for rather than written down, so that an updated WebKitGTK stays right.
+pub fn browser_user_agent() -> String {
+    webkit6::Settings::new().user_agent().unwrap_or_default().into()
+}
+
 /// Present `dialog`, and give the window it may get of its own a size to report.
 ///
 /// Where the compositor draws the title bar (KWin) the host is a plain
@@ -253,6 +260,16 @@ fn present_with_size(dialog: &adw::Dialog, parent: &impl IsA<gtk4::Widget>) {
     let window = dialog.root().and_downcast::<gtk4::Window>();
     if let Some(window) = window.filter(|w| w.default_width() <= 0 || w.default_height() <= 0) {
         window.set_default_size(dialog.content_width(), dialog.content_height());
+    }
+}
+
+/// Give GTK the font resolution it takes for granted, 96, where the desktop
+/// published none. WebKitGTK 2.54 then uses the monitor's size in millimetres
+/// instead, for every page but the first: `devicePixelRatio` was 0.26 on a
+/// headless Weston and 282 on a KWin without a monitor, which looks blank.
+fn set_missing_font_dpi() {
+    if let Some(settings) = gtk4::Settings::default().filter(|s| s.gtk_xft_dpi() <= 0) {
+        settings.set_gtk_xft_dpi(96 * 1024);
     }
 }
 
@@ -272,48 +289,28 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
         return None;
     }
 
-    // Ephemeral: cookies stay in memory. ADR-012 keeps the session in the
-    // desktop secret service, and WebKit's own jar on disk would be a second
-    // copy of it. One profile per process, so no other window can share it.
-    let network_session = webkit6::NetworkSession::new_ephemeral();
-    if let Some(cookie_value) = &request.roblox_session_cookie {
-        if let Some(cookie_manager) = network_session.cookie_manager() {
-            let mut cookie = webkit6::soup::Cookie::new(".ROBLOSECURITY", cookie_value, ".roblox.com", "/", -1);
-            cookie.set_secure(true);
-            cookie.set_http_only(true);
-            // The callback reports failure only, and reports it as a fact
-            // with no value in it -- the one thing worth knowing here is
-            // whether the session made it into the view, never what it was.
-            cookie_manager.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, |result| {
-                if let Err(e) = result {
-                    tracing::warn!(target: "webview", "could not seed the session cookie: {e}");
-                }
-            });
-        }
-    }
-
-    if let Some(cookies) = network_session.cookie_manager() {
-        for &(name, ref value, http_only) in &request.device_cookies {
-            let mut cookie = webkit6::soup::Cookie::new(name, value, ".roblox.com", "/", -1);
-            cookie.set_secure(true);
-            cookie.set_http_only(http_only);
-            cookies.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, move |result| {
-                if let Err(e) = result {
-                    tracing::warn!(target: "webview", "could not seed the {name} cookie: {e}");
-                }
-            });
-        }
-    }
-
-    if let (Some(theme), Some(cookies)) = (request.theme, network_session.cookie_manager()) {
-        // Not `HttpOnly`: the page's own script is what reads it.
-        let mut cookie = webkit6::soup::Cookie::new("RBXThemeOverride", theme, ".roblox.com", "/", -1);
+    let network_session = web_session::session(request.roblox_session_cookie.as_deref());
+    let set = |name: &str, value: &str, http_only: bool| {
+        let mut cookie = webkit6::soup::Cookie::new(name, value, ".roblox.com", "/", -1);
         cookie.set_secure(true);
-        cookies.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, |result| {
-            if let Err(e) = result {
-                tracing::warn!(target: "webview", "could not set the page theme: {e}");
-            }
-        });
+        cookie.set_http_only(http_only);
+        web_session::add_cookie(&network_session, cookie);
+    };
+    if let Some(login) = &request.roblox_session_cookie {
+        set(".ROBLOSECURITY", login, true);
+    }
+    for &(name, ref value, http_only) in &request.device_cookies {
+        set(name, value, http_only);
+    }
+    if let Some(theme) = request.theme {
+        // Not `HttpOnly`: the page's own script is what reads it.
+        set("RBXThemeOverride", theme, false);
+    }
+
+    // The context every web window shares. Left alone with no language to give it.
+    let languages = page_languages(&glib::language_names());
+    if let Some(context) = webkit6::WebContext::default().filter(|_| !languages.is_empty()) {
+        context.set_preferred_languages(&languages.iter().map(String::as_str).collect::<Vec<_>>());
     }
 
     // Registered whatever `policy` said about the opening url: each message is
@@ -330,10 +327,9 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     if let Some(ua) = &request.user_agent {
         settings.set_user_agent(Some(ua));
     }
-    if console_log_enabled() {
-        settings.set_enable_write_console_messages_to_stdout(true);
-    }
+    install_console_log(&user_content);
 
+    set_missing_font_dpi();
     let view = webkit6::WebView::builder()
         .network_session(&network_session)
         .user_content_manager(&user_content)
@@ -352,7 +348,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // for the bridge is wherever it ended up rather than where it started.
     install_navigation_policy(&view);
     install_nav_probe(&view);
-    install_window_report(&view);
+    install_window_report(&view, request.roblox_session_cookie.is_some());
 
     // `window.open()` and `target="_blank"` build nothing unless `create` is
     // answered. `Clone::clone(parent)`, because `parent.clone()` would copy
@@ -544,6 +540,11 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
 
     empty_once_closed(&dialog, || ());
 
+    if policy.privileged_bridge_allowed && webview_captcha::is_check_path(&webview_policy::loggable_path(&request.url))
+    {
+        explain_a_missing_check(&view, &toolbar, request.roblox_session_cookie.is_some());
+    }
+
     view.load_uri(&request.url);
     present_with_size(&dialog, parent);
 
@@ -563,6 +564,65 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     });
 
     Some(dialog)
+}
+
+/// The languages a page is told, from glib's list of the desktop's: each language
+/// the person chose, in their order, and after a regional one its plain form.
+///
+/// WebKitGTK reads only `LC_MESSAGES`. It ignored a `LANGUAGE` list, so somebody
+/// whose desktop speaks French over an English locale got English pages, and it
+/// offered `en-CA` alone where a site may only have `en`.
+///
+/// This is what `Accept-Language` lists. A script sees the first and no more, which
+/// is WebKit's choice in every window it makes.
+fn page_languages<S: AsRef<str>>(names: &[S]) -> Vec<String> {
+    let mut languages: Vec<String> = Vec::new();
+    for name in names.iter().map(AsRef::as_ref) {
+        // Each also comes with its encoding and variant, and `C` ends the list. A
+        // stray colon in `LANGUAGE` makes an empty one.
+        if name.contains(['.', '@']) || matches!(name, "" | "C" | "POSIX") {
+            continue;
+        }
+        let language = name.replace('_', "-");
+        if !languages.contains(&language) {
+            languages.push(language);
+        }
+    }
+    languages
+}
+
+/// A check that leads to a page Roblox does not have cannot be finished, and
+/// Roblox's own error page offers only Back and Home, which both leave the
+/// person in a small browser instead of the login screen. Say what happened
+/// instead. The engine is told when the window closes, as for any check.
+fn explain_a_missing_check(view: &webkit6::WebView, toolbar: &adw::ToolbarView, signed_in: bool) {
+    let toolbar = toolbar.downgrade();
+    view.connect_load_changed(move |view, event| {
+        let status = || view.main_resource().and_then(|page| page.response()).map(|answer| answer.status_code());
+        if event != webkit6::LoadEvent::Committed || status() != Some(404) {
+            return;
+        }
+        tracing::warn!(target: "webview", "the security check led to a page that does not exist; saying so in its window");
+        let mut text = "Roblox's security check led to a page that does not exist (error 404), \
+                        so it cannot be finished here."
+            .to_string();
+        if !signed_in {
+            text += " You can close this window and try Quick Sign-in on the login screen, \
+                     with a device where you are already signed in.";
+        }
+        let page = adw::StatusPage::builder()
+            .icon_name("dialog-warning-symbolic")
+            .title("The Check Cannot Be Finished")
+            .description(text)
+            .build();
+        // Not from inside the view's own signal, which this ends the view of.
+        let toolbar = toolbar.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(toolbar) = toolbar.upgrade() {
+                toolbar.set_content(Some(&page));
+            }
+        });
+    });
 }
 
 /// Take the page out of a closed web window, then run `after`. On Fedora 44 (GTK
@@ -961,11 +1021,55 @@ fn bridge_relay() -> String {
     )
 }
 
-/// `CORDIAL_WEBVIEW_CONSOLE_LOG=1`: write the page's console to stdout, for a
-/// button handler that throws (#40). Off by default because it can carry whatever
-/// the user was doing.
-fn console_log_enabled() -> bool {
-    std::env::var_os("CORDIAL_WEBVIEW_CONSOLE_LOG").is_some()
+/// `CORDIAL_WEBVIEW_CONSOLE_LOG=1`: log what every frame of the page writes to its
+/// console, the errors nothing caught, and what its own content policy refused
+/// (#40). Off by default because it can carry whatever the user was doing.
+///
+/// WebKit has a setting for this, and it prints nothing for a session kept in
+/// memory, which every window here has. So a script passes it on, which means
+/// the page's `console` functions are not WebKit's own while this is on: do not
+/// judge a security check by a run with it.
+fn install_console_log(user_content: &webkit6::UserContentManager) {
+    const HANDLER: &str = "cordialConsole";
+    const SCRIPT: &str = r#"(() => {
+  const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cordialConsole;
+  if (!handler) { return; }
+  const words = (value) => {
+    if (typeof value === "string") { return value; }
+    if (value instanceof Error) { return `${value} ${value.stack}`; }
+    return JSON.stringify(value) || String(value);
+  };
+  const tell = (kind, values) => {
+    try { handler.postMessage(`${kind} at ${location.host || location.protocol}: ${values.map(words).join(" ")}`); }
+    catch (_) { /* never the reason the page breaks */ }
+  };
+  for (const kind of ["debug", "log", "info", "warn", "error"]) {
+    const original = console[kind];
+    console[kind] = function (...values) { tell(kind, values); return original.apply(this, values); };
+  }
+  addEventListener("error", (e) => tell("uncaught", [e.error || e.message]));
+  addEventListener("unhandledrejection", (e) => tell("unhandled rejection", [e.reason]));
+  document.addEventListener("securitypolicyviolation", (e) => tell("refused by the page's policy", [e.violatedDirective, e.blockedURI]));
+})()"#;
+    if std::env::var_os("CORDIAL_WEBVIEW_CONSOLE_LOG").is_none() {
+        return;
+    }
+    // Quoted, so that a page cannot write a line of its own into the log, and cut
+    // here because a page can call the handler without the script.
+    user_content.connect_script_message_received(Some(HANDLER), |_manager, value| {
+        let said: String = value.to_str().chars().take(4096).collect();
+        tracing::info!(target: "webview", "page console (CORDIAL_WEBVIEW_CONSOLE_LOG=1): {said:?}");
+    });
+    if !user_content.register_script_message_handler(HANDLER, None) {
+        tracing::warn!(target: "webview", "could not register the {HANDLER} diagnostic handler");
+    }
+    user_content.add_script(&webkit6::UserScript::new(
+        SCRIPT,
+        webkit6::UserContentInjectedFrames::AllFrames,
+        webkit6::UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    ));
 }
 
 /// `CORDIAL_WEBVIEW_PRESS_PROBE=1`: count the press events reaching the page, for
@@ -1158,6 +1262,7 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
 #[derive(Default)]
 struct WindowReport {
     opened: Option<std::time::Instant>,
+    signed_in: bool,
     presses: u32,
     releases: u32,
     holds: u32,
@@ -1217,6 +1322,16 @@ impl WindowReport {
 /// in two minutes, which nothing in it said.
 static CHECKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Set when a window closes on a sign-in check that refused a real hold.
+static SIGN_IN_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the web window that just closed held a sign-in check that never let
+/// a person through although they held its button. Says so once. For a `closed`
+/// handler connected after [`open`] returned, which runs after its own.
+pub fn take_sign_in_refused() -> bool {
+    SIGN_IN_REFUSED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 thread_local! {
     // ponytail: one report per process, which is one window at a time in
     // practice (`CURRENT_DIALOG`); a second `open` before the first closes
@@ -1273,9 +1388,10 @@ fn host_of(uri: &str) -> String {
 }
 
 /// Start [`WindowReport`] for `view`, and wire the observers that fill it.
-fn install_window_report(view: &webkit6::WebView) {
+fn install_window_report(view: &webkit6::WebView, signed_in: bool) {
     REPORT.with(|r| {
-        *r.borrow_mut() = Some(WindowReport { opened: Some(std::time::Instant::now()), ..Default::default() })
+        *r.borrow_mut() =
+            Some(WindowReport { opened: Some(std::time::Instant::now()), signed_in, ..Default::default() })
     });
 
     // At realize, because the GTK renderer is chosen with the window.
@@ -1424,7 +1540,9 @@ fn log_session(view: &webkit6::WebView) {
         on(native),
     );
     let Some(cookies) = session.cookie_manager() else { return };
+    let held = web_session::hold(&session);
     cookies.accept_policy(gtk4::gio::Cancellable::NONE, move |policy| {
+        let _held = held;
         let policy = policy.map(|p| format!("{p:?}")).unwrap_or_else(|e| format!("unknown ({e})"));
         tracing::info!(target: "webview", "session: cookies accepted {policy}, {rest}");
     });
@@ -1443,7 +1561,14 @@ fn finish_window_report() {
         (None, 0) => "responsive throughout".into(),
         (None, n) => format!("stopped responding {n} time(s)"),
     };
-    let check = check_outcome(&r.bridge, r.presses).map(|outcome| {
+    let check = check_outcome(&r.bridge);
+    // Signed in already, a check guards something else and there is no sign-in
+    // to find another way round.
+    if !r.signed_in && check.is_some_and(|c| c.refused_a_hold(r.longest_hold)) {
+        SIGN_IN_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    let check = check.map(|outcome| {
+        let outcome = outcome.describe(r.presses);
         let nth = CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let mut providers = Counts::new();
         r.hosts.iter().filter_map(|(host, _)| check_provider(host)).for_each(|p| bump(&mut providers, p.into()));
@@ -1703,10 +1828,8 @@ fn create_popup_view(
         if let Some(ua) = &user_agent {
             settings.set_user_agent(Some(ua));
         }
-        if console_log_enabled() {
-            settings.set_enable_write_console_messages_to_stdout(true);
-        }
     }
+    install_console_log(&user_content);
 
     wire_bridge_messages(&user_content, &view);
     install_navigation_policy(&view);
@@ -1768,6 +1891,18 @@ fn create_popup_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_told_the_desktops_languages_and_no_others() {
+        let told = |names: &[&str]| page_languages(names).join(",");
+        // What glib answers for `LANG=en_CA.UTF-8`, then with `LANGUAGE=fr_CA:en_CA`.
+        assert_eq!(told(&["en_CA.UTF-8", "en_CA", "en.UTF-8", "en", "C"]), "en-CA,en");
+        assert_eq!(told(&["fr_CA", "fr", "en_CA", "en", "C"]), "fr-CA,fr,en-CA,en");
+        assert_eq!(told(&["sr_RS@latin", "sr@latin", "sr_RS", "sr", "C"]), "sr-RS,sr");
+        assert_eq!(told(&["en_CA", "en", "en_US", "en", "C"]), "en-CA,en,en-US");
+        assert_eq!(told(&["fr_CA", "fr", "", "C"]), "fr-CA,fr", "`LANGUAGE=fr_CA:`");
+        assert_eq!(told(&["C"]), "");
+    }
 
     // Pins the conservative defaults: no chrome hidden, no domain forced, no
     // back button.

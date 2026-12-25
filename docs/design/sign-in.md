@@ -414,6 +414,12 @@ URI format and whether tickets are genuinely single-use and session-scoped")
 — this investigation corroborates that it's worth answering, without
 answering it.
 
+**Since then:** the website's Play sends a `roblox-player:` link, and redeeming its
+ticket returns a `.ROBLOSECURITY`, which Cordial has used to learn whose the link is
+([ADR-035](../adr/ADR-035-browser-account-routing.md)). Cordial can now keep it as a
+profile's sign-in ([ADR-089](../adr/ADR-089-sign-in-with-your-browser.md)). Whether
+that session is durable is still not measured.
+
 ### 4.4 Verdict on §4
 
 No path was found that is both (a) confirmed to work and (b) avoids either a
@@ -911,18 +917,13 @@ the engine's jar back afterwards. With `CORDIAL_SKIP_COOKIES=1` — same binary,
 same profile — nothing is restored, nothing is saved, and the store is byte-for-byte
 untouched.
 
-**INFERRED, and deliberately not depended on:** the `JNICookieProtocol`
-`OnSetCookieHandler` callback (§2.2, §5.2 step 2). It is registered, and
-`--dump-classes` shows the nested class and `onSetCookie` present where before
-this change no cookie class appeared at all. But it has **never been observed
-firing under Cordial**: over every run here the sink was called zero times,
-while the engine's own log showed it reaching the network and collecting the
-401s §1.3 documents. The capture's cookie traffic comes from requests Roblox's
-*Java* code issues, and Cordial runs no dex. The dump reports `onSetCookie`
-under two descriptors, so it does not settle which one the engine would resolve
-either. The session is therefore saved by reading the jar back on a thirty-second
-timer and at teardown, which needs no callback; if the callback does fire it
-only makes those saves prompt.
+**Not depended on:** the `JNICookieProtocol` `OnSetCookieHandler` callback
+(§2.2, §5.2 step 2). This paragraph used to say it had never been seen to fire
+under Cordial. It does: on 2026-12-25, build 2.749.0.1427, three new signed-out
+profiles each registered their device on the first launch, and the callback had
+the three device cookies saved about half a second after the restore step. It
+has not been watched during a sign-in, so the jar is still read back on a
+thirty-second timer and at teardown as well.
 
 **Out of scope when §8 was written, and done in §9:** §5.2 steps 3 and 4
 (`StartAppParams` and `NativeUserJavaInterface`). This paragraph used to say

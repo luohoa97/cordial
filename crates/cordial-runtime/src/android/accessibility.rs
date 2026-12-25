@@ -18,7 +18,6 @@ use std::time::Duration;
 
 use cordial_linker_sys::accessibility as ffi;
 
-use zbus::connection::Builder as ConnectionBuilder;
 use zbus::{interface, Connection, OwnedObjectPath};
 
 /// `AtspiRole` ordinals from `at-spi2-core`'s `atspi-constants.h`, counting from
@@ -488,7 +487,13 @@ pub fn start() {
     std::thread::spawn(run);
 }
 
+/// `AT_SPI_BUS_ADDRESS` first, as libatspi and GTK do. A Flatpak sets it to a
+/// filtered proxy of its own, which needs no permission. Asking `org.a11y.Bus`
+/// instead took two that handed the sandbox every application's interface.
 fn a11y_bus_address() -> Result<String, String> {
+    if let Some(address) = std::env::var("AT_SPI_BUS_ADDRESS").ok().filter(|a| !a.is_empty()) {
+        return Ok(address);
+    }
     let session = cordial_bus::session().map_err(|e| format!("no session bus: {e}"))?;
     cordial_bus::call(&session, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", &())
         .map_err(|e| format!("org.a11y.Bus.GetAddress failed: {e}"))
@@ -496,10 +501,10 @@ fn a11y_bus_address() -> Result<String, String> {
 
 fn run() {
     match connect() {
-        Ok((conn, children)) => {
+        Ok((conn, bus_name, children)) => {
             ffi::set_bridge_connected(true);
-            tracing::debug!(target: "accessibility", "connected to the AT-SPI bus as {:?}", conn.unique_name());
-            poll_loop(conn, children);
+            tracing::debug!(target: "accessibility", "connected to the AT-SPI bus as {bus_name}");
+            poll_loop(conn, &bus_name, children);
         }
         Err(e) => {
             // Not fatal. Logged once so a failed bridge does not look like one
@@ -510,27 +515,19 @@ fn run() {
     }
 }
 
-/// Not through `cordial_bus`: a Flatpak reaches this bus by its own socket and not
-/// through `xdg-dbus-proxy`, so zbus can log in by itself.
-fn connect() -> Result<(Connection, ChildIds), String> {
+/// The connection, its name on the bus, and the list the poll loop fills.
+fn connect() -> Result<(Connection, String, ChildIds), String> {
     let address = a11y_bus_address()?;
-    zbus::block_on(serve_root(&address))
+    let (conn, bus_name) =
+        cordial_bus::at(&address).map_err(|e| format!("could not connect to the AT-SPI bus at {address:?}: {e}"))?;
+    let children = zbus::block_on(serve_root(&conn, &bus_name))?;
+    Ok((conn, bus_name, children))
 }
 
-async fn serve_root(address: &str) -> Result<(Connection, ChildIds), String> {
-    let conn = ConnectionBuilder::address(address)
-        .build()
-        .await
-        .map_err(|e| format!("could not connect to the AT-SPI bus at {address:?}: {e}"))?;
-
-    let bus_name = conn
-        .unique_name()
-        .map(|n| n.to_string())
-        .ok_or_else(|| "the AT-SPI connection has no unique name".to_string())?;
-
+async fn serve_root(conn: &Connection, bus_name: &str) -> Result<ChildIds, String> {
     let children: ChildIds = Arc::new(Mutex::new(Vec::new()));
     conn.object_server()
-        .at(ROOT_PATH, RootAccessible { bus_name: bus_name.clone(), children: children.clone() })
+        .at(ROOT_PATH, RootAccessible { bus_name: bus_name.to_string(), children: children.clone() })
         .await
         .map_err(|e| format!("could not register the root Accessible object: {e}"))?;
     conn.object_server()
@@ -550,7 +547,7 @@ async fn serve_root(address: &str) -> Result<(Connection, ChildIds), String> {
             "/org/a11y/atspi/accessible/root",
             Some("org.a11y.atspi.Socket"),
             "Embed",
-            &((bus_name.as_str(), root_path),),
+            &((bus_name, root_path),),
         )
         .await;
     match embed_result {
@@ -562,7 +559,7 @@ async fn serve_root(address: &str) -> Result<(Connection, ChildIds), String> {
         }
     }
 
-    Ok((conn, children))
+    Ok(children)
 }
 
 /// One entry the poll loop currently has registered, so it can tell "still
@@ -587,7 +584,12 @@ fn node_signature(n: &ffi::Node) -> (String, String, String, i32, i32, i32, i32,
 }
 
 /// Make the bus's node objects match `nodes`.
-async fn publish(conn: &Connection, nodes: &[ffi::Node], known: &mut std::collections::HashMap<u32, Registered>) {
+async fn publish(
+    conn: &Connection,
+    bus_name: &str,
+    nodes: &[ffi::Node],
+    known: &mut std::collections::HashMap<u32, Registered>,
+) {
     let mut seen = std::collections::HashSet::new();
 
     for n in nodes {
@@ -613,8 +615,7 @@ async fn publish(conn: &Connection, nodes: &[ffi::Node], known: &mut std::collec
         let name = if !n.text.is_empty() { n.text.clone() } else { n.content_description.clone() };
         let description = if n.text.is_empty() { String::new() } else { n.content_description.clone() };
 
-        let bus_name = conn.unique_name().map(|u| u.to_string()).unwrap_or_default();
-        let node = NodeAccessible { bus_name, name, description, role, state: n.state };
+        let node = NodeAccessible { bus_name: bus_name.to_string(), name, description, role, state: n.state };
         if let Err(e) = conn.object_server().at(&path, node).await {
             tracing::warn!(target: "accessibility", "could not register node {}: {e}", n.id);
             continue;
@@ -642,7 +643,7 @@ async fn publish(conn: &Connection, nodes: &[ffi::Node], known: &mut std::collec
 
 /// Calls that arrive while this sleeps are answered all the same: zbus runs a
 /// connection on a thread of its own whenever no `block_on` is running it.
-fn poll_loop(conn: Connection, children: ChildIds) {
+fn poll_loop(conn: Connection, bus_name: &str, children: ChildIds) {
     let mut known: std::collections::HashMap<u32, Registered> = std::collections::HashMap::new();
     let mut last_generation = u32::MAX; // forces the first iteration to run.
     loop {
@@ -650,7 +651,7 @@ fn poll_loop(conn: Connection, children: ChildIds) {
         if gen != last_generation {
             last_generation = gen;
             let nodes = ffi::snapshot();
-            zbus::block_on(publish(&conn, &nodes, &mut known));
+            zbus::block_on(publish(&conn, bus_name, &nodes, &mut known));
             *children.lock().expect("not poisoned") = nodes.iter().map(|n| n.id).collect();
         }
 
@@ -679,7 +680,7 @@ mod tests {
     /// `at-spi-bus-launcher` has replaced its socket file, and tests then fail
     /// with `Connection refused`.
     fn have_a11y_bus() -> bool {
-        a11y_bus_address().is_ok_and(|a| zbus::block_on(ConnectionBuilder::address(a.as_str()).build()).is_ok())
+        a11y_bus_address().is_ok_and(|a| cordial_bus::at(&a).is_ok())
     }
 
     /// A wrong AT-SPI ordinal or bit silently mislabels every node, so these are
@@ -692,6 +693,16 @@ mod tests {
         let [w0, w1] = state_words(ffi::state_bit::ENABLED | ffi::state_bit::VISIBLE_TO_USER);
         assert_eq!(w0, 0x4300_0100);
         assert_eq!(w1, 0);
+    }
+
+    /// Either of these gives the sandbox the interface of every application on the
+    /// desktop, to read and to operate. The bridge needs neither.
+    #[test]
+    fn the_flatpak_is_not_given_the_hosts_accessibility_bus() {
+        let manifest = include_str!("../../../../packaging/io.github.luohoa97.Cordial.yml");
+        let grants = manifest.lines().map(str::trim).filter(|l| l.starts_with("- --"));
+        let raw: Vec<_> = grants.filter(|l| l.contains("org.a11y.") || l.contains("at-spi")).collect();
+        assert!(raw.is_empty(), "{raw:?}");
     }
 
     #[test]
@@ -711,15 +722,14 @@ mod tests {
             eprintln!("skipping: no AT-SPI bus reachable in this environment");
             return;
         }
-        let (conn, _children) = connect().expect("connecting to a real, reachable AT-SPI bus should succeed");
-        let bus_name = conn.unique_name().expect("a bus connection always has one").to_string();
+        let (_conn, bus_name, _children) =
+            connect().expect("connecting to a real, reachable AT-SPI bus should succeed");
 
         // A second, independent connection stands in for "some other
         // process" — the same arm's-length check `notify.rs` makes by going
         // through the real portal rather than asserting on its own request.
         let address = a11y_bus_address().expect("checked reachable above");
-        let client = zbus::block_on(ConnectionBuilder::address(address.as_str()).build())
-            .expect("a second connection to the same bus should also succeed");
+        let (client, _) = cordial_bus::at(&address).expect("a second connection to the same bus should also succeed");
 
         let toolkit: zbus::OwnedVariant = cordial_bus::call(
             &client,
@@ -742,11 +752,9 @@ mod tests {
             eprintln!("skipping: no AT-SPI bus reachable in this environment");
             return;
         }
-        let (conn, _children) = connect().expect("connecting to a real, reachable AT-SPI bus should succeed");
-        let bus_name = conn.unique_name().expect("a bus connection always has one").to_string();
+        let (conn, bus_name, _children) = connect().expect("connecting to a real, reachable AT-SPI bus should succeed");
         let address = a11y_bus_address().expect("checked reachable above");
-        let client = zbus::block_on(ConnectionBuilder::address(address.as_str()).build())
-            .expect("a second connection to the same bus should also succeed");
+        let (client, _) = cordial_bus::at(&address).expect("a second connection to the same bus should also succeed");
         let name = || -> zbus::Result<String> {
             let of = ("org.a11y.atspi.Accessible", "Name");
             let path = node_path(7);
@@ -758,10 +766,10 @@ mod tests {
         let mut known = std::collections::HashMap::new();
         for text in ["Play", "Stop"] {
             let node = ffi::Node { id: 7, text: text.to_string(), ..Default::default() };
-            zbus::block_on(publish(&conn, &[node], &mut known));
+            zbus::block_on(publish(&conn, &bus_name, &[node], &mut known));
             assert_eq!(name().expect("a published node answers"), text);
         }
-        zbus::block_on(publish(&conn, &[], &mut known));
+        zbus::block_on(publish(&conn, &bus_name, &[], &mut known));
         assert!(name().is_err(), "a node that is gone must not answer");
     }
 }
