@@ -35,6 +35,14 @@ pub fn is_nvidia(vendor_id: u32) -> bool {
 
 // ------------------------------------------------------------ driver version
 
+/// Whether `driverVersion` is in NVIDIA's own packing. Mesa's NVK reports
+/// NVIDIA's vendor id too, but packs as Vulkan does, and its major is Mesa's
+/// (26), where the proprietary driver has been past 300 since before Vulkan. The
+/// major sits in the same bits either way.
+fn nvidia_packed(vendor_id: u32, major: u32) -> bool {
+    is_nvidia(vendor_id) && major >= 100
+}
+
 /// A driver version as NVIDIA packs it into
 /// `VkPhysicalDeviceProperties.driverVersion`.
 ///
@@ -52,6 +60,11 @@ pub struct DriverVersion {
 impl DriverVersion {
     pub fn from_packed(packed: u32) -> Self {
         DriverVersion { major: packed >> 22, minor: (packed >> 14) & 0xff, patch: (packed >> 6) & 0xff }
+    }
+
+    /// The ordinary Vulkan packing, 10 bits, 10 and 12, which Mesa uses.
+    pub fn from_vulkan(packed: u32) -> Self {
+        DriverVersion { major: packed >> 22, minor: (packed >> 12) & 0x3ff, patch: packed & 0xfff }
     }
 
     /// `major.minor` alone when there is no patch, as NVIDIA prints `550.120`,
@@ -98,6 +111,57 @@ pub fn driver_advisory(major: u32) -> Option<&'static str> {
         ),
         _ => None,
     }
+}
+
+/// Whether this driver crashes compiling shaders that use `RelaxedPrecision`.
+///
+/// The Tegra X1 driver of the Nintendo Switch, 32.7.x, dereferences null on a
+/// GLSL `Pow` whose base is an arithmetic result with that decoration: 29 of
+/// the 1837 shaders in Roblox 2.749 (issue #485). Measured with NVIDIA's own
+/// compiler under qemu; `INFERRED` that it lets a Switch play. The whole 32
+/// series is gated, though only 32.7.4 and 32.7.6 were tested.
+pub fn relaxed_precision_crashes(g: &Gate) -> bool {
+    g.nvidia() && g.driver.major == 32
+}
+
+/// `code` without its `RelaxedPrecision` decorations, and how many there were.
+/// The decoration only permits lower precision, so removing it is always valid.
+///
+/// `None` when there is nothing to remove, or when this is not SPIR-V this can
+/// walk to its end: the driver then gets the engine's own bytes.
+pub fn strip_relaxed_precision(code: &[u32]) -> Option<(Vec<u32>, usize)> {
+    const MAGIC: u32 = 0x0723_0203;
+    const HEADER_WORDS: usize = 5;
+    const OP_DECORATE: u32 = 71;
+    const OP_MEMBER_DECORATE: u32 = 72;
+    const RELAXED_PRECISION: u32 = 0;
+
+    if code.len() < HEADER_WORDS || code[0] != MAGIC {
+        return None;
+    }
+    let (header, mut rest) = code.split_at(HEADER_WORDS);
+    let mut out = Vec::with_capacity(code.len());
+    out.extend_from_slice(header);
+    let mut removed = 0;
+    while let Some(&first) = rest.first() {
+        let words = (first >> 16) as usize;
+        if words == 0 || words > rest.len() {
+            return None;
+        }
+        let (op, tail) = rest.split_at(words);
+        rest = tail;
+        let decoration = match first & 0xffff {
+            OP_DECORATE => op.get(2),
+            OP_MEMBER_DECORATE => op.get(3),
+            _ => None,
+        };
+        if decoration == Some(&RELAXED_PRECISION) {
+            removed += 1;
+        } else {
+            out.extend_from_slice(op);
+        }
+    }
+    (removed > 0).then_some((out, removed))
 }
 
 // ----------------------------------------------------------------- the gate
@@ -156,7 +220,11 @@ impl Gate {
 }
 
 pub fn gate(real_vendor_id: u32, real_packed_driver: u32, over: Option<VendorOverride>) -> Gate {
-    let real = DriverVersion::from_packed(real_packed_driver);
+    let real = if nvidia_packed(real_vendor_id, real_packed_driver >> 22) {
+        DriverVersion::from_packed(real_packed_driver)
+    } else {
+        DriverVersion::from_vulkan(real_packed_driver)
+    };
     match over {
         None => Gate { vendor_id: real_vendor_id, driver: real, overridden: false },
         Some(o) => Gate {
@@ -181,11 +249,13 @@ pub fn identity_line(name: &str, real_vendor_id: u32, device_id: u32, g: &Gate) 
             g.vendor_id,
             g.driver.text()
         ));
-    } else if is_nvidia(real_vendor_id) {
+    } else if nvidia_packed(real_vendor_id, g.driver.major) {
         line.push_str(&format!(
             " driver {} (packed; see the kernel module's version for the exact one)",
             g.driver.text()
         ));
+    } else {
+        line.push_str(&format!(" driver {}.{}.{}", g.driver.major, g.driver.minor, g.driver.patch));
     }
     line
 }
@@ -518,6 +588,37 @@ mod tests {
     }
 
     #[test]
+    fn only_nvidias_32_series_has_relaxed_precision_removed() {
+        let at = |vendor, major| relaxed_precision_crashes(&gate(vendor, pack(major, 7, 4), None));
+        assert!(at(VENDOR_ID, 32));
+        assert!(!at(VENDOR_ID, 580));
+        assert!(!at(0x1002, 32), "the same number from another vendor means nothing");
+    }
+
+    #[test]
+    fn relaxed_precision_is_removed_and_nothing_else_is() {
+        const HEADER: [u32; 5] = [0x0723_0203, 0x0001_0000, 0, 9, 0];
+        let module = |ops: &[&[u32]]| [&HEADER[..], &ops.concat()].concat();
+        let relaxed: &[u32] = &[3 << 16 | 71, 4, 0];
+        let member_relaxed: &[u32] = &[4 << 16 | 72, 4, 1, 0];
+        // `Location 0` and `Offset 0`: a zero operand that is not the decoration.
+        let location: &[u32] = &[4 << 16 | 71, 4, 30, 0];
+        let offset: &[u32] = &[5 << 16 | 72, 4, 0, 35, 0];
+        // Another instruction whose third word is 0, like the decoration's.
+        let constant: &[u32] = &[4 << 16 | 43, 2, 0, 0];
+
+        assert_eq!(
+            strip_relaxed_precision(&module(&[relaxed, location, member_relaxed, offset, relaxed, constant])),
+            Some((module(&[location, offset, constant]), 3))
+        );
+        assert_eq!(strip_relaxed_precision(&module(&[location, constant])), None, "nothing to remove");
+        assert_eq!(strip_relaxed_precision(&module(&[relaxed, &[0]])), None, "a zero length never advances");
+        assert_eq!(strip_relaxed_precision(&module(&[relaxed, &[9 << 16 | 71, 4]])), None, "runs past the end");
+        assert_eq!(strip_relaxed_precision(&[3 << 16 | 71, 4, 0, 0, 0, 0]), None, "not SPIR-V");
+        assert_eq!(strip_relaxed_precision(&HEADER[..3]), None);
+    }
+
+    #[test]
     fn the_override_reads_every_spelling_and_ignores_rubbish() {
         let nv = |d| Some(VendorOverride { vendor_id: 0x10de, driver: d });
         assert_eq!(parse_override("0x10de"), nv(None));
@@ -551,10 +652,13 @@ mod tests {
 
     #[test]
     fn the_identity_line_round_trips_the_vendor_the_gate_used() {
-        let intel = gate(0x8086, pack(25, 0, 0), None);
-        let line = identity_line("Intel(R) Graphics", 0x8086, 0xa7a0, &intel);
-        assert_eq!(vendor_from_identity_line(&line), Some(0x8086));
-        assert!(!line.contains("driver"), "no NVIDIA-packed version is claimed for other vendors: {line}");
+        // Mesa 26.3.3, as Vulkan packs it. NVIDIA's split would read 26.0.192.
+        let mesa = (26 << 22) | (3 << 12) | 3;
+        for (name, vendor) in [("AMD Radeon RX 6800 XT (RADV NAVI21)", 0x1002), ("NVIDIA (NVK AD107)", 0x10de)] {
+            let line = identity_line(name, vendor, 0x73bf, &gate(vendor, mesa, None));
+            assert_eq!(vendor_from_identity_line(&line), Some(vendor));
+            assert!(line.ends_with(" device 0x73bf driver 26.3.3"), "{line}");
+        }
 
         let nv = gate(0x10de, pack(550, 163, 1), None);
         let line = identity_line("NVIDIA GeForce RTX 4060", 0x10de, 0x2882, &nv);

@@ -2,7 +2,18 @@ use std::path::Path;
 
 use super::file::{read_file, shred};
 use super::keyring::{encode_keyring, read_keyring_with, Answer, Ask};
-use super::{attributes, Kind};
+use super::{attributes, holds_session, Kind};
+
+/// The keyring's login, when `body` is signed out and it is not. Such a file
+/// comes from a launch that never saw the login, one with the keyring locked,
+/// so it must not replace it. A sign-out leaves an empty marker instead, which
+/// `save` keeps.
+pub(super) fn login_behind(dir: &Path, kind: Kind, body: &str, ask: &dyn Fn(Ask) -> Answer) -> Answer {
+    if holds_session(kind, body) {
+        return Ok(None);
+    }
+    Ok(read_keyring_with(ask, &attributes(dir, kind))?.filter(|kept| holds_session(kind, kept)))
+}
 
 /// Take a plaintext store into the service and destroy the file. Returns the
 /// body if there was one, even when the move failed, so that migrating never
@@ -15,6 +26,21 @@ use super::{attributes, Kind};
 pub(super) fn adopt_file(dir: &Path, kind: Kind, ask: &dyn Fn(Ask) -> Answer) -> Option<String> {
     let path = dir.join(kind.name());
     let body = read_file(&path)?;
+
+    match login_behind(dir, kind, &body, ask) {
+        Ok(None) => {}
+        Ok(Some(kept)) => {
+            if let Err(e) = shred(&path) {
+                tracing::warn!(target: "secrets", "{}: could not be destroyed ({e})", path.display());
+            }
+            return Some(kept);
+        }
+        // Not written over what could not be looked at.
+        Err(why) => {
+            tracing::warn!(target: "secrets", "{}: {} was left alone ({why})", kind.name(), path.display());
+            return Some(body);
+        }
+    }
 
     let write = ask(Ask::Write { attrs: attributes(dir, kind), label: kind.label(dir), body: encode_keyring(&body) });
     if let Err(why) = write {

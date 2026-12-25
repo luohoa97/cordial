@@ -234,6 +234,11 @@ env:
                                      memory; CORDIAL_NO_ETC_BC wins if both set
   CORDIAL_NO_GPU_ETC2=1             do not set vk_require_etc2=true for Mesa
                                      RADV GPU-side ETC2 compute decoding
+  CORDIAL_KEEP_RELAXED_PRECISION=1   on NVIDIA driver 32.x (Nintendo Switch), pass
+                                     shaders on unchanged instead of without the
+                                     RelaxedPrecision marks that crash its
+                                     compiler. The control for docs/adr/ADR-046-
+                                     nvidia-is-gated-on-the-vendor-id.md
   CORDIAL_FORCE_GPU_VENDOR=0x10de[@550.163.01]
                                      behave as though the GPU were NVIDIA's (or
                                      as another vendor id) for the code that is

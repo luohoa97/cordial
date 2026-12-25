@@ -721,6 +721,29 @@ fn report_present_result(rc: i32) {
     }
 }
 
+/// Log a `vkCreate*` call the driver refused, which the engine may not mention
+/// before it exits. The code is forwarded untouched.
+fn report_create_failure(function: &'static str, rc: i32) {
+    if let Some(n) = create_failure_due(function, rc) {
+        tracing::warn!(target: "vulkan", "{function} failed with VkResult {rc}, {n} so far");
+    }
+}
+
+/// How often this call has failed with this code, when that is worth a line: an
+/// engine retrying a swapchain can fail every frame. Counted per code so that a
+/// device loss is not hidden behind an earlier, different failure.
+fn create_failure_due(function: &'static str, rc: i32) -> Option<u64> {
+    static SEEN: std::sync::Mutex<std::collections::BTreeMap<(&str, i32), u64>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    if rc == VK_SUCCESS {
+        return None;
+    }
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let n = seen.entry((function, rc)).or_default();
+    *n += 1;
+    is_first_or_power_of_ten(*n).then_some(*n)
+}
+
 /// Whether a count is the first or a power of ten, the reporting cadence this
 /// file and `input::report_unregistered` share.
 fn is_first_or_power_of_ten(n: u64) -> bool {
@@ -792,12 +815,19 @@ extern "C" fn vk_create_device(
     let rc = f(physical_device, info, allocator, device_out);
     // Puts back anything cleared in the caller's own structures for the call.
     drop(stripped);
+    report_create_failure("vkCreateDevice", rc);
     if rc == VK_SUCCESS && !device_out.is_null() {
         // SAFETY: the driver just wrote the handle there.
         let device = unsafe { *device_out };
         #[cfg(all(feature = "vr", target_arch = "x86_64"))]
         CREATED_DEVICE.store(device as usize, std::sync::atomic::Ordering::Relaxed);
         super::vulkan_etc::device_created(physical_device, device);
+        STRIP_RELAXED_PRECISION.store(
+            device_identity(physical_device)
+                .is_some_and(|id| cordial_host_core::nvidia::relaxed_precision_crashes(&id.gate))
+                && std::env::var_os("CORDIAL_KEEP_RELAXED_PRECISION").is_none(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
     rc
 }
@@ -1114,6 +1144,7 @@ extern "C" fn vk_create_swapchain_khr(
         }
     }
     let rc = vk_create_swapchain_inner(device, create_info, allocator, swapchain_out);
+    report_create_failure("vkCreateSwapchainKHR", rc);
     #[cfg(feature = "vr")]
     if rc == VK_SUCCESS && replaced_mirror != 0 {
         vk_destroy_swapchain_khr(device, replaced_mirror, std::ptr::null());
@@ -1755,9 +1786,50 @@ extern "C" fn vk_get_physical_device_format_properties(
 /// engine asks first — see the two call sites above.
 static HOST_CREATE_SHADER_MODULE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Counted, not altered: see [`vk_get_physical_device_format_properties`] for
-/// why a passthrough counter belongs here rather than a guess read off the
-/// binary or mocktail's shader-multithreading flag.
+/// Whether the engine's device needs [`without_relaxed_precision`]. One slot, as
+/// for [`PHYSICAL_DEVICE`].
+static STRIP_RELAXED_PRECISION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `VkShaderModuleCreateInfo`, laid out as the specification defines it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkShaderModuleCreateInfo {
+    s_type: i32,
+    p_next: *const c_void,
+    flags: u32,
+    code_size: usize,
+    p_code: *const u32,
+}
+
+/// A copy of the shader for a driver that crashes on `RelaxedPrecision`
+/// ([`cordial_host_core::nvidia::relaxed_precision_crashes`], ADR-046). The
+/// `Vec` owns the code the returned structure points at. `None` leaves the
+/// engine's own to be passed on.
+fn without_relaxed_precision(create_info: *const c_void) -> Option<(VkShaderModuleCreateInfo, Vec<u32>)> {
+    // SAFETY: the caller passes a valid `VkShaderModuleCreateInfo` or null.
+    let info = unsafe { (create_info as *const VkShaderModuleCreateInfo).as_ref() }?;
+    if info.p_code.is_null() || !info.p_code.is_aligned() || info.code_size % 4 != 0 {
+        return None;
+    }
+    // SAFETY: `code_size` bytes at `p_code` are the caller's to promise, and the
+    // alignment `u32` needs was checked above.
+    let code = unsafe { std::slice::from_raw_parts(info.p_code, info.code_size / 4) };
+    let (code, removed) = cordial_host_core::nvidia::strip_relaxed_precision(code)?;
+    // Once, at the first shader: it is there to prove this ran, and the crash it
+    // works around leaves no later moment to print a total.
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        tracing::info!(
+            target: "vulkan",
+            "removing RelaxedPrecision from shaders, which this NVIDIA driver crashes on \
+             ({removed} in the first one); CORDIAL_KEEP_RELAXED_PRECISION=1 turns this off"
+        );
+    });
+    Some((VkShaderModuleCreateInfo { code_size: code.len() * 4, p_code: code.as_ptr(), ..*info }, code))
+}
+
+/// Counted, and altered only for a driver that crashes on what the engine sends:
+/// see [`without_relaxed_precision`].
 extern "C" fn vk_create_shader_module(
     device: *mut c_void,
     create_info: *const c_void,
@@ -1771,7 +1843,12 @@ extern "C" fn vk_create_shader_module(
     type Fn_ = extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32;
     // SAFETY: resolved from the host loader for exactly this name.
     let f: Fn_ = unsafe { std::mem::transmute(f) };
-    let rc = f(device, create_info, allocator, out);
+    let stripped = STRIP_RELAXED_PRECISION
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .then(|| without_relaxed_precision(create_info))
+        .flatten();
+    let info = stripped.as_ref().map_or(create_info, |(info, _code)| info as *const _ as *const c_void);
+    let rc = f(device, info, allocator, out);
     if rc == VK_SUCCESS {
         super::glcount::CREATE_SHADER_MODULE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -2094,6 +2171,16 @@ mod tests {
         assert_eq!(normalize_acquire_result(VK_SUCCESS), VK_SUCCESS);
         assert_eq!(normalize_acquire_result(VK_ERROR_OUT_OF_DATE_KHR), VK_ERROR_OUT_OF_DATE_KHR);
         assert_eq!(normalize_acquire_result(VK_ERROR_INITIALIZATION_FAILED), VK_ERROR_INITIALIZATION_FAILED);
+    }
+
+    #[test]
+    fn a_create_failure_is_reported_at_powers_of_ten_for_each_code() {
+        // A name of its own, because the counts are the process's.
+        let due = |rc| create_failure_due("vkCreateTest", rc);
+        assert_eq!(due(VK_SUCCESS), None);
+        let said: Vec<u64> = (0..20).filter_map(|_| due(VK_ERROR_INITIALIZATION_FAILED)).collect();
+        assert_eq!(said, [1, 10]);
+        assert_eq!(due(-4), Some(1), "a new code is not hidden by the old one's count");
     }
 
     /// MAILBOX by default, for latency: FIFO made the cursor lag (ADR-044). The

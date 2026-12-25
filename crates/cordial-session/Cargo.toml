@@ -18,6 +18,8 @@ name = "cordial-session"
 path = "src/main.rs"
 
 [dependencies]
+# The locks the launcher hands down (`profile::Handed`).
+cordial-host-core = { path = "../cordial-host-core" }
 cordial-log = { path = "../cordial-log" }
 cordial-plugin-host = { path = "../cordial-plugin-host" }
 cordial-plugins = { path = "../cordial-plugins" }

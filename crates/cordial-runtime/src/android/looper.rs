@@ -13,6 +13,12 @@ use std::sync::{Mutex, OnceLock};
 /// Calls to `pollOnce`, counted only under `CORDIAL_INSTR`.
 pub static POLLS: AtomicU64 = AtomicU64::new(0);
 
+/// [`POLLS`], or `None` when nothing was counting: a zero nobody measured must
+/// not be printed as one.
+pub fn polls_counted() -> Option<u64> {
+    census::on().then(|| POLLS.load(Ordering::Relaxed))
+}
+
 /// Set when Cordial itself asked for a join (`--join-url`, the shell's Play
 /// button), so the join watchdog has something to wait for. A join started
 /// inside the app shell is invisible here.
@@ -774,6 +780,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     now,
                     super::frame_pacing::summary().as_deref(),
                     super::frame_pacing::take_hitches().as_deref(),
+                    memory_summary().as_deref(),
                 )
             );
             heartbeat_at = std::time::Instant::now();
@@ -1196,6 +1203,17 @@ fn watch_teardown(finished: &std::sync::atomic::AtomicBool, limit: std::time::Du
     on_expiry();
 }
 
+/// Copy the registrations into the stats another thread may read, after every
+/// change to them.
+fn publish_registrations(l: &Looper, regs: &[Registration]) {
+    l.stats.registered.store(regs.len(), Ordering::Relaxed);
+    *l.stats.registered_detail.lock().unwrap_or_else(|e| e.into_inner()) = regs
+        .iter()
+        .map(|r| format!("{}:{}:{}", r.fd, r.ident, if r.callback.is_some() { "cb" } else { "-" }))
+        .collect::<Vec<_>>()
+        .join(",");
+}
+
 /// Add a descriptor to the calling thread's looper so `pollOnce` returns as soon
 /// as it is readable.
 ///
@@ -1219,12 +1237,7 @@ fn watch_input_fd(fd: c_int) -> bool {
     {
         let mut regs = l.registrations.borrow_mut();
         regs.push(Registration { fd, ident: IDENT_DISPLAY_CONNECTION, callback: None, data: std::ptr::null_mut() });
-        l.stats.registered.store(regs.len(), Ordering::Relaxed);
-        *l.stats.registered_detail.lock().unwrap_or_else(|e| e.into_inner()) = regs
-            .iter()
-            .map(|r| format!("{}:{}:{}", r.fd, r.ident, if r.callback.is_some() { "cb" } else { "-" }))
-            .collect::<Vec<_>>()
-            .join(",");
+        publish_registrations(l, &regs);
     }
     true
 }
@@ -1310,12 +1323,7 @@ extern "C" fn looper_add_fd(
             callback,
             data,
         });
-        l.stats.registered.store(regs.len(), Ordering::Relaxed);
-        *l.stats.registered_detail.lock().unwrap_or_else(|e| e.into_inner()) = regs
-            .iter()
-            .map(|r| format!("{}:{}:{}", r.fd, r.ident, if r.callback.is_some() { "cb" } else { "-" }))
-            .collect::<Vec<_>>()
-            .join(",");
+        publish_registrations(l, &regs);
     }
     1
 }
@@ -1329,7 +1337,7 @@ extern "C" fn looper_remove_fd(looper: *mut c_void, fd: c_int) -> c_int {
     let mut regs = l.registrations.borrow_mut();
     let before = regs.len();
     regs.retain(|r| r.fd != fd);
-    l.stats.registered.store(regs.len(), Ordering::Relaxed);
+    publish_registrations(l, &regs);
     if regs.len() < before {
         1
     } else {
@@ -1553,14 +1561,39 @@ fn xr_frames() -> u64 {
 /// pairs. The suffix is left out, not zeroed, until there are enough frames. The
 /// distribution covers the last 1024 frames; `hitches` covers all since the
 /// previous line.
-fn health_line(drawn: u64, secs: f64, total: u64, pacing: Option<&str>, hitches: Option<&str>) -> String {
+fn health_line(
+    drawn: u64,
+    secs: f64,
+    total: u64,
+    pacing: Option<&str>,
+    hitches: Option<&str>,
+    memory: Option<&str>,
+) -> String {
     format!(
-        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}{}",
+        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}{}{}",
         drawn as f64 / secs,
         if drawn == 0 { " -- nothing was drawn" } else { "" },
         pacing.map(|p| format!("; {p}")).unwrap_or_default(),
         hitches.map(|h| format!("; {h}")).unwrap_or_default(),
+        memory.map(|m| format!("; {m}")).unwrap_or_default(),
     )
+}
+
+/// This process's resident memory and what the machine has left. The kernel's
+/// out-of-memory killer sends SIGKILL, which no crash handler sees, so the last
+/// of these is the only hint a log can carry.
+fn memory_summary() -> Option<String> {
+    let mib = |path: &str, key| proc_mib(&std::fs::read_to_string(path).ok()?, key);
+    let rss = mib("/proc/self/status", "VmRSS:")?;
+    let avail = mib("/proc/meminfo", "MemAvailable:")?;
+    Some(format!("mem rss={rss}MiB avail={avail}MiB"))
+}
+
+/// One `Key:  123 kB` field, the shape `/proc/self/status` and `/proc/meminfo`
+/// share. Both are already in kB, so the page size does not come into it.
+fn proc_mib(text: &str, key: &str) -> Option<u64> {
+    let value = text.lines().find_map(|l| l.strip_prefix(key))?;
+    Some(value.trim().strip_suffix(" kB")?.parse::<u64>().ok()? / 1024)
 }
 
 /// Says when the engine's idle throttle engages and releases (#240). Scored on
@@ -1643,14 +1676,29 @@ mod tests {
     fn health_line_carries_the_frame_interval_distribution() {
         let pacing = "frames n=1024 p50=13.3ms p95=14.1ms p99=29.8ms max=51.2ms median_fps=75";
         let hitches = "hitches over50ms=3 over100ms=1 worst=212.0ms idle_gaps=0";
-        let line = health_line(1061, 31.0, 1061, Some(pacing), Some(hitches));
-        assert_eq!(line, format!("[cordial] health: 1061 presents in 31s (34.2/s), 1061 total; {pacing}; {hitches}"));
+        let mem = "mem rss=2140MiB avail=9120MiB";
+        let line = health_line(1061, 31.0, 1061, Some(pacing), Some(hitches), Some(mem));
+        assert_eq!(
+            line,
+            format!("[cordial] health: 1061 presents in 31s (34.2/s), 1061 total; {pacing}; {hitches}; {mem}")
+        );
         // Before 32 frames there is nothing to add, and the line stays as existing
         // readers know it.
         assert_eq!(
-            health_line(0, 30.0, 0, None, None),
+            health_line(0, 30.0, 0, None, None, None),
             "[cordial] health: 0 presents in 30s (0.0/s), 0 total -- nothing was drawn"
         );
+    }
+
+    #[test]
+    fn a_proc_field_is_read_in_mib_or_not_at_all() {
+        let status = "Name:\tMain\nVmHWM:\t 3000000 kB\nVmRSS:\t 2191360 kB\nThreads:\t90\n";
+        assert_eq!(proc_mib(status, "VmRSS:"), Some(2140));
+        assert_eq!(proc_mib("MemFree:  10 kB\nMemAvailable:    9338880 kB\n", "MemAvailable:"), Some(9120));
+        // Absent or misshapen is no figure, never a zero.
+        assert_eq!(proc_mib(status, "MemAvailable:"), None);
+        assert_eq!(proc_mib("VmRSS:\tlots kB\n", "VmRSS:"), None);
+        assert!(memory_summary().is_some_and(|m| !m.contains("=0MiB")));
     }
 
     #[test]
@@ -1841,7 +1889,10 @@ mod tests {
         assert_eq!(out_fd, fd);
         assert_ne!(out_events & EVENT_INPUT, 0);
 
+        let detail = || as_looper(looper).unwrap().stats.registered_detail.lock().unwrap().clone();
+        assert!(detail().contains(&format!("{fd}:42:-")), "{}", detail());
         assert_eq!(looper_remove_fd(looper, fd), 1);
+        assert!(!detail().contains(&format!("{fd}:42:-")), "a removed fd is still listed: {}", detail());
         // SAFETY: closing the descriptor this test opened.
         unsafe { close(fd) };
     }

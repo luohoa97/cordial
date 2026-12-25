@@ -145,7 +145,8 @@ fn run_test_triggers() {
     }
 }
 
-/// `CORDIAL_COUNT_GL`: threads, looper polls, graphics calls and assets.
+/// `CORDIAL_COUNT_GL`: threads, graphics calls and assets, and looper polls if
+/// `CORDIAL_INSTR` counted them.
 fn report_statistics() {
     // What each thread is blocked on: a socket, a futex and nothing at all are three
     // different problems.
@@ -162,12 +163,9 @@ fn report_statistics() {
             tracing::info!(target: "stats", "{name:<18} state={state:<2} wchan={wchan}");
         }
     }
-    tracing::info!(
-        target: "stats",
-        "looper polls: {}",
-        cordial_runtime::android::looper::POLLS
-            .load(std::sync::atomic::Ordering::Relaxed)
-    );
+    if let Some(polls) = cordial_runtime::android::looper::polls_counted() {
+        tracing::info!(target: "stats", "looper polls: {polls}");
+    }
     tracing::info!(target: "stats", "graphics calls Roblox made:");
     for (name, n) in cordial_runtime::android::glcount::report() {
         tracing::info!(target: "stats", "{name:<24} {n}");
@@ -190,5 +188,15 @@ fn report_statistics() {
     }
     for line in cordial_runtime::android::asset::shadow_report() {
         tracing::info!(target: "stats", "{line}");
+    }
+    if let Ok(apk) = cordial_runtime::android::asset::apk_asset_names() {
+        for orphan in cordial_runtime::android::asset::unrequested(&apk) {
+            tracing::info!(
+                target: "stats",
+                "{}: {} was not asked for this run (not a fault: its screen may never have been opened)",
+                orphan.source.describe(),
+                orphan.name
+            );
+        }
     }
 }

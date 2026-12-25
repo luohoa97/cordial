@@ -95,6 +95,11 @@ fn the_host_poll_runs_unless_switched_off() {
         "the probe still announced with CORDIAL_GAMEPAD=0, so the off switch does \
          not work and the arm above proves nothing.\nstderr: {off}"
     );
+
+    for v in ["0", ""] {
+        let unasked = poll_in_child(&[("CORDIAL_GAMEPAD_PROBE", v)]);
+        assert!(!unasked.contains(ANNOUNCE), "CORDIAL_GAMEPAD_PROBE={v:?} turned the probe on.\nstderr: {unasked}");
+    }
 }
 
 /// `CORDIAL_GAMEPAD_TYPE` must reach the announce. Only PlayStation's

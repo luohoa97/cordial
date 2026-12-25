@@ -89,6 +89,34 @@ fn ids_and_names_get_one_placeholder_each_across_every_source() {
     assert_eq!(c, "welcome <username-1> (<user-id-1>) at https://users.roblox.com/v1/users/<user-id-1>/status");
 }
 
+/// `game_log.rs` once wrote this id after a bare "as", which no key names, so it
+/// reached the session file. Nothing has been learnt here, as on a first join.
+#[test]
+fn the_join_line_loses_its_user_id_and_keeps_its_place() {
+    let line = "2026-12-24T10:00:30.000-05:00  INFO game: joined place 1818 (universe 13058) user_id=1234567890";
+    let out = redactor().redact_line(line);
+    assert_eq!(out, line.replace("1234567890", "<user-id>"));
+}
+
+#[test]
+fn an_id_in_a_web_address_goes_without_being_learnt_first() {
+    let out = redactor().redact_line("opening https://www.roblox.com/users/1234567890/profile");
+    assert_eq!(out, "opening https://www.roblox.com/users/<user-id>/profile");
+}
+
+/// `--play` and `cordial-run` print the refusal whole, for whoever ran them.
+#[test]
+fn what_a_vpn_check_printed_is_left_out() {
+    let refusal = cordial_host_core::network::Refusal::CheckFailed {
+        command: "my-vpn status".into(),
+        code: "1".into(),
+        detail: format!("\n{}IPv4: 203.0.113.7", cordial_host_core::network::CHECK_OUTPUT),
+    };
+    let out = redactor().redact(&refusal.to_string());
+    assert!(out.contains("my-vpn status exited 1"), "{out}");
+    assert!(!out.contains("203.0.113.7"), "{out}");
+}
+
 #[test]
 fn typed_text_is_withheld_but_its_length_is_kept() {
     let r = redactor();

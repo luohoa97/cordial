@@ -1172,10 +1172,13 @@ impl HostWindow {
         let (start, end) = buffer.bounds();
         buffer.apply_tag(tag, &start, &end);
         // Only when the runtime's caret differs from the widget's, so a tick does
-        // not fight the user's cursor. Unlike the seed, this is outside the guard.
+        // not fight the user's cursor. Guarded like the seed: the runtime already
+        // has this caret, and reporting it back reads as the player's own move.
         let target = buffer.iter_at_offset(overlay.caret_chars.max(0));
         if buffer.iter_at_mark(&buffer.get_insert()).offset() != target.offset() {
+            self.editor_multiline_seeding.set(true);
             buffer.place_cursor(&target);
+            self.editor_multiline_seeding.set(false);
         }
 
         let (y, h) = multiline_placement(y, h);

@@ -278,7 +278,10 @@ fn fill(state: &Rc<Section>) {
             let Some(state) = weak_remove.upgrade() else { return };
             match state.runtime.remove(&id) {
                 Ok(()) => glib_idle(&state),
-                Err(e) => show_status(&state, "The build was not removed", &e),
+                Err(e) => {
+                    tracing::warn!(target: "update", "build {id} was not removed: {e}");
+                    show_status(&state, "The build was not removed", &e)
+                }
             }
         });
         row.add_suffix(&remove);
@@ -383,7 +386,10 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
                         }
                         crate::runtime_update::set_pending(&title, version);
                     }
-                    Err(why) => show_status(&state, "The update check failed", &why),
+                    Err(why) => {
+                        tracing::warn!(target: "update", "{title}: the update check failed: {why}");
+                        show_status(&state, "The update check failed", &why)
+                    }
                 }
                 glib_idle(&state);
             });
@@ -432,6 +438,7 @@ fn connect_use(row: &adw::ActionRow, play: &gtk::Button, build: Option<String>, 
                     true
                 }
                 Err(e) => {
+                    tracing::warn!(target: "settings", "could not save the runtime version choice: {e}");
                     show_status(&state, "The choice was not saved", &e);
                     false
                 }
@@ -486,10 +493,9 @@ fn start_job(state: &Rc<Section>, job: DownloadJob, runtime_update: bool) {
                     finished.finish_with(&id)
                 }
                 Ok(id) => finished.finish(&id),
-                Err(why) => {
-                    tracing::warn!(target: "update", "download failed: {why}");
-                    finished.failed(&why)
-                }
+                // A stop is not a failure. The macOS fetch words it "download failed: Download stopped."
+                Err(why) if why.ends_with(&cordial_update::Unreachable::Cancelled.to_string()) => finished.stopped(),
+                Err(why) => finished.failed(&why),
             }
             if let Some(state) = weak.upgrade() {
                 *state.busy.borrow_mut() = None;

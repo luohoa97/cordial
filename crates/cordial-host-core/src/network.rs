@@ -12,8 +12,9 @@
 //! which also says why not a network namespace).
 //!
 //! `network.json` lives in the profile because egress is identity-scoped
-//! (ADR-013). A profile without one is [`Mode::Default`]. One that is there and
-//! cannot be used refuses, since it may be the one that asked for a VPN.
+//! (ADR-013). A profile without one is [`Mode::Default`], and so is `{}`, which
+//! asks for nothing. One that is there and cannot be used refuses, since it may
+//! be the one that asked for a VPN.
 
 use serde::{Deserialize, Serialize};
 use std::io::Write as _;
@@ -35,7 +36,7 @@ pub enum Mode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct NetworkConfig {
     pub mode: Mode,
     /// The command that decides whether this profile's egress meets its
@@ -59,8 +60,8 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
 }
 
 /// Read a profile's requirement. Only a missing file means there is none. One
-/// that cannot be read, is not JSON or names an unknown `mode` is an error, or a
-/// damaged `vpn-required` file would launch unprotected.
+/// that cannot be read, is not JSON, or has a key or a `mode` this does not know
+/// is an error, or a damaged `vpn-required` file would launch unprotected.
 pub fn load(profile_dir: &Path) -> Result<NetworkConfig, Refusal> {
     let path = path_in(profile_dir);
     let unusable = |why: String| Refusal::Unusable { path: path.clone(), why };
@@ -102,6 +103,10 @@ pub enum Refusal {
     /// It ran and said no.
     CheckFailed { command: String, code: String, detail: String },
 }
+
+/// Starts each line quoted from a check. A VPN's status often names this
+/// machine's own address, so the log redactor withholds what follows it.
+pub const CHECK_OUTPUT: &str = "[vpn check] ";
 
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -186,10 +191,10 @@ fn run_check(argv: &[String], limit: Duration) -> Result<(), Refusal> {
     let mut detail = String::new();
     for stream in [&output.stdout, &output.stderr] {
         let text = String::from_utf8_lossy(stream);
-        let text = text.trim();
-        if !text.is_empty() {
+        for line in text.trim().chars().take(600).collect::<String>().lines() {
             detail.push('\n');
-            detail.push_str(&text.chars().take(600).collect::<String>());
+            detail.push_str(CHECK_OUTPUT);
+            detail.push_str(line);
         }
     }
     Err(Refusal::CheckFailed {
@@ -306,6 +311,21 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_key_refuses() {
+        // `mode` misspelt is otherwise a file with no mode in it.
+        let dir = scratch("unknown-key");
+        std::fs::write(path_in(&dir), r#"{"mdoe":"vpn-required"}"#).unwrap();
+        assert_refused(&dir, "unknown field `mdoe`");
+    }
+
+    #[test]
+    fn an_empty_object_asks_for_nothing() {
+        let dir = scratch("empty-object");
+        std::fs::write(path_in(&dir), "{}").unwrap();
+        assert_eq!(load(&dir).unwrap().mode, Mode::Default);
+    }
+
+    #[test]
     fn one_profiles_requirement_is_not_anothers() {
         let root = scratch("isolation");
         let a = root.join("alt");
@@ -355,12 +375,12 @@ mod tests {
             &dir,
             &NetworkConfig {
                 mode: Mode::VpnRequired,
-                check: vec!["sh".into(), "-c".into(), "echo tunnel is down; exit 3".into()],
+                check: vec!["sh".into(), "-c".into(), "echo tunnel is down; echo at home; exit 3".into()],
             },
         )
         .unwrap();
         let err = ensure_launchable(&dir).expect_err("a failing check must refuse");
-        assert!(err.to_string().contains("tunnel is down"), "{err}");
+        assert!(err.to_string().ends_with("\n[vpn check] tunnel is down\n[vpn check] at home"), "{err}");
         assert!(err.to_string().contains("exited 3"), "{err}");
     }
 
