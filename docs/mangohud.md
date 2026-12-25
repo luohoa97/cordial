@@ -52,7 +52,9 @@ That is the frame rate, the frame-time graph, and CPU and GPU load. Cordial sets
 
 ## Change what it shows
 
-Put your own `MANGOHUD_CONFIG` in **Settings → General → Launch command → Environment variables**, for example `MANGOHUD_CONFIG=fps,gpu_temp`, and leave the MangoHud switch on. It replaces Cordial's whole list, so name everything you want to see ([Launch wrapper and environment variables](launch-wrapper.md)). A `MANGOHUD_CONFIG` exported in your shell does not work: Cordial replaces it with its own.
+Put your own `MANGOHUD_CONFIG` in **Settings → General → Launch command → Environment variables**, for example `MANGOHUD_CONFIG=gpu_temp,cpu_stats=0`, and leave the MangoHud switch on. It replaces Cordial's string ([Launch wrapper and environment variables](launch-wrapper.md)). A `MANGOHUD_CONFIG` exported in your shell does not work: Cordial replaces it with its own.
+
+**INFERRED** from MangoHud's source, not run: the frame rate, the frame-time graph and CPU and GPU load stay on even if your string does not name them. Turn one off with `=0`, as `cpu_stats=0` does above.
 
 > [!NOTE]
 > **INFERRED, not run here:** MangoHud's documentation says a config file (`MangoHud.conf`) is ignored whenever `MANGOHUD_CONFIG` is set, unless `read_cfg` is one of the options. Cordial's string does not include `read_cfg`, so expect a `MangoHud.conf` to have no effect. The installed 0.8.4 library contains the `read_cfg` and `MANGOHUD_CONFIGFILE` strings, but nobody has launched a client with a config file to see which wins.
