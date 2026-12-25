@@ -6,8 +6,9 @@
 ## Decision
 
 Everything that is not async reaches D-Bus through `cordial-bus`: `session()`,
-`system()` and `call()`. Inside a Flatpak those log in one line at a time and give
-zbus a socket that is already logged in. Elsewhere zbus logs in by itself.
+`system()`, `at()` for a bus by its address, and `call()`. Inside a Flatpak those
+log in one line at a time and give zbus a socket that is already logged in.
+Elsewhere zbus logs in by itself.
 
 ## Why
 
@@ -40,13 +41,23 @@ start at login and the metered check all worked behind all four. Without
 `/.flatpak-info`, so that zbus logged in by itself, every one of them failed behind
 the three older proxies.
 
+The accessibility bus came later. The Flatpak was granted the host's, which let the
+sandbox list every accessible application on the desktop. It now uses the filtered
+one Flatpak gives every application. In `flatpak run` with no accessibility grant,
+behind each of the four proxies, the bridge was listed and its nodes could be read
+from outside. The code from before never appeared there.
+
 ## Limits
 
 - Proxies before 0.1.6 also want each message's serial number to be higher than the
   last. `call()` sends one message and waits, which keeps that true on a connection
   one thread uses at a time. Do not share one between threads without a lock.
 - The login does not ask to pass file descriptors. Nothing in Cordial does.
-- The accessibility bus does not go through the proxy, so it uses zbus directly.
+- zbus does not know its own name on a connection it did not log in, so
+  `Connection::unique_name` is `None`. `at()` returns the name beside the connection.
+- Debian 12's proxy loses about 1 reply in 60 when 16 programs call the bridge at
+  once, and the connection survives. A plain GLib program behind it loses as many. One
+  reader at a time, such as a screen reader, lost none in 800 calls.
 - When the oldest supported host has 0.1.6, delete `cordial-bus/src/flatpak.rs`.
 
 ## What was not done

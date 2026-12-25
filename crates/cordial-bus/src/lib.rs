@@ -5,7 +5,7 @@
 //! called from inside a `block_on` or a method of an interface zbus serves**: it
 //! panics there, because it would wait for the thread it is on.
 //!
-//! Connect through [`session`] and [`system`], not `zbus::Connection`, which
+//! Connect through [`session`], [`system`] and [`at`], not `zbus::Connection`, which
 //! cannot log in from a Flatpak on an older host (see `flatpak`).
 
 mod flatpak;
@@ -15,19 +15,30 @@ use zbus::{connection::Builder, Address, Connection, Type};
 
 /// Connect to the session bus.
 pub fn session() -> zbus::Result<Connection> {
-    connect(Address::session()?)
+    connect(Address::session()?).map(|(bus, _)| bus)
 }
 
 /// Connect to the system bus.
 pub fn system() -> zbus::Result<Connection> {
-    connect(Address::system()?)
+    connect(Address::system()?).map(|(bus, _)| bus)
 }
 
-fn connect(address: Address) -> zbus::Result<Connection> {
+/// Connect to the bus at `address`, and return this connection's name on it too.
+/// Use that name and not `Connection::unique_name`, which is `None` in a Flatpak.
+pub fn at(address: &str) -> zbus::Result<(Connection, String)> {
+    connect(address.try_into()?)
+}
+
+fn connect(address: Address) -> zbus::Result<(Connection, String)> {
     zbus::block_on(async {
         match flatpak::proxy_socket(&address) {
             Some(path) => flatpak::connect(path).await,
-            None => Builder::address(address).build().await,
+            None => {
+                let bus = Builder::address(address).build().await?;
+                let name =
+                    bus.unique_name().ok_or_else(|| zbus::Error::Failure("the bus gave no name".into()))?.to_string();
+                Ok((bus, name))
+            }
         }
     })
 }
