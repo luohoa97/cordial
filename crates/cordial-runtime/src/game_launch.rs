@@ -1,27 +1,14 @@
 //! `Game.launch` -> `nativeAppBridgeV2StartGameWithParam`: the Java half of a
-//! join, for an engine brought up through the app bridge alone.
+//! join. On Android `ActivityNativeMain` subscribes to `Game.launch` before
+//! starting the Lua app; unanswered, pressing Play shows a loading screen and
+//! then nothing (docs/vr/play-button.md).
 //!
-//! Pressing Play on the Quest build showed a loading screen for half a second
-//! and then nothing, with no Java call, no stop and no FLog line. The app
-//! shell had asked for the launch and nobody answered. On Android the answer
-//! is Java's: `ActivityNativeMain` subscribes to `Game.launch` on the message
-//! bus before it starts the Lua app, and the payload travels through
-//! `ExperienceSession` to `nativeAppBridgeV2StartGameWithParam` (the dex's
-//! call graph, docs/vr/play-button.md). Sober's log of a join on the phone
-//! build shows that native, then `[FLog::SingleSurfaceApp] launchUGCGame`.
+//! **Only under `--app-bridge`.** On the AGDK phone build the engine joins with
+//! nothing subscribed (docs/analysis/app-bridge.md §9), so an answer from here
+//! would be a second join.
 //!
-//! Measured on 2740.927 without the headset: a `roblox://` deep link makes the
-//! app shell publish `Game.launch` naming the place, and with nothing
-//! subscribed no `launchUGCGame` follows, in 90 seconds.
-//!
-//! **Only under `--app-bridge`.** On the phone build under AGDK a published
-//! `Game.launch` joins with nothing subscribed (docs/analysis/app-bridge.md
-//! §9, 8/8), so the engine answers it itself there, and a second answer from
-//! here would be a second join.
-//!
-//! The payload is parsed by key, and a key is carried only when
-//! `StartGameParams` has an accessor of the same name. Anything else is named
-//! in the log and dropped, rather than mapped onto a field by guesswork.
+//! A payload key is carried only when `StartGameParams` has an accessor of the
+//! same name; anything else is logged and dropped.
 
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::sync::{Mutex, OnceLock};
@@ -87,11 +74,8 @@ extern "C" fn on_launch(json: *const c_char) {
     ARRIVED.store(true, std::sync::atomic::Ordering::Release);
 }
 
-/// Subscribe to `Game.launch`. Call once the bus exists (where
-/// `webview::arm` is called), and only for an app-bridge bring-up.
-///
-/// `CORDIAL_NO_GAME_LAUNCH=1` is the control: the subscription is not made
-/// and the engine is left as it was before this module existed.
+/// Subscribe to `Game.launch`, once the bus exists, for an app-bridge bring-up
+/// only. `CORDIAL_NO_GAME_LAUNCH=1` is the control.
 pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>, assets: &str, width: i32, height: i32) {
     if std::env::var_os("CORDIAL_NO_GAME_LAUNCH").is_some() {
         tracing::info!(target: "launch", "not subscribing to {GAME_LAUNCH} (CORDIAL_NO_GAME_LAUNCH)");
@@ -185,10 +169,9 @@ static LEAVE_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// Set by [`request_leave`], taken by [`tick`].
 static LEAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Asks the looper to call `nativeAppBridgeV2LeaveGame`, as Android's
-/// `ExperienceSession` does when the player leaves. Only the development
-/// control surface asks: what the engine publishes when the player presses
-/// Leave is not established here (docs/vr/play-button.md).
+/// Asks the looper to call `nativeAppBridgeV2LeaveGame`. Only the development
+/// control surface does: what the engine publishes on Leave is not established
+/// (docs/vr/play-button.md).
 pub fn request_leave() -> Result<(), String> {
     match ARMED.get() {
         None => Err("not armed (only under --app-bridge)".into()),
@@ -227,10 +210,8 @@ pub fn tick() {
     }
     if LEAVE.swap(false, std::sync::atomic::Ordering::Acquire) {
         leave();
-        // A leave started from this side is one the Java side already knows
-        // about, and the engine reports no `gameDidLeave` for it (measured:
-        // the game was left and the callback never came), so the rest of the
-        // session's ending follows here instead of waiting for it.
+        // The engine reports no `gameDidLeave` for a leave started here, so end
+        // the session now.
         if LEAVE_ASKED.swap(false, std::sync::atomic::Ordering::AcqRel) {
             end_session();
         }
@@ -258,16 +239,10 @@ pub fn tick() {
     }
 }
 
-/// The engine has left the game: the part Android's Java side plays next.
-///
-/// After leaving, the menu never came back and the headset showed nothing
-/// more: on Android, `gameDidLeave` ends the `ExperienceSession`, whose stop
-/// (`g0`) calls the session pause and fragment stop, whose release (`h0.a`)
-/// calls `nativeAppBridgeV2LeaveGame`, and the app view's `surfaceChanged`
-/// then hands the app half its surface again
-/// (`nativeAppBridgeV2UpdateSurfaceAppWithPlatformParams`, from `ih/a`). That
-/// order is the dex's call order; the branches inside those methods have not
-/// been read, so it is INFERRED that each step runs on every leave.
+/// The engine has left the game: play Android's Java side, in the dex's call
+/// order, ending with `nativeAppBridgeV2UpdateSurfaceAppWithPlatformParams` to
+/// hand the app its surface back, or the menu never returns. INFERRED that each
+/// step runs on every leave.
 fn left() {
     if !lifecycle() {
         return;
@@ -279,26 +254,15 @@ fn left() {
     give_the_app_its_surface();
 }
 
-/// The ending of a session whose `nativeAppBridgeV2LeaveGame` this side has
-/// already called.
+/// The ending of a session whose `nativeAppBridgeV2LeaveGame` this side called.
 ///
-/// That leave stops the game and leaves the engine at stage `Native`
-/// (`leaveUGCGame` ... `setStage: (stage:Native)` in its FLog) with the
-/// surface controller stopped and nothing to run: XR frames stopped for good,
-/// `RBX Worker B` spun on a core, and the menu never came back.
-/// `UpdateSurfaceApp` alone only `update`s a stopped controller. What starts
-/// it again is `nativeAppBridgeV2StartAppWithParams`, whose engine side is
-/// `startLuaApp` -> `returnToLuaApp` -> `returnToLuaAppInternal: ... App has
-/// been initialized, returning from game.` -> `replaceDataModel` -> `start`.
-/// On Android its callers are the app view's `surfaceCreated` and the app
-/// fragment's hidden-changed override (`ih/a.L2`, `ih/a.N0` -> `ih/e.F`, dex
-/// call graph), so the Java side calls it when the menu is shown again; that
-/// it does so on every leave is INFERRED. `CORDIAL_NO_APP_RESTART=1` is the
-/// control for this call alone.
+/// That leave stops the surface controller, and only
+/// `nativeAppBridgeV2StartAppWithParams` starts it again; without it XR frames
+/// stop and the menu never returns. INFERRED that Android's Java does this on
+/// every leave. `CORDIAL_NO_APP_RESTART=1` is the control.
 ///
-/// Not for [`left`]: a leave the engine starts itself returns to the Lua app
-/// on its own (`returnToLuaApp: (stage:UGCGame)` ... `setStage:
-/// (stage:LuaApp)`, before `gameDidLeave`, over WiVRn).
+/// Not for [`left`]: a leave the engine starts itself returns to the Lua app on
+/// its own.
 fn end_session() {
     if !lifecycle() {
         return;
@@ -409,13 +373,11 @@ const STRING_KEYS: [&str; 13] = [
 const LONG_KEYS: [&str; 3] = ["placeId", "conversationId", "referredByPlayerId"];
 const INT_KEYS: [&str; 1] = ["joinRequestType"];
 
-/// A payload's fields, the keys that were carried, and the keys that were not.
+/// A payload's fields, the keys carried and the keys not.
 ///
-/// A number may arrive as a JSON number or as a string of digits: the Servers
-/// list's `launchGame` payload sends `placeId` as a string
-/// (docs/analysis/app-bridge.md §9), the deep link's `Game.launch` as a
-/// number. A key present with a value of the wrong shape is refused whole,
-/// rather than joined with a zero in its place.
+/// A number may arrive as a number or a string of digits
+/// (docs/analysis/app-bridge.md §9). A key of the wrong shape refuses the whole
+/// payload rather than joining with a zero.
 fn parse(json: &str) -> Result<(StartGame, Vec<String>, Vec<String>), String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("not JSON: {e}"))?;
     let obj = v.as_object().ok_or("not a JSON object")?;

@@ -1,33 +1,19 @@
 //! Guest memory the guest made executable, and the translations made of it.
 //!
-//! Guest memory is host memory (design §2), so the guest's `mmap`, `munmap`
-//! and `mprotect` are the host's -- the flag and protection numbers are the
-//! generic ones on both kernels. What the translator adds is a cache of
-//! translated code keyed by guest address, one per Jit, and there are 60 and
-//! more Jits in game (design §4). Guest code the engine generates into a
-//! mapping it made executable, then unmaps or re-protects, leaves those
-//! translations behind in every Jit that ran it; a later mapping at the same
-//! address would run the old code. So every call here that takes executable
-//! permission away from a range, unmaps it, maps over it or makes it
-//! writable drops every Jit's translations of that range before it returns
-//! to the guest (`jit::invalidate_everywhere` says how and why that is
-//! enough), and so does one that makes a range executable, for code
-//! translated from it while it was not.
+//! Guest memory is host memory (design §2), so `mmap`, `munmap` and `mprotect`
+//! are the host's. But each Jit caches translations by guest address, and code
+//! the engine generates and then unmaps or re-protects would leave them behind
+//! for a later mapping at that address to run. So a call here that unmaps, maps
+//! over, or takes execute or gives write permission to an executable range, or
+//! makes a range executable, drops every Jit's translations of it before
+//! returning (`jit::invalidate_everywhere`).
 //!
-//! Until this existed the first such call stopped the client by name. It
-//! came on leaving a game (the Quest build 2.740.927, over WiVRn): a guest
-//! thread's `mprotect` of a range it had made executable.
+//! PROT_EXEC is withheld from the host mapping, so a stray host jump into arm64
+//! bytes faults.
 //!
-//! PROT_EXEC itself is withheld from the host mapping, as patches/0006 does
-//! for the guest's text: the translator only reads guest code, and a stray
-//! host jump into arm64 bytes then faults at once.
-//!
-//! One lock is held across each call, the host's answer and the
-//! invalidation together. Without it a second thread's `mmap` could be given
-//! an address this thread has just unmapped, and write and run new code
-//! there, before this thread had dropped the old translations of it --
-//! which on the real kernel cannot happen, since `munmap` has finished its
-//! TLB shootdown before the address is free again.
+//! One lock is held across the host call and the invalidation. Without it
+//! another thread could `mmap` the address just unmapped, then write and run new
+//! code there while the old translations still existed.
 
 use std::collections::BTreeMap;
 use std::ffi::{c_int, c_void};

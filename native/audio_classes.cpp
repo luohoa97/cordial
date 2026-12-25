@@ -1,50 +1,30 @@
 // Roblox's Android audio surface, answered from PipeWire.
 //
-// This is the Java half of audio. The native half, `libOpenSLES.so`, lives in
-// `opensles.cpp` over the same backend. Two things here are not OpenSL ES, though
-// they are easy to assume are:
+// The Java half of audio; `libOpenSLES.so` is `opensles.cpp`, over the same
+// backend. Two things here are not OpenSL ES. Device enumeration is Java
+// (`AudioManager.getDevices(int)`), so `opensles.cpp` reporting no output
+// devices is correct. And the microphone has two doors,
+// `org.webrtc.voiceengine.WebRtcAudioRecord` here and the OpenSL ES recorder.
 //
-// 1. **Device enumeration is Java.** Roblox asks `AudioManager.getDevices(int)`
-// for an `AudioDeviceInfo[]` and reads seven getters off each. OpenSL ES reporting
-// zero output devices in `opensles.cpp` is correct.
+// Every method here is declared in the shipping dex (`tools/dex_method.py`);
+// anything not declared there is not implemented.
 //
-// 2. **The microphone has two doors.** `org.webrtc.voiceengine.WebRtcAudioRecord`
-// here, and the OpenSL ES recorder (`libroblox.so` links `SL_IID_RECORD`). Both
-// are shut by the rule below.
-//
-// Every method here is declared in the shipping dex (read with
-// `tools/dex_method.py`), not recalled from the Android SDK; anything not declared
-// there is not implemented.
-//
-// ------------------------------------------------------------------------- THE
-// MICROPHONE RULE, which the rest of this file is arranged around
-// -------------------------------------------------------------------------
-//
-// No PipeWire capture stream may exist while Roblox is not recording.
-//
-// Not paused, not muted, not connected-but-inactive: absent. A capture stream in
-// any of those states still lights the desktop's microphone indicator and shows
-// every application that Cordial holds the device. `CaptureStream::close()`
-// therefore destroys the `pw_stream` rather than deactivating it.
+// THE MICROPHONE RULE, which the rest of this file is arranged around: no
+// PipeWire capture stream may exist while Roblox is not recording. Not paused,
+// not muted, not inactive, but absent, because any of those still lights the
+// desktop's microphone indicator. `CaptureStream::close()` therefore destroys
+// the `pw_stream`.
 //
 // Four places call `CaptureStream::open()`: `AudioRecord::startRecording` and
 // `WebRtcAudioRecord::startRecording` below, `AudioRecorderObject::start_capture`
 // in `opensles.cpp` (only from `SL_RECORDSTATE_RECORDING`), and the AAudio input
-// stream in `aaudio.cpp`. All close on stop, on pause (OpenSL only; the Java
-// classes have none) and on destroy. Measured in docs/analysis/aaudio-contract.md.
+// stream in `aaudio.cpp`. All close on stop, on pause (OpenSL only) and on
+// destroy. Measured in docs/analysis/aaudio-contract.md.
 //
-// Two things a later change can break by accident:
-//
-// * **Enumeration must not open anything.** `enumerate_devices()` walks the
-// PipeWire registry and reads properties; it never constructs a `CaptureStream`.
-// The Settings microphone picker (`cordial_audio_sources`, `set_input_device`)
-// only lists and moves a stream that is already open. If a picker ever lights the
-// indicator, that invariant is what broke.
-//
-// * **Failure closes.** Every path that cannot honour the rule reports failure
-// instead of opening the microphone, including when recording starts but the
-// engine's callback cannot be reached: the stream is closed again at once rather
-// than left delivering samples to nobody.
+// **Enumeration must not open anything**: the Settings microphone picker only
+// lists devices and moves a stream that is already open. **Failure closes**:
+// every path that cannot honour the rule reports failure instead of opening the
+// microphone, including when the engine's callback cannot be reached.
 
 #include <jni.h>
 #include <jnivm.h>
@@ -67,12 +47,9 @@
 
 namespace cordial {
 
-// Defined in `jni_shim.cpp`. Declared here, outside the anonymous namespace
-// below, because a declaration written *inside* it would name a distinct,
-// unique-per-translation-unit symbol rather than the real
-// externally-linked `cordial::process_env` -- a link error waiting to
-// happen the day `WebRtcAudioTrack`'s pump thread below actually needs it,
-// rather than the compile error it should be.
+// Defined in `jni_shim.cpp`. Declared outside the anonymous namespace below,
+// where the declaration would name a different, unit-local symbol and fail to
+// link.
 jnivm::ENV* process_env();
 
 namespace {
@@ -86,13 +63,10 @@ inline std::shared_ptr<String> str(const std::string& v) {
     return std::make_shared<String>(v);
 }
 
-/// `getProductName()` is declared `()Ljava/lang/CharSequence;`, and libjnivm
-/// derives the descriptor from the hook's C++ types. Returning
-/// `shared_ptr<String>` registers `()Ljava/lang/String;`, never matches, and every
-/// device gets a null name, with no error.
-///
-/// Deriving from `jnivm::String` keeps the object a real Java string to everything
-/// downstream (`GetStringUTFChars` recovers it by `dynamic_cast`).
+/// `getProductName()` is declared `()Ljava/lang/CharSequence;`, and returning
+/// `shared_ptr<String>` registers `()Ljava/lang/String;`, which never matches:
+/// every device gets a null name, with no error. Deriving from `jnivm::String`
+/// keeps it a real Java string to `GetStringUTFChars`.
 class CharSequence : public String {
 public:
     explicit CharSequence(const std::string& v) : String(v) {}
@@ -105,10 +79,8 @@ inline std::shared_ptr<CharSequence> chars(const std::string& v) {
 
 // ------------------------------------------------- android.media constants
 //
-// From AOSP's public `android.media` API — the documented constant values
-// every Android application is compiled against, not anything read out of
-// Roblox. Written out rather than included because there is no Android SDK in
-// this tree to include them from.
+// The documented values from AOSP's public `android.media` API, written out
+// because there is no Android SDK in this tree.
 
 constexpr jint GET_DEVICES_INPUTS = 0x0001;
 constexpr jint GET_DEVICES_OUTPUTS = 0x0002;
@@ -149,16 +121,15 @@ std::string lower(const std::string& s) {
     return out;
 }
 
-/// PipeWire describes a node by how it is plugged in and Android by what it is, so
-/// this is interpretive. Where nothing settles it, answer `TYPE_UNKNOWN` rather
-/// than the most plausible constant: a confidently wrong icon is harder to
-/// distrust than a generic one.
+/// PipeWire describes a node by how it is plugged in and Android by what it is,
+/// so this is interpretive: where nothing settles it, answer `TYPE_UNKNOWN`
+/// rather than a plausible constant.
 ///
-/// The signals, most trustworthy first:
-///
-/// - `object.path`'s prefix names the SPA plugin: `bluez5:` can only be Bluetooth, and a user cannot rename it.
-/// - `node.name` follows PipeWire's naming convention (`.usb-`, `.pci-`, the UCM profile tail). `hdmi`, `speaker`, `headset` and `mic` in it are conventions, not guarantees.
-/// - Direction, between the Bluetooth constants: A2DP is playback and SCO the headset profile, so a Bluetooth *source* is SCO by construction.
+/// The signals, most trustworthy first: `object.path`'s SPA prefix (`bluez5:`
+/// is only Bluetooth, and a user cannot rename it); `node.name`'s naming
+/// convention (`.usb-`, `.pci-`, `hdmi`, `speaker`, `headset`, `mic`), which is
+/// not guaranteed; and direction between the Bluetooth types, since a Bluetooth
+/// *source* is SCO by construction.
 jint android_device_type(const audio::DeviceInfo& d) {
     const std::string path = lower(d.object_path);
     const std::string name = lower(d.node_name);
@@ -182,10 +153,7 @@ jint android_device_type(const audio::DeviceInfo& d) {
     if (!d.is_source && (contains(name, "speaker") || contains(nick, "speaker"))) {
         return TYPE_BUILTIN_SPEAKER;
     }
-    // A line input, a virtual sink, a card whose UCM profile is named
-    // something this does not recognise. Android documents TYPE_UNKNOWN for
-    // exactly this and Roblox is entitled to see it rather than a flattering
-    // guess.
+    // Line inputs, virtual sinks, unrecognised UCM profiles.
     return TYPE_UNKNOWN;
 }
 
@@ -193,12 +161,8 @@ jint android_device_type(const audio::DeviceInfo& d) {
 
 /// `android.media.AudioDeviceInfo`
 ///
-/// A snapshot, not a live view. Android's own `AudioDeviceInfo` is immutable
-/// and describes the device as it was when `getDevices` returned it, so
-/// copying PipeWire's answer into the object at construction is the faithful
-/// translation as well as the simple one: a getter that re-queried the session
-/// could report a different device than the one the caller thinks it is
-/// holding.
+/// A snapshot, as Android's immutable one is: a getter that re-queried the
+/// session could report a different device from the one the caller holds.
 class AudioDeviceInfo : public Object {
 public:
     jint id = 0;
@@ -206,10 +170,8 @@ public:
     bool source = false;
     std::string productName;
 
-    /// PipeWire converts on the graph edge, so a device's *native* rate is not
-    /// the set of rates a stream may ask for. These are the rates Cordial will
-    /// actually accept from Roblox and honour, which is what the getter is
-    /// asked to describe.
+    /// The rates Cordial accepts from Roblox and honours; PipeWire converts, so
+    /// they are not the device's native rate.
     static std::shared_ptr<jnivm::Array<jint>> rates(ENV*, Object*) {
         static const jint kRates[] = {8000, 11025, 16000, 22050, 32000, 44100, 48000};
         auto out = std::make_shared<jnivm::Array<jint>>(
@@ -225,11 +187,9 @@ public:
         return out;
     }
 
-    /// One entry, and deliberately only one. `CaptureStream` negotiates
-    /// `SPA_AUDIO_FORMAT_S16` and nothing else, and `PlaybackStream` reports
-    /// failure for a layout it cannot describe rather than reinterpreting the
-    /// bytes; advertising a float or 8-bit encoding here would be a promise
-    /// made in this file that the backend breaks in another.
+    /// S16 only: `CaptureStream` negotiates nothing else and `PlaybackStream`
+    /// refuses a layout it cannot describe, so advertising float or 8-bit would
+    /// be a promise the backend breaks.
     static std::shared_ptr<jnivm::Array<jint>> encodings(ENV*, Object*) {
         auto out = std::make_shared<jnivm::Array<jint>>(1);
         out->getArray()[0] = ENCODING_PCM_16BIT;
@@ -240,19 +200,14 @@ public:
     static jint getType(ENV*, Object* self) { return self_of(self)->type; }
     static jboolean isSource(ENV*, Object* self) { return self_of(self)->source; }
 
-    /// PipeWire's `node.description` verbatim — "Raptor Lake-P/U/H cAVS
-    /// Speaker", the same string the user's own volume control shows. The
-    /// point of a device picker is that the user recognises the entry, so
-    /// anything invented here (a tidied-up name, a Cordial-branded one) makes
-    /// the list worse however much better it reads.
+    /// PipeWire's `node.description` verbatim, the string the user's volume
+    /// control shows, so the entry is recognisable.
     static std::shared_ptr<CharSequence> getProductName(ENV*, Object* self) {
         return chars(self_of(self)->productName);
     }
 
-    /// The same answer under the `()Ljava/lang/String;` descriptor. Registered
-    /// alongside the declared `CharSequence` one for the reason
-    /// `accessibility.cpp` registers both of its `setClassName` overloads: it
-    /// costs one line, and the failure it prevents is silent.
+    /// The same under `()Ljava/lang/String;`, registered beside the declared
+    /// `CharSequence` one because a missed descriptor fails silently.
     static std::shared_ptr<String> getProductNameStr(ENV*, Object* self) {
         return str(self_of(self)->productName);
     }
@@ -289,10 +244,8 @@ std::shared_ptr<AudioDeviceInfo> make_device_info(const audio::DeviceInfo& d) {
     return info;
 }
 
-/// The PipeWire node name of the current default source, or empty if the
-/// session names none. Read at the moment recording starts rather than cached,
-/// so that switching the desktop's default microphone between two Roblox voice
-/// sessions is picked up without restarting the client.
+/// The node name of the default source, or empty. Read when recording starts,
+/// so a changed desktop default is picked up without a restart.
 std::string default_source_node_name() {
     for (const audio::DeviceInfo& d : audio::enumerate_devices()) {
         if (d.is_source && d.is_default) return d.node_name;
@@ -300,11 +253,9 @@ std::string default_source_node_name() {
     return {};
 }
 
-/// Where a recording that is about to open should connect: the source the
-/// user chose in Settings (`CORDIAL_AUDIO_SOURCE`) if it is there, otherwise the
-/// default source as it is at this moment. Empty chosen means the second, which
-/// is exactly what these two callers did before there was a microphone picker.
-/// Enumeration only -- nothing here opens a stream.
+/// Where a recording about to open should connect: the source chosen in
+/// Settings (`CORDIAL_AUDIO_SOURCE`) if present, else the current default.
+/// Enumeration only, opens no stream.
 std::string source_node_name_for_recording() {
     std::string chosen = audio::resolve_input_target(audio::configured_input_device());
     return chosen.empty() ? default_source_node_name() : chosen;
@@ -314,23 +265,18 @@ std::string source_node_name_for_recording() {
 
 /// `android.media.AudioManager`
 ///
-/// Only the methods the dex declares, and among those only the ones that have
-/// a truthful answer on this host. Everything to do with Bluetooth SCO
-/// (`startBluetoothSco`, `setBluetoothScoOn`, `isBluetoothScoOn`) is left
-/// unimplemented rather than answered `false`: SCO is a telephony routing mode
-/// Android's audio flinger owns, PipeWire has no equivalent to report on, and
-/// a confident `false` would be a claim about hardware state rather than an
-/// admission of not knowing.
+/// Only methods the dex declares and that have a truthful answer here. Bluetooth
+/// SCO (`startBluetoothSco`, `setBluetoothScoOn`, `isBluetoothScoOn`) is left
+/// unimplemented, not answered `false`: PipeWire has no equivalent, and `false`
+/// would claim to know the hardware state.
 class AudioManager : public Object {
 public:
     /// `getDevices(int flags)`: the device list.
     ///
-    /// The default device is placed first within its direction, since
-    /// `AudioDeviceInfo` has no `isDefault()`. **`INFERRED`** that a caller taking
-    /// element zero gets the host default; nothing has been seen calling this yet.
-    ///
-    /// Routing does not depend on the order: `PlaybackStream` connects with
-    /// `PW_ID_ANY` and autoconnect, so audio goes to PipeWire's default sink.
+    /// The default device comes first in each direction, since `AudioDeviceInfo`
+    /// has no `isDefault()`. **`INFERRED`** that a caller taking element zero
+    /// gets the host default; nothing has been seen calling this. Routing does
+    /// not depend on the order.
     static std::shared_ptr<jnivm::Array<AudioDeviceInfo>> getDevices(ENV*, Object*, jint flags) {
         const bool want_inputs = (flags & GET_DEVICES_INPUTS) != 0;
         const bool want_outputs = (flags & GET_DEVICES_OUTPUTS) != 0;
@@ -352,11 +298,8 @@ public:
         for (size_t i = 0; i < chosen.size(); ++i) {
             (*out)[static_cast<jint>(i)] = chosen[i];
         }
-        // Once, and only the first time. Whether Roblox asks for the device
-        // list at all is a question `--dump-classes` cannot answer — the dump
-        // lists this class because Cordial registered it, not because anything
-        // called it — and it is the difference between a device list that is
-        // used and one that is merely correct.
+        // Once. `--dump-classes` lists this class because Cordial registered it,
+        // so only this shows that Roblox asks for the device list at all.
         static bool announced = false;
         if (!announced) {
             announced = true;
@@ -368,15 +311,9 @@ public:
         return out;
     }
 
-    /// `getCommunicationDevice()` — Android's name for "the device voice
-    /// audio is going to and coming from right now". PipeWire's default
-    /// source is the honest answer: it is what a capture stream that names no
-    /// target will be connected to, which is precisely what
-    /// `CaptureStream::open` does when Roblox starts recording.
-    ///
-    /// Null when the session names no default, rather than the first source
-    /// that happens to exist. A caller that gets null knows it does not know;
-    /// a caller handed an arbitrary device does not.
+    /// `getCommunicationDevice()`: the default source, which is what a capture
+    /// stream naming no target connects to. Null when the session names no
+    /// default, rather than an arbitrary source.
     static std::shared_ptr<AudioDeviceInfo> getCommunicationDevice(ENV*, Object*) {
         static bool announced = false;
         if (!announced) {
@@ -392,11 +329,8 @@ public:
     }
 
     static jboolean isMicrophoneMute(ENV*, Object*) {
-        // Cordial has no global microphone mute of its own, and reporting the
-        // *host's* mute state would be reporting on a control Roblox cannot
-        // then operate through `setMicrophoneMute`. False is the truthful
-        // answer to "is Cordial muting the microphone", which is the question
-        // this object is being asked.
+        // Whether Cordial is muting the microphone, which it cannot. Not the
+        // host's mute state, which `setMicrophoneMute` could not change.
         return false;
     }
 
@@ -413,11 +347,8 @@ public:
     }
 
     static jboolean isMusicActive(ENV*, Object*) {
-        // Would require watching every other client's streams in the session
-        // to answer, which is a great deal of machinery for a hint Roblox uses
-        // to duck its own audio. False is the conservative answer: it makes
-        // Roblox play normally rather than quietly for a reason the user
-        // cannot see.
+        // Unknown without watching every other client's streams. Roblox ducks
+        // its audio on this, so false keeps it playing normally.
         return false;
     }
 
@@ -437,13 +368,10 @@ public:
 
 /// `android.media.AudioRecord`
 ///
-/// The gate itself. Constructing one of these opens nothing; only
-/// `startRecording()` does, and `stop()` and `release()` both close.
-///
-/// `getMinBufferSize` is declared static in the dex and is answered without
-/// any object existing, which is worth noting because it is the one method
-/// here that a caller reaches before deciding whether to record at all —
-/// another reason it must not touch the microphone.
+/// The gate itself. Constructing one opens nothing; only `startRecording()`
+/// does, and `stop()` and `release()` both close. The static `getMinBufferSize`
+/// is reached before a caller decides to record, so it must not touch the
+/// microphone either.
 class AudioRecord : public Object {
 public:
     audio::CaptureStream capture;
@@ -456,17 +384,14 @@ public:
     /// `AudioRecord(int audioSource, int sampleRateInHz, int channelConfig,
     ///              int audioFormat, int bufferSizeInBytes)`
     ///
-    /// `channelConfig` arrives as `CHANNEL_IN_MONO` (0x10) or
-    /// `CHANNEL_IN_STEREO` (0x0c) rather than a count, which is the one place
-    /// this constructor's arguments are not what their names suggest.
+    /// `channelConfig` is `CHANNEL_IN_MONO` (0x10) or `CHANNEL_IN_STEREO`
+    /// (0x0c), not a channel count.
     static std::shared_ptr<AudioRecord> ctor(ENV*, Class*, jint /*audioSource*/, jint sampleRateInHz,
                                               jint channelConfig, jint audioFormat,
                                               jint bufferSizeInBytes) {
         auto r = std::make_shared<AudioRecord>();
-        // Worth a line every time rather than once: each construction is a
-        // recorder that could go on to open the microphone, and a log that
-        // shows one of them and hides the rest is a log nobody can count with.
-        // Constructing one opens nothing; only `startRecording` does.
+        // Every time, not once: each is a recorder that could open the
+        // microphone, and the log should let them be counted.
         cordial_logf(CORDIAL_LOG_DEBUG, "audio",
             "android.media.AudioRecord constructed (%d Hz, "
             "channelConfig 0x%X, format %d); no capture stream until startRecording.",
@@ -491,11 +416,8 @@ public:
                                   jint /*audioFormat*/) {
         const jint channels = channelConfig == 0x0c ? 2 : 1;
         const jint rate = sampleRateInHz > 0 ? sampleRateInHz : DEFAULT_SAMPLE_RATE;
-        // 20 ms of S16 frames, matching the callback period WebRTC's voice
-        // engine uses. Android returns a hardware-derived figure here; there
-        // is no hardware period to derive one from when PipeWire owns the
-        // graph, so this is the smallest buffer the rest of this file is
-        // actually prepared to keep fed.
+        // 20 ms of S16, WebRTC's callback period. PipeWire has no hardware
+        // period to report, and this is the smallest buffer this file keeps fed.
         return channels * 2 * rate / 50;
     }
 
@@ -529,7 +451,7 @@ public:
         return 0;
     }
 
-    /// **One of exactly two places in Cordial that open the microphone.**
+    /// **This opens the microphone.** See the rule at the top of this file.
     static void startRecording(ENV*, Object* self) {
         auto* r = as(self);
         if (!r || r->sampleRate <= 0) return;
@@ -537,10 +459,8 @@ public:
         r->targetNode = source_node_name_for_recording();
         if (!r->capture.open(static_cast<uint32_t>(r->sampleRate),
                              static_cast<uint32_t>(r->channelCount), r->targetNode)) {
-            // Stays STOPPED. A recorder that reports RECORDING with no stream
-            // behind it is the "stub that lies" this project keeps finding the
-            // cost of: the caller would sit reading zero bytes forever with
-            // nothing to explain why.
+            // Stays STOPPED: reporting RECORDING with no stream would leave the
+            // caller reading zero bytes for ever.
             cordial_logf(CORDIAL_LOG_ERROR, "audio",
                 "AudioRecord.startRecording could not open a "
                 "capture stream; staying stopped rather than reporting a recording that "
@@ -558,10 +478,8 @@ public:
     }
 
     static void release(ENV*, Object* self) {
-        // Android permits release() without a preceding stop(), and a
-        // released recorder must not be holding the device either.
-        // CaptureStream::close() is idempotent, so the ordinary
-        // stop()-then-release() pair costs nothing extra.
+        // Android permits release() without stop(), and a released recorder
+        // must not hold the device. `close()` is idempotent.
         stop(nullptr, self);
     }
 
@@ -602,33 +520,23 @@ private:
 
 // ---------------------------------------------------------- WebRTC JNI plumbing
 //
-// Two things the three classes below share, lifted out here because
-// `WebRtcAudioManager`, `WebRtcAudioRecord` and `WebRtcAudioTrack` all need
-// both and a third copy is how a helper drifts out of sync with itself.
+// Shared by the three classes below.
 
-/// Convert a C++ object into the `jobject` libjnivm expects, the way
-/// `init_params.cpp` does and for the same reason its own comment gives: a
-/// bare `Object*` has no `clazz` set, `GetObjectClass` then returns null, and
-/// every field or method lookup on it resolves against nothing. Needed here
-/// because `WebRtcAudioTrack`'s pump thread and `WebRtcAudioManager::init`
-/// both have to hand their own `this` back to a raw native function pointer
-/// as its `jobject thiz`.
+/// Convert a C++ object into the `jobject` libjnivm expects, as in
+/// `init_params.cpp`: a bare `Object*` has no `clazz` and every lookup on it
+/// fails. Needed to hand `this` to a raw native function as `jobject thiz`.
 template <class T>
 static auto to_jni(ENV* env, const std::shared_ptr<T>& p) {
     return jnivm::JNITypes<std::shared_ptr<T>>::ToJNIType(env, p);
 }
 
-/// Look up a native function pointer the *engine* registered on its own class with
-/// `RegisterNatives`, as `game_activity.cpp` does for AGDK.
+/// Look up a native function pointer the *engine* registered on its own class
+/// with `RegisterNatives`.
 ///
-/// WebRTC's natives (`nativeCacheDirectBufferAddress`, `nativeGetPlayoutData`,
-/// `nativeDataIsRecorded`) are bound this way rather than exported, and libjnivm's
-/// `CallVoidMethod` cannot reach them (`AllowNative` is false for `GetMethodID`,
-/// and `RegisterNatives` never sets `nativehandle`), so read `Class::natives`
-/// directly.
-///
-/// Returns null when nothing has registered the name yet, so the caller can refuse
-/// cleanly.
+/// WebRTC binds its natives this way, and libjnivm's `CallVoidMethod` cannot
+/// reach them (`AllowNative` is false for `GetMethodID`, and `RegisterNatives`
+/// never sets `nativehandle`), so this reads `Class::natives`. Null when nothing
+/// has registered the name yet.
 void* find_registered_native(ENV* env, const char* class_name, const char* method_name) {
     auto cls = env->GetClass(class_name);
     if (!cls) return nullptr;
@@ -637,13 +545,8 @@ void* find_registered_native(ENV* env, const char* class_name, const char* metho
     return it == cls->natives.end() ? nullptr : it->second;
 }
 
-// Defined after `WebRtcAudioManager`, forward-declared here so `init()` below
-// can call it; see the definition for what is verified against the dex and
-// what is recalled from WebRTC's public source. Returns whether the engine's
-// audio device module actually received these parameters -- `init()` reports
-// that back to the caller rather than a bare `true`, on the same stub-that-
-// lies grounds `AGENTS.md` opens on: an `init()` that always answers success
-// is exactly the shape of gap that stub-detection review looks for.
+// Defined after `WebRtcAudioManager`. Returns whether the engine's audio device
+// module actually received the parameters, which `init()` reports back.
 bool cache_audio_parameters(ENV* env, Object* self, jlong native_audio_manager);
 
 // ------------------------------------- org.webrtc.voiceengine.WebRtcAudioManager
@@ -654,24 +557,18 @@ std::atomic<bool> microphoneMuted{false};
 
 /// `org.webrtc.voiceengine.WebRtcAudioManager`
 ///
-/// WebRTC's voice engine asks Java for the platform's audio parameters once, at
-/// construction, and builds its audio device module around the answers. There is
-/// no JVM, so the class is implemented here.
+/// WebRTC asks Java for the platform's audio parameters once and builds its
+/// audio device module around the answers.
 ///
-/// `init()` reports success because `WebRtcAudioTrack` (downlink) and
-/// `WebRtcAudioRecord` (uplink) below are both implemented. **UNVERIFIED** with a
-/// live voice call, including whether WebRTC treats either half failing as fatal
-/// to the other (one refused `openStream` costs FMOD every later path, see
-/// `aaudio.cpp`). If a voice session shows a direction never starting, check that
-/// first.
+/// **UNVERIFIED** with a live voice call, including whether WebRTC treats either
+/// half failing as fatal to the other (one refused `openStream` costs FMOD every
+/// later path, see `aaudio.cpp`). If a direction never starts in a voice session,
+/// check that first.
 class WebRtcAudioManager : public Object {
 public:
-    /// The engine's own handle from `<init>(J)V`, threaded back through
-    /// `nativeCacheAudioParameters` below so its C++ side can find the object
-    /// it belongs to. Silently discarded before this class hooked its own
-    /// constructor — libjnivm builds a `WebRtcAudioManager` regardless of
-    /// whether `<init>` is hooked, so the gap was invisible rather than a
-    /// crash.
+    /// The engine's handle from `<init>(J)V`, passed back through
+    /// `nativeCacheAudioParameters`. libjnivm builds the object whether or not
+    /// `<init>` is hooked, so without the hook this is lost with no error.
     jlong nativeAudioManager = 0;
 
     static std::shared_ptr<WebRtcAudioManager> ctor(ENV*, Class*, jlong native_audio_manager) {
@@ -680,19 +577,10 @@ public:
         return m;
     }
 
-    /// `init()`. Hands the engine's own audio device module the parameters it
-    /// needs and reports back **whether that actually happened** — see
-    /// `cache_audio_parameters`'s own comment for where the field order comes
-    /// from and what in it is verified against the shipping dex versus
-    /// recalled from WebRTC's public source.
-    ///
-    /// This used to return `true` regardless of `cache_audio_parameters`'
-    /// outcome — found in review as the stub-that-lies shape `AGENTS.md`
-    /// opens on: `nativeCacheAudioParameters` not yet being registered is a
-    /// real, reachable gap (`cache_audio_parameters`'s own header names when),
-    /// and an `init()` that says success anyway sends the engine's audio
-    /// device module forward on parameters it never got, to fail somewhere
-    /// with no visible relationship to the cause.
+    /// `init()`. Hands the parameters to the engine's audio device module and
+    /// reports **whether that happened**. Do not return `true` regardless: an
+    /// unregistered `nativeCacheAudioParameters` would send the module on with
+    /// parameters it never got.
     static jboolean init(ENV* env, Object* self) {
         auto* m = as(self);
         const bool cached = cache_audio_parameters(env, self, m ? m->nativeAudioManager : 0);
@@ -723,11 +611,8 @@ public:
     static jboolean getStereoInput(ENV*, Class*) { return false; }
     static jboolean getStereoOutput(ENV*, Class*) { return false; }
 
-    /// 10 ms at 48 kHz, WebRTC's own frame size. Not a hardware figure — there
-    /// is no fixed hardware period to report when PipeWire negotiates the
-    /// graph's quantum dynamically — but it is the period this backend is
-    /// built to deliver, which is the honest thing for the caller to size
-    /// itself against.
+    /// 10 ms at 48 kHz, WebRTC's frame size and the period this backend
+    /// delivers; PipeWire has no fixed hardware period.
     static jint getLowLatencyInputFramesPerBuffer(ENV*, Object*) { return DEFAULT_SAMPLE_RATE / 100; }
     static jint getLowLatencyOutputFramesPerBuffer(ENV*, Object*) { return DEFAULT_SAMPLE_RATE / 100; }
     static jint getMinInputFrameSize(ENV*, Class*, jint sampleRate, jint channels) {
@@ -738,11 +623,8 @@ public:
         return getMinInputFrameSize(nullptr, nullptr, sampleRate, channels);
     }
 
-    // Android's hardware audio effects. There are none here — PipeWire's echo
-    // canceller is a separate module the user opts into, not something Cordial
-    // can claim on the device's behalf — and saying otherwise would have
-    // WebRTC switch off its own software AEC in favour of one that does not
-    // exist, which is audible as echo rather than as an error.
+    // Android's hardware audio effects, none here. Claiming one would make
+    // WebRTC switch off its software echo cancellation, heard as echo.
     static jboolean isAcousticEchoCancelerSupported(ENV*, Class*) { return false; }
     static jboolean isNoiseSuppressorSupported(ENV*, Class*) { return false; }
     static jboolean isLowLatencyInputSupported(ENV*, Object*) { return false; }
@@ -757,11 +639,9 @@ public:
         env->GetClass<WebRtcAudioManager>("org/webrtc/voiceengine/WebRtcAudioManager");
         auto c = env->GetClass("org/webrtc/voiceengine/WebRtcAudioManager");
         c->Hook(env, "<init>", &WebRtcAudioManager::ctor);
-    // Static on all of these, and the difference is not cosmetic. libjnivm binds
-    // by descriptor: hooked as instance methods they registered cleanly and the
-    // engine never reached one of them, so every answer below was a value
-    // nothing read. Found by tools/hook_descriptors.py, which diffs each hook's
-    // derived descriptor against the dex; the dex marks these ACC_STATIC.
+    // Static, per the dex's ACC_STATIC. libjnivm binds by descriptor, so hooked
+    // as instance methods they register cleanly and are never reached
+    // (tools/hook_descriptors.py checks this).
         c->HookInstanceFunction(env, "init", &WebRtcAudioManager::init);
         c->HookInstanceFunction(env, "dispose", &WebRtcAudioManager::dispose);
         c->HookInstanceFunction(env, "setMicrophoneMute", &WebRtcAudioManager::setMicrophoneMute);
@@ -805,12 +685,10 @@ private:
 /// The descriptor `(IIIZZZZZZZIIJ)V` is from the dex. **What each position means
 /// is `INFERRED`** from WebRTC's public
 /// `WebRtcAudioManager.storeAudioParameters()`: sample rate, output and input
-/// channels, hardware AEC/AGC/NS, low latency output and input, pro audio, AAudio,
-/// output and input buffer sizes, native handle. Every value passed matches what
-/// the getters in this class answer.
+/// channels, hardware AEC/AGC/NS, low latency output and input, pro audio,
+/// AAudio, output and input buffer sizes, native handle.
 ///
-/// If `RegisterNatives` has not reached the class, this logs once and returns
-/// false, which `init` reports.
+/// Logs once and returns false if `RegisterNatives` has not reached the class.
 bool cache_audio_parameters(ENV* env, Object* self, jlong native_audio_manager) {
     void* fn = find_registered_native(env, "org/webrtc/voiceengine/WebRtcAudioManager",
                                        "nativeCacheAudioParameters");
@@ -845,17 +723,16 @@ bool cache_audio_parameters(ENV* env, Object* self, jlong native_audio_manager) 
 
 // -------------------------------------- org.webrtc.voiceengine.WebRtcAudioRecord
 
-/// `org.webrtc.voiceengine.WebRtcAudioRecord`: Roblox's voice microphone path, and
-/// so where the rule at the top of this file has to hold. `capture` is opened only
-/// by `startRecording` and closed by every path that can end a recording:
-/// `stopRecording`, `releaseAudioResources` and the destructor.
+/// `org.webrtc.voiceengine.WebRtcAudioRecord`: Roblox's voice microphone path,
+/// so the rule at the top of this file has to hold here. `capture` is opened
+/// only by `startRecording` and closed by `stopRecording`,
+/// `releaseAudioResources` and the destructor. `CaptureStream::read` never
+/// blocks, so the pull loop polls every 2 ms.
 ///
-/// The pull loop is `opensles.cpp`'s `AudioRecorderObject::run_pump` in WebRTC's
-/// shape, with the same 2 ms poll, because `CaptureStream::read` never blocks.
-///
-/// Method descriptors are from the dex. That `initRecording` returns the capacity
-/// of a 10 ms direct buffer and a thread calls `nativeDataIsRecorded` once per
-/// full frame is **`INFERRED`** from WebRTC's public `WebRtcAudioRecord.java`.
+/// Method descriptors are from the dex. That `initRecording` returns the
+/// capacity of a 10 ms direct buffer and a thread calls `nativeDataIsRecorded`
+/// once per full frame is **`INFERRED`** from WebRTC's public
+/// `WebRtcAudioRecord.java`.
 class WebRtcAudioRecord : public Object {
 public:
     audio::CaptureStream capture;
@@ -868,10 +745,8 @@ public:
     uint32_t sampleRate = DEFAULT_SAMPLE_RATE;
     uint32_t channels = 1;
 
-    /// Same ownership rule as `WebRtcAudioTrack::playoutBuffer`: this is the
-    /// address `nativeCacheDirectBufferAddress` hands the engine, and it must
-    /// stay valid for exactly as long as this member does, independent of
-    /// whatever happens to the `jobject` wrapper built around it.
+    /// The address `nativeCacheDirectBufferAddress` gives the engine; valid as
+    /// long as this member, whatever happens to the `jobject` wrapping it.
     std::unique_ptr<uint8_t[]> recordBuffer;
     uint32_t bufferBytes = 0;
 
@@ -886,11 +761,8 @@ public:
     }
 
     /// `initRecording(sampleRate, channels)`. Allocates the direct buffer and
-    /// hands its address to the engine; opens no capture stream yet, matching
-    /// every other object in this file that keeps construction and
-    /// Realize-equivalents silent until something actually asks to run — the
-    /// microphone rule would be worth nothing if this method already touched
-    /// PipeWire ahead of `startRecording`.
+    /// hands its address to the engine. Must not touch PipeWire: the microphone
+    /// opens only in `startRecording`.
     static jint initRecording(ENV* env, Object* self, jint sample_rate, jint num_channels) {
         auto* r = as(self);
         if (!r || sample_rate <= 0 || num_channels <= 0) {
@@ -899,15 +771,9 @@ public:
                 "refusing an impossible format.", sample_rate, num_channels);
             return -1;
         }
-        // Below this point, a live `recording` means `run_pump` may right now
-        // be inside `capture.read(recordBuffer.get() + filled, ...)` on
-        // another thread. Reallocating `recordBuffer` and handing the engine
-        // a new address while that read is in flight is a use-after-free on
-        // whichever address the pump thread still holds -- not a wrong
-        // sample count, an actual dangling pointer -- so this refuses rather
-        // than risking it. Real WebRTC does not call `initRecording` a second
-        // time without an intervening `stopRecording`; there is nothing here
-        // to migrate a running recording onto a new format, only a refusal.
+        // With `recording` live, `run_pump` may be inside `capture.read` into
+        // `recordBuffer` on another thread, so reallocating it would be a
+        // use-after-free. Refuse; real WebRTC stops before initialising again.
         if (r->recording.load()) {
             cordial_logf(CORDIAL_LOG_ERROR, "audio",
                 "WebRtcAudioRecord.initRecording(%d Hz, %d ch): called "
@@ -951,10 +817,7 @@ public:
         return static_cast<jint>(r->bufferBytes);
     }
 
-    /// **One of exactly two places in Cordial that open the microphone** —
-    /// `AudioRecord::startRecording` above is the other, and
-    /// `pipewire_backend.h`'s own comment on `CaptureStream::open` names both
-    /// as the only permitted callers.
+    /// **This opens the microphone.** See the rule at the top of this file.
     static jboolean startRecording(ENV* env, Object* self) {
         auto* r = as(self);
         if (!r || !r->recordBuffer) {
@@ -973,10 +836,7 @@ public:
                 "refusing rather than opening a microphone that would record into nothing.");
             return false;
         }
-        // Read at the moment recording starts rather than cached, so
-        // switching the desktop's default microphone between two voice
-        // sessions is picked up without restarting the client — the same
-        // reasoning `AudioRecord::startRecording` above already applies.
+        // Read now, as in `AudioRecord::startRecording`.
         r->targetNode = source_node_name_for_recording();
         if (!r->capture.open(r->sampleRate, r->channels, r->targetNode)) {
             cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -1002,11 +862,8 @@ public:
         return true;
     }
 
-    /// WebRTC calls this to release the underlying `AudioRecord` after a
-    /// recording has stopped, or on an error path that never started one.
-    /// `stop()` already handles both — it is idempotent whether or not a
-    /// recording is in progress — so this needs no separate logic, matching
-    /// `WebRtcAudioTrack::releaseAudioResources` immediately below in spirit.
+    /// Releases the underlying `AudioRecord`. `stop()` is idempotent, so this
+    /// needs no logic of its own.
     static void releaseAudioResources(ENV*, Object* self) {
         if (auto* r = as(self)) r->stop();
     }
@@ -1062,15 +919,11 @@ private:
     /// Stands in for WebRTC's `AudioRecordThread.run()`, until `stop()` clears
     /// `recording`.
     ///
-    /// **Every exit must close `capture`**, or an early return (a failed
-    /// `process_env()`, say) leaves the microphone open. The guard's destructor
-    /// does it; keep it that way.
+    /// **Every exit must close `capture`**, or an early return leaves the
+    /// microphone open. The guard's destructor does it; keep it that way.
     void run_pump(void* data_fn) {
-        // Closes `capture` and clears `recording` no matter which of this
-        // function's exits runs, including the one that used to leak. When
-        // `stop()` gets there first -- the ordinary path -- `recording` is
-        // already false and `capture.close()` is a no-op; see its own header
-        // for why that idempotence is guaranteed rather than assumed.
+        // Closes `capture` and clears `recording` on every exit. After `stop()`,
+        // the close is a no-op.
         struct PumpCloser {
             WebRtcAudioRecord* self;
             ~PumpCloser() {
@@ -1079,12 +932,8 @@ private:
             }
         } closer{this};
 
-        // This thread did not exist when the process's `JavaVM` stood up, so
-        // without attaching it here every JNI call below finds nothing —
-        // `cordial::process_env()`'s own comment in `jni_shim.cpp` is the
-        // established reason to reach for `AttachCurrentThread` rather than
-        // `GetEnv`, exactly as `WebRtcAudioTrack::run_pump` already relies on
-        // it for the identical problem on the playback side.
+        // A new thread has to be attached to the `JavaVM`, which
+        // `process_env()` does (`jni_shim.cpp`), or every JNI call finds nothing.
         auto* thread_env = cordial::process_env();
         if (!thread_env) {
             cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -1102,12 +951,8 @@ private:
             uint32_t got = capture.read(recordBuffer.get() + filled, bufferBytes - filled);
             filled += got;
             if (filled < bufferBytes) {
-                // `CaptureStream::read` never blocks -- its own header says
-                // why -- so this loop supplies the wait that stands in for
-                // `android.media.AudioRecord.read`'s blocking mode, at
-                // `opensles.cpp`'s own 2 ms figure: a quarter of the 10 ms
-                // frame this class and that one both poll for, chosen there
-                // with this caller already in mind.
+                // `CaptureStream::read` never blocks, so wait here. 2 ms is a
+                // fifth of the 10 ms frame, as in `opensles.cpp`.
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 continue;
             }
@@ -1125,21 +970,20 @@ private:
 
 // --------------------------------------- org.webrtc.voiceengine.WebRtcAudioTrack
 //
-// The voice-chat downlink: playing what the other side of a call sent. The dex's
-// only `org/webrtc` classes are the three `voiceengine` ones
-// (docs/analysis/observed-java-surface.md). No live voice call has been run.
-//
-// `nativeCacheDirectBufferAddress` and `nativeGetPlayoutData` are provided by the
-// engine through `RegisterNatives`, hence `find_registered_native`.
+// The voice-chat downlink; the dex's only `org/webrtc` classes are the three
+// `voiceengine` ones (docs/analysis/observed-java-surface.md). No live voice
+// call has been run. The engine provides
+// `nativeCacheDirectBufferAddress` and `nativeGetPlayoutData` through
+// `RegisterNatives`, hence `find_registered_native`.
 //
 // The pump thread stands in for `AudioTrackThread`: pull with
-// `nativeGetPlayoutData`, then block. The block is `PlaybackStream::enqueue` paced
-// by its drain callback, as in `AudioDevice::write`; without it the thread pulls
-// as fast as the CPU allows.
+// `nativeGetPlayoutData`, then block in `PlaybackStream::enqueue`, paced by the
+// drain callback. Without the block it pulls as fast as the CPU allows.
 //
 // Method descriptors are from the dex. That `initPlayout`'s arguments are sample
-// rate, channel count and a buffer-size multiplier is **`INFERRED`** from WebRTC's
-// public `WebRtcAudioTrack.java`. The buffer-size arithmetic is Cordial's own.
+// rate, channel count and a buffer-size multiplier is **`INFERRED`** from
+// WebRTC's public `WebRtcAudioTrack.java`; the buffer-size arithmetic is
+// Cordial's.
 class WebRtcAudioTrack : public Object {
 public:
     /// The engine's own handle from `<init>(J)V`, handed back on every native
@@ -1149,12 +993,8 @@ public:
     uint32_t sampleRate = DEFAULT_SAMPLE_RATE;
     uint32_t channels = 1;
 
-    /// The direct buffer's backing store. Owned here, not by the `jobject`
-    /// `initPlayout` hands the engine — a jnivm `ByteBuffer` is a thin wrapper
-    /// around whatever pointer it was built with
-    /// (`third_party/libjnivm/include/jnivm/bytebuffer.h`), so this address
-    /// stays valid for exactly as long as this member does, independent of
-    /// what happens to that wrapper object afterwards.
+    /// The direct buffer's backing store, owned here: a jnivm `ByteBuffer` only
+    /// wraps the pointer, so the address is valid as long as this member.
     std::unique_ptr<uint8_t[]> playoutBuffer;
     uint32_t bufferBytes = 0;
 
@@ -1162,10 +1002,8 @@ public:
     std::thread pump;
     std::atomic<bool> playing{false};
 
-    /// Guards `owned_` and `open_` only. `stream` itself is never touched
-    /// while this is held — see `stop()`'s own comment for the deadlock that
-    /// rule exists to prevent, the same one `AudioDevice::close` documents
-    /// above for the identical reason.
+    /// Guards `owned_` and `open_` only. `stream` is never touched while it is
+    /// held, see `stop()`.
     std::mutex lock_;
     std::condition_variable space_;
     bool open_ = false;
@@ -1179,9 +1017,7 @@ public:
 
     /// `initPlayout(sampleRate, channels, bufferSizeFactor)`. Allocates the
     /// direct buffer and hands its address to the engine; opens nothing on
-    /// PipeWire's side yet, matching every other object in this file that
-    /// keeps construction and Realize-equivalents silent until something
-    /// actually asks to run.
+    /// PipeWire yet.
     static jint initPlayout(ENV* env, Object* self, jint sample_rate, jint num_channels,
                              jdouble buffer_size_factor) {
         auto* t = as(self);
@@ -1204,10 +1040,8 @@ public:
         t->sampleRate = static_cast<uint32_t>(sample_rate);
         t->channels = static_cast<uint32_t>(num_channels);
         const double factor = buffer_size_factor > 0.0 ? buffer_size_factor : 1.0;
-        // 10 ms base period, matching `getLowLatencyOutputFramesPerBuffer` above
-        // and `AAudioManager`'s own capture burst -- one buffer size this whole
-        // file already agrees on, scaled by whatever margin the engine asked
-        // for.
+        // 10 ms base period, as `getLowLatencyOutputFramesPerBuffer` reports,
+        // scaled by the margin the engine asked for.
         uint32_t frames = static_cast<uint32_t>((sample_rate / 100.0) * factor);
         if (frames == 0) frames = 1;
         t->bufferBytes = frames * t->channels * 2; // S16
@@ -1228,11 +1062,8 @@ public:
         return static_cast<jint>(t->bufferBytes);
     }
 
-    /// **One of the paths that opens PipeWire playback for a voice session.**
-    /// Symmetric with `AudioRecorderObject::start_capture` in spirit even
-    /// though this is output rather than input: nothing plays until the
-    /// engine actually asks to start, and a failure here leaves nothing open
-    /// behind it.
+    /// Opens PipeWire playback for a voice session; a failure leaves nothing
+    /// open.
     static jboolean startPlayout(ENV* env, Object* self) {
         auto* t = as(self);
         if (!t || !t->playoutBuffer) {
@@ -1266,11 +1097,8 @@ public:
             t->open_ = true;
         }
         t->playing.store(true);
-        // Captures a `shared_ptr`, not `this` -- the pump must not outlive the
-        // object it reads `bufferBytes`/`nativeAudioTrack` off, and unlike
-        // `AudioRecorderObject`'s raw-pointer pump in `opensles.cpp`, this
-        // object's lifetime is ordinary `shared_ptr` refcounting rather than an
-        // explicit `Destroy()` this file controls the timing of.
+        // Captures a `shared_ptr`, not `this`: the pump must not outlive the
+        // object it reads.
         auto self_ref = std::static_pointer_cast<WebRtcAudioTrack>(t->shared_from_this());
         t->pump = std::thread([self_ref, pull_fn] { self_ref->run_pump(pull_fn); });
         cordial_logf(CORDIAL_LOG_DEBUG, "audio",
@@ -1296,10 +1124,8 @@ public:
         return static_cast<jint>(t->bufferBytes / (t->channels * 2));
     }
 
-    // Android's volume steps are 0..`getStreamMaxVolume()`, and the value
-    // means nothing on its own -- only the ratio to the maximum does, which
-    // is why `setStreamVolume` below normalises against the same constant
-    // rather than passing the step count through unscaled.
+    // Android's volume runs 0..`getStreamMaxVolume()` and only the ratio means
+    // anything, so `setStreamVolume` normalises against this.
     static constexpr jint kVolumeSteps = 15;
     static jint getStreamMaxVolume(ENV*, Object*) { return kVolumeSteps; }
     static jint getStreamVolume(ENV*, Object*) { return kVolumeSteps; }
@@ -1311,28 +1137,16 @@ public:
         return true;
     }
 
-    /// Static in the dex, not instance -- found by
-    /// `tools/hook_descriptors.py`, exactly the check its own header says it
-    /// exists to make: hooked as instance methods, both of these below
-    /// registered cleanly and the engine would have called neither, ever,
-    /// silently. Static because both are process-wide switches on real
-    /// Android (one speakerphone, one audio-focus bucket per app, not one per
-    /// `AudioTrack`), not because no instance exists yet when they are called.
+    /// Static in the dex: hooked as instance methods, these two register and are
+    /// never called.
     ///
-    /// Recorded, not yet acted on, the same honest gap
-    /// `WebRtcAudioRecord::microphoneMuted` above already documents for its
-    /// own static mute flag: there is currently at most one live
-    /// `WebRtcAudioTrack`, but nothing here tracks *which* one to reach from a
-    /// static context, so wiring this to `PlaybackStream::set_mute` is left
-    /// for whoever needs it rather than guessed at now.
+    /// Recorded, not acted on: nothing tracks which `WebRtcAudioTrack` to reach
+    /// from a static context to call `PlaybackStream::set_mute`.
     static inline std::atomic<bool> speakerMuted{false};
     static void setSpeakerMute(ENV*, Class*, jboolean mute) { speakerMuted.store(mute); }
 
-    /// Android's `AudioAttributes.USAGE_*`, which routes a stream between the
-    /// call and media audio-focus buckets in Android's own policy layer.
-    /// PipeWire has no equivalent stream property exposed through
-    /// `PlaybackStream`, so this is recorded nowhere and acted on nowhere --
-    /// an honest no-op rather than a claim this file cannot back up.
+    /// Android's `AudioAttributes.USAGE_*`. `PlaybackStream` exposes no
+    /// equivalent, so this does nothing.
     static void setAudioTrackUsageAttribute(ENV*, Class*, jint /*usage*/) {}
 
     static void Register(ENV* env) {
@@ -1390,29 +1204,14 @@ public:
 private:
     static WebRtcAudioTrack* as(Object* o) { return dynamic_cast<WebRtcAudioTrack*>(o); }
 
-    /// Stands in for WebRTC's own `AudioTrackThread.run()`. Runs until `stop()`
-    /// clears `open_`/`playing`.
+    /// Stands in for WebRTC's `AudioTrackThread.run()`, until `stop()` clears
+    /// `open_` or `playing`.
     ///
-    /// **Every exit from this function closes `stream`, structurally**, for
-    /// the same reason and against the same bug class as
-    /// `WebRtcAudioRecord::run_pump` above: the attach-failure return below
-    /// used to clear `playing` and stop there, leaving the `PlaybackStream`
-    /// `startPlayout` opened still connected. Playback leaking is a smaller
-    /// harm than the microphone rule this file opens with -- there is no
-    /// desktop indicator for an open playback stream the way there is for
-    /// capture -- but it is the identical shape of bug (an early return that
-    /// had to remember to close, and did not), on the class this file already
-    /// names as `WebRtcAudioRecord`'s structural twin, so it gets the same
-    /// fix rather than a smaller one.
+    /// **Every exit must close `stream`**, or an early return leaves the
+    /// `PlaybackStream` that `startPlayout` opened still connected.
     void run_pump(void* pull_fn) {
-        // Mirrors `stop()`'s own cleanup exactly -- same order, same "never
-        // call into `stream` while holding `lock_`" rule -- so that whichever
-        // of the two reaches `open_` first does the real work and the other
-        // finds it already false and does nothing. Ordinary shutdown still
-        // goes through `stop()`: it clears `open_`/`playing` and joins this
-        // thread, so by the time this destructor runs on that path `open_` is
-        // already false and this is a no-op, exactly like
-        // `WebRtcAudioRecord`'s `capture.close()` being idempotent above.
+        // The same order and lock rule as `stop()`. Whichever of the two finds
+        // `open_` set does the work; after a normal `stop()` this is a no-op.
         struct PumpCloser {
             WebRtcAudioTrack* self;
             ~PumpCloser() {
@@ -1435,11 +1234,8 @@ private:
             }
         } closer{this};
 
-        // This thread did not exist when the process's `JavaVM` stood up, so
-        // without attaching it here every JNI call below finds nothing --
-        // `cordial::process_env()`'s own comment in `jni_shim.cpp` is the
-        // established reason to reach for `AttachCurrentThread` rather than
-        // `GetEnv` for exactly this situation.
+        // A new thread has to be attached to the `JavaVM`, which
+        // `process_env()` does.
         auto* thread_env = cordial::process_env();
         if (!thread_env) {
             cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -1465,11 +1261,9 @@ private:
             std::memcpy(owned.get(), playoutBuffer.get(), bufferBytes);
             uint8_t* raw = owned.get();
 
-            // Blocking, on purpose, for the reason `AudioDevice::write` above
-            // blocks: this is the pacing for the whole path, standing in for
-            // `android.media.AudioTrack.write`'s own blocking mode, which real
-            // WebRTC's `AudioTrackThread` paces itself against. Spin instead
-            // and this thread pulls playout data as fast as the CPU allows.
+            // Blocking on purpose: it paces the whole path, as
+            // `AudioTrack.write` does. Spinning would pull playout data as fast
+            // as the CPU allows.
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
             bool queued = stream.enqueue(raw, bufferBytes, raw);
             while (!queued) {
@@ -1491,11 +1285,8 @@ private:
         }
     }
 
-    /// Called from PipeWire's own thread once a previously enqueued buffer has
-    /// drained. Identical in shape to `AudioDevice::drained` above, for the
-    /// same reason: `owned_` and the erase-by-pointer match are the same
-    /// pattern, just applied to playout data pulled from the engine instead of
-    /// pushed by FMOD.
+    /// Called from PipeWire's thread once an enqueued buffer has drained, as
+    /// `AudioDevice::drained`.
     static void drained(void* buffer_context, void* user) {
         auto* self = static_cast<WebRtcAudioTrack*>(user);
         std::lock_guard<std::mutex> guard(self->lock_);
@@ -1508,20 +1299,10 @@ private:
 
 } // namespace
 
-/// `CORDIAL_AUDIO_SELFTEST=1` prints the device list Roblox would be given, at
-/// the moment the audio classes are registered.
-///
-/// It exists because of a gap that took a while to notice: the whole audio
-/// backend can be verified out of process (`native/audio_probe.cpp` does), and
-/// none of that says whether it works *inside* `cordial-run`, where bionic's
-/// linker, libjnivm and a second libc are in the same address space. Until
-/// something in Roblox actually asks for audio, this is the only way to find
-/// out, and "nothing asked, so nothing was tested" is how a backend stays
-/// broken for a year without anyone being wrong about it.
-///
-/// Off by default and enumeration-only. It opens no stream of any kind — see
-/// the microphone rule at the top of this file, which this must not be the
-/// exception to.
+/// `CORDIAL_AUDIO_SELFTEST=1` prints the device list Roblox would be given, when
+/// the audio classes are registered. It tests the backend inside `cordial-run`,
+/// beside bionic's linker, libjnivm and a second libc, which `audio_probe.cpp`
+/// cannot. Enumeration only: it must not be an exception to the microphone rule.
 void audio_selftest() {
     if (!std::getenv("CORDIAL_AUDIO_SELFTEST")) return;
     std::vector<audio::DeviceInfo> devices = audio::enumerate_devices();
@@ -1543,12 +1324,10 @@ void audio_selftest() {
 
 // ------------------------------------------------------------- org.fmod.*
 
-/// FMOD's Java audio path, which is the one Roblox takes: on a signed-in run
-/// `slCreateEngine` is never called, and FMOD asks for `org/fmod/FMOD`,
-/// `AudioDevice` (`<init>`, `init(IIII)Z`, `write([BI)V`, `close()V`) and
-/// `MediaCodec` over JNI. The signatures here are from that trace.
-///
-/// The OpenSL ES model is kept for a build that prefers `SL_IID_ENGINE`.
+/// FMOD's Java audio path, the one Roblox takes: `org/fmod/FMOD`, `AudioDevice`
+/// (`<init>`, `init(IIII)Z`, `write([BI)V`, `close()V`) and `MediaCodec`, with
+/// signatures from a JNI trace. `slCreateEngine` is never called on it; the
+/// OpenSL ES model is kept for a build that prefers `SL_IID_ENGINE`.
 
 /// `org.fmod.FMOD`
 ///
@@ -1559,22 +1338,18 @@ public:
     /// `AudioDevice` below is real.
     static jboolean checkInit(jnivm::ENV*, jnivm::Class*) { return JNI_TRUE; }
 
-    /// Android's low-latency fast-mixer path, which is an `AudioTrack` flag
-    /// this class does not create. False rather than true because claiming it
-    /// changes the buffer sizes FMOD asks for, and a stub that lies about
-    /// latency produces underruns rather than an error anybody can trace.
+    /// Android's fast-mixer `AudioTrack` flag, which this class does not create.
+    /// Claiming it changes FMOD's buffer sizes and produces underruns.
     static jboolean supportsLowLatency(jnivm::ENV*, jnivm::Class*) { return JNI_FALSE; }
 
     /// **AAudio: true unless `CORDIAL_AUDIO=java` asked otherwise, or there is no
     /// host audio backend.** The same `cordial_audio_backend_is_aaudio` decides
-    /// whether `libaaudio.so` is registered, so the two cannot disagree.
-    ///
-    /// **This predicate, not `dlopen`, is the gate:** answer false and FMOD never
-    /// looks for the library.
+    /// whether `libaaudio.so` is registered, so the two cannot disagree. Answer
+    /// false and FMOD never looks for the library.
     ///
     /// **Saying yes is a commitment.** If every `openStream` then fails, FMOD
     /// gives up on audio altogether, with no fallback to `AudioDevice` or OpenSL
-    /// ES. That is why `host_backend_available()` is part of the condition. See
+    /// ES, hence `host_backend_available()`. See
     /// docs/analysis/aaudio-contract.md and ADR-023.
     static jboolean supportsAAudio(jnivm::ENV*, jnivm::Class*) {
         if (!cordial_audio_backend_is_aaudio()) return JNI_FALSE;
@@ -1599,24 +1374,16 @@ public:
     }
 };
 
-/// `org.fmod.AudioDevice` — FMOD's PCM sink, over `PlaybackStream`.
+/// `org.fmod.AudioDevice`: FMOD's PCM sink, over `PlaybackStream`.
 ///
-/// **`write` must copy.** `PlaybackStream::enqueue` is deliberately zero-copy:
-/// the caller's buffer has to stay valid and unmodified until the drain
-/// callback fires, which is the `SLAndroidSimpleBufferQueueItf` contract it was
-/// built against. A `jbyteArray` does not satisfy that — the pointer is the
-/// engine's array for the duration of this call and no longer. So each write
-/// takes a copy this class owns and frees when PipeWire reports the buffer
-/// drained. Handing the array pointer straight through would work for as long
-/// as it took the realtime thread to fall one cycle behind, and then produce
-/// audio built out of whatever the engine put there next.
+/// **`write` must copy.** `PlaybackStream::enqueue` is zero-copy and needs the
+/// buffer valid until the drain callback, but the `jbyteArray` pointer is only
+/// good for this call.
 class AudioDevice : public jnivm::Object {
 public:
-    /// `init(channels, sampleRate, bufferFrames, numBuffers)`.
-    ///
-    /// The order is from Roblox's own call, `AudioDevice.init(2, 48000, 512, 4)`.
-    /// The magnitude check stays as an assertion, so that a build passing them in
-    /// another order is refused rather than opening a stream at 2 Hz.
+    /// `init(channels, sampleRate, bufferFrames, numBuffers)`, the order in
+    /// Roblox's call `init(2, 48000, 512, 4)`. The magnitude check refuses a
+    /// build that passes another order rather than opening a stream at 2 Hz.
     jboolean init(jnivm::ENV*, jint channels, jint rate, jint buffer_frames, jint buffer_count) {
         cordial_logf(CORDIAL_LOG_DEBUG, "audio",
             "AudioDevice.init(channels=%d, rate=%d, frames=%d, "
@@ -1631,29 +1398,18 @@ public:
             return JNI_FALSE;
         }
 
-        // FMOD's own buffer count, not a number of ours. It sized its mixer
-        // for this depth; a shallower queue drops what it legitimately wrote
-        // and a deeper one adds latency it did not ask for.
+        // FMOD's buffer count, which it sized its mixer for: a shallower queue
+        // drops what it wrote and a deeper one adds latency.
         //
-        // Computed into a local first because the three `stream_` calls below
-        // must not run under `lock_` -- see `close`'s doc for the deadlock that
-        // rule exists to prevent. `init` is the narrower case of it: a
-        // re-`init` over a stream that is still live would have
-        // `stream_.open()` take PipeWire's loop lock while `drained` waits on
-        // ours. That path was never observed hanging, which is exactly why it
-        // is worth closing now rather than after somebody catches it too.
+        // A local first, because the `stream_` calls below must not run under
+        // `lock_` (see `close`), a re-`init` over a live stream included.
         const uint32_t depth = buffer_count > 0 ? static_cast<uint32_t>(buffer_count) : 4;
 
-        // S16 interleaved: what `write([BI)V` hands over as bytes, and what
-        // every Android AudioTrack path FMOD has produces.
+        // S16 interleaved, what `write([BI)V` hands over.
         //
-        // The sink comes from `configured_output_device()` rather than from
-        // anything FMOD said, and it cannot come from anywhere else: Roblox's
-        // own picker is populated by FMOD's output backend, which presents a
-        // single device on every path Cordial provides, and the AAudio path
-        // has no `AAudioStreamBuilder_setDeviceId` for the engine to ask with
-        // (`docs/analysis/aaudio-contract.md`). Empty is the default and means
-        // the session's own default sink, followed live.
+        // The sink is `configured_output_device()`, since Roblox has no way to
+        // ask for one here (docs/analysis/aaudio-contract.md). Empty means the
+        // session's default sink, followed live.
         if (!stream_.open(static_cast<uint32_t>(rate), static_cast<uint32_t>(channels),
                           16, 16, false, depth, audio::configured_output_device())) {
             cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -1687,10 +1443,9 @@ public:
         auto owned = std::make_unique<uint8_t[]>(static_cast<size_t>(n));
         std::memcpy(owned.get(), pcm->getArray(), static_cast<size_t>(n));
         uint8_t* raw = owned.get();
-        // **This blocks, on purpose.** `AudioTrack.write`, which FMOD believes it is calling,
-        // blocks, and FMOD's mixer uses that as its clock. Returning at once lets the mixer
-        // run as fast as the CPU allows and drops most buffers. Waiting on `space_` releases
-        // the mutex the drain callback takes, so it is safe.
+        // **This blocks, on purpose.** FMOD's mixer uses `AudioTrack.write`
+        // blocking as its clock; returning at once would let it spin and drop
+        // most buffers. The wait releases the mutex the drain callback takes.
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
         while (!stream_.enqueue(raw, static_cast<uint32_t>(n), raw)) {
             if (space_.wait_until(guard, deadline) == std::cv_status::timeout) {
@@ -1715,19 +1470,14 @@ public:
     /// **Never call into `stream_` while holding `lock_`.** Every `stream_` entry
     /// point takes PipeWire's thread-loop lock, and that thread calls `drained`,
     /// which takes `lock_`: an AB-BA deadlock that froze the client on leaving a
-    /// game.
-    ///
-    /// The pump looks healthy through such a freeze, because it is the engine's
-    /// audio worker that is blocked. When debugging one, read the engine's threads
+    /// game. The pump looks healthy through it, so read the engine's threads
     /// before the looper's (docs/analysis/log-startup.md).
     void close(jnivm::ENV*) {
         {
             std::lock_guard<std::mutex> guard(lock_);
             if (!open_) return;
-            // Cleared first, and under the lock, so a `write` blocked on
-            // `space_` wakes, sees `!open_` and returns instead of enqueueing
-            // into a stream that is about to be torn down. It also makes the
-            // teardown below single-entry: a second `close` returns here.
+            // Cleared first and under the lock, so a `write` blocked on `space_`
+            // wakes and returns, and a second `close` returns here.
             open_ = false;
             space_.notify_all();
         }
@@ -1768,17 +1518,9 @@ private:
     /// same depth FMOD's own buffering expects rather than growing without end.
     uint32_t pending_depth_ = 4;
 
-    /// Called from PipeWire's realtime thread, which holds that loop's own
-    /// lock, and takes ours. **That direction is fixed, so no caller may ever
-    /// hold `lock_` and then enter `stream_`** -- doing so is an AB-BA against
-    /// PipeWire's loop and hangs the client for good. `close` used to, and
-    /// froze the client every time a player left a game; its doc has the
-    /// captured stacks.
-    ///
-    /// This comment previously read "with our own mutex released", stating the
-    /// invariant as though it were guaranteed. It was true of `write` and false
-    /// of `close`, and asserting it here is part of why the bug survived being
-    /// read past.
+    /// Called from PipeWire's realtime thread, which holds that loop's lock, and
+    /// takes ours. **That direction is fixed, so no caller may hold `lock_` and
+    /// then enter `stream_`**: see `close`.
     static void drained(void* buffer_context, void* user) {
         auto* self = static_cast<AudioDevice*>(user);
         std::lock_guard<std::mutex> guard(self->lock_);

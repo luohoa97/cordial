@@ -60,11 +60,9 @@ pub(crate) fn shut_down() -> ! {
     // would stay raised until it did.
     cordial_runtime::gamemode::unregister();
 
-    // `_exit` rather than a return: Roblox's atexit handlers and destructors expect a live
-    // Android process and crash here, which would report a clean run as a failure.
-    //
-    // 5 when no window could be opened, so that a program starting games from a command
-    // line can tell that from a clean exit (ADR-058).
+    // `_exit`: Roblox's atexit handlers expect a live Android process and crash,
+    // reporting a clean run as a failure. 5 when no window could be opened
+    // (ADR-058).
     //
     // SAFETY: _exit is async-signal-safe and runs no handler. Nothing here owns a resource
     // the kernel will not reclaim.

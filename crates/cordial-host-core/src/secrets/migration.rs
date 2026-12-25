@@ -4,18 +4,14 @@ use super::file::{read_file, shred};
 use super::keyring::{ask, encode_keyring, read_keyring, Ask};
 use super::{attributes, Kind, CALL_TIMEOUT};
 
-/// Take a plaintext store into the service and destroy the file.
+/// Take a plaintext store into the service and destroy the file. Returns the
+/// body if there was one, even when the move failed, so that migrating never
+/// signs anybody out.
 ///
-/// Returns the body when there was one, so the caller can use it for this
-/// launch as well — a migration that signed somebody out on the way past would
-/// be a worse bug than the one it is fixing.
-///
-/// **The shred happens only after the service has been asked for the body back
-/// and returned it byte for byte.** Deleting on the strength of a write that
-/// reported success is how a migration eats a session: `CreateItem` returning
-/// an object path says the daemon accepted the call, not that the item is
-/// there to be read. Nothing is compared by printing; the two bodies are
-/// compared in memory and only their equality is ever reported.
+/// **Shred only after the service has handed the body back byte for byte.** A
+/// `CreateItem` that returns an object path says the daemon accepted the call,
+/// not that the item can be read. The two bodies are compared in memory and
+/// never printed.
 pub(super) fn adopt_file(dir: &Path, kind: Kind) -> Option<String> {
     let path = dir.join(kind.name());
     let body = read_file(&path)?;

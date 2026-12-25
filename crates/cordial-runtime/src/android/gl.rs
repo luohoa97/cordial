@@ -1,22 +1,12 @@
-//! Proves the graphics path Roblox will use.
-//!
-//! Every `egl*` and `gl*` symbol Roblox imports resolves to the host's Mesa
-//! ([`crate::symtab`]), but "the symbol resolved" and "the graphics stack works"
-//! are different claims, and only the second matters. This brings up a real
-//! GLES2 context through *the same function pointers Roblox will be given*,
-//! draws, and reads the result back.
-//!
-//! Going through the symbol table rather than calling `libEGL` directly is the
-//! point. It exercises the plumbing — classification, host lookup, the
-//! descriptor the linker will hand over — not just Mesa.
-//!
-//! Roblox imports `eglCreatePbufferSurface` alongside `eglCreateWindowSurface`,
-//! so an offscreen surface is a path the engine itself uses, not a shortcut
-//! invented here.
+//! Proves the graphics path Roblox will use: a real GLES2 context, drawn into
+//! and read back, through the same function pointers from [`crate::symtab`]
+//! that Roblox is given rather than by calling `libEGL` directly. Roblox itself
+//! imports `eglCreatePbufferSurface`, so offscreen is a path the engine uses.
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 
+use crate::ffi_util::fn_from_address;
 use crate::symtab;
 
 type Display = *mut c_void;
@@ -67,21 +57,21 @@ struct Api {
     clear: extern "C" fn(u32),
     read_pixels: extern "C" fn(i32, i32, i32, i32, u32, u32, *mut c_void),
     viewport: extern "C" fn(i32, i32, i32, i32),
-    // `c_char`, not a hardcoded `i8`: `glGetString` returns `const GLubyte*`,
-    // and `CStr::from_ptr` wants whatever this platform's own `char` is --
-    // signed on x86_64 (System V ABI), unsigned on aarch64 (AAPCS64). A bare
-    // `i8` here compiled and ran on x86_64 by coincidence and failed to
-    // *compile at all* for aarch64 with `CStr::from_ptr` below expecting
-    // `*const u8`, which is the honest outcome: a real ABI difference this
-    // signature was not tracking, not a bug that could stay silent.
+    // `c_char`, not `i8`: C's `char` is unsigned on aarch64.
     gl_get_string: extern "C" fn(u32) -> *const c_char,
 }
 
-fn address(table: &HashMap<&str, *mut c_void>, name: &str) -> Result<*mut c_void, String> {
-    match table.get(name) {
-        Some(&addr) if !addr.is_null() => Ok(addr),
-        _ => Err(format!("{name} is not in the symbol table")),
-    }
+/// The entry point the table resolved for `name`.
+///
+/// # Safety
+/// `F` must be the signature Khronos gives `name`.
+unsafe fn address<F: Copy>(table: &HashMap<&str, *mut c_void>, name: &str) -> Result<F, String> {
+    // SAFETY: the address came from dlsym on the host's libEGL or libGLESv2
+    // for exactly this name, and its type is the caller's contract.
+    table
+        .get(name)
+        .and_then(|&addr| unsafe { fn_from_address(addr) })
+        .ok_or_else(|| format!("{name} is not in the symbol table"))
 }
 
 impl Api {
@@ -101,32 +91,27 @@ impl Api {
             }
         }
 
-        macro_rules! get {
-            ($name:literal) => {
-                // SAFETY: the address came from dlsym on the host's libEGL or
-                // libGLESv2 for exactly this name, so the signature is the one
-                // Khronos specifies.
-                unsafe { std::mem::transmute(address(&resolved, $name)?) }
-            };
+        // SAFETY: each field of `Api` is declared with the signature Khronos
+        // specifies for the name it is filled from.
+        unsafe {
+            Ok(Api {
+                get_display: address(&resolved, "eglGetDisplay")?,
+                initialize: address(&resolved, "eglInitialize")?,
+                choose_config: address(&resolved, "eglChooseConfig")?,
+                create_pbuffer: address(&resolved, "eglCreatePbufferSurface")?,
+                create_window_surface: address(&resolved, "eglCreateWindowSurface")?,
+                swap_buffers: address(&resolved, "eglSwapBuffers")?,
+                create_context: address(&resolved, "eglCreateContext")?,
+                make_current: address(&resolved, "eglMakeCurrent")?,
+                get_error: address(&resolved, "eglGetError")?,
+                terminate: address(&resolved, "eglTerminate")?,
+                clear_color: address(&resolved, "glClearColor")?,
+                clear: address(&resolved, "glClear")?,
+                read_pixels: address(&resolved, "glReadPixels")?,
+                viewport: address(&resolved, "glViewport")?,
+                gl_get_string: address(&resolved, "glGetString")?,
+            })
         }
-
-        Ok(Api {
-            get_display: get!("eglGetDisplay"),
-            initialize: get!("eglInitialize"),
-            choose_config: get!("eglChooseConfig"),
-            create_pbuffer: get!("eglCreatePbufferSurface"),
-            create_window_surface: get!("eglCreateWindowSurface"),
-            swap_buffers: get!("eglSwapBuffers"),
-            create_context: get!("eglCreateContext"),
-            make_current: get!("eglMakeCurrent"),
-            get_error: get!("eglGetError"),
-            terminate: get!("eglTerminate"),
-            clear_color: get!("glClearColor"),
-            clear: get!("glClear"),
-            read_pixels: get!("glReadPixels"),
-            viewport: get!("glViewport"),
-            gl_get_string: get!("glGetString"),
-        })
     }
 
     fn string(&self, name: u32) -> String {
@@ -147,11 +132,8 @@ pub struct Report {
     pub pixel: [u8; 4],
 }
 
-/// Bring up GLES2, clear to a known colour, and read a pixel back.
-///
-/// The readback is the whole point. Every call up to `glClear` can succeed
-/// against a driver that never rasterises anything; only reading the framebuffer
-/// proves something was actually drawn.
+/// Bring up GLES2, clear to a known colour, and read a pixel back. Every call up
+/// to `glClear` can succeed on a driver that never rasterises anything.
 pub fn probe(table: &symtab::SymbolTable) -> Result<Report, String> {
     const W: i32 = 64;
     const H: i32 = 64;
@@ -235,12 +217,9 @@ pub fn probe(table: &symtab::SymbolTable) -> Result<Report, String> {
     Ok(Report { vendor: report_strings.0, renderer: report_strings.1, version: report_strings.2, pixel })
 }
 
-/// Open a host window and render into it through `eglCreateWindowSurface`.
-///
-/// This is the same path Roblox takes — `ANativeWindow_fromSurface` returns the
-/// window created here, and the engine's EGL surface is built on it. The pbuffer
-/// probe proves the GL stack; this proves the *window system* half, which is the
-/// part that cannot be tested headless.
+/// Open a host window and render into it through `eglCreateWindowSurface`, the
+/// path Roblox takes. This covers the window system half, which the pbuffer
+/// probe cannot.
 pub fn probe_window(table: &symtab::SymbolTable, seconds: u64) -> Result<Report, String> {
     use crate::android::window;
 

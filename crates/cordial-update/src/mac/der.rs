@@ -1,9 +1,6 @@
-//! The small corner of DER this crate needs, and nothing more.
-//!
-//! Only single-byte tags, definite lengths and the types an X.509 certificate
-//! and a CMS `SignedData` use. A reader that fails on anything else is the
-//! point: a signature check that accepts a creative encoding is a signature
-//! check with a hole in it.
+//! The DER an X.509 certificate and a CMS `SignedData` use, and nothing more: single-byte tags and
+//! definite lengths (plus one BER exception below). Failing on anything else is the point, since
+//! accepting a creative encoding is a hole in a signature check.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bad(pub &'static str);
@@ -51,11 +48,9 @@ impl<'a> Reader<'a> {
             return Err(Bad("multi-byte tag"));
         }
         let (&first, b3) = b2.split_first().ok_or(Bad("no length"))?;
-        // Apple's CMS wrappers use BER's indefinite length, terminated by 00 00.
-        // Accepted only on constructed elements, and only for the outer
-        // wrappers in practice: everything whose bytes are signed (the
-        // attributes, the certificates) must be definite-length DER or its
-        // signature fails to verify against what was read.
+        // Apple's CMS wrappers use BER's indefinite length, ended by 00 00. Only on constructed
+        // elements; signed bytes (attributes, certificates) that were not definite-length DER
+        // fail to verify anyway.
         if first == 0x80 {
             if tag & 0x20 == 0 {
                 return Err(Bad("indefinite length on a primitive"));

@@ -1,46 +1,24 @@
 //! Which graphics backend the engine is given, and who asked for it.
 //!
-//! ## This is not a FastFlag
+//! **Not a FastFlag**: `FStringDebugGraphicsPreferredBackend` changes nothing and
+//! accepts anything (ADR-005). What works is that the engine `dlopen`s Vulkan and
+//! Cordial answers (see [`crate::android::vulkan`]): withhold it and the engine
+//! falls back to GLES3, visible in its `Loaded ... from pack` line. GLES3 is not
+//! established as stable.
 //!
-//! `FStringDebugGraphicsPreferredBackend` is a real Roblox flag and **changes
-//! nothing**; a wrong value is accepted in silence, so a setting built on it would
-//! look like it worked (ADR-005, "The Renderer flag is inert").
-//!
-//! ## What does work
-//!
-//! `libroblox.so` does not link Vulkan; it `dlopen`s `libvulkan.so` and then
-//! `libvulkan.so.1` (see [`crate::android::vulkan`]), and Cordial is what answers.
-//! Withhold the virtual soname and the engine takes its own fall-through to GLES3.
-//! The engine's `Loaded ... from pack <name>` line (`vulkan_mobile` or `glsles3`)
-//! is the way to check.
-//!
-//! **Not established:** that GLES3 is *stable*. It has been seen reaching Landing,
-//! signed out, and no more. The setting is offered because withholding Vulkan
-//! demonstrably selects the backend, not because the backend is known to be good.
-//!
-//! ## Precedence
-//!
-//! As in [`crate::flags`]: an explicit user setting is not overridden, and a
-//! plugin gets its say only where the user has not had one. `Automatic` is the
-//! absence of a user opinion. A plugin asks by writing [`KEY`] into its own flag
-//! layer; that key is Cordial's, so `client_settings.rs` drops it before it
-//! reaches the engine.
+//! As in [`crate::flags`], an explicit user setting wins over a plugin, and
+//! `Automatic` is no opinion. A plugin asks by writing [`KEY`] in its flag layer,
+//! which `client_settings.rs` drops before the engine.
 
 use std::sync::OnceLock;
 
-/// The Cordial-owned key a plugin writes to ask for a backend.
-///
-/// Deliberately not a Roblox flag name. It rides the flag layering because that
-/// machinery already carries precedence and provenance, not because the engine
-/// has any idea what it means.
+/// The Cordial-owned key a plugin writes to ask for a backend. It rides the flag
+/// layering for precedence and provenance.
 pub const KEY: &str = "CordialGraphicsBackend";
 
-/// The environment variable the shell sets from the Graphics row.
-///
-/// Set only when the user has chosen something other than Automatic: an absent
-/// variable and `automatic` mean the same thing, and the shell sends the
-/// variable rather than a file because the backend has to be known before the
-/// first `dlopen`, which is well before anything reads a profile.
+/// The environment variable the shell sets when the user chose other than
+/// Automatic. A variable, because the backend must be known before the first
+/// `dlopen`.
 pub const ENV: &str = "CORDIAL_GRAPHICS";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,13 +29,8 @@ pub enum Backend {
     /// initialisation fails it still falls through to GLES3, which is its
     /// behaviour and not something Cordial could prevent.
     Vulkan,
-    /// Withhold Vulkan, so the engine takes GLES3.
-    ///
-    /// There is no fallback from here. Withholding happens before the engine has
-    /// tried anything, so if GLES3 fails there is nothing left in the process to
-    /// fall back *to*; recovering would mean relaunching with Vulkan restored.
-    /// The asymmetry is the engine's: Vulkan-then-GLES is a path it implements
-    /// and GLES-then-Vulkan is not.
+    /// Withhold Vulkan, so the engine takes GLES3. There is no fallback from
+    /// here: the engine goes Vulkan to GLES, never back.
     GlEs,
 }
 
@@ -89,12 +62,8 @@ impl Backend {
 #[derive(Debug, Clone)]
 pub struct Choice {
     pub backend: Backend,
-    /// Human-readable provenance — `"the Graphics setting"`, `"plugin:foo"`.
-    ///
-    /// Carried rather than derived because the whole point is that a plugin
-    /// silently changing somebody's renderer must be diagnosable: "my game got
-    /// slow after installing a plugin" should be one line in a log, not an
-    /// afternoon.
+    /// Human-readable provenance, so a plugin changing the renderer shows in the
+    /// log.
     pub source: String,
 }
 
@@ -149,12 +118,8 @@ fn plugin_request() -> Option<(String, String)> {
     Some((entry.source.describe(), entry.value.clone()))
 }
 
-/// Say which backend is in force and why, once, at startup.
-///
-/// Printed unconditionally rather than behind a trace switch. It is one line,
-/// and the question it answers — "why is this slow" / "why does this look
-/// different from yesterday" — is asked from a support thread where nobody is
-/// going to be asked to reproduce with an environment variable set.
+/// Say which backend is in force and why, unconditionally: support threads need
+/// it.
 pub fn report() {
     let choice = choice();
     match choice.backend {

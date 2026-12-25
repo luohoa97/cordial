@@ -1,15 +1,12 @@
 //! Fetch, unpack, verify and keep one macOS Player build.
 //!
-//! The order is the point: nothing reaches the build directory until the main
-//! executable's pages hash as recorded *and* its signature chains to Apple's
-//! root for Roblox's team ([`super::codesign::verify_slice`]). What is kept
-//! under `<root>/<upload>/` is therefore only ever a build that passed, and
-//! [`installed_app`] can say so from the marker it writes last.
+//! Nothing reaches the build directory until the main executable's pages hash as recorded **and**
+//! its signature chains to Apple's root for Roblox's team ([`super::codesign::verify_slice`]), so
+//! [`installed_app`] can trust the marker written last.
 //!
-//! **Scope of "verified".** The main executable only. The nested apps and
-//! dylibs in the bundle are not checked here (ADR-066), so a bundle that was
-//! tampered with outside `Contents/MacOS/RobloxPlayer` would pass. The download
-//! is TLS to Roblox's own hosts, which is what stands between that and a user.
+//! "Verified" covers the main executable only. Nested apps and dylibs are not checked (ADR-066),
+//! so tampering outside `Contents/MacOS/RobloxPlayer` would pass, and only TLS to Roblox's own
+//! hosts stands between that and a user.
 
 use super::chain::Trust;
 use super::codesign::{self, Report, VerifyError};
@@ -78,14 +75,13 @@ pub fn installed_app(root: &Path, upload: &str) -> Option<PathBuf> {
     (dir.join(MARKER).is_file() && dir.join(APP_NAME).join(EXECUTABLE).is_file()).then(|| dir.join(APP_NAME))
 }
 
-/// Marks the kept build `app` belongs to as in use, until every copy of the
-/// returned file is closed. Hand one to the client: with nothing to stage it
-/// runs out of this directory, and [`remove`] would delete it underneath.
+/// Marks the kept build `app` belongs to as in use until every copy of the returned file is
+/// closed. Hand one to the client: with nothing to stage it runs out of this directory, which
+/// [`remove`] would delete under it.
 ///
-/// The directory itself is locked, because a lock file made in it would change
-/// the time [`kept`] sorts by and make a build newest by playing it. A bare
-/// file and not [`crate::store::Held`], which unlocks when it is dropped, and
-/// that releases the client's copy as well.
+/// The directory itself is locked, because a lock file made in it would change the mtime [`kept`]
+/// sorts by. A bare file and not [`crate::store::Held`], whose unlock on drop would release the
+/// client's copy too.
 pub fn hold_in_use(app: &Path) -> std::io::Result<std::fs::File> {
     let dir = std::fs::File::open(app.parent().unwrap_or(app))?;
     rustix::fs::flock(&dir, rustix::fs::FlockOperation::NonBlockingLockShared)?;
@@ -124,10 +120,8 @@ pub fn kept(root: &Path) -> Vec<String> {
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| installed_app(root, n).is_some())
         .collect();
-    // By when each build was filed, oldest first, because the keys are version
-    // and hash text and do not sort by age: with two kept, the name sort could
-    // call the older one the newest. Name breaks a tie, and a build whose time
-    // cannot be read sorts first.
+    // By filing time, oldest first, because the keys (version and hash text) do not sort by age.
+    // Name breaks a tie, and an unreadable time sorts first.
     out.sort_by_key(|n| (std::fs::metadata(root.join(n)).and_then(|m| m.modified()).ok(), n.clone()));
     out
 }
@@ -185,10 +179,9 @@ pub(crate) fn install_archive(
     result
 }
 
-/// Download `version`, verify it as Roblox's, and keep it under `root`. A build
-/// that is already kept is returned without a download, unless its executable no
-/// longer passes: returning that refusal left Download with nothing to offer but
-/// the same refusal again.
+/// Download `version`, verify it as Roblox's and keep it under `root`. A kept build is returned
+/// without a download unless its executable no longer passes, or Download could only repeat the
+/// refusal.
 pub fn install_player(
     root: &Path,
     version: &ClientVersion,

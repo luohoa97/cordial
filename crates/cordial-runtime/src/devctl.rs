@@ -1,35 +1,23 @@
 //! A development control surface: a socket that drives Cordial's own input and
-//! captures its own framebuffer, so an agent can test the client without a
-//! human at the keyboard (ADR-019).
+//! captures its own framebuffer (ADR-019).
 //!
-//! **Two rules shape the design, both from AGENTS.md.**
+//! Input goes through Cordial's `input::pass_*` entry points, never synthesised
+//! at the compositor, where it would land on whatever has focus. Nothing reads
+//! Roblox's internal state (ADR-001, ADR-003): this works in coordinates and
+//! pixels.
 //!
-//! Input is delivered by calling Cordial's own `input::pass_*` entry points,
-//! never by synthesising events at the compositor, which would land on whatever
-//! has focus in the developer's session.
-//!
-//! And nothing here reads Roblox's internal state. The engine publishes no
-//! accessibility tree (`native/accessibility.cpp`), and obtaining one would mean
-//! engine introspection, which ADR-001 and ADR-003 rule out. This works in
-//! coordinates and pixels.
-//!
-//! Off unless asked for. The socket is created only when `CORDIAL_DEV_CONTROL`
-//! is set, it lives inside the profile directory so ADR-012's one-instance rule
-//! covers it, and no plugin can reach it: ADR-007 gives plugins effects rather
-//! than channels.
+//! Off unless `CORDIAL_DEV_CONTROL` is set. The socket is in the profile
+//! directory, and no plugin can reach it (ADR-007).
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::str::SplitWhitespace;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-/// One queued instruction, drained by the pump.
-///
-/// Queued rather than executed on the socket thread because the engine's input
-/// natives are called from the pump everywhere else in this codebase --
-/// `CORDIAL_SCRIPT` included -- and an engine that has only ever been handed
-/// input from one thread is not somewhere to discover thread-safety from.
+/// One queued instruction. Queued because the engine's input natives are only
+/// ever called from the pump thread, and nothing shows they are thread-safe.
 #[derive(Debug, Clone)]
 pub enum Cmd {
     Move {
@@ -82,13 +70,8 @@ pub enum Cmd {
         y: f32,
         detents: f32,
     },
-    /// Fullscreen the window, or restore it.
-    ///
-    /// Here because a resize is the one condition that has ever produced the
-    /// render stall this surface was built to investigate, and until now the
-    /// only way to drive one was `CORDIAL_SCRIPT`, which is fixed at launch --
-    /// so provoking it meant restarting the client, which loses the state you
-    /// were trying to provoke it in.
+    /// Fullscreen or restore. A resize is what provoked a render stall, and this
+    /// drives one in a running client.
     Fullscreen(bool),
     /// `paste <path>`: insert the file's text at the focused box's caret, like
     /// Ctrl+V (see `clipboard::paste_text`).
@@ -96,17 +79,8 @@ pub enum Cmd {
     /// `settext <path>`: replace the focused box's whole contents (see
     /// `clipboard::set_text`).
     SetText(String),
-    /// `redraw`: send one `onSurfaceRedrawNeededNative`, live.
-    ///
-    /// Added for the startup freeze, 2026-09-28. `CORDIAL_SCRIPT=<t>:redraw`
-    /// (`looper.rs`) can only fire the same call at a fixed time chosen before
-    /// the client exists, which is useless against a race whose timing is not
-    /// known in advance -- and the freeze's own signature (a spinning thread
-    /// on the engine's own command pipe, nine events delivered and no tenth,
-    /// `docs/analysis/startup-freeze-capture.md`) is exactly the shape a
-    /// missing tenth command -- a redraw grant -- would produce. This lets the
-    /// same call be sent to a client caught already wedged, by present count,
-    /// with no guess about when.
+    /// `redraw`: send one `onSurfaceRedrawNeededNative`, to a client already
+    /// wedged (`docs/analysis/startup-freeze-capture.md`).
     Redraw,
     /// `updatesurface [app|game|both]`: deliver the surface and platform
     /// parameters to the engine again, on the pump thread. See
@@ -143,11 +117,8 @@ pub fn drain() -> Vec<Cmd> {
     }
 }
 
-/// Where the socket lives for this profile.
-///
-/// Inside the profile directory rather than `XDG_RUNTIME_DIR` so that the
-/// profile lock already decides who owns it: two instances cannot share a
-/// profile, so they cannot collide on this either.
+/// Where the socket lives: in the profile directory, so the profile lock keeps
+/// two instances from colliding on it.
 pub fn socket_path() -> PathBuf {
     if let Some(p) = std::env::var_os("CORDIAL_DEV_CONTROL_SOCKET") {
         return PathBuf::from(p);
@@ -160,11 +131,8 @@ pub fn enabled() -> bool {
     matches!(std::env::var("CORDIAL_DEV_CONTROL").as_deref(), Ok(v) if v != "0" && !v.is_empty())
 }
 
-/// Start the listener, if it was asked for.
-///
-/// Failure to bind is reported and then ignored: a development aid that
-/// refuses to launch the client would be worse than one that is absent, and
-/// the caller has no better answer than carrying on without it.
+/// Start the listener, if asked for. A bind failure is reported and ignored: a
+/// development aid must not stop the client launching.
 pub fn start() {
     if !enabled() {
         return;
@@ -189,11 +157,7 @@ pub fn start() {
         .name("cordial-devctl".into())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
-                // One connection at a time, handled inline. The clients are
-                // test harnesses issuing a command and reading one reply;
-                // concurrency here would buy nothing and would make the
-                // ordering of queued input ambiguous, which is the one
-                // property a test harness actually needs.
+                // One connection at a time, so queued input has a clear order.
                 serve(stream);
             }
         })
@@ -215,26 +179,85 @@ fn serve(stream: UnixStream) {
     }
 }
 
-/// The whole protocol: one line in, one line out, `ok` or `err <why>`.
-///
-/// Line-oriented and textual rather than a framed binary format because every
-/// client of this is either a test script or an agent, and both benefit far
-/// more from being drivable by `socat` in a pinch than from an efficient
-/// encoding. Screenshots are the exception and are written to a path rather
-/// than returned inline, so the reply stays one short line.
+/// The whole protocol: one line in, one line out, `ok` or `err <why>`. Textual so
+/// that `socat` can drive it; screenshots go to a path.
 fn handle(line: &str) -> String {
     let mut it = line.split_whitespace();
     let Some(verb) = it.next() else { return "ok".into() };
-    let num = |s: Option<&str>| s.and_then(|v| v.parse::<f32>().ok());
     match verb {
         "ping" => "ok".into(),
         "info" => info_line(),
         "textbox" => textbox_line(),
-        // Every input to the pointer-lock decision, including the engine's own
-        // answer *before* the right-drag latch is applied to it. See
-        // `wayland::pointer_lock_report` for why reading a trace line instead
-        // was not a measurement.
+        // Every input to the pointer-lock decision; see
+        // `wayland::pointer_lock_report`.
         "pointerlock" => crate::android::wayland::pointer_lock_report(),
+        // `natives <class>` -- what the engine registered on a Java class, as
+        // opposed to what it exported. See `registered_natives`' own doc for
+        // the weeks-old wrong conclusion this exists to settle.
+        "natives" => match it.next() {
+            Some(class) => {
+                let list = cordial_linker_sys::game_activity::registered_natives(class);
+                if list.is_empty() {
+                    format!("ok class={class} natives=0")
+                } else {
+                    format!("ok class={class} natives={} {list}", list.split_whitespace().count())
+                }
+            }
+            None => "err natives <java/class/Name>".into(),
+        },
+        "loopers" => loopers_line(),
+        // `logfilter [filter|default]`: say or change what this client logs,
+        // for a bug that would not survive a restart with `CORDIAL_LOG` set.
+        "logfilter" => {
+            let changed = match it.next() {
+                None => Ok(()),
+                Some("default") => cordial_log::set_filter(""),
+                Some(filter) => cordial_log::set_filter(filter),
+            };
+            match changed {
+                Ok(()) => format!("ok logfilter {}", cordial_log::active_filter()),
+                Err(e) => format!("err logfilter: {e}"),
+            }
+        }
+        // `leavegame` -- what Android's Java calls when the player leaves a
+        // game, so leaving can be tested without a hand on the Leave button.
+        "leavegame" => match crate::game_launch::request_leave() {
+            Ok(()) => "ok leavegame queued for the looper".into(),
+            Err(e) => format!("err leavegame: {e}"),
+        },
+        // `joinplace <placeId>` -- the deep link `--join-url` publishes, but
+        // into a running client, so a join after a leave can be tested.
+        "joinplace" => match it.next().and_then(|v| v.parse::<u64>().ok()) {
+            Some(place) => match crate::game_launch::request_join(place) {
+                Ok(()) => "ok joinplace queued for the looper".into(),
+                Err(e) => format!("err joinplace: {e}"),
+            },
+            None => "err joinplace <placeId>".into(),
+        },
+        // The capture the compositor would not give us. See `vulkan::capture`.
+        "screenshot" => match it.next() {
+            Some(path) => match crate::android::vulkan::request_capture(path) {
+                Ok(desc) => format!("ok {desc}"),
+                Err(e) => format!("err {e}"),
+            },
+            None => "err screenshot <path>".into(),
+        },
+        _ => test_seam_verb(verb, &mut it, line)
+            .or_else(|| pointer_verb(verb, &mut it))
+            .or_else(|| gamepad_verb(verb, &mut it))
+            .or_else(|| typing_verb(verb, &mut it, line))
+            .or_else(|| window_verb(verb, &mut it))
+            .unwrap_or_else(|| format!("err unknown verb {verb:?}")),
+    }
+}
+
+fn num(token: Option<&str>) -> Option<f32> {
+    token.and_then(|v| v.parse::<f32>().ok())
+}
+
+/// Seams that stand in for what only a real game produces.
+fn test_seam_verb(verb: &str, it: &mut SplitWhitespace, line: &str) -> Option<String> {
+    Some(match verb {
         // A test seam for the one input to the lock decision that cannot be
         // produced from outside a game. See `input::FAKE_ENGINE_LOCK` for what
         // a reading taken with it set does and does not establish.
@@ -250,28 +273,19 @@ fn handle(line: &str) -> String {
             }
             _ => "err fakeenginelock <true|false|clear>".into(),
         },
-        // A test seam like `fakeenginelock` above, for the multi-line overlay
-        // (`TextOverlay::multiline` picking `gtk::TextView`): nothing here can reach a
-        // game with a multi-line box, so `test_focus_textbox` focuses a fake one and
-        // `paste`/`settext` and a screenshot drive it.
-        //
-        // **A reading taken through this is synthetic and must be reported as such.** It
-        // shows the GTK side does what the spec says, nothing about what a real box
-        // sends. Do not run it while a real game might also focus a box: both write the
-        // same engine-side globals.
+        // A test seam for the multi-line overlay. **A reading taken through it is
+        // synthetic**: it shows the GTK side only. Do not run it while a real game
+        // may focus a box, since both write the same engine-side globals.
         "fakefocus" => {
             let multiline = match it.next() {
                 Some("1") => 1,
                 Some("0") => 0,
-                _ => return "err fakefocus <0|1> <x> <y> <w> <h> [text]".into(),
+                _ => return Some("err fakefocus <0|1> <x> <y> <w> <h> [text]".into()),
             };
             match (num(it.next()), num(it.next()), num(it.next()), num(it.next())) {
                 (Some(x), Some(y), Some(w), Some(h)) => {
-                    // Whatever is left of the line, exactly as `text`'s own
-                    // parsing takes its payload. Empty is fine -- an empty
-                    // multi-line box is still worth placing and screenshotting.
-                    // Six tokens precede it (the verb, the multi-line flag and
-                    // four numbers); skipping five leaked `h` into the text.
+                    // The rest of the line, as for `text`. Six tokens precede it;
+                    // skipping five leaked `h` into the text.
                     let rest = line.splitn(7, char::is_whitespace).nth(6).unwrap_or("").trim();
                     // A handle no real engine build has ever assigned to
                     // anything Cordial has captured -- see the caveat above
@@ -324,64 +338,22 @@ fn handle(line: &str) -> String {
             cordial_linker_sys::game_activity::test_blur_textbox();
             "ok fakeblur".into()
         }
-        // `enginetext <text>` -- deliver `text` through the entry point
-        // `onLuaTextBoxChangedCallback` uses, as the engine would when it
-        // rewrites the focused box (a chat box emptied by sending).
-        //
-        // **Synthetic, and a reading taken through it must say so.** It proves
-        // the pump side -- echo guard, mirror, widget seeding, caret -- does
-        // what it should with a push; it says nothing about what a real engine
-        // sends or when. The reply echoes the byte count only, never the text.
-        // An empty payload is meaningful (it is the chat-box clear), which is
-        // why the text is whatever follows the verb rather than a token.
+        // `enginetext <text>`: deliver `text` as the engine's
+        // `onLuaTextBoxChangedCallback` would. **Synthetic**: it tests the pump
+        // side only. Empty is meaningful (a chat box cleared), so the payload is
+        // the rest of the line. Only the byte count is echoed.
         "enginetext" => {
             let rest = line.split_once(char::is_whitespace).map(|x| x.1).unwrap_or("").trim();
             cordial_linker_sys::game_activity::test_engine_text(rest);
             format!("ok enginetext synthetic bytes={}", rest.len())
         }
-        // `natives <class>` -- what the engine registered on a Java class, as
-        // opposed to what it exported. See `registered_natives`' own doc for
-        // the weeks-old wrong conclusion this exists to settle.
-        "natives" => match it.next() {
-            Some(class) => {
-                let list = cordial_linker_sys::game_activity::registered_natives(class);
-                if list.is_empty() {
-                    format!("ok class={class} natives=0")
-                } else {
-                    format!("ok class={class} natives={} {list}", list.split_whitespace().count())
-                }
-            }
-            None => "err natives <java/class/Name>".into(),
-        },
-        "loopers" => loopers_line(),
-        // `logfilter [filter|default]`: say or change what this client logs,
-        // for a bug that would not survive a restart with `CORDIAL_LOG` set.
-        "logfilter" => {
-            let changed = match it.next() {
-                None => Ok(()),
-                Some("default") => cordial_log::set_filter(""),
-                Some(filter) => cordial_log::set_filter(filter),
-            };
-            match changed {
-                Ok(()) => format!("ok logfilter {}", cordial_log::active_filter()),
-                Err(e) => format!("err logfilter: {e}"),
-            }
-        }
-        // `leavegame` -- what Android's Java calls when the player leaves a
-        // game, so leaving can be tested without a hand on the Leave button.
-        "leavegame" => match crate::game_launch::request_leave() {
-            Ok(()) => "ok leavegame queued for the looper".into(),
-            Err(e) => format!("err leavegame: {e}"),
-        },
-        // `joinplace <placeId>` -- the deep link `--join-url` publishes, but
-        // into a running client, so a join after a leave can be tested.
-        "joinplace" => match it.next().and_then(|v| v.parse::<u64>().ok()) {
-            Some(place) => match crate::game_launch::request_join(place) {
-                Ok(()) => "ok joinplace queued for the looper".into(),
-                Err(e) => format!("err joinplace: {e}"),
-            },
-            None => "err joinplace <placeId>".into(),
-        },
+        _ => return None,
+    })
+}
+
+/// The mouse.
+fn pointer_verb(verb: &str, it: &mut SplitWhitespace) -> Option<String> {
+    Some(match verb {
         "move" => match (num(it.next()), num(it.next())) {
             (Some(x), Some(y)) => {
                 push(Cmd::Move { x, y });
@@ -402,6 +374,28 @@ fn handle(line: &str) -> String {
             }
             _ => "err click <x> <y> [button]".into(),
         },
+        "down" | "up" => match (num(it.next()), num(it.next())) {
+            (Some(x), Some(y)) => {
+                let button = it.next().and_then(|b| b.parse::<i32>().ok()).unwrap_or(1);
+                push(Cmd::Button { x, y, down: verb == "down", button });
+                "ok".into()
+            }
+            _ => format!("err {verb} <x> <y> [button]"),
+        },
+        "scroll" => match (num(it.next()), num(it.next()), num(it.next())) {
+            (Some(x), Some(y), Some(d)) => {
+                push(Cmd::Scroll { x, y, detents: d });
+                "ok".into()
+            }
+            _ => "err scroll <x> <y> <detents>".into(),
+        },
+        _ => return None,
+    })
+}
+
+/// The gamepad natives.
+fn gamepad_verb(verb: &str, it: &mut SplitWhitespace) -> Option<String> {
+    Some(match verb {
         // The three `pad*` verbs call the gamepad natives with exactly the
         // arguments given, so the call shape the engine wants can be found by
         // sending candidates at a running client with no controller attached.
@@ -448,14 +442,13 @@ fn handle(line: &str) -> String {
             }
             _ => "err padbutton <id> <android-keycode> <down|up>".into(),
         },
-        "down" | "up" => match (num(it.next()), num(it.next())) {
-            (Some(x), Some(y)) => {
-                let button = it.next().and_then(|b| b.parse::<i32>().ok()).unwrap_or(1);
-                push(Cmd::Button { x, y, down: verb == "down", button });
-                "ok".into()
-            }
-            _ => format!("err {verb} <x> <y> [button]"),
-        },
+        _ => return None,
+    })
+}
+
+/// Keys and text.
+fn typing_verb(verb: &str, it: &mut SplitWhitespace, line: &str) -> Option<String> {
+    Some(match verb {
         // Keys are evdev codes, matching `input::pass_key_event` and every
         // other caller in the tree. Naming them would mean a second keymap to
         // keep correct, and the one that already exists is the compositor's.
@@ -482,24 +475,18 @@ fn handle(line: &str) -> String {
         "text" => {
             let rest = line.split_once(char::is_whitespace).map(|x| x.1).unwrap_or("").trim();
             if rest.is_empty() {
-                return "err text <string>".into();
+                return Some("err text <string>".into());
             }
             push(Cmd::Text(rest.to_string()));
             "ok".into()
         }
-        // `paste <path>`: insert the file's text at the caret, like Ctrl+V.
-        // `settext <path>`: replace the whole field. Both read here rather
-        // than on the pump thread, so a bad path is reported on this reply
-        // line instead of silently doing nothing; the result of the edit is
-        // visible through `textbox`'s `chars=`. Payloads too big to type
-        // one keystroke per character (`text` goes through `script_type`)
-        // are the reason either exists, and a file rather than the socket
-        // line itself because the protocol is one command per line and a
-        // multi-line payload cannot be one line of it.
+        // `paste <path>` inserts at the caret, `settext <path>` replaces the
+        // field. A file, because a multi-line payload cannot be one protocol
+        // line; read here so a bad path is reported on this reply.
         "paste" | "settext" => {
             let path = line.split_once(char::is_whitespace).map(|x| x.1).unwrap_or("").trim();
             if path.is_empty() {
-                return format!("err {verb} <path>");
+                return Some(format!("err {verb} <path>"));
             }
             match std::fs::read_to_string(path) {
                 Ok(text) => {
@@ -513,17 +500,17 @@ fn handle(line: &str) -> String {
                 Err(e) => format!("err reading {path}: {e}"),
             }
         }
+        _ => return None,
+    })
+}
+
+/// The window, the surface and what the engine is told about them.
+fn window_verb(verb: &str, it: &mut SplitWhitespace) -> Option<String> {
+    Some(match verb {
         "fullscreen" | "windowed" => {
             push(Cmd::Fullscreen(verb == "fullscreen"));
             "ok".into()
         }
-        "scroll" => match (num(it.next()), num(it.next()), num(it.next())) {
-            (Some(x), Some(y), Some(d)) => {
-                push(Cmd::Scroll { x, y, detents: d });
-                "ok".into()
-            }
-            _ => "err scroll <x> <y> <detents>".into(),
-        },
         // See `Cmd::Redraw`'s own doc for why this exists as a live verb
         // rather than only a `CORDIAL_SCRIPT` timeline action.
         "redraw" => {
@@ -559,24 +546,12 @@ fn handle(line: &str) -> String {
             }
             _ => "err updatesurface [app|game|both]".into(),
         },
-        // The capture the compositor would not give us. See `vulkan::capture`.
-        "screenshot" => match it.next() {
-            Some(path) => match crate::android::vulkan::request_capture(path) {
-                Ok(desc) => format!("ok {desc}"),
-                Err(e) => format!("err {e}"),
-            },
-            None => "err screenshot <path>".into(),
-        },
-        _ => format!("err unknown verb {verb:?}"),
-    }
+        _ => return None,
+    })
 }
 
-/// Counters worth having in one place, so a harness can tell a frozen client
-/// from a slow one without a debugger.
-///
-/// `presents` is the number that actually distinguishes them: a wedged engine
-/// leaves it fixed while `polls` keeps climbing, which is exactly the shape the
-/// 2026-08-21 freeze turned out to have -- 42 presents and 74 million polls.
+/// Counters that tell a frozen client from a slow one: a wedged engine leaves
+/// `presents` fixed while `polls` keeps climbing.
 fn info_line() -> String {
     let presents = crate::android::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
     let (w, h) = crate::android::vulkan::last_extent();
@@ -600,24 +575,16 @@ fn xr_info() -> String {
     String::new()
 }
 
-/// What the focused field currently contains, so a test can assert on it.
-/// `cordial_screenshot` cannot see the GTK editor, so nothing else reports it.
+/// What the focused field contains, which a screenshot cannot show.
 ///
-/// **The text itself is withheld by default**, on the same switch the trace
-/// lines use, because a focused field is as often a password box as a search
-/// bar. The counts and the caret are always given, and are enough to catch
-/// doubled characters.
-///
-/// The value is the mirror `adopt_editor_text` keeps of the widget, since the
-/// widget lives on GTK's thread and this runs on the socket's. That mirror is one
-/// signal-hop behind, and it is also what `send_current_text` hands the engine.
+/// **The text is withheld by default**, on the same switch as the trace lines,
+/// since it may be a password. Counts and caret are always given. Read from the
+/// mirror `adopt_editor_text` keeps, because the widget lives on GTK's thread.
 fn textbox_line() -> String {
     let focus = cordial_linker_sys::game_activity::focused_textbox();
     let (text, caret) = crate::android::input::text_buffer_peek();
-    // Where the editor actually is, not where the engine last said the box is.
-    // Those differ, and the difference is exactly the case worth testing: the
-    // search modal focuses with a zeroed spec and is correctly editable for
-    // the second before the real numbers arrive.
+    // Where the editor actually is, not where the engine said the box is: the two
+    // differ while a modal's spec is still zeroed.
     let geometry = crate::android::wayland::LAST_EDITOR_RECT
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -636,20 +603,10 @@ fn textbox_line() -> String {
     )
 }
 
-/// The focused box's font-and-alignment ints and the family they resolved to.
-///
-/// **`xAlign`/`yAlign` are confirmed (mocktail's `NativeTextBoxInfo`
-/// constructor field order, 2026-08-30 -- see `editor_font.rs`'s module
-/// comment), and so is `i9` as `font`.** `i10`/`i11` (`textInputType`,
-/// `returnKeyType`) are settled by the same evidence but kept numbered here
-/// because nothing downstream reads them yet. Before the alignment fields
-/// existed this line was the whole experiment for finding the font slot:
-/// `cordial_textbox` twice, once on a restyled box and once on a default one
-/// as the control, watching which int moved. That is still how a slot this
-/// file gets wrong in a future Roblox build would be caught.
-///
-/// Nothing here is sensitive, so unlike the text there is no switch on it: an
-/// alignment, an input type and a font id say nothing about what was typed.
+/// The focused box's font and alignment ints and the family they resolved to.
+/// `xAlign`, `yAlign` and `font` are confirmed against mocktail's field order
+/// (`editor_font.rs`); compare two boxes here if a Roblox build moves a slot.
+/// Nothing here is sensitive.
 fn textbox_font_fields() -> String {
     let Some(info) = cordial_linker_sys::game_activity::focused_textbox_info() else {
         return String::new();
@@ -678,18 +635,10 @@ fn textbox_font_fields() -> String {
     )
 }
 
-/// Every ALooper in the process, and whether anything is still happening on it.
-///
-/// **The reading this exists for is a frozen client.** The startup freeze
-/// leaves the engine's own thread inside `ALooper_pollOnce` with the process
-/// near idle, and a backtrace cannot tell "waiting between events" from
-/// "waiting for an event that can never come" -- both are `epoll_wait`. Three
-/// numbers separate them: how many descriptors the looper has registered (zero
-/// means only `ALooper_wake` can ever make it return), how long since a poll
-/// last found anything, and how long since anybody woke it.
-///
-/// One line per looper, `tid=` first, because loopers are per-thread and the
-/// thread id is what a backtrace gives you to join on.
+/// Every ALooper in the process, one line each, `tid=` first to join against a
+/// backtrace. A backtrace shows `epoll_wait` for idle and stuck alike; the
+/// descriptor count (zero means only `ALooper_wake` can end it), the time since a
+/// poll found anything and since a wake separate them.
 fn loopers_line() -> String {
     let now = crate::android::looper::clock_ms();
     let stats = crate::android::looper::LOOPERS.lock().unwrap_or_else(|e| e.into_inner());
@@ -721,21 +670,14 @@ fn now_ms() -> i64 {
     CLOCK.get_or_init(std::time::Instant::now).elapsed().as_millis() as i64
 }
 
-/// Apply everything queued. Called from the pump, once per tick.
-///
-/// The handle is the pump's own `game_activity_handle`, or 0 under
-/// `--app-bridge`, which has none. Every verb drives the plain
-/// `NativeInputInterface`/`NativeGLInterface` natives, which take no handle,
-/// and the AGDK queue beside them where there is one; with 0 the AGDK calls
-/// refuse ("no native handle") and the plain ones still run.
+/// Apply everything queued, once per pump tick. `handle` is the pump's
+/// `game_activity_handle`, or 0 under `--app-bridge`, where the AGDK calls refuse
+/// and the plain natives still run.
 pub fn apply_queued(handle: i64) {
     for cmd in drain() {
         match cmd {
-            // Routed by device rather than straight to the mouse natives. On
-            // a host with no touchscreen this is the only way the finger path
-            // gets exercised at all -- `CORDIAL_INPUT_TOUCH=1` and then
-            // `cordial_click` -- and it costs the mouse arm nothing, which
-            // still sends exactly what it always sent.
+            // Routed by device: with no touchscreen, `CORDIAL_INPUT_TOUCH=1` is
+            // the only way the finger path gets exercised.
             Cmd::Move { x, y } => crate::android::input::script_move(handle, x, y, now_ms()),
             Cmd::PadConnect { id, gamepad_type } => crate::android::gamepad::synthetic_connect(id, gamepad_type),
             Cmd::PadAxis { id, axis, x, y, z } => crate::android::input::deliver_gamepad_axis(id, axis, x, y, z),
@@ -748,14 +690,10 @@ pub fn apply_queued(handle: i64) {
             }
             Cmd::Key { down, evdev, modifiers } => crate::android::input::pass_key_event(down, evdev, modifiers),
             Cmd::Text(s) => {
-                // **Per character, through the same path a keystroke takes.** `pass_text` with
-                // the whole string reaches the engine but not Cordial's text buffer, which the
-                // editor draws from, so the box looks empty, and the per-keystroke path goes
-                // untested.
-                //
-                // `handle` here is the **GameActivity** handle, which is what `script_type`
-                // wants. Passing the *focused textbox* handle segfaulted the client on the
-                // first keystroke, silently.
+                // **Per character, as a keystroke would.** `pass_text` with the
+                // whole string bypasses the buffer the editor draws from.
+                // `handle` must be the **GameActivity** handle: the focused
+                // textbox handle segfaults the client.
                 crate::android::input::script_type(handle, &s, now_ms());
             }
             Cmd::Scroll { x, y, detents } => crate::android::input::wheel(handle, x, y, 0.0, detents, now_ms()),
@@ -788,13 +726,20 @@ fn report_replace(verb: &str, text: &str, result: Result<usize, String>) {
 mod tests {
     use super::*;
 
-    // The two tests below share the process-global `QUEUE`, and the test
-    // harness runs them on parallel threads: one test's `drain()` could take
-    // the other's queued command, and both then failed, seen in 2 of 6
-    // `cargo test --workspace` invocations in a Fedora 44 container. The comment
-    // here used to say this was the only test that touched the queue, which
-    // stopped being true when the second was added beside it.
+    // The tests below share the process-global `QUEUE` and run on parallel
+    // threads, so one's `drain()` could take another's command.
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A verb missing from its group would fall through to "unknown verb".
+    /// Each of these is answered with its usage line, so nothing is queued.
+    #[test]
+    fn every_verb_group_is_reached() {
+        for verb in ["fakefont", "click", "padjs", "tap", "scroll"] {
+            let reply = handle(verb);
+            assert!(reply.starts_with(&format!("err {verb} ")), "{reply}");
+        }
+        assert_eq!(handle("nope"), "err unknown verb \"nope\"");
+    }
 
     // `QUEUE` is process-global, so this drains it first rather than assuming
     // it starts empty.

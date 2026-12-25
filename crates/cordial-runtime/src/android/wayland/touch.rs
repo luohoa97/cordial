@@ -9,18 +9,10 @@ use super::{current, WaylandWindow};
 
 // -------------------------------------------------------------------- touch
 //
-// `wl_touch`, which had never been bound at all: `grep wl_touch` over this
-// tree returned nothing before this, so a touchscreen was not partially
-// supported or mismapped, it was invisible. Everything above the wire lives in
-// `android::input` -- pointer ids, the packed `ACTION_POINTER_DOWN` index, both
-// natives -- and this section is only the part that is genuinely Wayland: which
-// surface a contact landed on, and the fixed-point conversion.
-//
-// **There is deliberately no "is this contact ours" table here.** A contact
-// that went down on GTK's toplevel is simply not forwarded, so the tracker in
-// `input.rs` has never heard of its id and drops the `motion` and `up` that
-// follow on their own -- which is the same guard, in the one place that already
-// has to have it, rather than a second copy that can disagree with the first.
+// `wl_touch`: only which surface a contact landed on and the fixed-point
+// conversion, the rest being `android::input`. **Deliberately no "is this
+// contact ours" table**: a contact that went down on GTK's toplevel is not
+// forwarded, so `input`'s tracker drops its `motion` and `up` by itself.
 
 unsafe extern "C" fn touch_down(
     _data: *mut c_void,
@@ -37,11 +29,8 @@ unsafe extern "C" fn touch_down(
     // reason: Cordial's devices sit on the seat GDK also has devices on, so a
     // finger on the header bar or the close button arrives here too.
     if !std::ptr::eq(surface, w.surface) {
-        // Worth a line under trace rather than nothing: issue #36 is a crash on
-        // the very first touch with no Roblox-side log at all, and "the
-        // contact was silently dropped as not ours" and "the contact reached
-        // the engine and something downstream faulted" are different bugs that
-        // otherwise look identical from outside.
+        // Traced so that #36 (a crash on first touch) can tell "dropped here"
+        // from "faulted downstream".
         if super::input::trace_touch() {
             tracing::trace!(target: "input::touch",
                 "wl_touch.down id={id} on {surface:p} -- not our surface ({:p}); dropped",
@@ -50,13 +39,8 @@ unsafe extern "C" fn touch_down(
         }
         return;
     }
-    // Printed before the call into `android::input`, not after: if the fault
-    // is inside `onTouchEventNative` -- i.e. inside `libroblox.so` itself, on
-    // the far side of `game_activity.cpp` -- the process never returns to
-    // print anything that logs its result. This line is the one thing
-    // guaranteed to reach the log before that happens, which is what #36
-    // needs: nobody who has hit it has a touchscreen-free way to reproduce it
-    // here, so the trace has to carry the whole story on the first try.
+    // Printed before the call: if `onTouchEventNative` faults, nothing after it
+    // is ever logged (#36).
     if super::input::trace_touch() {
         tracing::trace!(target: "input::touch",
             "wl_touch.down id={id} x={} y={}",
@@ -111,16 +95,8 @@ unsafe extern "C" fn touch_motion(_data: *mut c_void, _touch: *mut c_void, _time
     );
 }
 
-/// The end of one atomic group of touch events.
-///
-/// Empty, and that is a choice rather than an omission. Batching would mean
-/// holding every contact change until the frame and sending one `MotionEvent`
-/// for the lot, which is closer to what Android's InputReader does -- but the
-/// per-contact native this also drives has no batched form that anything here
-/// has established (`nativePassInputBatch([I[FIIII)V` exists in the dex and has
-/// never been called), so a batching implementation could only be tested on one
-/// of the two paths. Sending eagerly is correct on both and one event later at
-/// worst.
+/// The end of one group of touch events. Deliberately empty: contacts are sent
+/// eagerly, since `nativePassInput` has no batched form established.
 unsafe extern "C" fn touch_frame(_data: *mut c_void, _touch: *mut c_void) {}
 
 /// The compositor has taken the sequence over -- an edge swipe, a system
@@ -136,12 +112,8 @@ unsafe extern "C" fn touch_cancel(_data: *mut c_void, _touch: *mut c_void) {
     super::input::touch_cancel(w.active_handle.load(Ordering::Relaxed), (cw, ch), w.now_ms());
 }
 
-// `shape`/`orientation` are `wl_touch` version 6 and cannot reach an object
-// created from a version 1 `wl_seat`. The slots exist because the listener
-// array is indexed by wire opcode with no bounds check -- see `TouchListener`
-// -- not because there is anything to do with an ellipse: `MotionEvent`'s
-// `AXIS_TOUCH_MAJOR`/`_MINOR` are not among the axes AGDK enables, so even a
-// delivered shape would have nowhere to go.
+// `shape`/`orientation` are version 6 and cannot reach a version 1 seat's
+// object; the slots exist for the reason on `TouchListener`.
 unsafe extern "C" fn touch_shape(_data: *mut c_void, _touch: *mut c_void, _id: i32, _major: i32, _minor: i32) {}
 unsafe extern "C" fn touch_orientation(_data: *mut c_void, _touch: *mut c_void, _id: i32, _orientation: i32) {}
 
@@ -156,23 +128,16 @@ pub(super) static TOUCH_LISTENER: TouchListener = TouchListener {
 };
 
 impl WaylandWindow {
-    /// Ask the seat for a `wl_touch` and listen to it, unless there is one
-    /// already.
-    ///
-    /// Called from `open::seat_capabilities` when a touchscreen appears after
-    /// startup. The idempotence is the load-bearing part: `capabilities` fires
-    /// again for every unrelated change to the seat, and a second `get_touch`
-    /// would leave the first proxy listening as well, so every contact would be
-    /// delivered to the engine twice -- which is the shape of the bug
-    /// `CORDIAL_AGDK_KEY` exists to record, arriving by a different route.
+    /// Get a `wl_touch` unless there is one already, for a touchscreen that
+    /// appears later. Idempotent, because `capabilities` fires for unrelated
+    /// changes and a second proxy would deliver every contact twice.
     pub(super) fn bind_touch(&self) {
         if super::input::no_touch() || !self.touch.load(Ordering::Relaxed).is_null() {
             return;
         }
         // SAFETY: `self.seat` is the live `wl_seat` proxy `open` bound on this
-        // connection, and the capability has just been advertised -- which is
-        // the precondition `get_touch` has, and getting it wrong disconnects
-        // the client rather than returning null.
+        // connection, and the capability has just been advertised, which
+        // `get_touch` requires: without it the client is disconnected.
         let touch = unsafe {
             (self.wl.marshal_flags)(
                 self.seat,

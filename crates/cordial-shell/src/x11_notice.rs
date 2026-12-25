@@ -1,18 +1,9 @@
-//! The launcher's notice that the game will open on X11.
+//! The launcher's notice that the game will open on X11, the rougher backend
+//! (ADR-024), with a press to the report screen.
 //!
-//! ADR-024 keeps X11 supported and says plainly that it is the rougher
-//! backend: Wayland is the primary one and gets the fixes first. Somebody on
-//! X11 who hits something odd should hear that before they spend an evening on
-//! it, and should have one press to get to the report screen.
-//!
-//! **Which backend is decided by the loader, not by this process.**
-//! `cordial_runtime::android::backend()` picks Wayland when `WAYLAND_DISPLAY`
-//! is set and `CORDIAL_X11` is not, and X11 otherwise; the launcher passes its
-//! environment on to `cordial-run` unchanged. [`uses_x11`] is that same rule
-//! over the same two variables. It is not "is this window's GDK display X11":
-//! a session that exports `GDK_BACKEND=x11` on top of a Wayland compositor
-//! runs the launcher through Xwayland and the game on Wayland, and telling
-//! that user X11 support is buggy would be false.
+//! The backend is the loader's decision, not this window's GDK display:
+//! `GDK_BACKEND=x11` over Wayland still runs the game on Wayland. [`uses_x11`]
+//! applies the loader's rule.
 
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -27,11 +18,8 @@ pub const TEXT: &str = "X11 support is buggy. If something goes wrong, try Wayla
 /// web page: the diagnostics block is what makes the report worth reading.
 pub const BUTTON: &str = "Report a Problem";
 
-/// Whether the game will open on X11 for a session with these two variables.
-///
-/// Pure and taking presence rather than reading the environment, the same
-/// split `diagnostics::roblox_in` makes: the environment is process-wide and
-/// would interleave with every other test that touches it.
+/// Whether the game will open on X11. Takes presence rather than reading the
+/// process-wide environment, so it can be tested.
 pub fn uses_x11(cordial_x11_set: bool, wayland_display_set: bool) -> bool {
     // One rule, in the library, because the doctor states it too.
     cordial_shell::doctor::uses_x11(cordial_x11_set, wayland_display_set)
@@ -44,10 +32,8 @@ pub fn running_on_x11() -> bool {
     uses_x11(std::env::var_os("CORDIAL_X11").is_some(), cordial_shell::gamescope::wayland_usable_here())
 }
 
-/// What the banner says, or nothing at all.
-///
-/// Split from the widget because an `AdwBanner` cannot be built without
-/// `gtk::init`, and the decision is the part worth a test.
+/// What the banner says, if anything, split from the widget to be tested
+/// without `gtk::init`.
 pub fn banner_text(x11: bool) -> Option<&'static str> {
     x11.then_some(TEXT)
 }

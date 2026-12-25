@@ -1,34 +1,20 @@
-//! Whether this connection is one somebody pays for by the megabyte.
+//! Whether this connection is one somebody pays for by the megabyte, from NetworkManager's
+//! `Metered` property on the system bus.
 //!
-//! `org.freedesktop.NetworkManager`'s `Metered` property, read from the system bus.
+//! It has five values, and a phone hotspot commonly reports *guess-yes*. **Both guesses, unknown
+//! and any unrecognised number count as metered**: only an explicit `NO` allows a background
+//! download, and being wrong that way costs a button press. One machine has reported both
+//! `GUESS_NO` and `NO`, so do not assume what the ordinary case reports.
 //!
-//! **It has five values, not two:** `UNKNOWN`, `YES`, `NO`, `GUESS_YES`, `GUESS_NO`, a guess being
-//! what it works out from the device type. A phone hotspot commonly reports *guess-yes*.
-//!
-//! **Both guesses are treated as metered, and so is unknown, and so is any number this code does
-//! not recognise.** Only an explicit `NO` turns the background download on: the cost of being
-//! wrong in that direction is that an update waits for a button press. The same machine has
-//! reported both `GUESS_NO` and `NO` on different days, so do not reason about what "the ordinary
-//! case" reports without asking the machine in front of you.
-//!
-//! ## Inside a Flatpak
-//!
-//! There is no system bus unless the manifest grants
-//! `--system-talk-name=org.freedesktop.NetworkManager`; without it [`query`] fails with `Could not
-//! connect` and [`current`] falls closed to [`Metered::Unknown`].
-//!
-//! `org.freedesktop.portal.NetworkMonitor` needs no grant but is not the answer: it reports
-//! `metered` as a boolean, which cannot carry the difference between `No`, `GuessNo` and
-//! `Unknown`. `INFERRED` that GLib folds all three to `false`
+//! A Flatpak needs `--system-talk-name=org.freedesktop.NetworkManager`, or [`current`] returns
+//! [`Metered::Unknown`]. The `NetworkMonitor` portal needs no grant but reports only a boolean.
+//! `INFERRED` that GLib folds `No`, `GuessNo` and `Unknown` to `false`
 //! ([ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md)).
 
 use std::fmt;
 
-/// `NMMetered`, as NetworkManager defines it.
-///
-/// [`Metered::Unrecognised`] exists so a value added to the enum after this was
-/// written cannot arrive as `No`. A `u32` from another process is not a promise
-/// about this code's variants.
+/// `NMMetered`, as NetworkManager defines it. [`Metered::Unrecognised`] keeps a value added later
+/// from arriving as `No`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Metered {
     Unknown,
@@ -52,28 +38,15 @@ impl Metered {
         }
     }
 
-    /// Whether a download should be held back.
-    ///
-    /// Written as "everything except `No`" rather than as a list of the metered
-    /// cases, deliberately. The list form is the one that acquires a new
-    /// variant and quietly defaults it to cheap.
+    /// Whether a download should be held back. "Everything except `No`", so a new variant cannot
+    /// default to cheap.
     pub fn is_metered(self) -> bool {
         !matches!(self, Metered::No)
     }
 
-    /// What to put in front of a user who is being told their download is
-    /// waiting.
-    ///
-    /// Plain, and deliberately does not say "NetworkManager" — every one of
-    /// these used to, which put the name of a system service in front of
-    /// somebody who wanted to know whether their update was going to cost them
-    /// anything. The service is still the source and the source is still worth
-    /// knowing: [`Display`](std::fmt::Display) is the diagnostic token, this is
-    /// the sentence.
-    ///
-    /// The two guesses keep their hedge. "Metered" on its own invites "no it
-    /// isn't", and a user who is told flatly that a wired desktop is metered
-    /// concludes Cordial is wrong rather than that the answer is a guess.
+    /// The sentence for a user told their download is waiting, without naming NetworkManager
+    /// ([`Display`](std::fmt::Display) is the diagnostic token). The guesses keep their hedge, so
+    /// a wired desktop's owner does not conclude Cordial is wrong.
     pub fn describe(self) -> String {
         match self {
             Metered::Unknown => "Cordial cannot tell whether this connection is metered".into(),
@@ -107,11 +80,7 @@ impl fmt::Display for Metered {
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 const OBJECT: &str = "/org/freedesktop/NetworkManager";
 
-/// Ask NetworkManager, naming what could not be reached if it does not answer.
-///
-/// The error is a string rather than a type because there is exactly one caller
-/// that cares about the difference, [`current`], and it treats every failure the
-/// same way. What the string is for is the log line: "no system bus" and
+/// Ask NetworkManager. The error says what could not be reached, for the log: "no system bus" and
 /// "NetworkManager is not running" are different machines to fix.
 pub fn query() -> Result<Metered, String> {
     let connection = zbus::blocking::Connection::system()
@@ -130,12 +99,8 @@ pub fn query() -> Result<Metered, String> {
     }
 }
 
-/// What to act on: NetworkManager's answer, or metered.
-///
-/// A machine with no NetworkManager is not a machine with a free connection; it
-/// is a machine nobody asked. Defaulting the absent case to unmetered would make
-/// "no D-Bus" the way to get the background download on every system that does
-/// not run NetworkManager, which is not a decision anybody made.
+/// What to act on: NetworkManager's answer, or metered. No NetworkManager means nobody asked, not
+/// that the connection is free.
 pub fn current() -> Metered {
     match query() {
         Ok(m) => m,
@@ -173,11 +138,8 @@ mod tests {
 
     #[test]
     fn a_guess_no_is_metered_and_that_is_the_ordinary_desktop() {
-        // Called out on its own because it is the case that looks like a bug:
-        // this very machine answers 4 (guess-no) on an ordinary LAN, so the
-        // default settings hold the download there. Deleting this assertion is
-        // how "guesses are metered" quietly becomes "guesses go the way they
-        // lean".
+        // Guess-no is what an ordinary LAN can answer, so the default settings hold the download
+        // there, and guesses must not come to go the way they lean.
         assert!(Metered::GuessNo.is_metered());
         assert!(Metered::GuessNo.describe().contains("guess"));
         // And it says so without naming a system service at somebody who asked

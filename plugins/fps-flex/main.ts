@@ -28,12 +28,9 @@
 // written, on any machine, for the whole time this shipped as a built-in
 // plugin that Settings advertises by name.
 //
-// Nothing caught it because nothing ran it: the plugin tests in
-// `crates/cordial-plugins` drive `host::Session`, which the client never
-// constructs, and the host the client does run is
-// `crates/cordial-runtime/src/plugin_host.rs`. `plugin_call_shapes.rs` now
-// checks every method these shipped plugins name against the one closed table
-// both hosts agree on, which is the half of this that a test can hold.
+// Nothing caught it because no test ran this file against the host the client
+// uses. `plugin_call_shapes.rs` now checks every method the shipped plugins
+// name against that host's table.
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -154,7 +151,7 @@ if (wanted && MODES.includes(wanted)) {
   );
 }
 
-// `{values: {...}}`, which is what `plugin_host.rs`'s `flags.set` requires —
+// `{values: {...}}`, which is what `cordial-plugin-host`'s `flags.set` requires —
 // it refuses anything else with "flags.set needs a values object", and this
 // file spent its entire shipped life collecting that refusal without reporting
 // it, because it never checked.

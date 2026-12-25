@@ -1,14 +1,11 @@
-//! The launch wrapper and custom environment variables (issue #259).
+//! The launch wrapper and custom environment variables (issue #259): a program
+//! in front of the client (`prime-run`) and a few `NAME=value` pairs, applied
+//! by `launch.rs` for every runtime (ADR-071). Stored as typed and parsed both
+//! at launch and by the Settings row, so a hand-edited `shell.json` is held to
+//! the same rules.
 //!
-//! A program in front of the client (`prime-run`, `obs-gamecapture`) and a few
-//! `NAME=value` pairs, typed in Settings and applied by `launch.rs` for every
-//! runtime (ADR-071). Both are text: what the user typed is what is stored, and
-//! it is parsed here, at launch and again by the Settings row, so a hand-edited
-//! `shell.json` is held to the same rules as the row.
-//!
-//! **No shell is involved anywhere.** The wrapper is split into words by
-//! [`split_words`] and each word goes to `Command::arg`, the way `--join-url` is
-//! (see `launch::spawn`). `;`, `&&` and `$(...)` are ordinary characters.
+//! No shell is involved: [`split_words`] splits the wrapper and each word goes
+//! to `Command::arg`, so `;`, `&&` and `$(...)` are ordinary characters.
 
 use std::path::Path;
 use std::process::Command;
@@ -17,13 +14,10 @@ use cordial_shell::branding::BRAND_ENV;
 
 use crate::shell_config::ShellConfig;
 
-/// Names the launcher sets for correctness, and so cannot be overridden: where
-/// the profile and the data roots live, the home the client resolves them from,
-/// and the `PATH` the wrapper was looked up on. `CORDIAL_*` is refused as a
-/// whole prefix because the shell owns the ones that matter (the profile lock,
-/// the secret store, the session directory, every Settings switch) and a
-/// shorter rule is one nobody has to look up. The one exception is
-/// [`BRAND_ENV`], which changes a name and a picture and nothing that runs.
+/// Names the launcher sets for correctness, which cannot be overridden. All of
+/// `CORDIAL_*` is refused too, since the shell owns the ones that matter
+/// (profile lock, secret store, Settings switches), except [`BRAND_ENV`], which
+/// only changes a name and a picture.
 const RESERVED: &[&str] =
     &["HOME", "PATH", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"];
 
@@ -69,10 +63,8 @@ fn quote(word: &str) -> String {
     }
 }
 
-/// Split like a POSIX shell would split a line into words: whitespace
-/// separates, single quotes keep everything, double quotes keep everything but
-/// honour `\"` and `\\`, and a backslash outside quotes escapes the next
-/// character. Nothing is expanded.
+/// Split a line into words as a POSIX shell would, with quotes and backslash
+/// escapes. Nothing is expanded.
 pub fn split_words(text: &str) -> Result<Vec<String>, String> {
     let mut words = Vec::new();
     let mut cur = String::new();
@@ -181,9 +173,8 @@ fn on_path(name: &str) -> bool {
 }
 
 /// Parse and check what Settings holds. An `Err` is a sentence for the user and
-/// is what stops the launch: a wrapper that is not installed is reported by
-/// name, never skipped (a game that quietly runs without `prime-run` is on the
-/// wrong GPU with nothing to say so).
+/// stops the launch: a missing wrapper is never skipped, or a game without
+/// `prime-run` runs on the wrong GPU with nothing to say so.
 pub fn resolve(config: &ShellConfig) -> Result<Extras, String> {
     let wrapper = split_words(&config.launch_wrapper)
         .map_err(|e| format!("The launch wrapper in Settings is not valid: {e}."))?;

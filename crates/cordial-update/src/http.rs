@@ -1,14 +1,9 @@
 //! The one HTTP client this crate uses.
 //!
-//! **Status codes are not errors.** ureq turns 4xx and 5xx into `Err` and discards the body, and
-//! the body is where Roblox says what went wrong: a 500 outage for `AndroidApp` and a 400 for a
-//! name Cordial got wrong must be told apart.
-//!
-//! **Cordial says it is Cordial** (ADR-015: never pretend to be the official client).
-//!
-//! **Redirects are walked and re-checked**, as for a mirror ([`crate::url_policy`]). The URLs here
-//! are compile-time constants, so the risk is a redirect taking the request off the host it was
-//! sent to, and every hop must stay on that host.
+//! Status codes are not errors: ureq would turn 4xx and 5xx into `Err` and drop the body, which is
+//! where Roblox says what went wrong. Cordial says it is Cordial (ADR-015). Redirects are walked
+//! and re-checked ([`crate::url_policy`]), and every hop must stay on the host the constant URL
+//! named.
 
 use crate::url_policy;
 use crate::Unreachable;
@@ -30,12 +25,8 @@ const CONNECT: Duration = Duration::from_secs(10);
 /// waits on this: the check runs after the window is up.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Roblox's settings CDN answers a bad application name with a well-formed JSON
-/// error body of a few dozen bytes, and its release-notes listing is a few
-/// hundred kilobytes. Anything larger than this from a *metadata* endpoint is
-/// not metadata, and reading it into a `String` would be the fetcher's own
-/// denial of service. The APK download does not come through here — see
-/// [`crate::download`], which streams.
+/// Metadata bodies are a few hundred kilobytes at most; this stops a huge one being read into a
+/// `String`. The APK download streams through [`crate::download`] instead.
 const MAX_BODY: u64 = 8 * 1024 * 1024;
 
 /// How long the connections are kept after the last request. ureq has a limit of
@@ -73,11 +64,8 @@ pub fn forget_connections() {
 
 /// [`url_policy::walk`] on `url`'s own host.
 ///
-/// ureq looks whether the server has closed a connection before it uses it
-/// again, but the server can still close it a moment later. So a quick failure
-/// on an old connection is tried once more on a new one.
-///
-/// `limit` is for the two together, in place of [`TIMEOUT`].
+/// A server can close a reused connection just after ureq has checked it, so a quick failure on an
+/// old one is retried once on a new one. `limit` covers both attempts, in place of [`TIMEOUT`].
 fn get(url: &str, limit: Option<Duration>) -> Result<(String, ureq::http::Response<ureq::Body>), Unreachable> {
     let allowed = url_policy::Allowed::exactly(url_policy::host_of(url)?);
     let (first, known) = agent(&mut last(), SystemTime::now());
@@ -95,16 +83,9 @@ fn get(url: &str, limit: Option<Duration>) -> Result<(String, ureq::http::Respon
     }
 }
 
-/// GET `url` and return its body, or why there is no body.
-///
-/// A non-2xx answer comes back as [`Unreachable::Status`] carrying the body
-/// rather than as a bare code, because that body is the difference between "the
-/// endpoint moved" and "Roblox is having a bad day".
-///
-/// Every hop of a redirect has to stay on `url`'s own host: nothing calling
-/// this hands it anything but a Roblox endpoint, and a redirect leaving that
-/// host is exactly the thing [`url_policy::walk`] exists to refuse rather than
-/// follow.
+/// GET `url` and return its body, or why there is no body. A non-2xx answer is
+/// [`Unreachable::Status`] with the body, which tells "endpoint moved" from "Roblox is having a
+/// bad day".
 pub fn get_text(url: &str) -> Result<String, Unreachable> {
     let (final_url, mut response) = get(url, None)?;
 
@@ -122,14 +103,8 @@ pub fn get_text(url: &str) -> Result<String, Unreachable> {
     Ok(body)
 }
 
-/// GET `url` and return its raw bytes, rather than requiring UTF-8.
-///
-/// [`get_text`] assumes the body decodes as text, which the CDN's compressed
-/// settings documents (`.zst`) do not -- reading one through `get_text` would
-/// either fail outright or silently mangle it under lossy conversion,
-/// depending on the underlying reader. Split out rather than made the default
-/// so every existing caller, which does want text and the clearer error
-/// `get_text` gives on a genuine encoding problem, is untouched.
+/// GET `url` as raw bytes: the CDN's `.zst` settings documents are not text, and [`get_text`]
+/// would fail on them or mangle them.
 pub fn get_bytes(url: &str) -> Result<Vec<u8>, Unreachable> {
     let (final_url, mut response) = get(url, None)?;
 
@@ -142,10 +117,7 @@ pub fn get_bytes(url: &str) -> Result<Vec<u8>, Unreachable> {
 }
 
 fn read(response: &mut ureq::http::Response<ureq::Body>, final_url: String) -> Result<Vec<u8>, Unreachable> {
-    // `read_to_vec` is not a thing on this ureq version's `BodyWithConfig`
-    // (only `read_to_string`, text-shaped); `download.rs` already reads a
-    // response this way for the same reason, via the plain `std::io::Read`
-    // the config hands back.
+    // Through `std::io::Read`: this ureq version has no `read_to_vec` on `BodyWithConfig`.
     let mut buf = Vec::new();
     response
         .body_mut()
@@ -177,12 +149,8 @@ pub fn get_within(url: &str, limit: Duration) -> Result<Answer, Unreachable> {
     })
 }
 
-/// GET `url` and parse the body as JSON.
-///
-/// Separate from [`get_text`] only so the "answered 200 with a shape this
-/// Cordial cannot read" case gets its own name. Roblox changing a field is the
-/// failure ADR-015 says must not look like "no update available", and folding it
-/// into a transport error would do exactly that.
+/// GET `url` and parse the body as JSON. A 200 in an unreadable shape is
+/// [`Unreachable::Malformed`], which must not look like "no update available" (ADR-015).
 pub fn get_json(url: &str) -> Result<serde_json::Value, Unreachable> {
     let body = get_text(url)?;
     serde_json::from_str(&body).map_err(|e| Unreachable::Malformed { url: url.to_string(), why: e.to_string() })

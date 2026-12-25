@@ -1,17 +1,14 @@
-//! Whether a plugin runs at all, kept separately from what it may do.
+//! Whether a plugin runs at all, kept apart from what it may do.
 //!
 //! ```json
 //! { "flag-inspector": false }
 //! ```
 //!
-//! **Why this is not the grants file.** If disabling meant revoking, turning a plugin back on
-//! would cost every approval again, and people would leave a suspect plugin enabled instead.
-//!
-//! **Absence means enabled**; such a plugin is still subject to its grants, which start at
-//! nothing ([ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md)). "Not decided what to
-//! allow" and "switched off" must not be shown as the same state.
-//!
-//! Per profile, beside `plugin-grants.json`
+//! Not the grants file: if disabling meant revoking, re-enabling would cost every approval again,
+//! and people would leave a suspect plugin on. **Absence means enabled**, still subject to its
+//! grants, which start at nothing
+//! ([ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md)). "Not decided what to allow" and
+//! "switched off" must not be shown as one state. Per profile, beside `plugin-grants.json`
 //! ([ADR-013](../../../docs/adr/ADR-013-per-profile-configuration.md)).
 
 use std::collections::BTreeMap;
@@ -24,10 +21,9 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
 
 /// Everything the user has an opinion about, by plugin id.
 ///
-/// A missing or malformed file reads as "no opinions recorded", as in
-/// `grants::load`, so each plugin falls back to its default: on for user
-/// installs, **off** for [`SHIPS_DISABLED`]. That is not a fail-open: the grants
-/// file still decides what a plugin can do, and it fails closed.
+/// A missing or malformed file reads as no opinions, so each plugin falls back to its default: on
+/// for user installs, **off** for [`SHIPS_DISABLED`]. Not a fail-open: the grants file still
+/// decides what a plugin can do, and it fails closed.
 pub fn load(path: &Path) -> BTreeMap<String, bool> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return BTreeMap::new();
@@ -49,21 +45,11 @@ pub fn load(path: &Path) -> BTreeMap<String, bool> {
     }
 }
 
-/// The key under which the master switch is recorded.
-///
-/// **`*` cannot collide with a plugin.** `manifest::is_valid_id` allows only
-/// ASCII alphanumerics, `-` and `_`, so no plugin can ever be called this and
-/// the one document keeps holding one kind of thing: a map from a name to
-/// whether it runs. The alternative was a second file beside this one, and two
-/// files answering "do plugins run here" is the arrangement that ends with a
-/// profile where they disagree.
+/// The key under which the master switch is recorded. `*` cannot collide with a plugin, since
+/// `manifest::is_valid_id` refuses it, and one document means two files cannot disagree.
 pub const ALL: &str = "*";
 
-/// Whether plugins run at all in this profile -- the master switch the settings
-/// window shows above the two lists.
-///
-/// Absent means yes, the same as every other entry, so no existing profile
-/// changes behaviour by this key appearing.
+/// Whether plugins run at all in this profile, the master switch in Settings. Absent means yes.
 pub fn plugins_allowed(profile_dir: &Path) -> bool {
     load(&path_in(profile_dir)).get(ALL).copied().unwrap_or(true)
 }
@@ -75,12 +61,8 @@ pub fn set_plugins_allowed(profile_dir: &Path, on: bool) -> std::io::Result<()> 
 
 /// Whether `id` runs in this profile. Absent means yes; see the module docs.
 ///
-/// **The master switch is checked here rather than at every call site**, which
-/// is what makes it honest without a second mechanism: `plugin_host::start_all`
-/// and `flags::collect` already ask this question per plugin, so a master
-/// switch that is a special case of the same answer is one nobody can forget to
-/// consult. A switch labelled "Use Plugins" that left plugin processes running
-/// would be the interface version of a stub returning success.
+/// The master switch is checked here, so no caller can forget it: "Use Plugins" off with processes
+/// still running would be a stub returning success.
 pub fn is_enabled(profile_dir: &Path, id: &str) -> bool {
     let opinions = load(&path_in(profile_dir));
     if !opinions.get(ALL).copied().unwrap_or(true) {
@@ -89,13 +71,11 @@ pub fn is_enabled(profile_dir: &Path, id: &str) -> bool {
     opinions.get(id).copied().unwrap_or_else(|| default_for(id))
 }
 
-/// Plugins that ship with Cordial and start switched **off**: nobody chose them, so they must
-/// not change how a machine behaves until somebody does.
+/// Plugins that ship with Cordial and start switched **off**: nobody chose them, so they must not
+/// change how a machine behaves until somebody does. `fps-flex` uncaps presentation, which on a
+/// laptop is heat and battery.
 ///
-/// `fps-flex` uncaps presentation, which on a laptop is heat and battery nobody asked for.
-///
-/// A list of ids, not a manifest field, because a plugin declaring its own default could
-/// declare itself on.
+/// A list of ids, not a manifest field, or a plugin could declare itself on.
 const SHIPS_DISABLED: &[&str] = &["fps-flex"];
 
 /// What [`is_enabled`] answers for a plugin nobody has an opinion about.
@@ -105,25 +85,14 @@ pub fn default_for(id: &str) -> bool {
 
 /// Record that `id` should or should not run in this profile.
 ///
-/// Written alongside and renamed rather than truncated in place, copying
-/// `settings::Store::write` for the reason recorded there: a process killed
-/// mid-write would otherwise leave a half-document that reads back as malformed,
-/// and here that would silently re-enable every plugin the user had turned off.
+/// Written aside and renamed: a half-written document reads as malformed, which would silently
+/// re-enable every plugin the user turned off.
 pub fn set_enabled(profile_dir: &Path, id: &str, on: bool) -> std::io::Result<()> {
     let path = path_in(profile_dir);
     let mut map = load(&path);
-    // Only the exceptions are stored. Writing `true` for everything would make
-    // the file grow a permanent entry for every plugin ever installed, and
-    // "absent means the default" would stop being true of a file anyone
-    // inspects.
-    //
-    // **The exception is measured against this plugin's own default, not
-    // against `true`.** This removed the entry whenever `on` was set, which was
-    // right while every plugin defaulted on and silently wrong the moment one
-    // shipped disabled: enabling `fps-flex` deleted the only record that it had
-    // been enabled, `is_enabled` fell back to the shipped default, and the
-    // switch appeared to revert itself on the next launch. Caught by a test
-    // rather than by a user, which is the only reason it is not a bug report.
+    // Only exceptions are stored, measured against **this plugin's own default** and not against
+    // `true`: dropping the entry whenever `on` would make enabling a ships-off plugin revert on
+    // the next launch.
     if on == default_for(id) {
         map.remove(id);
     } else {
@@ -140,14 +109,8 @@ pub fn set_enabled(profile_dir: &Path, id: &str, on: bool) -> std::io::Result<()
 
 #[cfg(test)]
 mod tests {
-    /// A plugin that ships with Cordial must not run until somebody says so.
-    ///
-    /// The failure this catches: `is_enabled` defaults to true, which is right
-    /// for a plugin the user went and installed and wrong for one that arrived
-    /// because they installed Cordial. If `fps-flex` ever defaults on, every
-    /// user gets uncapped presentation -- their GPU rendering as fast as the
-    /// driver allows, on a laptop, without having asked -- and the first they
-    /// hear of it is the fan.
+    /// `is_enabled` defaults to true, which is wrong for a plugin that arrived with Cordial: if
+    /// `fps-flex` defaulted on, every user would get uncapped presentation unasked.
     #[test]
     fn a_built_in_that_changes_the_machine_ships_off() {
         let dir = scratch("ships-disabled");
@@ -155,10 +118,7 @@ mod tests {
         assert!(super::is_enabled(&dir, "some-plugin-a-user-installed"));
     }
 
-    /// Turning it on has to stick, and turning it off again has to stick too.
-    ///
-    /// A default-off plugin whose "on" is not recorded would appear to enable
-    /// and revert on the next launch, which reads as the switch not working.
+    /// An unrecorded "on" for a default-off plugin would revert on the next launch.
     #[test]
     fn the_user_can_overrule_the_shipped_default_both_ways() {
         let dir = scratch("ships-disabled-override");
@@ -178,13 +138,7 @@ mod tests {
     }
 
     use super::*;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("cordial-enablement-test-{tag}"));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
-        p
-    }
+    use crate::scratch;
 
     #[test]
     fn a_plugin_nobody_has_an_opinion_about_is_enabled() {

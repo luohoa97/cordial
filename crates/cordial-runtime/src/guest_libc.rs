@@ -1,13 +1,7 @@
-//! Hand-written answers to the arm64 guest's libc imports, where the generic
-//! call builder cannot be trusted with them (docs/vr/dynarmic-design.md
-//! §3.1): the function takes or runs a guest callback, describes the CPU,
-//! walks a `va_list`, or passes a structure bionic lays out differently on
-//! arm64 than glibc does on x86-64.
-//!
-//! Each one either does what bionic would have done for an arm64 process, or
-//! returns the failure the function documents. None of them returns a
-//! success it did not have: that is the rule `guest_link` states for stops,
-//! applied to the thunks that replace them.
+//! Hand-written answers to the arm64 guest's libc imports the generic call builder
+//! cannot be trusted with (docs/vr/dynarmic-design.md §3.1): guest callbacks, the
+//! CPU, `va_list`, and structures laid out differently. Each does what bionic
+//! would, or returns the function's documented failure, never a false success.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,22 +52,13 @@ const HWCAP_ATOMICS: u64 = 1 << 8;
 const HWCAP_FCMA: u64 = 1 << 14;
 const HWCAP_ASIMDDP: u64 = 1 << 20;
 
-/// What the emulated CPU implements, as `AT_HWCAP` reports it (design §1.3).
+/// What the emulated CPU implements, as `AT_HWCAP` reports it (design §1.3): only
+/// the families dynarmic's A64 decoder has. Atomics, FP16 and the rest are absent
+/// so the engine takes its fallbacks; `CPUID` is absent because ID-register traps
+/// are not emulated.
 ///
-/// Each bit is an instruction family dynarmic's A64 decoder has live
-/// entries for (`frontend/A64/decoder/a64.inc`): AES, PMULL, SHA1/SHA256,
-/// CRC32, SDOT/UDOT and FCMLA/FCADD. LSE atomics, FP16 arithmetic, RDM,
-/// JSCVT, LRCPC, SVE, PAC and RNG are commented out of the decoder, so they
-/// are absent here: the engine asks and takes its fallback paths itself.
-/// `CPUID` is absent too, because nothing emulates the kernel's trapping of
-/// ID-register reads. This is not a lie about the host; it is the CPU the
-/// guest runs on.
-///
-/// A test can add `ATOMICS`, which *is* false, on its own thread
-/// (`ADVERTISE_ATOMICS`): the control design §8 names for M3, which stops the
-/// guest in an outline-atomics helper. It used to be an environment variable,
-/// and so reachable in a shipped client; a capability that is not there is
-/// a stub that lies, and only a test may ask for one.
+/// Only a test may add `ATOMICS` (`ADVERTISE_ATOMICS`), which is false: an
+/// advertised capability that is missing is a stub that lies.
 pub fn guest_hwcap() -> u64 {
     let honest = HWCAP_FP
         | HWCAP_ASIMD
@@ -127,9 +112,7 @@ fn getauxval() -> Handler {
             AT_PAGESZ => Some(4096),
             AT_CLKTCK => Some(100),
             AT_PLATFORM => Some(c"aarch64".as_ptr() as u64),
-            // The process's own, and they mean the same thing to either
-            // instruction set: ids, the secure-mode bit, and the address of
-            // sixteen random bytes.
+            // These mean the same on either instruction set.
             // SAFETY: plain libc call.
             AT_UID | AT_EUID | AT_GID | AT_EGID | AT_SECURE | AT_RANDOM => Some(unsafe { host_getauxval(t) }),
             _ => None,
@@ -222,12 +205,9 @@ thread_local! {
     static THREAD_ATEXIT: RefCell<Vec<AtExit>> = const { RefCell::new(Vec::new()) };
 }
 
-/// What bionic does as a thread leaves: its `thread_local` destructors in
-/// reverse order of registration (`__cxa_thread_finalize`), then each key's
-/// destructor for a non-null value, repeated while any ran, up to
-/// `PTHREAD_DESTRUCTOR_ITERATIONS` (4) times (`pthread_key_clean_all`). Run
-/// by a guest thread's start routine after the guest's own returns or calls
-/// `pthread_exit`, on the thread itself, so each value read is its own.
+/// What bionic does as a thread exits: `thread_local` destructors in reverse
+/// order, then key destructors for non-null values, repeated up to four times.
+/// Run on the exiting guest thread itself.
 pub(crate) fn thread_exit(rt: &Arc<Runtime>) -> Result<(), Fault> {
     extern "C" {
         fn pthread_getspecific(k: u32) -> *mut c_void;
@@ -268,10 +248,8 @@ fn cxa_thread_atexit_impl() -> Handler {
     })
 }
 
-/// `pthread_once`. bionic's `pthread_once_t` is an int holding 0 (not
-/// started), 1 (underway) or 2 (complete); the guest's initialiser runs on
-/// the next Jit, and a thread that finds another one underway waits for it
-/// to complete, as bionic's futex wait does.
+/// `pthread_once`. bionic's once is an int (0 not started, 1 underway, 2 done);
+/// the initialiser runs on the next Jit, and a second thread waits for it.
 fn pthread_once() -> Handler {
     Box::new(|c| {
         count("pthread_once");
@@ -294,11 +272,9 @@ fn pthread_once() -> Handler {
     })
 }
 
-/// Whether the guest's pthread keys are bionic's, kept in guest-visible
-/// memory with `pthread_getspecific`/`setspecific` run as guest code
-/// (`cordial_guest::keys`), or host glibc keys behind stubs, as before M7.
-/// `CORDIAL_GUEST_TLS_KEYS=host` is the control. Decided once, at link
-/// time: the four functions must agree on what a key is.
+/// Whether the guest's pthread keys are bionic's (`cordial_guest::keys`) rather
+/// than host glibc keys behind stubs. `CORDIAL_GUEST_TLS_KEYS=host` is the
+/// control. Decided once, since all four functions must agree on what a key is.
 pub fn guest_keys() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("CORDIAL_GUEST_TLS_KEYS").as_deref() != Ok("host"))
@@ -459,12 +435,8 @@ fn set_dlerror(msg: String) {
     DLERROR.with(|d| *d.borrow_mut() = std::ffi::CString::new(msg).ok());
 }
 
-/// `CORDIAL_LOG=linker::dlsym=trace`, the same target and line as the native
-/// path's `patches/0002`. That patch lives in the linker's `libdl.so`
-/// wrapper, which the guest never passes through -- these thunks call the
-/// `__loader_*` entries directly -- so without this the switch was silently
-/// inert under the translator, and "which audio library does the Quest's
-/// FMOD look for" had no way to be answered by observation.
+/// `CORDIAL_LOG=linker::dlsym=trace`. The native path logs in the linker's
+/// `libdl.so` wrapper (`patches/0002`), which these thunks bypass.
 fn trace_dlsym() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| tracing::enabled!(target: "linker::dlsym", tracing::Level::TRACE))
@@ -481,9 +453,7 @@ fn guest_cstr(p: u64) -> String {
 fn dlopen() -> Handler {
     Box::new(|c| {
         count("dlopen");
-        // bionic's RTLD_* values on arm64 are the generic ones glibc also
-        // uses (RTLD_NOW 2, RTLD_GLOBAL 0x100, RTLD_NOLOAD 4), and it is
-        // bionic's linker that reads them.
+        // bionic's arm64 RTLD_* values are the generic ones.
         // SAFETY: the guest's filename, or null for the main program.
         let h = unsafe { __loader_dlopen(c.x(0) as *const c_char, c.x(1) as c_int, c.x(30) as *const c_void) };
         if trace_dlsym() {
@@ -494,10 +464,8 @@ fn dlopen() -> Handler {
     })
 }
 
-/// A guest `dlsym` may only ever return guest code or guest-visible data:
-/// the linker's `RTLD_DEFAULT` search also sees host objects (its own
-/// `libdl.so`), and a host function address handed to arm64 code would be
-/// run as arm64 instructions.
+/// A guest `dlsym` may only return guest code or guest-visible data: a host
+/// function address would be run as arm64 instructions.
 fn dlsym() -> Handler {
     Box::new(|c| {
         count("dlsym");
@@ -562,12 +530,9 @@ fn dlclose() -> Handler {
     })
 }
 
-/// `dl_iterate_phdr`, listing only guest objects. This is what the guest's
-/// own libunwind uses to find `.eh_frame_hdr` for a PC when a C++ exception
-/// is thrown (design §4), so the phdrs must be the guest's own. The virtual
-/// libraries have none and are skipped; host objects are not the guest's
-/// business. The list is taken first and the callbacks run after, each on
-/// the next Jit.
+/// `dl_iterate_phdr` over guest objects only, for the guest's libunwind to find
+/// `.eh_frame_hdr` (design §4). The list is taken first, then each callback runs
+/// on the next Jit.
 fn dl_iterate_phdr() -> Handler {
     extern "C" fn collect(info: *mut DlPhdrInfo, _size: usize, data: *mut c_void) -> c_int {
         // SAFETY: the linker's info for one object, and our Vec.
@@ -622,18 +587,10 @@ fn dl_iterate_phdr() -> Handler {
 
 // ------------------------------------------------------------------ locales
 //
-// bionic's locale model, which is not glibc's: a `locale_t` is a pointer to
-// `{ size_t mb_cur_max }`, only "", "C", "POSIX", "C.UTF-8" and "en_US.UTF-8"
-// exist, the process default is UTF-8, and every `_l` function ignores its
-// locale argument (`bionic/locale.cpp`, `bionic/wctype.cpp` in the vendored
-// tree). Multibyte conversion is always UTF-8. The LC_* numbers and masks,
-// checked against both headers, are the same, so it is the objects and the
-// behaviour that need answering here, not the constants.
-//
-// The host functions that do the work run under a glibc C.UTF-8 locale set
-// on the calling thread for the duration of the call, because the host
-// process's own locale is "C", in which glibc classifies and converts only
-// ASCII and bionic would not.
+// bionic's model: a `locale_t` points to `{ size_t mb_cur_max }`, a handful of
+// names exist, the default is UTF-8 and `_l` functions ignore their argument. The
+// LC_* numbers match glibc's. The host functions run under glibc's C.UTF-8 set
+// on the calling thread, since the process locale "C" handles ASCII only.
 
 const LC_ALL_MASK: u64 = 0x1fbf;
 const LC_GLOBAL_LOCALE: u64 = u64::MAX;
@@ -820,12 +777,8 @@ fn localeconv() -> Handler {
     })
 }
 
-/// `strtold_l`: the guest's `long double` is an IEEE binary128 returned in
-/// q0, the host's an x87 80-bit value. glibc parses into the 80-bit format
-/// and the shim widens it, which is exact (the same exponent range, zero
-/// bits appended) but carries only 64 significant bits where bionic's parser
-/// keeps 113, so a value that needs more is rounded where bionic would not
-/// have rounded it.
+/// `strtold_l`: the guest's `long double` is binary128, the host's x87 80-bit.
+/// Widening is exact, but only 64 significant bits survive where bionic keeps 113.
 fn strtold() -> Handler {
     Box::new(|c| {
         count("strtold");
@@ -918,12 +871,9 @@ static NATIVE_OPEN: OnceLock<usize> = OnceLock::new();
 
 const AT_FDCWD: i64 = -100;
 
-/// `openat(dirfd, path, flags, mode)` with arm64's flags, shared by the
-/// `open` imports and the raw syscall (`guest_sys::arm64_syscall`): the
-/// CPU files from `cpu_file`, a path the process's working directory
-/// resolves through the native `open`, and a path relative to a descriptor
-/// the guest already opened through the host's `openat`, since the path
-/// layer only ever rewrites absolute paths. The descriptor, or the errno.
+/// `openat` with arm64's flags, for the `open` imports and the raw syscall
+/// (`guest_sys::arm64_syscall`). A guest descriptor's relative path goes to the
+/// host's `openat`, because the path layer only rewrites absolute ones.
 pub(crate) fn guest_openat(dirfd: i64, path: u64, flags: u32, mode: u32) -> Result<Result<u64, c_int>, Fault> {
     openat_via("open", NATIVE_OPEN.get().copied(), dirfd, path, flags, mode)
 }
@@ -989,10 +939,8 @@ fn open(name: &'static str, native: Option<usize>) -> Handler {
 const F_GETFL: u64 = 3;
 const F_SETFL: u64 = 4;
 
-/// `fcntl(fd, cmd, ...)`. The command numbers and `struct flock` are the
-/// generic ones on both kernels (arm64 has no separate `*64` commands, and
-/// x86-64's are the same numbers); only the file status flags need
-/// renumbering, in both directions.
+/// `fcntl`. Commands and `struct flock` are the same on both kernels; only the
+/// file status flags need renumbering, both ways.
 fn fcntl() -> Handler {
     extern "C" {
         #[link_name = "fcntl"]
@@ -1062,11 +1010,8 @@ fn stat(name: &'static str, native: Option<usize>) -> Handler {
     })
 }
 
-/// `prctl(option, ...)`, passed through with all four further arguments.
-/// Option numbers are one global list, not per architecture, and the
-/// arm64-only ones (SVE vector length, PAC keys, tagged addresses, SME) get
-/// EINVAL from an x86-64 kernel -- which is the true answer for the CPU the
-/// guest runs on, since the translator has none of those features either.
+/// `prctl`, passed through. The arm64-only options get EINVAL from an x86-64
+/// kernel, which is true of the emulated CPU too.
 fn prctl() -> Handler {
     extern "C" {
         #[link_name = "prctl"]
@@ -1143,13 +1088,9 @@ fn madvise() -> Handler {
 
 // --------------------------------------------------------- va_list printf
 //
-// The `v` printf family takes an AAPCS64 `va_list`, a 32-byte structure
-// pointing into the caller's register save area and stack, which the host's
-// 24-byte SysV `va_list` cannot stand in for (design §3.1). The format says
-// what each argument is; each is fetched from the guest's list as the
-// callee's `va_arg` would, and the host's plain variadic function is called
-// with them. What formats differently between glibc and bionic (`%p` of
-// null) is a libc difference, as `thunks::printf_like` notes, not an ABI one.
+// The guest's AAPCS64 `va_list` cannot stand in for the host's SysV one (design
+// §3.1), so the format says what each argument is, each is fetched as `va_arg`
+// would, and the host's variadic function is called with them.
 
 /// Reads the arguments `fmt` consumes out of the guest `va_list` at `ap`.
 fn va_values(name: &str, fmt: u64, ap: u64) -> Result<(Vec<Ty>, Vec<u64>), Fault> {
@@ -1242,12 +1183,9 @@ fn syscall() -> Handler {
 
 // ------------------------------------------------------------------- scanf
 //
-// Every argument a scanf conversion consumes is a pointer, so the format only
-// has to say how many there are. The pointed-to sizes agree between arm64
-// bionic and x86-64 glibc for every length modifier (both LP64) except `L`
-// with a floating conversion, which stores a `long double`: binary128 in the
-// guest, 80-bit in the host. That is refused, as is `%m`, whose buffer would
-// come from the host's malloc for a guest that frees through its own.
+// Every scanf argument is a pointer, and sizes agree except `L` floating
+// (binary128 against 80-bit). That is refused, as is `%m`, whose buffer the guest
+// could not free with its own allocator.
 
 /// How many pointer arguments `fmt` consumes.
 fn scanf_arg_count(fmt: &[u8]) -> Result<usize, String> {
@@ -1351,13 +1289,9 @@ fn scanf(name: &'static str, native: &dyn Fn(&str) -> Option<usize>) -> Handler 
 
 // ------------------------------------------------- the CPU, seen from files
 //
-// `/proc/cpuinfo` and `/proc/self/auxv` describe the CPU the same way
-// `getauxval` does, so a guest that reads the file gets the answer the call
-// gave it (design §1.3) rather than the host's x86-64 flags. The engine does
-// read cpuinfo during its constructors (64 `fscanf`s at M3); qemu-user, the
-// Phase 1 reference, fakes an arm64 cpuinfo too, with its own CPU's features.
-// Each open gets a fresh memfd holding the text, so reads, seeks and
-// `fdopen` behave as on a real file.
+// `/proc/cpuinfo` and `/proc/self/auxv` answer as `getauxval` does, not with the
+// host's x86-64 flags (design §1.3); the engine reads them in its constructors.
+// Each open gets a fresh memfd.
 
 /// The kernel's `/proc/cpuinfo` names for AT_HWCAP bits 0..21
 /// (`arch/arm64/kernel/cpuinfo.c`, `hwcap_str`).
@@ -1459,10 +1393,9 @@ fn fopen(native: Option<usize>) -> Handler {
     })
 }
 
-/// The hand-written thunk for `name`, if there is one, and a note for the
-/// import table.
-/// `native` is what the x86-64 path would call for the same name, where a
-/// thunk translates around it rather than replacing it.
+/// The hand-written thunk for `name`, if any, and a note for the import table.
+/// `native` is what the x86-64 path would call, for thunks that translate around
+/// it.
 pub fn handler(
     name: &str,
     rt: &Arc<Runtime>,
@@ -1532,13 +1465,9 @@ mod tests {
         assert_eq!(guest_hwcap() & 3, 3, "FP and ASIMD");
     }
 
-    /// M3's control (design §8), without the engine: an outline-atomics
-    /// helper of the shape the Quest build's constructors reach -- a flag
-    /// byte, set from `getauxval(AT_HWCAP) & HWCAP_ATOMICS` as compiler-rt's
-    /// initialiser sets it, choosing `casalb` or an LL/SC loop. With the
-    /// honest answer the guest takes the loop and the swap happens; with
-    /// `ATOMICS` advertised it takes `casalb`, which the translator does not
-    /// implement, and stops there having written nothing.
+    /// An outline-atomics helper shaped like the Quest build's. With the honest
+    /// hwcap the guest takes the LL/SC loop; with `ATOMICS` advertised it takes
+    /// `casalb` and stops, having written nothing (design §8).
     #[test]
     fn advertising_atomics_stops_the_guest_at_the_lse_instruction() {
         use cordial_guest::{guest_call, Fault, Mapping, Options, Runtime};

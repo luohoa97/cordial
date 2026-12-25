@@ -1,9 +1,5 @@
-//! Proves a real Deno plugin round-trips, is refused what it lacks, and cannot
-//! reach the filesystem.
-//!
-//! Skipped rather than failed when Deno is absent: a contributor without it
-//! should still get a green `cargo test`, and a silent pass is worse than a
-//! visible skip, so it says so.
+//! A real Deno plugin round-trips, is refused what it lacks and cannot reach the filesystem.
+//! Skipped, and says so, when Deno is absent.
 
 use cordial_plugins::broker::Broker;
 use cordial_plugins::capability::Capability;

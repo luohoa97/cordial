@@ -14,14 +14,10 @@ namespace {
 
 constexpr unsigned int KIND_JNI = 0;
 
-// The exact string libjnivm formats when it invents a stub for something it was
-// asked for and does not have. Both `field.cpp` and `method.cpp` use it, which
-// is why matching the message is enough and no per-call-site hook is needed.
-//
-// libjnivm prints it only with its whole trace on; `patches/0009` takes those
-// two lines out from behind it. It is printed once per member, when the stub is
-// made, and not per call. `quote_interface_test.cpp` asks a real libjnivm for a
-// method it does not have and fails the build if this no longer matches.
+// The string libjnivm formats when it invents a stub, in `field.cpp` and
+// `method.cpp`, once per member. It is printed only with full trace on, so
+// `patches/0009` takes those two lines out from behind it.
+// `quote_interface_test.cpp` fails the build if this no longer matches.
 constexpr const char* MARKER = "Constructed Unresolved symbol";
 
 // libjnivm is not quiet, and `JNIVM_ENABLE_TRACE` makes it very loud. Passing

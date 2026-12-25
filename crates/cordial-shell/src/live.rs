@@ -1,29 +1,19 @@
-//! Changing a running game's settings from Settings (ADR-044), over the
-//! runtime protocol (ADR-055).
+//! Changing a running game's settings from Settings (ADR-044), over the runtime
+//! protocol (ADR-055): a change to `shell.json` is noticed, and only the live
+//! keys that moved are sent, as `settings.set`, to each client over one
+//! `cordial.runtime/1` connection held until it exits
+//! (`cordial_runtime::control`). Closing the launcher window leaves it
+//! (ADR-031), a dropped one is reconnected with `reattach`, and a later
+//! launcher adopts a runtime it finds listening.
 //!
-//! This notices `shell.json` change, works out which live keys moved and sends
-//! only those to each client this shell started, as `settings.set` on one
-//! `cordial.runtime/1` connection per client (`cordial_runtime::control`). The
-//! connection is opened with retry after the spawn and held until the client
-//! exits; closing the launcher window does not touch it (ADR-031), a dropped one
-//! is reconnected with `reattach`, and a launcher started later adopts a runtime
-//! it finds listening.
+//! `settings.get` declares each key `live` or `next-launch`, with
+//! `settings_table` the fallback for a runtime that did not answer.
 //!
-//! `settings.get` declares per key `live` or `next-launch`, and `settings_table`
-//! is the fallback for a runtime that did not answer and the check that every
-//! key in `shell.json` was decided on. A `next-launch` change is not sent.
-//!
-//! Every source of change (a save, a hand edit, a second shell) is "the file
-//! changed", so no settings row has to remember to call anything.
-//!
-//! **The directory is watched, not the file.** Saves rename a temporary file over
-//! `shell.json`, and a watch on the old inode goes quiet. Events are filtered to
-//! the file's name and debounced.
-//!
-//! **A half-written file is not the defaults.** `shell_config::load` answers
-//! defaults for anything it cannot parse, which here would push every live
-//! setting back to its default. So this parses strictly and on failure changes
-//! nothing.
+//! Watching the file covers every source of change. The directory is watched,
+//! not the file: saves rename over `shell.json`, and a watch on the old inode
+//! goes quiet. A half-written file is not the defaults: `shell_config::load`
+//! answers defaults for what it cannot parse, which would push every live
+//! setting back, so this parses strictly and changes nothing on failure.
 
 use crate::shell_config::{self, ShellConfig};
 use cordial_protocol::settings::{Accel, Applies as Declared, Throttle};
@@ -197,11 +187,10 @@ impl State {
     }
 
     fn needs_link(t: &Target) -> bool {
-        // A link that ended because a newer controller took over is not one to
-        // replace. Asked of the link as well as the flag, because the link learns
-        // it on its reader thread before the worker has looked: reconnecting in
-        // that gap would take control straight back, and the two launchers would
-        // then do it to each other for as long as both ran.
+        // A superseded link is not replaced. The link is asked as well as the
+        // flag, as it learns this on its reader thread first: reconnecting in
+        // that gap takes control back, and two launchers would do that to each
+        // other for ever.
         if t.superseded || t.link.as_ref().is_some_and(|l| l.superseded()) {
             return false;
         }
@@ -235,10 +224,9 @@ impl State {
         t.declared = est.declared.clone();
         t.runtime = Some(format!("{} {}", est.runtime.id, est.runtime.version));
         if !est.values.is_empty() {
-            // One key at a time: a value this launcher does not know (a frame
-            // rate cap set by hand in the environment, say) must cost that key
-            // and not the rest, because `from_payload` refuses a whole object
-            // for one bad value.
+            // One key at a time: `from_payload` refuses a whole object for one
+            // bad value, and a value set by hand in the environment must cost
+            // only its own key.
             let reported: Vec<Update> = est
                 .values
                 .iter()
@@ -481,10 +469,9 @@ fn deliver_once() {
         match link.settings_set(&diff) {
             Ok(reply) => {
                 state().delivered(job.pid, &diff);
-                // What the client applied but could not fully do, such as a sink
-                // change with nothing playing. Said here because the settings
-                // window has no place to show it and "applied" alone would be
-                // read as "you will hear it".
+                // What the client applied but could not fully do (a sink change
+                // with nothing playing). The settings window has no place to
+                // show it.
                 for (key, note) in &reply.notes {
                     tracing::info!(target: "live", "pid {}: {key}: {note}", job.pid);
                 }
@@ -622,16 +609,11 @@ pub fn want(config: &ShellConfig) {
     }
 }
 
-/// Find runtimes already running in this user's profiles and take them over.
-///
-/// **This is what "reopening the launcher reattaches" means for a launcher that
-/// was restarted.** A launcher whose window closed is still the same process
-/// holding the same link (ADR-031), so nothing is found here for it; a new
-/// process starts with no children and no links, and the runtime, which kept
-/// listening, is waiting. It is run once, off the GTK thread, because opening a
-/// link can take its two seconds. A runtime whose socket does not answer is left
-/// alone: it may be loading, and removing its directory would take its channel
-/// away.
+/// Take over runtimes already running in this user's profiles, for a restarted
+/// launcher (a closed window keeps the same process and link, ADR-031). Run
+/// once, off the GTK thread, since opening a link can take two seconds. A
+/// socket that does not answer is left alone: the runtime may be loading, and
+/// removing its directory would take its channel.
 pub fn adopt_running() {
     ensure_worker();
     let spawned = std::thread::Builder::new().name("cordial-adopt".into()).spawn(|| {
@@ -687,10 +669,9 @@ pub struct FileWatch {
     _monitor: gio::FileMonitor,
 }
 
-/// Call `on_settled` once after `path` has changed and things have gone quiet.
-///
-/// Must be called with the GLib main context that will run `on_settled`
-/// acquired by the calling thread (the GTK thread, in the shell).
+/// Call `on_settled` once after `path` has changed and gone quiet. The calling
+/// thread must have acquired the GLib main context that runs it (the GTK
+/// thread).
 pub fn watch_file(path: &Path, on_settled: impl Fn() + 'static) -> Result<FileWatch, String> {
     let name = path.file_name().ok_or("the config path has no file name")?.to_owned();
     let dir = path.parent().ok_or("the config path has no directory")?;
@@ -715,11 +696,9 @@ pub fn watch_file(path: &Path, on_settled: impl Fn() + 'static) -> Result<FileWa
             return;
         }
         // Trailing edge: each event pushes the read back. A generation counter
-        // rather than cancelling a timer, because a GLib timeout source must be
-        // `Send` and these handles are not; a future spawned on the
-        // thread-default context is not, and is also what keeps a test that
-        // spins its own context honest (`timeout_add_local_once` would attach
-        // to the process default instead).
+        // and a future on the thread-default context, because these handles are
+        // not `Send`, and `timeout_add_local_once` would attach to the process
+        // default, which a test spinning its own context does not run.
         let generation = latest.get().wrapping_add(1);
         latest.set(generation);
         let latest = Rc::clone(&latest);
@@ -741,10 +720,8 @@ pub fn start(config_path: &Path, current: &ShellConfig) -> Option<FileWatch> {
     // A runtime that outlived the launcher that started it is still listening.
     adopt_running();
     let path = config_path.to_path_buf();
-    // What the last successful read said, so an unchanged save (the shell
-    // rewrites the whole file for any row) sends nothing. The whole document and
-    // not just the live keys: a change to a next-launch key sends nothing either,
-    // but it is worth a line saying the running game will not take it yet.
+    // The last successful read, the whole document: an unchanged save sends
+    // nothing, and a `next-launch` change is worth a line in the log.
     let seen = Rc::new(RefCell::new(serde_json::to_value(current).unwrap_or(Value::Null)));
     let announced_bad = Rc::new(Cell::new(false));
     let watch_path = path.clone();

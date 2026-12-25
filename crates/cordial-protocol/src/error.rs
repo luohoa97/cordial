@@ -3,12 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// The closed set of error codes a reply can carry (spec section 5).
-///
-/// **Closed on purpose.** An enumeration a peer sends is checked against the
-/// set, and a value outside it is a protocol violation rather than a string to
-/// pass along; a peer that wants a new code needs a spec bump. The wire form is
-/// the lowercase snake-case word.
+/// The closed set of error codes a reply can carry (spec section 5), in
+/// snake_case on the wire. A value outside it is a protocol violation; a new code
+/// needs a spec bump.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Code {
