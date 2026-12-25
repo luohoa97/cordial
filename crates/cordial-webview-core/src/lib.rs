@@ -2,6 +2,7 @@
 //! rules.
 
 pub mod captcha;
+pub mod report;
 
 /// The title a web window shows. With `showDomainAsTitle` the host wins over the
 /// page's title, so a user in a payment flow sees who they are talking to.
