@@ -87,9 +87,15 @@ pub enum Kind {
     Unknown,
 }
 
+/// Endings that make a flag's value a list, such as `True;<place>;<place>`, in
+/// place of the one value its prefix promises.
+const LISTS: [&str; 4] = ["_PlaceFilter", "_UniverseFilter", "_DataCenterFilter", "_IXP"];
+
 pub fn kind_of(name: &str) -> Kind {
     let bare = name.strip_prefix('D').or_else(|| name.strip_prefix('S')).unwrap_or(name);
-    if bare.starts_with("FFlag") {
+    if bare.starts_with('F') && LISTS.iter().any(|ending| name.ends_with(ending)) {
+        Kind::Text
+    } else if bare.starts_with("FFlag") {
         Kind::Bool
     } else if bare.starts_with("FInt") {
         Kind::Int
