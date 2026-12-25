@@ -545,6 +545,9 @@ pub(crate) fn update_store_from(
 
 /// What follows a build landing in the store: the old slot follows the newest
 /// entry, and what nothing needs is collected. Both best effort and both said.
+///
+/// `version` itself is kept through this collection however old it is: somebody
+/// just asked for it, and a profile can only be pinned to it once it is here.
 fn after_filing(store: &crate::install::Store, version: &str, slot: &Path) {
     // Only a slot that is absent or already a link is free to be pointed: a real
     // directory is somebody's engine (the override's, `just client`'s).
@@ -563,7 +566,9 @@ fn after_filing(store: &crate::install::Store, version: &str, slot: &Path) {
             }
         }
     }
-    let dropped = crate::store::gc_in(&store.root, &(store.protect)(), crate::store::SPARE);
+    let mut keep = (store.protect)();
+    keep.push(version.to_string());
+    let dropped = crate::store::gc_in(&store.root, &keep, crate::store::SPARE);
     if !dropped.is_empty() {
         tracing::info!(target: "update", "filed Roblox {version}; removed builds nothing uses: {}", dropped.join(", "));
     }
@@ -692,6 +697,23 @@ mod tests {
         assert_eq!(left, ["2.742.0.9", "2.740.0.5", "2.736.0.1408", "2.700.0.1"]);
         assert_eq!(crate::store::current_in(&root, &slot).as_deref(), Some("2.742.0.9"));
         drop(running);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An import may be older than every build already kept. Reporting it as
+    /// installed and collecting it in the same call leaves nothing to pin.
+    #[test]
+    fn the_build_just_filed_is_not_collected_for_being_old() {
+        let dir = std::env::temp_dir().join(format!("cordial-after-filing-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("builds");
+        for v in ["2.742.0.9", "2.740.0.5", "2.736.0.1408", "2.700.0.1"] {
+            kept_entry(&root, v);
+        }
+        after_filing(&crate::install::Store { root: root.clone(), protect: Vec::new }, "2.700.0.1", &dir.join("slot"));
+        let left: Vec<String> = crate::store::list_in(&root).into_iter().map(|e| e.version).collect();
+        // Newest, the spare and the one just filed; 2.736 is still collected.
+        assert_eq!(left, ["2.742.0.9", "2.740.0.5", "2.700.0.1"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
