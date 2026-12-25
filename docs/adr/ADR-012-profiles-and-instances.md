@@ -337,6 +337,29 @@ writes. A keyring that is locked or absent is neither read nor emptied.
 means signed out: nothing falls back past it, and the next launch that reaches
 the keyring removes the item and then the file.
 
+**A signed-out jar does not replace a login.** The engine's jar holds cookies
+while signed out too, so a launch with the keyring locked writes a `cookies`
+file, and adopting it used to overwrite the signed-in item. A file without
+`.ROBLOSECURITY` is now discarded when the item has one. A sign-out still wins:
+a save that would take the session out of the file writes the empty marker
+instead, and later signed-out saves keep it. No sign-out notification is needed,
+and none has been seen to fire. When one does arrive, the marker is left if
+somebody was signed in, with or without a file, and not for a signed-out jar
+alone. A save into the keyring has no such guard,
+because without a notification that write is all that records the sign-out.
+
+**Deleting a profile with the keyring unreachable**, or one that stops answering
+part-way, still deletes it and leaves a
+`.<name>.signed-out-<kind>` file beside the profiles. A new profile of that name
+turns it into the marker above. A directory removed by hand leaves none, and its
+items are picked up again. With the keyring open, deletion also removes the
+engine's secure values for the profile. A locked deletion leaves them, and
+nothing is owed for them.
+
+**A file a failed adoption left** would be adopted over a later save, so a save
+into the keyring removes it once the item reads back, and otherwise writes the
+newer body into it. A file holding a session is left alone by a signed-out save.
+
 **Keyed by the profile's full path, not its name.** Every agent and every test
 in this repository is told to run under its own `XDG_DATA_HOME`, and every one
 of those roots contains a profile called `default`. Keying on the name would let

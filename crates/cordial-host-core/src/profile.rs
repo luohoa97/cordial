@@ -839,9 +839,10 @@ impl std::fmt::Display for RemoveError {
 ///
 /// The sign-in is erased first, from the keyring too: entries are keyed by the
 /// profile's directory (`secrets::attributes`), so a token left behind would be
-/// inherited by a later profile at the same path. If an erase fails, nothing is
-/// deleted. A keyring that cannot be reached does not stop the deletion and is
-/// reported in [`Removed`].
+/// inherited by a later profile at the same path. If a file cannot be destroyed,
+/// nothing is deleted. A keyring that cannot be reached, or stops answering,
+/// does not stop the deletion: it is reported in [`Removed`], and the next
+/// profile of this name starts signed out.
 ///
 /// Refused while the profile is held. The directory is renamed aside before
 /// removal, so an interrupted deletion leaves no half-profile under the old
@@ -850,27 +851,47 @@ impl std::fmt::Display for RemoveError {
 ///
 /// Adapted from DamnShabu/stacked's `remove_profile` (GPL-3.0-or-later).
 pub fn remove(name: &str) -> Result<Removed, RemoveError> {
-    remove_with(name, || match crate::secrets::usable() {
+    let pick = || match crate::secrets::usable() {
         Ok(()) => (crate::secrets::Store::Keyring, None),
         Err(why) => (crate::secrets::Store::File, Some(why)),
-    })
+    };
+    remove_with(name, pick, &crate::secrets::service)
 }
 
-/// [`remove`] with the choice of secret store made by the caller, so the file
-/// branch is testable without a session bus.
-pub fn remove_with(
+/// [`remove`] with the choice of secret store and the keyring given by the
+/// caller, so it is testable without a session bus.
+fn remove_with(
     name: &str,
     pick_store: impl FnOnce() -> (crate::secrets::Store, Option<String>),
+    ask: &dyn Fn(crate::secrets::Ask) -> crate::secrets::Answer,
 ) -> Result<Removed, RemoveError> {
     if !list().iter().any(|n| n == name) {
         return Err(RemoveError::Missing);
     }
     let claim = acquire(name).map_err(RemoveError::Claim)?;
     let dir = claim.profile_dir().to_path_buf();
-    let (store, keyring_unreached) = pick_store();
-    for kind in [crate::secrets::Kind::Cookies, crate::secrets::Kind::Identity] {
-        crate::secrets::erase(store, &dir, kind)
+    let (store, mut keyring_unreached) = pick_store();
+    let kinds = [crate::secrets::Kind::Cookies, crate::secrets::Kind::Identity];
+    // The files first and on their own, so that a failure after this is the
+    // keyring's.
+    for kind in kinds {
+        crate::secrets::erase_with(crate::secrets::Store::File, &dir, kind, ask)
             .map_err(|e| RemoveError::Erase(format!("could not erase the saved {}: {e}", kind.name())))?;
+    }
+    if store == crate::secrets::Store::Keyring {
+        keyring_unreached = kinds
+            .iter()
+            .try_for_each(|&kind| crate::secrets::erase_with(store, &dir, kind, ask))
+            .map_err(|e| e.to_string())
+            // Keyed by the path too.
+            .and_then(|()| crate::secrets::erase_engine_values(&dir, ask))
+            .err();
+    }
+    if keyring_unreached.is_some() {
+        for kind in kinds {
+            crate::secrets::owe_sign_out(&dir, kind)
+                .map_err(|e| RemoveError::Delete(format!("could not record the sign-out: {e}")))?;
+        }
     }
     // Outside the profile, and it shows what was played on it.
     if let Err(e) = crate::play_history::clear(&dir) {
@@ -1029,6 +1050,11 @@ mod tests {
         (crate::secrets::Store::File, None)
     }
 
+    /// The file store's deletion, which must not ask the keyring anything.
+    fn silent(_: crate::secrets::Ask) -> crate::secrets::Answer {
+        unreachable!("the file store must not touch the keyring")
+    }
+
     #[test]
     fn deleting_a_profile_removes_its_directory_and_its_saved_sign_in() {
         let (root, _g) = scratch("remove");
@@ -1045,7 +1071,7 @@ mod tests {
             std::fs::write(character.join("avatar"), "who").unwrap();
         }
 
-        assert_eq!(remove_with("gone", file_store).unwrap(), Removed::default());
+        assert_eq!(remove_with("gone", file_store, &silent).unwrap(), Removed::default());
 
         assert!(!dir.exists(), "the directory must be gone");
         assert_eq!(characters.map(|c| c.exists()), [false, true], "and its character in the cache");
@@ -1058,7 +1084,7 @@ mod tests {
         let (_root, _g) = scratch("remove-busy");
         let running = acquire("live").unwrap();
         std::fs::write(dir("live").unwrap().join("cookies"), "session").unwrap();
-        assert!(matches!(remove_with("live", file_store), Err(RemoveError::Claim(Error::Busy(..)))));
+        assert!(matches!(remove_with("live", file_store, &silent), Err(RemoveError::Claim(Error::Busy(..)))));
         assert!(dir("live").unwrap().join("cookies").is_file(), "a refused deletion must delete nothing");
         drop(running);
     }
@@ -1066,7 +1092,7 @@ mod tests {
     #[test]
     fn a_profile_that_does_not_exist_is_missing_and_is_not_created() {
         let (_root, _g) = scratch("remove-missing");
-        assert!(matches!(remove_with("nothing", file_store), Err(RemoveError::Missing)));
+        assert!(matches!(remove_with("nothing", file_store, &silent), Err(RemoveError::Missing)));
         assert!(list().is_empty(), "asking to delete must not create it");
     }
 
@@ -1076,9 +1102,100 @@ mod tests {
         let (root, _g) = scratch("remove-leftover");
         create("again");
         std::fs::create_dir_all(root.join(".again.removing/data")).unwrap();
-        remove_with("again", file_store).unwrap();
+        remove_with("again", file_store, &silent).unwrap();
         assert!(!root.join(".again.removing").exists());
         assert!(!list().contains(&"again".to_string()));
+    }
+
+    /// The item is keyed by the path, so a new profile of the same name is
+    /// asking the keyring for the deleted one's.
+    #[test]
+    fn a_profile_deleted_with_the_keyring_locked_does_not_hand_its_login_on() {
+        use crate::secrets::{Ask, Kind, Store};
+        let (_root, _g) = scratch("remove-locked");
+        create("again");
+        let locked = || (Store::File, Some("locked".to_string()));
+        assert!(remove_with("again", locked, &silent).unwrap().keyring_unreached.is_some());
+        create("again");
+        let dir = dir("again").unwrap();
+
+        // The next launch, unlocked, with the old items still there.
+        let removed = std::cell::Cell::new(0);
+        let keyring = |request| match request {
+            Ask::Read(_) => Ok(Some("the old login".to_string())),
+            Ask::Remove(_) => {
+                removed.set(removed.get() + 1);
+                Ok(None)
+            }
+            _ => Ok(None),
+        };
+        for kind in [Kind::Identity, Kind::Cookies] {
+            assert_eq!(crate::secrets::load_with(Store::Keyring, &dir, kind, &keyring), None);
+        }
+        assert_eq!(removed.get(), 2, "and the items go");
+        assert!(!dir.join("cookies").exists() && !dir.join("identity").exists());
+    }
+
+    #[test]
+    fn a_keyring_that_stops_answering_does_not_stop_the_deletion() {
+        use crate::secrets::{Ask, Kind, Store};
+        let (_root, _g) = scratch("remove-wedged");
+        create("gone");
+        let dir = dir("gone").unwrap();
+        let answering = || (Store::Keyring, None);
+        let removed = remove_with("gone", answering, &|_| Err("it did not answer".to_string())).unwrap();
+        assert_eq!(removed.keyring_unreached.as_deref(), Some("it did not answer"));
+        assert!(!dir.exists());
+
+        // And the sign-out is owed to the next profile of that name.
+        create("gone");
+        let old = |request| match request {
+            Ask::Read(_) => Ok(Some("the old login".to_string())),
+            _ => Ok(None),
+        };
+        assert_eq!(crate::secrets::load_with(Store::Keyring, &dir, Kind::Identity, &old), None);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_destroyed_still_stops_the_deletion() {
+        let (_root, _g) = scratch("remove-stuck");
+        create("stuck");
+        // A directory where the file goes, which cannot be overwritten.
+        let dir = dir("stuck").unwrap();
+        std::fs::create_dir(dir.join("cookies")).unwrap();
+        let answering = || (crate::secrets::Store::Keyring, None);
+        let removed = remove_with("stuck", answering, &|_| Ok(None));
+        assert!(matches!(removed, Err(RemoveError::Erase(_))));
+        assert!(dir.exists());
+    }
+
+    #[test]
+    fn deleting_a_profile_takes_its_engine_values_and_no_other_profiles() {
+        use crate::secrets::{Ask, Store, LOCAL_STORAGE_SCHEMA};
+        let (_root, _g) = scratch("remove-values");
+        // One path begins with the whole of the other.
+        create("p");
+        create("p2");
+        let value = |name: &str| {
+            std::collections::HashMap::from([
+                ("xdg:schema".to_string(), LOCAL_STORAGE_SCHEMA.to_string()),
+                ("application".to_string(), "cordial".to_string()),
+                ("profile".to_string(), dir(name).unwrap().display().to_string()),
+                ("user".to_string(), "1".to_string()),
+                ("key".to_string(), "K".to_string()),
+            ])
+        };
+        let items = std::cell::RefCell::new(vec![value("p"), value("p2")]);
+        // A search matches items that have every attribute asked for, exactly.
+        let keyring = |request| {
+            if let Ask::Remove(wanted) = request {
+                items.borrow_mut().retain(|item| !wanted.iter().all(|(k, v)| item.get(k) == Some(v)));
+            }
+            Ok(None)
+        };
+        let removed = remove_with("p", || (Store::Keyring, None), &keyring).unwrap();
+        assert_eq!(removed, Removed::default());
+        assert_eq!(*items.borrow(), [value("p2")]);
     }
 
     /// **Needs a session bus and a Secret Service**, and writes one entry
