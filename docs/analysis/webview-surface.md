@@ -269,6 +269,14 @@ WebKitGTK's cookie jar must be non-persistent, or persisted no less carefully
 than the engine's own. `WebKitWebsiteDataManager` defaults to ephemeral when
 constructed without a base directory, which is the right default here.
 
+Cordial copies four cookies into each web window: `.ROBLOSECURITY`, and the three
+that name the device rather than the account (`RBXEventTrackerV2`, `GuestData`,
+`RBXAppDeviceIdentifier`). Until 2026-12-25 it copied only the first. On a
+signed-out `/login` the page then made its own tracker and guest ids, different
+from the engine's; seeded, all three matched the engine's and still did ten
+seconds later. **This did not cure the "press and hold" check**, which failed
+once with the three cookies in place.
+
 ## 5. What WebKitGTK answers directly, and what it does not
 
 Assessed against the WebKitGTK 6.0 API. Marked **INFERRED** throughout: none of
@@ -598,8 +606,9 @@ both give their web views the Android shape whatever they tell the engine
 * Which module and function the challenge page calls. The hybrid object lists
   `Game`, `Social`, `Chat`, `Input`, `RealTime`, `Navigation`, `Push`,
   `Overlay`, `Localization` and `AdConsent`; none is named for a challenge.
-* That the window needs none of the engine's cookies. Its jar holds the
-  session cookie only, and holds nothing before sign-in.
+* Which of the engine's other cookies the window needs. It gets the session
+  cookie and, since 2026-12-25, the three device cookies (section 4), which it
+  has before sign-in too.
 * That the Join hook still works under the Android shape, which is why only
   the windows that need the bridge get it. See
   [ADR-063](../adr/ADR-063-sign-in-challenge-windows-get-the-native-bridge.md).

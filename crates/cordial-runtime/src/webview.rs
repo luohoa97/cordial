@@ -310,29 +310,62 @@ pub fn extract_roblosecurity(jar: &str) -> Result<String, &'static str> {
     Err("no .ROBLOSECURITY pair in this jar")
 }
 
-/// The signed-in session's `.ROBLOSECURITY` for the profile at `dir`. `None` if
-/// signed out or unreadable; the window then opens without a session.
+/// The engine's cookies that name this device rather than the account, with
+/// whether the page's own script must not see them. `document.cookie` lists the
+/// first two on roblox.com; the third was never seen there, so it is kept from
+/// script.
+const DEVICE_COOKIES: [(&str, bool); 3] =
+    [("RBXEventTrackerV2", false), ("GuestData", false), ("RBXAppDeviceIdentifier", true)];
+
+/// The [`DEVICE_COOKIES`] in one jar, as name, value and `HttpOnly`.
+///
+/// Android copies the engine's cookies into its WebView, signed out as well
+/// (`OnSetCookieHandlerImpl: Updated WebViewCookieHandler` in `docs/traces/`).
+/// Without them the page makes up a second device identity, so a security check
+/// is answered by a different device from the one the engine signs in as. The
+/// character check is [`extract_roblosecurity`]'s, plus a space: Roblox puts one
+/// in two of the three (`CreateDate=<date> <time>`), and it cannot end a header.
+pub fn extract_device_cookies(jar: &str) -> Vec<(&'static str, String, bool)> {
+    let pairs: Vec<(&str, &str)> = jar.split(';').filter_map(|pair| pair.trim().split_once('=')).collect();
+    DEVICE_COOKIES
+        .iter()
+        .filter_map(|&(name, http_only)| {
+            let (_, value) = pairs.iter().find(|(n, _)| *n == name)?;
+            let usable = !value.is_empty()
+                && value.len() <= MAX_ROBLOSECURITY_COOKIE_BYTES
+                && value.bytes().all(|b| b == b' ' || is_cookie_octet(b));
+            usable.then(|| (name, value.to_string(), http_only))
+        })
+        .collect()
+}
+
+/// The signed-in session's `.ROBLOSECURITY` for the profile at `dir`, `None` if
+/// signed out or unreadable, and [`extract_device_cookies`] beside it. One call,
+/// because each read of the store can be a Secret Service round trip.
 ///
 /// Not called from [`on_open_window`]: nothing establishes that the engine's
 /// publishing thread may block on a Secret Service round trip (up to five
 /// seconds).
 ///
 /// Never logs the value, only [`extract_roblosecurity`]'s fixed error strings.
-pub fn roblox_session_cookie(dir: &std::path::Path) -> Option<String> {
+pub fn roblox_cookies(dir: &std::path::Path) -> (Option<String>, Vec<(&'static str, String, bool)>) {
     let jars = crate::cookies::load(dir);
-    let (_, jar) = jars.iter().find(|(host, _)| host == "roblox.com" || host == ".roblox.com")?;
-    match extract_roblosecurity(jar.expose()) {
+    let Some((_, jar)) = jars.iter().find(|(host, _)| host == "roblox.com" || host == ".roblox.com") else {
+        return (None, Vec::new());
+    };
+    let session = match extract_roblosecurity(jar.expose()) {
         Ok(value) => Some(value),
         Err(reason) => {
             tracing::warn!(target: "webview", "stored session is unusable for the web window: {reason}");
             None
         }
-    }
+    };
+    (session, extract_device_cookies(jar.expose()))
 }
 
 /// What presents a parsed request as a window. `bin/load/`'s
 /// `install_webview_presenter` installs one after [`arm`]: it marshals onto the
-/// GTK thread, fetches the cookie with [`roblox_session_cookie`] and calls
+/// GTK thread, fetches the cookies with [`roblox_cookies`] and calls
 /// `cordial_window::webview::open`.
 type Presenter = dyn Fn(OpenWindowRequest) + Send + Sync;
 static PRESENTER: OnceLock<std::sync::Arc<Presenter>> = OnceLock::new();
@@ -1181,7 +1214,7 @@ pub fn connected() -> Option<bool> {
 #[cfg(feature = "webview")]
 pub fn to_shell_request(
     request: &OpenWindowRequest,
-    roblox_session_cookie: Option<String>,
+    (roblox_session_cookie, device_cookies): (Option<String>, Vec<(&'static str, String, bool)>),
     theme: &'static str,
 ) -> cordial_window::webview::WindowRequest {
     cordial_window::webview::WindowRequest {
@@ -1191,6 +1224,7 @@ pub fn to_shell_request(
         show_domain_as_title: request.show_domain_as_title,
         back_button_visible: request.back_button_visible,
         roblox_session_cookie,
+        device_cookies,
         theme: Some(theme),
         // The same identity `setWebviewUserAgent` gives the engine, except that
         // a window needing the native bridge gets the Android hybrid shape.
@@ -1415,6 +1449,27 @@ mod tests {
     fn an_oversized_roblosecurity_value_is_refused() {
         let huge = "a".repeat(MAX_ROBLOSECURITY_COOKIE_BYTES + 1);
         assert!(extract_roblosecurity(&format!(".ROBLOSECURITY={huge}")).is_err());
+    }
+
+    /// A signed-out jar as the store holds it, with stand-in values.
+    #[test]
+    fn the_device_cookies_are_taken_and_nothing_else_is() {
+        let jar = "RBXEventTrackerV2=CreateDate=1/2/2026 3:04:05&browserid=7; GuestData=UserID=-5; \
+                   RBXAppDeviceIdentifier=AppDeviceIdentifier=x; .ROBLOSECURITY=secret; other=1";
+        assert_eq!(
+            extract_device_cookies(jar),
+            [
+                ("RBXEventTrackerV2", "CreateDate=1/2/2026 3:04:05&browserid=7".to_string(), false),
+                ("GuestData", "UserID=-5".to_string(), false),
+                ("RBXAppDeviceIdentifier", "AppDeviceIdentifier=x".to_string(), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_device_cookie_that_is_missing_empty_or_unsafe_is_left_out() {
+        assert!(extract_device_cookies("").is_empty());
+        assert!(extract_device_cookies("GuestData=; RBXEventTrackerV2=a\nb; XGuestData=1").is_empty());
     }
 
     /// The only test that touches `PRESENTER`, so it needs no lock.

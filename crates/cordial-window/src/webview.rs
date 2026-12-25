@@ -244,6 +244,10 @@ pub struct WindowRequest {
     /// value (`cordial_runtime::webview::extract_roblosecurity`) before it can reach a
     /// `Set-Cookie` header.
     pub roblox_session_cookie: Option<String>,
+    /// Name, value and `HttpOnly` of the engine's cookies that name this device, so
+    /// the page does not make up its own
+    /// (`cordial_runtime::webview::extract_device_cookies`).
+    pub device_cookies: Vec<(&'static str, String, bool)>,
     /// `dark`, `light` or `system`, for the site's own `RBXThemeOverride`
     /// cookie. The site otherwise keeps its theme in local storage, which this
     /// window starts without, so every page opened light whatever Roblox used.
@@ -284,6 +288,19 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
             cookie_manager.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, |result| {
                 if let Err(e) = result {
                     tracing::warn!(target: "webview", "could not seed the session cookie: {e}");
+                }
+            });
+        }
+    }
+
+    if let Some(cookies) = network_session.cookie_manager() {
+        for &(name, ref value, http_only) in &request.device_cookies {
+            let mut cookie = webkit6::soup::Cookie::new(name, value, ".roblox.com", "/", -1);
+            cookie.set_secure(true);
+            cookie.set_http_only(http_only);
+            cookies.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, move |result| {
+                if let Err(e) = result {
+                    tracing::warn!(target: "webview", "could not seed the {name} cookie: {e}");
                 }
             });
         }
@@ -1771,6 +1788,7 @@ mod tests {
         // The conservative default for a session, too: open signed out
         // rather than guess at a cookie nobody supplied.
         assert!(r.roblox_session_cookie.is_none());
+        assert!(r.device_cookies.is_empty());
         // Same reasoning: no invented User-Agent, only one actually computed
         // and threaded through by the caller.
         assert!(r.user_agent.is_none());
