@@ -10,10 +10,31 @@ struct Endpoints<'a> {
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 pub struct AccountId(pub std::num::NonZeroU64);
 
+/// Somebody Roblox says is signed in. The names are empty in an answer without them.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct User {
+    pub(super) id: AccountId,
+    #[serde(default)]
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) display_name: String,
+}
+
+/// What a ticket was good for.
+pub(super) struct Redeemed {
+    pub(super) session: SessionCookie,
+    pub(super) user: User,
+}
+
 #[derive(PartialEq, Eq)]
 pub(super) struct SessionCookie(String);
 
 impl SessionCookie {
+    pub(super) fn value(&self) -> &str {
+        self.0.strip_prefix(".ROBLOSECURITY=").unwrap_or_default()
+    }
+
     pub(super) fn from_value(value: &str) -> Option<Self> {
         (!value.is_empty() && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte) && !b"\",;\\".contains(&byte)))
             .then(|| Self(format!(".ROBLOSECURITY={value}")))
@@ -24,8 +45,8 @@ impl SessionCookie {
     }
 }
 
-pub(super) fn lookup(ticket: &LaunchTicket) -> Option<AccountId> {
-    lookup_at(
+pub(super) fn redeem(ticket: &LaunchTicket) -> Option<Redeemed> {
+    redeem_at(
         ticket,
         &Endpoints {
             redeem: "https://auth.roblox.com/v1/authentication-ticket/redeem",
@@ -34,7 +55,7 @@ pub(super) fn lookup(ticket: &LaunchTicket) -> Option<AccountId> {
     )
 }
 
-fn lookup_at(ticket: &LaunchTicket, endpoints: &Endpoints<'_>) -> Option<AccountId> {
+fn redeem_at(ticket: &LaunchTicket, endpoints: &Endpoints<'_>) -> Option<Redeemed> {
     let agent = agent();
     let body = serde_json::to_vec(&serde_json::json!({"authenticationTicket": ticket.secret})).ok()?;
     let response = agent
@@ -50,11 +71,12 @@ fn lookup_at(ticket: &LaunchTicket, endpoints: &Endpoints<'_>) -> Option<Account
         let pair = header.to_str().ok()?.split(';').next()?.trim();
         SessionCookie::from_pair(pair)
     });
-    let cookie = sessions.next()?;
+    let session = sessions.next()?;
     if sessions.next().is_some() {
         return None;
     }
-    authenticated_with_agent(&agent, &cookie, endpoints.authenticated)
+    let user = authenticated_with_agent(&agent, &session, endpoints.authenticated)?;
+    Some(Redeemed { session, user })
 }
 
 pub(super) fn authenticated(cookie: &SessionCookie) -> Option<AccountId> {
@@ -62,22 +84,18 @@ pub(super) fn authenticated(cookie: &SessionCookie) -> Option<AccountId> {
 }
 
 pub(super) fn authenticated_at(cookie: &SessionCookie, endpoint: &str) -> Option<AccountId> {
-    authenticated_with_agent(&agent(), cookie, endpoint)
+    authenticated_with_agent(&agent(), cookie, endpoint).map(|user| user.id)
 }
 
-fn authenticated_with_agent(agent: &ureq::Agent, cookie: &SessionCookie, endpoint: &str) -> Option<AccountId> {
+fn authenticated_with_agent(agent: &ureq::Agent, cookie: &SessionCookie, endpoint: &str) -> Option<User> {
     // Redirects are disabled: a response may not choose where this credential
     // is sent. Neither the cookie nor the response body is logged.
     let mut response = agent.get(endpoint).header("Cookie", &cookie.0).call().ok()?;
     if !response.status().is_success() {
         return None;
     }
-    #[derive(serde::Deserialize)]
-    struct AuthenticatedUser {
-        id: AccountId,
-    }
     let text = response.body_mut().with_config().limit(16 * 1024).read_to_string().ok()?;
-    serde_json::from_str::<AuthenticatedUser>(&text).ok().map(|user| user.id)
+    serde_json::from_str(&text).ok()
 }
 
 /// Whether this account can play a game, in Roblox's own word.

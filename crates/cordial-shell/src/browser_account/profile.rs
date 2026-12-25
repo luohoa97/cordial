@@ -23,6 +23,14 @@ pub(crate) struct ProfileMatch {
 }
 
 impl ProfileMatch {
+    /// What this profile holds now, or `None` unless both halves are there.
+    pub(crate) fn read(name: &str, profile_dir: &Path, store: Store) -> Option<ProfileMatch> {
+        let read = |kind, max_bytes| secrets::snapshot(SnapshotRequest { store, profile_dir, kind, max_bytes });
+        let identity = read(Kind::Identity, MAX_IDENTITY_BYTES)?;
+        let cookies = read(Kind::Cookies, MAX_COOKIE_BYTES)?;
+        Some(ProfileMatch { name: name.to_string(), store, identity, cookies })
+    }
+
     pub(crate) fn name(&self) -> &str {
         &self.name
     }
@@ -132,26 +140,6 @@ pub(super) fn account(profile_dir: &Path, store: Store) -> Option<AccountId> {
 pub(super) fn session(profile_dir: &Path, store: Store) -> Option<SessionCookie> {
     let kind = Kind::Cookies;
     session_from_store(&secrets::snapshot(SnapshotRequest { store, profile_dir, kind, max_bytes: MAX_COOKIE_BYTES })?)
-}
-
-#[cfg(test)]
-pub(crate) fn snapshot_for_test(name: &str, profile_dir: &Path, store: Store) -> Option<ProfileMatch> {
-    Some(ProfileMatch {
-        name: name.to_string(),
-        store,
-        identity: secrets::snapshot(SnapshotRequest {
-            store,
-            profile_dir,
-            kind: Kind::Identity,
-            max_bytes: MAX_IDENTITY_BYTES,
-        })?,
-        cookies: secrets::snapshot(SnapshotRequest {
-            store,
-            profile_dir,
-            kind: Kind::Cookies,
-            max_bytes: MAX_COOKIE_BYTES,
-        })?,
-    })
 }
 
 fn session_from_store(bytes: &[u8]) -> Option<SessionCookie> {

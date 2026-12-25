@@ -34,6 +34,7 @@ use cordial_shell::profile;
 use cordial_shell::refresh_watch;
 
 mod browser_join;
+mod browser_sign_in;
 
 #[cfg(test)]
 #[path = "window/browser_lifecycle_tests.rs"]
