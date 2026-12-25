@@ -1,12 +1,9 @@
-//! Where an index's bytes come from, abstracted so a local checkout and a future HTTPS fetch
-//! look the same to readers.
+//! Where an index's bytes come from, so a local checkout and a future HTTPS fetch look the same
+//! to readers.
 //!
-//! [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md) settles the index
-//! format but not who hosts one. [`IndexSource`] is two calls, the index document and one
-//! entry's archive, and `cordial-plugins` adds no HTTP client, which would mean choosing a
-//! transport for an unnamed host. [`LocalFileSource`] is real use, not a stub: a `git clone` of
-//! an index pointed at directly. It also makes every [`crate::marketplace`] refusal testable
-//! without a network.
+//! [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md) does not say who hosts
+//! an index, so this crate adds no HTTP client. [`LocalFileSource`] is real use, not a stub: a
+//! `git clone` of an index pointed at directly.
 
 use crate::registry::Entry;
 use std::fmt;
@@ -18,10 +15,8 @@ pub enum Refusal {
     /// Read the thing, but something about the filesystem or transport
     /// itself failed — not "it is not there", which is [`Refusal::NotFound`].
     Io(String),
-    /// The index, the signature, or an archive is simply not present at this
-    /// source. Distinct from `Io` because a missing `index.json.minisig` is
-    /// routine — plenty of sources will have none — while other failures are
-    /// not.
+    /// The index, signature or archive is not there. Apart from `Io` because a missing
+    /// `index.json.minisig` is routine.
     NotFound(String),
     /// What was asked for could not even be turned into a request — an entry
     /// whose `url` has no usable file name, for instance.
@@ -40,58 +35,34 @@ impl fmt::Display for Refusal {
 
 /// An index document exactly as a source handed it over.
 ///
-/// `json` is the raw text, unmodified — [`crate::sign::verify`] hashes these
-/// exact bytes, so nothing here may re-encode or reformat them, and a source
-/// implementation must not either. `signature` is the detached minisign
-/// signature text beside it, when the source has one; `None` is not itself a
-/// refusal; see the module note on [`IndexSource::fetch_index`].
+/// [`crate::sign::verify`] hashes these exact bytes of `json`, so no source may re-encode or
+/// reformat them. `signature` is the detached minisign text, when there is one.
 #[derive(Debug, Clone)]
 pub struct Fetched {
     pub json: String,
     pub signature: Option<String>,
 }
 
-/// Where an index, and the archives it lists, can be fetched from.
-///
-/// Nothing here does listing, search, or authentication — those are shaped by
-/// whichever host eventually exists, and are not this project's to guess at.
-/// What every future source needs, an HTTPS one included, is exactly these
-/// two calls.
+/// Where an index, and the archives it lists, can be fetched from. No listing, search or
+/// authentication: those depend on a host that does not exist yet.
 pub trait IndexSource: fmt::Debug {
-    /// A short, human-readable name for this source, for a UI to show beside
-    /// what it lists. ADR-014 is explicit that a marketplace UI must not let
-    /// a listing read as an endorsement; saying *where* a plugin's index
-    /// entry came from is part of that, and a source with no name at all
-    /// invites skipping past the question.
+    /// A short name for this source, shown beside what it lists: a listing must not read as an
+    /// endorsement (ADR-014).
     fn describe(&self) -> String;
 
-    /// The index document, and its detached signature if one exists here.
-    ///
-    /// A source with no signature is not itself a refusal — [`LocalFileSource`]
-    /// happily returns `signature: None` for a directory with no
-    /// `index.json.minisig`. What an absent signature means for trust is a
-    /// decision for whoever opens the index against a key
-    /// ([`crate::marketplace::open`]), not for the source.
+    /// The index document, and its detached signature if one exists. A missing signature is not a
+    /// refusal here; whoever opens the index against a key decides
+    /// ([`crate::marketplace::open`]).
     fn fetch_index(&self) -> Result<Fetched, Refusal>;
 
-    /// The bytes of `entry`'s distribution archive.
-    ///
-    /// Never trusted on its own: [`crate::unpack::install`] checks the result
-    /// against `entry.hash` before anything is decompressed, exactly as it
-    /// would for a download ADR-014 actually specifies. A source
-    /// implementation has nothing extra to prove here — it only has to hand
-    /// the bytes over.
+    /// The bytes of `entry`'s distribution archive. Never trusted on their own:
+    /// [`crate::unpack::install`] checks them against `entry.hash` before decompressing.
     fn fetch_archive(&self, entry: &Entry) -> Result<Vec<u8>, Refusal>;
 }
 
-/// A directory on disk holding `index.json`, an optional
-/// `index.json.minisig` beside it, and an `archives/` subdirectory holding
-/// each entry's `.tar.zst` under the file name its `url` ends in.
-///
-/// Not a mock standing in for a future HTTPS source — see the module note.
-/// It works fully offline and today, and is what a user who has `git clone`d
-/// a tap, or been handed a directory by someone they trust, points Cordial
-/// at.
+/// A directory holding `index.json`, an optional `index.json.minisig`, and `archives/` with each
+/// entry's `.tar.zst` under the file name its `url` ends in. Works offline, for a cloned tap or a
+/// directory from someone the user trusts.
 #[derive(Debug, Clone)]
 pub struct LocalFileSource {
     root: PathBuf,
@@ -106,14 +77,9 @@ impl LocalFileSource {
         &self.root
     }
 
-    /// Where `entry`'s archive would live in this directory.
-    ///
-    /// Only the file name is ever taken out of `entry.url`, and only after
-    /// this check — the same posture [`crate::unpack::extract_into`] takes
-    /// with a path found inside an archive, applied here to a path built from
-    /// a URL instead. A crafted `url` containing `..` or an embedded `/`
-    /// cannot walk the result anywhere outside `archives/`, because nothing
-    /// but the trailing segment is ever read from it.
+    /// Where `entry`'s archive would live here. **Only the last segment of `entry.url` is used**,
+    /// and checked, so a crafted `..` or `/` cannot leave `archives/` (as
+    /// [`crate::unpack::extract_into`] does for paths inside archives).
     fn archive_path(&self, entry: &Entry) -> Result<PathBuf, Refusal> {
         let name = entry.url.rsplit('/').next().unwrap_or("");
         if name.is_empty() || name == "." || name == ".." || name.contains('/') {
@@ -151,19 +117,13 @@ impl IndexSource for LocalFileSource {
 mod tests {
     use super::*;
     use crate::registry::{ContentHash, Index};
-
-    fn tmp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-source-test-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::scratch;
 
     const ONE_ENTRY: &str = r#"{"format":1,"plugins":[{"id":"p","version":"1.0.0","capabilities":[],"dependencies":{},"url":"https://example.invalid/p-1.0.0.tar.zst","hash":"sha256:0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8"}]}"#;
 
     #[test]
     fn a_local_source_reads_its_index_and_reports_no_signature_when_there_is_none() {
-        let dir = tmp("index-only");
+        let dir = scratch("index-only");
         std::fs::write(dir.join("index.json"), ONE_ENTRY).unwrap();
         let source = LocalFileSource::new(&dir);
         let fetched = source.fetch_index().unwrap();
@@ -174,7 +134,7 @@ mod tests {
 
     #[test]
     fn a_local_source_reads_a_signature_beside_the_index_when_one_exists() {
-        let dir = tmp("index-and-sig");
+        let dir = scratch("index-and-sig");
         std::fs::write(dir.join("index.json"), ONE_ENTRY).unwrap();
         std::fs::write(dir.join("index.json.minisig"), "untrusted comment: x\nAAAA\ntrusted comment: y\nBBBB\n")
             .unwrap();
@@ -185,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_missing_index_is_reported_as_not_found_rather_than_a_bare_io_error() {
-        let dir = tmp("missing");
+        let dir = scratch("missing");
         let e = LocalFileSource::new(&dir).fetch_index().unwrap_err();
         assert!(matches!(e, Refusal::NotFound(_)), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -193,7 +153,7 @@ mod tests {
 
     #[test]
     fn an_archive_is_looked_up_by_the_file_name_the_url_ends_in() {
-        let dir = tmp("archive");
+        let dir = scratch("archive");
         std::fs::create_dir_all(dir.join("archives")).unwrap();
         std::fs::write(dir.join("archives/p-1.0.0.tar.zst"), b"pretend archive bytes").unwrap();
         let index = Index::parse_unverified(ONE_ENTRY).unwrap();
@@ -205,12 +165,10 @@ mod tests {
 
     #[test]
     fn a_url_engineered_to_escape_the_archives_directory_is_refused_not_followed() {
-        let dir = tmp("escape");
+        let dir = scratch("escape");
         std::fs::create_dir_all(&dir).unwrap();
-        // Built by hand rather than through `Index::parse_unverified`, which
-        // already refuses a non-https url; this proves the source's own
-        // defence holds even if that earlier check were ever weakened or
-        // bypassed by a different caller.
+        // Built by hand, since `Index::parse_unverified` already refuses non-https: the source's
+        // own defence must hold without it.
         let entry = Entry {
             id: "p".into(),
             name: "P".into(),

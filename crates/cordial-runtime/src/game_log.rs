@@ -1,14 +1,8 @@
-//! What the engine's own log says about joining and leaving a game.
+//! What the engine's own log says about joining and leaving a game. Cordial only
+//! reads the file, so this runs into neither ADR-001 nor ADR-003, and feeds
+//! `bloxstrap_rpc`'s parser.
 //!
-//! This watches the log file and feeds `bloxstrap_rpc`'s parser. Nothing is
-//! injected or hooked: the engine writes a log into a directory Cordial created
-//! and Cordial reads it, which is why this runs into neither ADR-001 nor ADR-003.
-//!
-//! ## The markers
-//!
-//! Read off a real capture (Sober's log of the same engine,
-//! `2.734.0.917_...Player_3e43f_last.log`, four joins and four leaves, all eight
-//! found and nothing else):
+//! The markers, from a real capture of the same engine:
 //!
 //! ```text
 //! [FLog::GameJoinLoadTime] Report game_join_loadtime: sid:6baeb082-..., \
@@ -19,13 +13,9 @@
 //! [FLog::SingleSurfaceApp] leaveUGCGameInternal
 //! ```
 //!
-//! **The log carries no game name, and this module does not invent one.** It
-//! reports the place and universe ids; resolving a title needs a request to
-//! Roblox's web API and belongs to whoever wants the title.
-//!
-//! **`UDMUX Address` is the server's address and not its location.** This module
-//! stops at the address; `server_place` looks it up in a table Cordial ships, so
-//! nobody is asked (ADR-083).
+//! **The log carries no game name**, only ids. **`UDMUX Address` is the server's
+//! address, not its location**; `server_place` looks that up in a table Cordial
+//! ships, so nobody is asked (ADR-083).
 
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -35,38 +25,21 @@ use std::time::{Duration, Instant};
 
 pub use cordial_runtime_core::game_log::{parse_line, Event};
 
-/// How often the directory is re-scanned for a newer log file.
-///
-/// The engine opens exactly one log per session and appends to it, so this is
-/// only looking for the moment that file first appears. A second is far more
-/// often than that needs and still costs one `read_dir` of a directory with a
-/// handful of entries.
+/// How often the directory is re-scanned for a newer log file. The engine writes
+/// one log per session, so this only has to notice it appearing.
 const RESCAN: Duration = Duration::from_secs(1);
 
 /// Tails the newest log in a directory, reporting whole lines as they land.
-///
-/// Deliberately poll-driven rather than inotify-backed: this is called from
-/// `looper::pump`, which already runs continuously and must never block, and
-/// adding a watch descriptor to that loop buys nothing when the caller is
-/// polling anyway. It also means no new dependency and no second thread to
-/// reason about against the engine's own.
+/// Polled rather than inotify-backed, because `looper::pump` polls anyway and
+/// must never block.
 pub struct Watcher {
     dir: PathBuf,
-    /// The file being followed, and how far into it has been read.
-    ///
-    /// The offset is kept rather than the handle so a truncated or rotated
-    /// file is noticed: if the file is shorter than where we left off, the
-    /// engine started a new one under the same name and reading from the old
-    /// offset would return the middle of a line.
+    /// The file being followed and how far into it has been read. An offset, so a
+    /// truncated or rotated file is noticed.
     current: Option<(PathBuf, u64)>,
     last_scan: Option<Instant>,
-    /// A partial final line, held until its newline arrives.
-    ///
-    /// The engine writes with its own buffering and a poll can land mid-line.
-    /// Handing half a join line to `parse_line` would return `None` and the
-    /// other half would never be seen, so the join would simply be missed --
-    /// intermittently, and more often on a busy machine, which is the worst
-    /// shape of bug to have here.
+    /// A partial final line, held until its newline arrives: a poll can land
+    /// mid-line, and either half alone parses as nothing.
     partial: String,
 }
 
@@ -75,12 +48,8 @@ impl Watcher {
         Self { dir: dir.into(), current: None, last_scan: None, partial: String::new() }
     }
 
-    /// Whatever has been written since the last call.
-    ///
-    /// Never blocks and never errors: a missing directory, an unreadable file
-    /// and a log that has not been created yet are all "nothing to report".
-    /// The engine's log appears some seconds into startup, so "not there yet"
-    /// is the ordinary case for the first few hundred calls.
+    /// Whatever has been written since the last call. Never blocks or errors: the
+    /// log appears some seconds into startup, so "not there yet" is ordinary.
     pub fn poll(&mut self) -> Vec<Event> {
         self.rescan_if_due();
         let Some((path, offset)) = self.current.clone() else { return Vec::new() };
@@ -131,13 +100,7 @@ impl Watcher {
         events
     }
 
-    /// Adopt the newest `*.log` in the directory, if it is not the one already
-    /// being followed.
-    ///
-    /// Newest by modification time rather than by the timestamp in the name.
-    /// The name's stamp is the engine's own and is in a format this would have
-    /// to parse; mtime is what the filesystem already knows and is what
-    /// "currently being written" actually means.
+    /// Adopt the newest `*.log` by modification time, if not already following it.
     fn rescan_if_due(&mut self) {
         let now = Instant::now();
         if self.last_scan.is_some_and(|t| now.duration_since(t) < RESCAN) {
@@ -149,12 +112,8 @@ impl Watcher {
         if self.current.as_ref().is_some_and(|(p, _)| *p == newest) {
             return;
         }
-        // A log Cordial has not been following may already have content -- the
-        // engine writes a few hundred lines before this ever runs. Start at
-        // zero rather than at the end: a join that happened during startup is
-        // still the join this session is in, and replaying a `Left` from
-        // before Cordial was watching cannot happen, because the file is this
-        // session's.
+        // Start at zero: the file is this session's, and a join during startup
+        // still counts.
         tracing::info!(target: "engine", "the engine's own log is {}", newest.display());
         self.current = Some((newest, 0));
         self.partial.clear();
@@ -183,28 +142,15 @@ fn newest_log(dir: &Path) -> Option<PathBuf> {
 // flush -- the same kind of cheap per-tick housekeeping, and on the same
 // thread, so nothing here needs a lock against the engine.
 
-/// Where the engine writes its logs, for this profile.
-///
-/// The same root `bin/load/` builds the tree under, from the same function:
-/// `CORDIAL_FILES_DIR` when set, otherwise `data/` under the profile's engine
-/// root. This used to repeat the `format!`, which was fine while there was one
-/// layout and would have read a Quest run's logs from the phone build's tree
-/// once there were two (ADR-053).
+/// Where the engine writes its logs, for this profile: under the same root
+/// `bin/load/` builds, from the same function (ADR-053).
 fn logs_dir() -> PathBuf {
     crate::profile::engine_data().join("files/appData/logs")
 }
 
-/// `CORDIAL_CLOSE_ON_LEAVE=1` — exit when the user leaves a game.
-///
-/// Off unless asked for. Closing somebody's client is the least reversible
-/// thing this crate does on its own initiative, and the person who wants it
-/// wants it deliberately: they launched from a deep link to play one game and
-/// have no use for the home screen afterwards. Somebody who did not ask and
-/// meets it once has lost their session to a setting they did not know existed.
-///
-/// The environment gives the starting value; the shell's `settings.set`
-/// can change it afterwards ([`set_close_on_leave`], ADR-044), which is safe to
-/// read on the log poll's schedule because it is one relaxed atomic load.
+/// `CORDIAL_CLOSE_ON_LEAVE=1`: exit when the user leaves a game. Off unless asked
+/// for, because closing somebody's client is hard to undo. The shell's
+/// `settings.set` can change it live (ADR-044).
 fn close_on_leave() -> bool {
     close_on_leave_cell().load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -233,25 +179,13 @@ fn close_on_leave_for(v: Option<&str>) -> bool {
     matches!(v, Some("1") | Some("true") | Some("yes"))
 }
 
-/// Poll the log once and act on whatever it said.
-///
-/// Called every pump tick. Costs one `read_dir` a second and, in between, one
-/// `File::open` and a metadata read that usually finds nothing new -- the same
-/// order of work as the cookie flush it sits beside.
-/// The game's presence so far, folded from every `[BloxstrapRPC]` line seen.
-///
-/// One per process because there is one engine in it. Reset when the user
-/// leaves, so a presence from the last experience does not outlive it.
+/// The game's presence so far, folded from every `[BloxstrapRPC]` line. Reset
+/// when the user leaves, so it does not outlive the experience.
 static PRESENCE: Mutex<crate::bloxstrap_rpc::Presence> = Mutex::new(crate::bloxstrap_rpc::Presence::new());
 
-/// What the client is doing, as the log has revealed it so far.
-///
-/// **Cordial keeps this so plugins do not each keep their own.** See
-/// `cordial_plugins::state`: the alternative is every plugin folding the same
-/// event stream into a private copy and getting it wrong in its own way. The
-/// core events are published from the same updates that write this, so the
-/// snapshot and the stream are one thing seen twice rather than two things
-/// that can disagree.
+/// What the client is doing, as the log has revealed it. Kept here so plugins do
+/// not each fold the event stream their own way; core events are published from
+/// the same updates (see `cordial_plugins::state`).
 static STATE: Mutex<cordial_plugins::state::SessionState> = Mutex::new(cordial_plugins::state::SessionState {
     place_id: None,
     universe_id: None,
@@ -270,19 +204,9 @@ fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// The presence payload plus what the buttons need.
-///
-/// Merged here rather than in `Presence::to_payload`, which is the parsed
-/// BloxstrapRPC protocol and has no business knowing about a job id it never
-/// sees.
-/// The name of the Roblox badge asset in Cordial's Discord application.
-///
-/// Bloxstrap uses the literal key `roblox` for the same badge, and a Discord
-/// asset key is a plain name rather than a URL -- so this renders only once an
-/// image called `roblox` has been uploaded to the application's Rich Presence
-/// assets in Discord's developer portal. That is a one-off manual step nobody
-/// but the application's owner can take, and until it is taken Discord simply
-/// draws no badge; nothing else about the presence changes.
+/// The name of the Roblox badge asset in Cordial's Discord application, the key
+/// Bloxstrap uses. Discord draws no badge until an image of that name is uploaded
+/// to the application's Rich Presence assets.
 const ROBLOX_BADGE_KEY: &str = "roblox";
 
 /// What Cordial shows for a game that says nothing of its own.
@@ -290,12 +214,8 @@ const ROBLOX_BADGE_KEY: &str = "roblox";
 /// Resolved once per experience by [`resolve_game_in_background`].
 static DEFAULTS: Mutex<Option<crate::roblox_api::GameDetails>> = Mutex::new(None);
 
-/// Look up the experience and republish, off the poll thread.
-///
-/// **Spawned rather than called inline.** These are HTTP requests on the house
-/// client's twenty-second worst case, and the log watcher's poll loop is not a
-/// place to spend that -- a stalled watcher stops noticing BloxstrapRPC lines,
-/// which is the one thing it exists to notice.
+/// Look up the experience and republish, off the poll thread: the HTTP worst case
+/// is twenty seconds, and a stalled watcher stops noticing BloxstrapRPC lines.
 fn resolve_game_in_background(universe_id: u64) {
     std::thread::spawn(move || {
         let details = crate::roblox_api::resolve_game(universe_id);
@@ -310,18 +230,13 @@ fn resolve_game_in_background(universe_id: u64) {
     });
 }
 
-/// The presence to publish: what the game asked for, over Cordial's defaults.
+/// The presence to publish: the game's own BloxstrapRPC over Cordial's defaults,
+/// which only fill keys `to_payload` left out. Buttons are merged here, not in
+/// `Presence::to_payload`, which never sees a job id.
 ///
-/// **The default set is Bloxstrap's, field for field**, because a user moving
-/// between the two should not find the presence means something different --
-/// the experience's name as `details`, `by <creator>` as `state`, the game's
-/// icon as the large image with the name as its hover text, and the Roblox
-/// badge as the small image. Read from `DiscordRichPresence.cs` (MIT,
-/// Bloxstrap Labs); the shape adapted, not the code.
-///
-/// A game's own BloxstrapRPC wins wherever it said something, which is what
-/// `Slot::Default` already means -- so this fills only the keys `to_payload`
-/// left out, and never overwrites one it wrote.
+/// The default set is Bloxstrap's field for field, so moving between the two does
+/// not change what the presence means (shape from `DiscordRichPresence.cs`, MIT,
+/// Bloxstrap Labs; not its code).
 fn presence_payload() -> serde_json::Value {
     let mut payload = PRESENCE.lock().unwrap_or_else(|e| e.into_inner()).to_payload();
     let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -345,11 +260,7 @@ fn presence_payload() -> serde_json::Value {
         // already written the key, and `or_insert_with` leaves it alone.
         map.entry("large_image_key").or_insert_with(|| serde_json::json!(crate::roblox_api::universe_key(universe)));
     }
-    // **The small image is a Discord application asset, not a URL**, which is
-    // what Bloxstrap does too -- its `SmallImageKey` is the literal string
-    // `roblox`. It renders only if an asset by that name has been uploaded to
-    // the Discord application the presence is published under; if it has not,
-    // Discord shows no badge and everything else is unaffected.
+    // A Discord application asset, not a URL; see `ROBLOX_BADGE_KEY`.
     map.entry("small_image_key").or_insert_with(|| serde_json::json!(ROBLOX_BADGE_KEY));
     map.entry("small_text").or_insert_with(|| serde_json::json!("Roblox"));
 
@@ -363,6 +274,7 @@ fn presence_payload() -> serde_json::Value {
     payload
 }
 
+/// Poll the log and act on whatever it said. Called every pump tick.
 pub fn poll() {
     // Pump ticks wake on every mouse event; checking logs more than 10x/s only
     // adds repeated open/fstat syscalls with no benefit to presence latency.
@@ -403,11 +315,8 @@ pub fn poll() {
                     state.place_id = Some(place_id);
                     state.universe_id = Some(universe_id);
                     state.user_id = Some(user_id);
-                    // Set here rather than at `Joining`, because this is the
-                    // line that means the join finished. `joined_at` is a
-                    // timestamp and not a duration on purpose -- see
-                    // `SessionState` -- so two plugins asking a second apart
-                    // agree.
+                    // Here rather than at `Joining`: this line means the join
+                    // finished.
                     state.joined_at = Some(now_secs());
                 }
                 // Told to the launcher from the same update that wrote the state,
@@ -437,10 +346,7 @@ pub fn poll() {
             }
             Event::Left => {
                 tracing::info!(target: "game", "left");
-                // The experience's presence goes with the experience. Without
-                // this, leaving a game that set a presence would leave its
-                // details on the Discord profile until another game replaced
-                // them -- and on the home screen that is simply wrong.
+                // Or the game's presence would stay on the Discord profile.
                 *PRESENCE.lock().unwrap_or_else(|e| e.into_inner()) = crate::bloxstrap_rpc::Presence::new();
                 // The experience's name and creator go with the experience too.
                 *DEFAULTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -449,46 +355,25 @@ pub fn poll() {
                 crate::play_session::end();
                 crate::plugin_host::publish_core(cordial_plugins::core_events::GAME_PRESENCE, serde_json::json!({}));
                 if close_on_leave() {
-                    // Through the same door the window's close button uses,
-                    // not `process::exit`. The profile lock is released by
-                    // exiting however it happens (see ADR-012), but the engine
-                    // has a cookie jar and storage that a hard exit would drop
-                    // mid-write, and `request_quit` is what every other way
-                    // out of this client already goes through.
+                    // `request_quit` rather than `process::exit`, which would
+                    // drop the engine's cookie jar and storage mid-write.
                     tracing::info!(target: "game", "CORDIAL_CLOSE_ON_LEAVE is set; closing");
                     crate::android::looper::request_quit();
                 }
             }
             Event::Rpc(line) => match crate::bloxstrap_rpc::parse_line(&line) {
-                // **This is the first caller `bloxstrap_rpc` has ever had.**
-                // Everything below the parse is still unwired: the presence
-                // broker lives in `cordial-plugins` and the client does not
-                // hold one yet, so for now the command is reported and
-                // dropped. Reported rather than silently dropped, because a
-                // game author testing their own presence needs to see that
-                // Cordial read the line.
                 Ok(Some(command)) => {
-                    // **Folded, then published.** BloxstrapRPC is a stream of
-                    // partial updates -- a game sends `details` on one line
-                    // and `state` on another, and "leave this field alone" is
-                    // a distinct value from "clear it". `Presence::apply` is
-                    // what knows that, so the subscriber receives the merged
-                    // picture rather than having to reimplement the folding.
+                    // **Folded, then published.** A game sends partial updates,
+                    // where "leave alone" differs from "clear", and
+                    // `Presence::apply` knows that.
                     let mut merged = PRESENCE.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(launch) = merged.apply(command) {
-                        // The join button's payload. Carried no further yet:
-                        // acting on it means building a launch URL and
-                        // handing it to Discord as a join secret, which is a
-                        // different capability from showing a presence and
-                        // has not been asked for.
+                        // The join button's payload, carried no further: that is
+                        // a different capability nobody has asked for.
                         tracing::debug!(target: "game", "BloxstrapRPC launch data ({} bytes)", launch.len());
                     } else {
-                        // Whatever pictures the game is now asking for have to
-                        // be resolved before they can be shown, and that is
-                        // HTTP -- so it happens on its own thread and the
-                        // presence is published again when it lands. The first
-                        // publish below carries the text immediately, which is
-                        // the part a game changes often.
+                        // Newly asked-for pictures need HTTP, so publish the text
+                        // now and again once they resolve.
                         let wanted: Vec<String> = [merged.large_image.value(), merged.small_image.value()]
                             .into_iter()
                             .flatten()
@@ -543,12 +428,8 @@ mod tests {
         );
     }
 
-    /// **The server instance, which is what a join link needs.**
-    ///
-    /// Verbatim from the same capture. Without the job id a "Join server"
-    /// button can only start a new server, which is the opposite of joining --
-    /// so this line, not the `GameJoinLoadTime` one, is what makes the button
-    /// possible.
+    /// The server instance: without the job id a "Join server" button could only
+    /// start a new server.
     #[test]
     fn joining_yields_the_job_id() {
         let line = "2026-08-31T03:14:17.000Z,1,a,6 [FLog::Output] ! Joining game \
@@ -559,10 +440,7 @@ mod tests {
         );
     }
 
-    /// A job id that is not a UUID is refused rather than put into a URL.
-    ///
-    /// This value ends up in a `roblox://` link handed to another program, so
-    /// "it came out of a log line that looked right" is not enough.
+    /// The job id ends up in a `roblox://` link handed to another program.
     #[test]
     fn a_job_id_that_is_not_a_uuid_is_refused() {
         for bad in ["short", "../../etc/passwd", "3182c122 8e1c 4f50 b0ac 6fb67ba0082f!!"] {
@@ -571,13 +449,8 @@ mod tests {
         }
     }
 
-    /// **The public address, not the private one.**
-    ///
-    /// The same line carries `RCC Server Address = 10.60.2.168`, which is on
-    /// Roblox's own network and means nothing outside it. A parser that took
-    /// the last `Port = ` or searched the whole line for an address would pick
-    /// that one, and it would look plausible right up until somebody tried to
-    /// resolve it.
+    /// The same line carries the private `RCC Server Address`, which must not be
+    /// the one picked.
     #[test]
     fn the_server_is_the_udmux_address_and_not_the_rcc_one() {
         assert_eq!(parse_line(UDMUX), Some(Event::Server { address: "128.116.51.33".into(), port: 50363 }));
@@ -588,13 +461,8 @@ mod tests {
         assert_eq!(parse_line(LEAVE), Some(Event::Left));
     }
 
-    /// **A disconnect is not a leave, and confusing them closes the client
-    /// during a teleport.**
-    ///
-    /// The capture has ten disconnect-shaped lines against two real leaves --
-    /// a websocket 401, a peer disconnect, `Client:Disconnect` twice per
-    /// session, a numbered `Disconnection Notification`. Close-on-leave acts
-    /// on `Event::Left`, so every one of these must parse as nothing.
+    /// **A disconnect is not a leave**: close-on-leave acts on `Event::Left`, and a
+    /// teleport logs disconnect-shaped lines.
     #[test]
     fn a_disconnect_is_not_a_leave() {
         for line in [
@@ -635,13 +503,7 @@ mod tests {
         assert_eq!(parse_line(no_universe), None);
     }
 
-    /// **A line split across two polls must still be seen.**
-    ///
-    /// The engine buffers its own writes and a poll can land mid-line. The
-    /// failure this catches is silent and intermittent: half a join line
-    /// parses as nothing, the other half parses as nothing, and the join is
-    /// simply missed -- more often on a busy machine, which is exactly when
-    /// somebody is playing.
+    /// A poll can land mid-line, and the join must not be lost.
     #[test]
     fn a_line_that_arrives_in_two_pieces_is_still_parsed() {
         let dir = std::env::temp_dir().join(format!("cordial-gamelog-{}", std::process::id()));
@@ -667,21 +529,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Run the parser over a whole real log and say what it found.
-    ///
-    /// `#[ignore]` because it needs a file this repository does not and must
-    /// not contain -- a log is Roblox's output and carries a user id. Point it
-    /// at one and it becomes the strongest check available:
+    /// Run the parser over a whole real log. `#[ignore]` because a log carries a
+    /// user id and must not be committed; this is what notices a Roblox update
+    /// changing the lines the frozen tests above use.
     ///
     /// ```text
     /// CORDIAL_GAME_LOG=~/.var/app/org.vinegarhq.Sober/data/sober/appData/logs/<file> \
     ///     cargo test -p cordial-runtime --lib whole_log -- --ignored --nocapture
     /// ```
-    ///
-    /// The assertions are deliberately weak -- at least one join and one leave
-    /// -- because the point is the printed summary. A parser that silently
-    /// stopped matching after a Roblox update would still pass every test
-    /// above, all of which use lines frozen into this file.
     #[test]
     #[ignore = "needs a real engine log; set CORDIAL_GAME_LOG"]
     fn whole_log_from_a_real_session() {
@@ -732,17 +587,9 @@ mod tests {
         }
     }
 
-    /// **A game's own presence, from the line it printed to the payload a
-    /// plugin receives.** The whole chain in one test, because it crosses three
-    /// modules -- this one recognises the line, `bloxstrap_rpc` parses and
-    /// folds it, and `Presence::to_payload` shapes what goes on the bus -- and
-    /// a break anywhere in it looks identical from Discord: nothing happens.
-    ///
-    /// The two lines are the shape a game actually prints, wrapped the way the
-    /// engine logs it. Partial updates on purpose: BloxstrapRPC sends fields
-    /// one at a time and "leave this alone" is a distinct value from "clear
-    /// it", so a subscriber seeing only the second line must still get the
-    /// details from the first.
+    /// The whole chain across three modules, since a break anywhere looks the same
+    /// from Discord. Partial updates on purpose: the second line must still carry
+    /// the first's details.
     #[test]
     fn a_games_bloxstrap_rpc_becomes_a_presence_payload() {
         let printed = [
@@ -772,10 +619,8 @@ mod tests {
         assert_eq!(payload, serde_json::json!({}));
     }
 
-    /// Lines the reloader logs around its 120 s refresh: the finished line
-    /// verbatim from `2.734.0.917_20260824T023830Z_Player_ee712_last.log`, the
-    /// failed fetch from `2.730.0.790_20260802T042333Z_Player_e5e7f_last.log`.
-    /// The `rollout` line that follows a failed fetch is not one either.
+    /// The reloader's 120 s refresh: the finished line is an event, the failed
+    /// fetch and its following `rollout` line are not.
     #[test]
     fn a_refresh_is_an_event_and_a_failed_fetch_is_not() {
         let finished = "2026-08-24T02:40:30.525Z,120.525764,c616d6c0,6,Info \
@@ -820,12 +665,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// An absent directory is silence, not an error.
-    ///
-    /// This runs from the engine's own pump before the engine has written
-    /// anything, which is the ordinary case for the first seconds of every
-    /// launch. A `Watcher` that returned errors there would need handling at a
-    /// call site that has nothing useful to do with them.
+    /// An absent directory is silence: it is the ordinary case at launch.
     #[test]
     fn nothing_to_watch_is_not_a_failure() {
         let mut w = Watcher::new("/nonexistent/cordial/logs");

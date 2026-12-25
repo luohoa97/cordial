@@ -1,8 +1,6 @@
-//! The OpenGL functions the renderer calls, out of the libepoxy GTK brought.
-//!
-//! GTK links libepoxy and draws with it, so the functions are in the process
-//! already. Looking them up there needs no crate and no library at build time,
-//! and leaves the choice between OpenGL ES and desktop OpenGL where GTK made it.
+//! The OpenGL functions the renderer calls, looked up in the libepoxy GTK
+//! already links. That needs no crate or build-time library, and keeps GTK's
+//! choice of OpenGL ES or desktop OpenGL.
 
 // The names and the arguments are OpenGL's.
 #![allow(non_snake_case, clippy::too_many_arguments)]

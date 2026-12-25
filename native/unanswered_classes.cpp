@@ -1,14 +1,12 @@
 // Classes the engine looks up that had no implementation here (the two djinni
-// local-storage ones are handled in `local_storage.cpp`).
+// local-storage ones are in `local_storage.cpp`).
 //
-// **Registering a class matters even when nothing calls it.** libjnivm invents a
-// class when `FindClass` misses, and an invented class invents its members: a
-// lookup resolves and returns null, which can crash far away
-// (docs/analysis/flag-init.md §40).
+// **Registering a class matters even when nothing calls it**: libjnivm invents a
+// class when `FindClass` misses, and its invented members resolve and return
+// null, which can crash far away (docs/analysis/flag-init.md §40).
 //
-// **Hook a method only where Cordial has a truthful answer.** An unhooked method
-// on a registered class still shows up in the end-of-run unresolved report, which
-// is better than a plausible zero.
+// **Hook a method only where Cordial has a truthful answer.** An unhooked one
+// shows up in the end-of-run unresolved report, which beats a plausible zero.
 
 #include <jnivm.h>
 
@@ -58,25 +56,18 @@ std::shared_ptr<String> S(const char* v) {
 
 /// `com.roblox.engine.jni.util.NetworkUtils`
 ///
-/// The name `getPublicIPv4Addresseses` is the engine's spelling and libjnivm binds
-/// by exact name: correcting it makes the hook silently never fire.
+/// `getPublicIPv4Addresseses` is the engine's spelling, and correcting it makes
+/// the hook silently never fire.
 ///
-/// As on Android, "public" means the device's own interface addresses, read with
-/// `getifaddrs`; nothing leaves the machine. Loopback is excluded, as Android
-/// does.
-///
-/// **This hands the engine the machine's LAN address**, the same value the
-/// official Android client reports.
+/// "Public" means the device's own interface addresses (`getifaddrs`, loopback
+/// excluded), as on Android; nothing leaves the machine. **This hands the engine
+/// the LAN address**, as the official client does.
 class NetworkUtils : public Object {
 public:
     static std::shared_ptr<String> getPublicIPv4Addresseses(ENV*, Class*) {
         struct ifaddrs* list = nullptr;
         if (getifaddrs(&list) != 0 || !list) {
-            // Reporting an empty string here would say "this device has no
-            // addresses", which is a claim about the network rather than
-            // about the failure that actually happened. Say so in the log and
-            // still return empty, because the signature has nowhere else to
-            // put the distinction.
+            // The signature cannot say "failed", so log it and return empty.
             cordial_logf(CORDIAL_LOG_WARN, "roblox", "NetworkUtils: getifaddrs failed; reporting no addresses");
             if (list) freeifaddrs(list);
             return S("");
@@ -106,20 +97,8 @@ public:
     static void Register(ENV* env) {
         env->GetClass<NetworkUtils>("com/roblox/engine/jni/util/NetworkUtils");
         auto c = env->GetClass("com/roblox/engine/jni/util/NetworkUtils");
-        // **Static, and this was got wrong first time round.** The dex
-        // declares `<init>()V` beside it, which reads like an instance class,
-        // and it was registered with `HookInstanceFunction` on that basis. The
-        // engine looks it up the other way, and libjnivm said so plainly on
-        // the very first run:
-        //
-        //   Constructed Unresolved symbol, Class=`...NetworkUtils`,
-        //   StaticMethod=`getPublicIPv4Addresseses`, Signature=`()Ljava/lang/String;`
-        //
-        // An instance hook against a static lookup binds nothing, silently, in
-        // both directions -- the sixth instance of that failure in this
-        // repository. It is only visible here because the class is registered:
-        // an unregistered class would have had libjnivm invent the method and
-        // return null with no complaint at all.
+        // **Static**, although the dex declares `<init>()V` beside it. An
+        // instance hook against a static lookup binds nothing, silently.
         c->Hook(env, "getPublicIPv4Addresseses", &NetworkUtils::getPublicIPv4Addresseses);
     }
 };
@@ -128,16 +107,13 @@ public:
 /// communication mode around a call and the microphone mute.
 ///
 /// `isValid()` answers true because there is a capture and playback path; that
-/// answering false stalled voice is **INFERRED**, so every method logs when
-/// called.
+/// false stalled voice is **INFERRED**, so every method logs when called. A
+/// desktop has no communication mode, so start and stop change nothing. The mute
+/// is implemented (`audio::voice_muted`).
 ///
-/// On a desktop there is one device, the default, and no communication mode to
-/// enter, so start and stop change nothing. The mute is implemented
-/// (`audio::voice_muted`).
-///
-/// Prototypes are from the dex. The device is `SPEAKER_PHONE`, which the Waydroid
-/// trace shows as the default; that it is ordinal 0 is **INFERRED** from the
-/// public AppRTC enum.
+/// Prototypes are from the dex. The device is `SPEAKER_PHONE`, the default in
+/// the Waydroid trace; that it is ordinal 0 is **INFERRED** from the public
+/// AppRTC enum.
 class AppRtcDeviceWrapper : public Object {
 public:
     jboolean isValid(ENV*) {
@@ -190,13 +166,10 @@ public:
     }
 };
 
-/// `com.roblox.engine.jni.memstorage.Connection`, registered so the lookup
-/// resolves against a real class.
-///
-/// `MemStorage`'s methods are all engine natives; `Connection` is what `bind`
-/// returns. `<init>(J)V` is deliberately not hooked: a constructor that discards
-/// the native handle is the §40 failure. This is in-memory and unrelated to the
-/// `rbx-storage` disk cache (docs/analysis/flag-init.md §41).
+/// `com.roblox.engine.jni.memstorage.Connection`, what `MemStorage.bind`
+/// returns. `<init>(J)V` is deliberately not hooked: discarding the native
+/// handle is the §40 failure. In-memory, unrelated to the `rbx-storage` disk
+/// cache (docs/analysis/flag-init.md §41).
 class MemStorageConnection : public Object {
 public:
     static void Register(ENV* env) {
@@ -204,19 +177,12 @@ public:
     }
 };
 
-/// `org.webrtc.voiceengine.BuildInfo`
+/// `org.webrtc.voiceengine.BuildInfo`, nine static device-identity getters.
+/// libjnivm binds by name and static-ness, and a mismatch fails silently.
 ///
-/// Nine static device-identity getters. Names and static-ness match the dex
-/// (`getBrand()Ljava/lang/String;` etc.); libjnivm binds by name and
-/// static-vs-instance, and a mismatch fails silently — the same failure that
-/// hit `NetworkUtils.getPublicIPv4Addresseses` above.
-///
-/// Answers come from `device_profile()` in `init_params.cpp` (declared just
-/// outside this anonymous namespace), so `CORDIAL_DEVICE_PROFILE=pc-windows-11`
-/// changes BuildInfo in the same run as InitParams and the User-Agent. Nothing
-/// has been observed calling these yet (the engine resolves the class and
-/// stops); they are hooked so a future call cannot invent a second device
-/// identity.
+/// Answers come from `device_profile()` in `init_params.cpp`, so BuildInfo
+/// agrees with InitParams and the User-Agent. Nothing has been seen calling
+/// these yet.
 class WebRtcBuildInfo : public Object {
 public:
 #define BUILDINFO_GETTER(name, field)                                          \
@@ -254,18 +220,9 @@ public:
 
 /// `org.webrtc.voiceengine.WebRtcAudioTrack`
 ///
-/// Registered only. This is WebRTC's playback path -- an `AudioTrack`, a
-/// dedicated `AudioTrackThread`, an enum of start-error codes and two error
-/// callback interfaces. Implementing it would mean standing up a second audio
-/// output alongside the FMOD/OpenSL ES path that already works, driven by a
-/// thread whose contract nothing here has observed.
-///
-/// Nothing is hooked. There is no honest partial version of an audio track:
-/// one that accepts buffers and drops them would report playing audio that
-/// nobody can hear, which is the failure mode `native/opensles.cpp`'s comment
-/// exists to warn about. If voice chat ever reaches this class the unresolved
-/// methods will say so by name, which is a better starting point for whoever
-/// picks it up than a silent sink.
+/// Registered only, nothing hooked: there is no honest partial audio track, and
+/// one that drops buffers would report playing audio nobody can hear. If voice
+/// chat reaches it, the unresolved methods say so by name.
 class WebRtcAudioTrack : public Object {
 public:
     static void Register(ENV* env) {
@@ -286,10 +243,9 @@ public:
     }
 };
 
-/// `android.os.Build`, only the fields the engine has been seen reading
-/// (issue #279). Cordial's own name throughout, not a phone's: where
-/// `device_profile()` has an answer it is used, so these agree with WebRTC's
-/// `BuildInfo`, and the rest say `Cordial`.
+/// `android.os.Build`, only the fields the engine has been seen reading (#279).
+/// From `device_profile()` where it has an answer, else `Cordial`, never a
+/// phone's name.
 class AndroidBuild : public Object {
 public:
 #define BUILD_FIELD(name, value)                                               \
@@ -319,17 +275,12 @@ public:
 
 } // namespace
 
-/// Registered from `register_platform_classes`, which already runs at the
-/// right point in `android_classes.cpp`'s bring-up.
+/// Registered from `register_platform_classes`.
 ///
 /// **Every class above is its own C++ type, and that is load-bearing.**
-/// libjnivm keys one class per C++ type on `typeid`, so registering two names
-/// against the same type -- `GetClass<Object>(...)` in a loop being the way it
-/// happens -- leaves the later name owning `typeid` and silently rewrites the
-/// signatures of anything registered against the earlier one. That is the bug
-/// found in `register_shared_preferences` and recorded in
-/// `docs/analysis/flag-init.md` §40; it cost a crash that looked like a djinni
-/// fault. Anything added here needs a distinct type for the same reason.
+/// libjnivm keys one class per type on `typeid`, so two names on one type (a
+/// `GetClass<Object>(...)` loop) silently rewrite the earlier one's signatures
+/// (docs/analysis/flag-init.md §40).
 void register_unanswered_classes(ENV* env) {
     NetworkUtils::Register(env);
     AppRtcDeviceWrapper::Register(env);

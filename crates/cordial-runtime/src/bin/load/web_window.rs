@@ -1,12 +1,7 @@
 //! Where the engine's `openWindow` goes: an in-app web view, or the browser.
 
-/// Install what an `openWindow` message is handed to.
-///
-/// Called from the GTK thread. The engine can publish from any of its own, so each
-/// closure goes back to the GTK thread itself.
-///
-/// The twin below, for a build without the `webview` feature, says why nothing renders
-/// in the application.
+/// Install what an `openWindow` message is handed to. Called from the GTK thread;
+/// the engine publishes from its own, so each closure hops back.
 #[cfg(feature = "webview")]
 pub(crate) fn install_webview_presenter() {
     cordial_runtime::webview::set_presenter(|request| {
@@ -29,11 +24,9 @@ pub(crate) fn install_webview_presenter() {
             match cordial_window::webview::open(window.window(), &shell_request) {
                 Some(dialog) => {
                     tracing::debug!(target: "webview", "presented an openWindow request");
-                    // The engine's subsurface sits above the host window's own content, where
-                    // an `AdwDialog` draws, so the canvas is lowered while a dialog is up.
-                    // `connect_closed` is the one signal every dismissal reaches. It also has
-                    // to tell the engine, which blanks its drawing when it opens a window and
-                    // stays blank until it hears of the close (`report_window_closed`).
+                    // Lower the engine's subsurface while a dialog is up. Every
+                    // dismissal must also tell the engine, which stays blank until
+                    // then (`report_window_closed`).
                     use libadwaita::prelude::AdwDialogExt;
                     window.webview_dialog_opened();
                     let host = window;
@@ -77,12 +70,9 @@ pub(crate) fn install_webview_presenter() {
     }
 }
 
-/// Without an embedded web view, send the engine's `openWindow` to the user's browser
-/// instead of dropping it. Only in this build: some of these windows are sign-in and
-/// checkout flows that expect to come back.
-///
-/// The URL comes from Lua through the engine. `urlopen` refuses anything but http and
-/// https, and the address is not logged because it can carry credentials.
+/// Without a web view, open the engine's `openWindow` in the user's browser.
+/// `urlopen` allows only http and https, and the URL is not logged since it can
+/// carry credentials.
 #[cfg(not(feature = "webview"))]
 pub(crate) fn install_webview_presenter() {
     tracing::info!(

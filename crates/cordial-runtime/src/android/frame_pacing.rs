@@ -1,14 +1,9 @@
-//! How evenly the engine is presenting, as opposed to how often.
+//! How evenly the engine presents, as opposed to how often: 120 frames evenly
+//! spaced and 120 frames in pairs 16 ms apart have the same frame rate, so this
+//! reports the distribution of intervals between presents.
 //!
-//! **A frame rate cannot tell you whether something stutters.** 120 frames evenly
-//! spaced at 8.3 ms and 120 frames as sixty pairs 16 ms apart have the same count.
-//! So this keeps the interval between consecutive presents and reports the
-//! distribution: p50 is the frame rate everyone quotes, p99 is what gets
-//! complained about.
-//!
-//! Deliberately cheap, because it runs on the engine's render thread inside
-//! `vkQueuePresentKHR`: one monotonic clock read and a few relaxed atomic
-//! operations per frame, no allocation, no lock.
+//! It runs on the engine's render thread inside `vkQueuePresentKHR`, so a frame
+//! costs one clock read and a few relaxed atomics, with no allocation or lock.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
@@ -21,11 +16,9 @@ static HEAD: AtomicUsize = AtomicUsize::new(0);
 /// Nanoseconds, from the same monotonic base as every other reading here.
 static LAST_NS: AtomicU64 = AtomicU64::new(0);
 
-/// Slow frames since the last [`take_hitches`].
-///
-/// The ring above holds 1024 frames, 17 seconds at 60 fps and 7 at 144, and the
-/// health line is written every thirty. A hitch in the rest of that window was
-/// in no log at all.
+/// Slow frames since the last [`take_hitches`]. The ring above holds 1024 frames
+/// (17 s at 60 fps) and the health line is written every 30 s, so a hitch in the
+/// rest of that window would reach no log.
 static HITCHES: Hitches = Hitches::new();
 
 struct Hitches {
@@ -51,14 +44,13 @@ impl Hitches {
         }
     }
 
-    /// A hitch is a slow frame at least twice as long as the one before it, so
-    /// a steady low rate is not one hitch per frame. It has to be told apart:
-    /// an idle page presents once per mouse move, and one sent 10 moves a second
-    /// was first counted as 299 hitches in 30 seconds. p50 shows a steady rate.
+    /// A hitch is a slow frame at least twice as long as the one before, so that
+    /// a steady low rate (an idle page presents once per mouse move) is not one
+    /// hitch per frame; p50 shows a steady rate.
     ///
     /// `active` is asked only about a gap long enough to be the throttle. A real
-    /// freeze while nobody touches the mouse or keyboard is counted as idle too;
-    /// the two look the same from here, so the line reports that count as well.
+    /// freeze with no input looks the same from here and is counted as idle, so
+    /// the line reports that count too.
     fn note(&self, us: u32, active: impl FnOnce() -> bool) {
         let previous = self.previous_us.swap(us, Ordering::Relaxed);
         if us < 50_000 {
@@ -197,11 +189,8 @@ pub fn record_present() {
     SESSION.note(now, us, active);
 }
 
-/// The distribution of the last few seconds of frame intervals.
-///
-/// `None` until enough frames have gone out to say anything: a percentile over
-/// three samples is not a percentile, and reporting one would invite exactly
-/// the over-reading of a thin measurement this file exists to prevent.
+/// The distribution of the last few seconds of frame intervals, or `None` until
+/// enough frames have gone out for a percentile to mean anything.
 pub fn summary() -> Option<String> {
     let seen = HEAD.load(Ordering::Relaxed);
     if seen < 32 {

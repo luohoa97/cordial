@@ -1,10 +1,9 @@
-//! Where everything is on the launcher's page. There is no GTK in here.
+//! Where everything is on the launcher's page. No GTK.
 //!
-//! **There are two layouts here, and [`Layout::at`] is the only place that chooses.** The
-//! shelf has the name and the buttons beside the logo, and the games played along
-//! the bottom. The pocket is one column, for a window too small for that. Another
-//! layout can be chosen in Settings: `others.rs` has those, and [`Layout::chosen`]
-//! is asked first.
+//! [`Layout::at`] is the only place that chooses between the shelf (name and
+//! buttons beside the logo, games played along the bottom) and the pocket (one
+//! column, for a small window). [`Layout::chosen`] is asked first, for the
+//! layouts in `others.rs` chosen in Settings.
 
 use crate::shell_config::LauncherLayout;
 

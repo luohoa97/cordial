@@ -1,33 +1,17 @@
-//! The session, kept across a restart, because the engine will not keep it.
+//! The session, kept across a restart, because the engine will not keep it: it
+//! holds cookies in memory only, and on Android the *Java* side persists them
+//! (ADR-012). **The cookie is necessary and not sufficient**; [`crate::identity`]
+//! is the other half. The store is [`crate::secrets`].
 //!
-//! **The engine holds its cookies in memory only.** A complete
-//! `CORDIAL_TRACE_PATHS=1` inventory shows it opening no cookie jar and no
-//! credential store, so no shutdown hook can flush one. On Android the *Java*
-//! side persists them, so Cordial is the Java side and the custodian of a session
-//! token. [ADR-012](../../../docs/adr/ADR-012-profiles-and-instances.md) records
-//! that reversal. **The cookie is necessary and not sufficient**:
-//! [`crate::identity`] is the other half, and neither alone signs anybody in.
+//! Two traps in the engine's contract (`docs/design/sign-in.md` §8), each giving
+//! a successful call and a silently empty jar. The cookie natives do nothing
+//! before `nativeAppBridgeV2InitWithParams`. And the getter returns Netscape
+//! records while the setter wants `name=value` pairs, so [`to_settable`]
+//! converts and the store holds the converted form.
 //!
-//! The store is [`crate::secrets`]: `org.freedesktop.secrets` keyed by profile
-//! path, a `0600` file with a warning where there is no service, and never a
-//! blocked launch or a prompt.
-//!
-//! Two things about the engine's contract (`docs/design/sign-in.md` §8), each of
-//! which otherwise gives a successful call and a silently empty jar:
-//!
-//! The cookie natives do nothing until the app bridge exists, that is from
-//! `nativeAppBridgeV2InitWithParams` onwards.
-//!
-//! The getter and the setter do not speak the same language.
-//! `nativeGetCookiesForDomain` returns Netscape `cookies.txt` records joined by
-//! `"; "`; `nativeSetMultipleCookies` wants `name=value` pairs. [`to_settable`]
-//! converts, and the store holds the converted form.
-//!
-//! **Nothing in this module logs a cookie value.** The type carrying one is
-//! [`Jar`], whose `Debug` prints a length; getting at the bytes takes a
-//! deliberate `expose()`, used for the write to disk, the hand-off to the engine
-//! and the separator counting in [`shape`]. Every diagnostic reports a count or a
-//! size.
+//! **Nothing in this module logs a cookie value.** It travels in [`Jar`], whose
+//! `Debug` prints a length; `expose()` is the deliberate way to the bytes.
+//! Diagnostics report counts and sizes only.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -49,36 +33,27 @@ const KIND: Kind = Kind::Cookies;
 /// anything in one of the two places this can now live.
 const HEADER: &str = "# cordial cookie store v1 -- a live Roblox session. Treat it as a password.";
 
-/// Domains asked for even before anything has been observed.
-///
-/// The first launch after a sign-in has an engine full of cookies and an empty
-/// set of observed hosts, because the handler only fires on *changes*. Seeding
-/// the hosts the capture shows Roblox actually setting cookies on means that
-/// launch still saves something.
+/// Domains asked for before anything is observed: the engine only reports
+/// *changes*, so without these the first launch after a sign-in would save
+/// nothing.
 const SEED_HOSTS: [&str; 4] = ["roblox.com", ".roblox.com", "apis.roblox.com", "auth.roblox.com"];
 
 const SETTINGS: &str = "com/roblox/engine/jni/NativeSettingsInterface";
 
-/// `nativeGetCookiesForDomain`, as an address, once `bin/load/` has resolved it.
-///
-/// An `AtomicUsize` rather than a `*mut c_void` because the pull happens on the
-/// looper thread while the engine's callback that marks it needed arrives on
-/// the engine's own HTTP thread, and a raw pointer is not `Send`.
+/// `nativeGetCookiesForDomain`, once resolved. An `AtomicUsize` because it is
+/// used across threads and a raw pointer is not `Send`.
 static PULL: AtomicUsize = AtomicUsize::new(0);
 
-/// `nativeSetMultipleCookies`, kept for the same reason as `PULL`. Needed after
-/// startup as well as during it, because the probe that establishes whether the
-/// two natives round-trip has to be able to run late, once the engine is fully
-/// up, to tell a timing problem from a format one.
+/// `nativeSetMultipleCookies`, kept for [`probe`] running late as well as for
+/// startup.
 static PUSH: AtomicUsize = AtomicUsize::new(0);
 
 /// Hosts the engine has told us its jar changed for.
 static OBSERVED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-/// Set by the engine's callback, cleared by the flush. The callback itself does
-/// no work beyond this: it runs on the engine's HTTP thread, inside the
-/// engine's own `Set-Cookie` handling, and calling back into the engine to read
-/// the jar from there would be re-entering it on its own thread.
+/// Set by the engine's callback, cleared by the flush. The callback runs on the
+/// engine's HTTP thread inside `Set-Cookie` handling, so it must not read the jar
+/// there: that would re-enter the engine on its own thread.
 static DIRTY: AtomicBool = AtomicBool::new(false);
 
 /// Whether persistence is on at all. The control for every measurement in this
@@ -87,11 +62,8 @@ pub fn enabled() -> bool {
     std::env::var_os("CORDIAL_SKIP_COOKIES").is_none()
 }
 
-/// Where the store would live as a file, for the profile this instance runs.
-///
-/// Kept because a `Store::File` fallback still puts one there and people need
-/// to be able to find it. It is no longer where the session normally is; use
-/// [`where_kept`] for anything the user reads.
+/// Where the store would live as a file, for the `Store::File` fallback. For
+/// anything the user reads, use [`where_kept`].
 pub fn path() -> PathBuf {
     crate::profile::active().join(KIND.name())
 }
@@ -101,16 +73,12 @@ pub fn where_kept() -> String {
     secrets::where_kept(secrets::active(), &crate::profile::active(), KIND)
 }
 
-/// The sink `native/cookies.cpp` calls with each host whose cookies changed.
-///
-/// Deliberately tiny, and deliberately not doing the read here — see `DIRTY`.
+/// The sink `native/cookies.cpp` calls with each host whose cookies changed. Does
+/// no read here; see `DIRTY`.
 ///
 /// # Safety
 ///
-/// `host`, if non-null, must be a nul-terminated C string valid for the
-/// duration of the call. Only `native/cookies.cpp` ever calls this, through
-/// the function pointer [`cordial_linker_sys::game_activity::cookies_register_handler`]
-/// installs, and it holds to that contract.
+/// `host`, if non-null, must be a nul-terminated C string valid for the call.
 pub unsafe extern "C" fn observe_host(host: *const std::ffi::c_char) {
     if host.is_null() {
         return;
@@ -148,19 +116,17 @@ pub unsafe fn set_push(native: *mut std::ffi::c_void) {
     PUSH.store(native as usize, Ordering::Release);
 }
 
-/// Turn what the engine hands out into what the engine will take back.
+/// Turn what the engine hands out into what it will take back.
 ///
-/// `nativeSetMultipleCookies` accepts `name=value` pairs, a `Cookie:` header.
-/// Fed `nativeGetCookiesForDomain`'s output unchanged it reports nothing wrong and
-/// holds **nothing**. That output is Netscape `cookies.txt` records
+/// `nativeSetMultipleCookies` wants `name=value` pairs. Fed the getter's Netscape
+/// records it reports nothing wrong and holds **nothing**:
 ///
 /// ```text
 /// #HttpOnly_.roblox.com <TAB> TRUE <TAB> / <TAB> FALSE <TAB> 0 <TAB> NAME <TAB> VALUE
 /// ```
 ///
-/// joined by `"; "` rather than by a newline. So split on the record separator,
-/// take the last two tab-separated fields of each, and rebuild the header form. A
-/// record without at least seven fields is skipped rather than guessed at.
+/// Records are joined by `"; "`, not newlines. Name and value are the last two
+/// fields; a record with fewer than seven is skipped.
 fn to_settable(jar: &Jar) -> String {
     let mut pairs: Vec<String> = Vec::new();
     for record in jar.expose().split("; ") {
@@ -178,12 +144,9 @@ fn to_settable(jar: &Jar) -> String {
     pairs.join("; ")
 }
 
-/// Make a jar survive being one line of a tab-separated file.
-///
-/// **Leaving this out silently loses the session**: the engine's jar is full of
-/// tabs, and a store that drops records containing one writes only its header and
-/// reports success. So escape rather than reject; the rejection is kept
-/// underneath for anything still anomalous.
+/// Make a jar survive being one line of a tab-separated file. The engine's jar is
+/// full of tabs, and dropping such records would write an empty store and report
+/// success.
 fn escape(v: &str) -> String {
     let mut out = String::with_capacity(v.len() + 8);
     for c in v.chars() {
@@ -231,12 +194,7 @@ pub fn load(dir: &Path) -> Vec<(String, Jar)> {
     load_from(secrets::active(), dir)
 }
 
-/// The same, against a named store rather than this instance's.
-///
-/// Split out so the tests can exercise the parser against a file without
-/// reaching into anybody's keyring, and so a keyring round trip can be tested
-/// as itself. The public entry point above is the only thing that consults the
-/// process-wide choice.
+/// The same against a named store, so tests need not touch a keyring.
 fn load_from(store: Store, dir: &Path) -> Vec<(String, Jar)> {
     let Some(text) = secrets::load(store, dir, KIND) else {
         return Vec::new();
@@ -249,20 +207,10 @@ fn load_from(store: Store, dir: &Path) -> Vec<(String, Jar)> {
         }
         let Some((host, jar)) = line.split_once('\t') else { continue };
         let jar = unescape(jar);
-        // Reject a record that is not in the form the engine will take back.
-        //
-        // This is not defensive programming, it is a bug that reached a real
-        // account. Before `to_settable` existed the store held the engine's own
-        // Netscape output, and `nativeSetMultipleCookies` accepts that and
-        // discards it — so a session restored from such a file reported five
-        // domains restored and left the engine holding nothing. It reproduces
-        // exactly: plant a Netscape-form store and every domain says "wrote 6
-        // cookie(s) but the engine holds 0".
-        //
-        // Detected by shape rather than by a version number in the header,
-        // because the header did say v1 the whole time and the format changed
-        // underneath it. A settable jar is `name=value` pairs: it has an `=`
-        // and cannot contain a tab.
+        // Reject a record the engine would not take back: it accepts the old
+        // Netscape form and discards it, reporting a restore that holds nothing.
+        // Detected by shape, not the header's version, which said v1 while the
+        // format changed.
         if jar.contains('\t') || !jar.contains('=') {
             stale += 1;
             continue;
@@ -281,12 +229,6 @@ fn load_from(store: Store, dir: &Path) -> Vec<(String, Jar)> {
 }
 
 /// Write the store. See [`crate::secrets`] for where it ends up.
-///
-/// The single writer this used to be — `write_private`, the `0600` temp file
-/// plus rename that [`crate::identity`] shares rather than copies — moved into
-/// `secrets.rs` when the file stopped being the only place a session can live.
-/// It is still the only thing in Cordial that writes one to disk; there is
-/// still no second writer to get the mode or the rename wrong.
 pub fn save(dir: &Path, records: &[(String, Jar)]) -> std::io::Result<()> {
     save_to(secrets::active(), dir, records)
 }
@@ -295,11 +237,8 @@ fn save_to(store: Store, dir: &Path, records: &[(String, Jar)]) -> std::io::Resu
     let mut body = String::new();
     writeln!(body, "{HEADER}").expect("writing to a String cannot fail");
     for (host, jar) in records {
-        // The jar is escaped, because it genuinely does contain tabs — see
-        // `escape`. The *host* is not, and a host containing a separator is
-        // not something the engine produces, so it is refused rather than
-        // encoded: a record whose key had to be mangled to fit is a record
-        // that will not be found again.
+        // The jar is escaped (see `escape`); the host is not, so a host with a
+        // separator is refused rather than mangled.
         if host.contains(['\t', '\n']) {
             continue;
         }
@@ -308,21 +247,13 @@ fn save_to(store: Store, dir: &Path, records: &[(String, Jar)]) -> std::io::Resu
     secrets::save(store, dir, KIND, &body)
 }
 
-/// How often the jar is written out even if nothing has announced a change.
-///
-/// A timer rather than pure event-driven, because the event is not trusted. The
-/// engine's `onSetCookie` callback is registered and *ought* to fire, but it has
-/// never been seen to under Cordial — no response in a logged-out run carries a
-/// `Set-Cookie`, and the capture's cookie traffic comes from requests Roblox's
-/// Java code makes and Cordial does not. Depending on it would mean a session
-/// established mid-session is written only at a clean exit, and lost entirely if
-/// the client is killed. Thirty seconds costs one pull of a small string.
+/// How often the jar is written even with no change announced. The engine's
+/// `onSetCookie` callback has never been seen to fire, so relying on it would
+/// lose a session when the client is killed.
 const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Pull and write when something has changed, and periodically regardless.
-///
-/// The hot path: called once per looper poll, so both cheap checks come before
-/// anything that touches the engine or the disk.
+/// Called every looper poll, so the cheap checks come first.
 pub fn flush_if_dirty() {
     if DIRTY.swap(false, Ordering::AcqRel) {
         flush("changed");
@@ -349,16 +280,10 @@ pub fn flush_if_dirty() {
 
 /// Pull the jar for every host worth asking about and write it out.
 ///
-/// Unconditional, because the dirty bit is a *notification* and not the state.
-/// The engine only calls back on a `Set-Cookie`, so a session established
-/// before the handler was registered — or refreshed by a path that does not go
-/// through that callback — would never set the bit, and waiting for it would
-/// mean saving nothing on exactly the launch that has something to save. That
-/// mistake is what the first run of this code actually did.
-///
-/// Called from the looper thread, including once during teardown while the
-/// engine is still up: the jar lives in the engine, and after
-/// `terminateNativeCode` there is nothing left to read it out of.
+/// Unconditional: the dirty bit is only a notification, and a session set before
+/// the handler was registered never raises it. Call on the looper thread,
+/// including at teardown **before `terminateNativeCode`**, after which there is
+/// nothing to read.
 pub fn flush(reason: &str) {
     if !enabled() {
         return;
@@ -395,10 +320,7 @@ pub fn flush(reason: &str) {
         match unsafe {
             cordial_linker_sys::game_activity::cookies_for_domain(native as *mut std::ffi::c_void, SETTINGS, &host)
         } {
-            // Converted on the way out, not on the way in. The store holds the
-            // form the engine will accept back, so a restore is a straight
-            // hand-over and the one place that has to understand the engine's
-            // output format is this one.
+            // Converted on the way out, so a restore is a straight hand-over.
             Ok(jar) if !jar.is_empty() => {
                 let settable = to_settable(&jar);
                 if !settable.is_empty() {
@@ -412,11 +334,8 @@ pub fn flush(reason: &str) {
         }
     }
     if records.is_empty() {
-        // Said out loud rather than passed over in silence. "The engine had
-        // nothing" and "Cordial never asked" are different failures, and the
-        // first version of this printed neither, which cost a run to work out.
-        // Not on the periodic tick, though: a signed-out session would repeat
-        // it every thirty seconds for the life of the client.
+        // Logged so that "the engine had nothing" can be told from "never asked",
+        // but not on the periodic tick.
         if reason != "periodic" {
             tracing::debug!(
                 target: "cookies",
@@ -439,22 +358,13 @@ pub fn flush(reason: &str) {
                 where_kept()
             );
         }
-        // Said out loud, every time, rather than counted and reported at exit.
-        // A session that was not stored is something the user has to hear about
-        // while they can still do something about it; the alternative is them
-        // assuming they are signed in and finding out at the next launch.
+        // Warned every time, while the user can still do something about it.
         Err(e) => tracing::warn!(target: "cookies", "[cookies] the session was not saved: {e}"),
     }
 }
 
-/// A jar's punctuation, and never its content.
-///
-/// Which format the engine hands back decides how the store has to be written,
-/// and the first version of this code assumed a single line of
-/// `name=value; name=value` and silently dropped every record that was not.
-/// Counting separators settles it without printing a byte of anybody's session:
-/// tabs and newlines mean the Netscape `cookies.txt` shape, semicolons without
-/// them mean a `Cookie:` header.
+/// A jar's punctuation, never its content: tabs and newlines mean the Netscape
+/// shape, semicolons without them a `Cookie:` header.
 fn shape(jar: &Jar) -> String {
     let v = jar.expose();
     let count = |c: char| v.matches(c).count();
@@ -470,20 +380,15 @@ fn shape(jar: &Jar) -> String {
     )
 }
 
-/// Set a marker through `nativeSetMultipleCookies` and immediately read it back
-/// through `nativeGetCookiesForDomain`, for a range of domain spellings.
-///
-/// It tells apart a set that was a silent no-op, two natives keying on different
-/// spellings of a domain, and a cookie subsystem not yet up. The marker is an
-/// obviously fake value, so this never handles a real session, and only byte
-/// counts are printed.
+/// Set a marker cookie and read it straight back, for a range of domain
+/// spellings, to tell a silent no-op set, mismatched spellings and a subsystem
+/// not yet up apart. The marker is fake, and only byte counts are printed.
 ///
 /// # Safety
 ///
 /// `set_native` and `get_native` must each be a live pointer to the
-/// respectively-named exported JNI native, resolved via a symbol lookup
-/// against the loaded `libroblox.so` (never unloaded), the same contract
-/// [`cordial_linker_sys::game_activity::call_static_strings`] and
+/// respectively-named exported JNI native of the loaded `libroblox.so`, the
+/// contract [`cordial_linker_sys::game_activity::call_static_strings`] and
 /// [`cordial_linker_sys::game_activity::cookies_for_domain`] document.
 pub unsafe fn probe(set_native: *mut std::ffi::c_void, get_native: *mut std::ffi::c_void, when: &str) {
     const MARKER: &str = "CORDIALPROBE=1";
@@ -507,18 +412,14 @@ pub unsafe fn probe(set_native: *mut std::ffi::c_void, get_native: *mut std::ffi
     }
 }
 
-/// Hand a saved session back to the engine.
-///
-/// Returns how many domains were restored, for the caller to report. Must run
-/// before the app-bridge sequence starts: the engine begins hitting
-/// `authenticated/*` endpoints as soon as that chain runs, and a cookie that
-/// arrives after the first 401 is a cookie that arrived too late.
+/// Hand a saved session back to the engine, returning how many domains were
+/// restored. Must run before the app-bridge sequence, which starts hitting
+/// `authenticated/*` at once.
 ///
 /// # Safety
 ///
 /// `set_native` must be a live pointer to the exported
-/// `nativeSetMultipleCookies`, resolved via a symbol lookup against the
-/// loaded `libroblox.so` (never unloaded) -- the same contract
+/// `nativeSetMultipleCookies` of the loaded `libroblox.so`, the contract
 /// [`cordial_linker_sys::game_activity::call_static_strings`] documents.
 pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
     if !enabled() {
@@ -527,14 +428,8 @@ pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
     let dir = crate::profile::active();
     let records = load(&dir);
 
-    // Every host in the store is a host worth asking about at save time.
-    //
-    // Without this the save only ever pulls `SEED_HOSTS` plus whatever the
-    // engine's callback happened to report, so a domain that reached the store
-    // once — `friends.roblox.com`, say — is restored, never re-pulled, and
-    // dropped from the file at the next save. Observed doing exactly that: five
-    // domains in, four out, on every launch. A session decaying by one domain
-    // at a time is the kind of fault that gets blamed on Roblox.
+    // Every stored host is asked about at save time, or one that the engine never
+    // reports again would be restored and then dropped from the file.
     if let Ok(mut set) = OBSERVED.lock() {
         for (host, _) in &records {
             set.insert(host.clone());
@@ -552,19 +447,13 @@ pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
         }
     }
 
-    // Read it straight back, because `nativeSetMultipleCookies` returns `void`
-    // and returned cleanly for the entire time it was being called too early to
-    // do anything at all. "The call succeeded" is not evidence the engine took
-    // the cookie; the only evidence is the jar afterwards. Sizes only — this
-    // runs on every launch that has a session, and a session must never reach a
-    // log.
+    // Read it straight back: the setter returns `void` and returns cleanly even
+    // when called too early to do anything. Sizes only, never the session.
     let pull = PULL.load(Ordering::Acquire);
     if restored > 0 && pull != 0 {
         for (host, jar) in &records {
-            // Cookies counted rather than bytes compared: the jar comes back in
-            // the engine's own Netscape-ish shape, which is longer than the
-            // header form that went in, so a byte comparison would say "bigger,
-            // fine" for a jar that had actually thrown the session away.
+            // Count cookies, not bytes: the jar comes back in the longer Netscape
+            // shape.
             let wanted = jar.expose().split("; ").filter(|p| !p.is_empty()).count();
             // SAFETY: `pull as *mut std::ffi::c_void` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
             match unsafe {
@@ -604,13 +493,8 @@ mod tests {
         p
     }
 
-    /// Everything below is about the *format* — escaping, the stale-format
-    /// rejection, one record per line — so it is pinned to the file store
-    /// rather than run against whatever `secrets::active()` resolves to on the
-    /// machine the tests happen to be on. A unit test that reached into a
-    /// developer's real keyring would behave differently on the one machine
-    /// where behaviour matters, and would leave rows in it afterwards. The
-    /// keyring path is tested as itself, in `secrets.rs`.
+    /// Pinned to the file store: a unit test must not touch a developer's real
+    /// keyring. That path is tested in `secrets.rs`.
     fn save(dir: &Path, records: &[(String, Jar)]) -> std::io::Result<()> {
         save_to(Store::File, dir, records)
     }
@@ -621,10 +505,8 @@ mod tests {
 
     #[test]
     fn a_saved_session_is_not_readable_by_other_users() {
-        // The profile directory is already 0700, so this is the second lock on
-        // the same door. It is worth having because a profile directory can be
-        // copied, archived or synced by something that does not preserve the
-        // directory's mode, and the file's own mode travels with it.
+        // The directory is 0700 already, but a copied or synced profile may not
+        // keep that; the file's mode travels with it.
         let dir = scratch("perms");
         save(&dir, &[("roblox.com".into(), Jar::from_stored("a=b".into()))]).unwrap();
         let mode = std::fs::metadata(dir.join(FILE)).unwrap().permissions().mode();
@@ -672,13 +554,7 @@ mod tests {
 
     #[test]
     fn one_record_per_line_whatever_the_jar_contains() {
-        // This test used to assert that a tab-separated Netscape jar survived
-        // the file, which was right when the store held the engine's raw output
-        // and became wrong the moment `to_settable` landed — the store holds the
-        // settable form now, and `load` rejects anything else on purpose. Kept,
-        // rewritten, because the property it was really guarding still matters:
-        // whatever a value contains, the writer must not turn one record into
-        // two.
+        // Whatever a value contains, the writer must not turn one record into two.
         let dir = scratch("layout");
         let jar = ".ROBLOSECURITY=a-value-with-a-\\-backslash; other=1";
         save(&dir, &[("roblox.com".into(), Jar::from_stored(jar.into()))]).unwrap();
@@ -702,12 +578,8 @@ mod tests {
 
     #[test]
     fn a_store_in_the_pre_conversion_format_is_discarded_not_replayed() {
-        // This one reached a real account. Before `to_settable` existed the
-        // store held the engine's own Netscape output; `nativeSetMultipleCookies`
-        // accepts that and discards it, so the restore reported five domains
-        // restored and left the engine holding nothing. Feeding it to the engine
-        // is strictly worse than treating the file as absent, because the user
-        // is signed out either way and only one of the two says why.
+        // A Netscape-form store restores nothing while reporting success, so it
+        // is treated as absent.
         let dir = scratch("stale-format");
         let netscape = "#HttpOnly_.roblox.com\tTRUE\t/\tFALSE\t0\t.ROBLOSECURITY\tvalue";
         save(

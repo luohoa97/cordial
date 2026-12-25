@@ -1,10 +1,8 @@
 //! Looking games up by name for the launcher's bar.
 //!
-//! **Roblox's search endpoint is undocumented**, so everything here may stop
-//! answering one day. A link and a place ID are read by `deep_link` without any
-//! of it and must keep working when it does (ADR-082).
-//!
-//! Blocking throughout: call it from a worker.
+//! Roblox's search endpoint is undocumented and may stop answering; a link or
+//! place ID, read by `deep_link`, must keep working when it does (ADR-082).
+//! Blocking: call it from a worker.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -200,9 +198,8 @@ pub fn matches(query: &str, name: &str) -> bool {
 }
 
 /// `played` with what the search says about them, then the rest of `found`. The
-/// first ones are on the page before the answer and must not move when it comes,
-/// or Return would join another game. For the same reason they stay among the
-/// games that can be played.
+/// played ones are on screen before the answer and must not move, nor drop out
+/// of the playable games, or Return would join another game.
 pub fn merge(mut played: Vec<Game>, mut found: Vec<Game>) -> Vec<Game> {
     for game in &mut played {
         if let Some(at) = found.iter().position(|other| other.universe == game.universe) {
@@ -273,11 +270,9 @@ impl Asker {
     }
 }
 
-/// The games Roblox lists for `query`. The creators and icons of the ones not seen
-/// before are for [`decorate`].
-///
-/// The VPN check comes before what is kept, so that a profile whose check fails
-/// is told so and never gets as far as [`decorate`].
+/// The games Roblox lists for `query`; creators and icons of unseen ones come
+/// from [`decorate`]. The VPN check comes before the kept results, so a profile
+/// that fails it never reaches [`decorate`].
 pub fn search(query: &str, asker: &Asker) -> Result<Vec<Game>, Failed> {
     asker.check()?;
     // The check can take a while.
@@ -478,12 +473,9 @@ fn shown(name: &str) -> String {
     one_line(name).chars().take(LONGEST_NAME).collect()
 }
 
-/// Find out who made each game and get its icon, and hand all of them to `show`
-/// again each time something arrives, so that a slow picture holds back nothing
-/// else. Nothing is asked for a game that is known, except how many are playing
-/// one that the search did not find.
-///
-/// Only right after a [`search`], whose VPN check is the one for this too.
+/// Find each game's creator and icon, calling `show` with all of them as each
+/// arrives so a slow picture holds nothing back. Only right after a [`search`],
+/// whose VPN check covers this.
 pub fn decorate(games: Vec<Game>, asker: &Asker, show: impl Fn(Vec<Game>) + Sync) {
     decorate_with(games, &KEPT, &|url| asker.send(url, &fetch), &show);
 }
@@ -572,11 +564,9 @@ type Size = (u32, u32);
 /// The size of a game's icon, the one picture that is not wide.
 pub const SQUARE: Size = (150, 150);
 
-/// The pictures of games played before, by universe, with [`details_for`]'s rule: in
-/// [`SQUARE`] their icons, and in any other size the wide ones, the first one on each
-/// game's page, or Roblox's own where it has none.
-///
-/// JPEG: ten of them in the smaller size were 0.4 MB on 2026-12-23, and 1.9 MB as PNG.
+/// The pictures of games played before, by universe, with [`details_for`]'s
+/// rule: icons in [`SQUARE`], else the game page's first wide picture or
+/// Roblox's own. JPEG, as PNG was almost five times larger.
 pub fn pictures_for(universes: &[u64], size: Size, profile_dir: &Path) -> HashMap<u64, Icon> {
     if universes.is_empty() || !may_ask(profile_dir) {
         return HashMap::new();
@@ -619,10 +609,8 @@ fn wide_pictures(universes: &[u64], (width, height): Size, fetch: Fetch) -> Hash
     gathered(|got| images(universes, &url, wide_url, read_wide, fetch, got))
 }
 
-/// The pictures kept in `dir`, and which of `universes` to ask Roblox for: those
-/// without one and those whose picture is old.
-///
-/// Whatever is there for any other game is deleted, so `dir` never holds more
+/// The pictures kept in `dir`, and which of `universes` to ask Roblox for (none
+/// kept, or old). Files for any other game are deleted, so `dir` holds no more
 /// than the cards show.
 pub fn kept_pictures(universes: &[u64], size: Size, dir: &Path) -> (HashMap<u64, gdk::Texture>, Vec<u64>) {
     let (mut kept, mut ask) = (HashMap::new(), universes.to_vec());

@@ -27,11 +27,8 @@ unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void)
     }
 }
 
-/// `unlocked`: the compositor took the lock away, on focus loss or for any reason of
-/// its own.
-///
-/// The object stays alive because the lifetime is `persistent`: the compositor may
-/// reactivate it, and destroying it here would make a temporary deactivation permanent.
+/// `unlocked`: the compositor took the lock away. The object is kept, as a
+/// `persistent` lock may be reactivated.
 unsafe extern "C" fn locked_pointer_unlocked(_data: *mut c_void, _lp: *mut c_void) {
     LOCK.deactivated();
     if let Some(w) = current() {
@@ -68,28 +65,22 @@ unsafe extern "C" fn relative_pointer_motion(
     // Counted before any early return: the frame that follows is not empty for having
     // been ignored here. See [`DragHold`](super::drag_hold::DragHold).
     LOCK.count_event();
-    // Relative motion arrives whenever the seat's pointer has focus, locked or not, and
-    // this object belongs to the seat and not to a surface. So this asks whose event it
-    // is, as `wl_pointer.motion` does, except that a confirmed lock is proof enough:
-    // with the toplevel constrained the canvas has no pointer focus.
+    // Relative motion belongs to the seat, not a surface, so ask whose it is; a
+    // confirmed lock is proof, the canvas having no focus under a toplevel lock.
     if !LOCK.owns_pointer() {
         return;
     }
     let Some(w) = current() else { return };
-    // Cordial's own dialog is in front. An unlocked sample taken now would wait in
-    // `MouseMotion` until the dialog closed and then move the game's cursor. A locked
-    // one is no loss: `sync_pointer_lock` gives the lock back in the pump that opened
-    // the dialog.
+    // Cordial's dialog is in front: a sample taken now would move the game's
+    // cursor after it closes.
     if dialog_in_front(w) {
         return;
     }
     // `dx`/`dy` have the desktop's pointer acceleration applied,
     // `dx_unaccel`/`dy_unaccel` have not.
     if LOCK.active() {
-        // Locked: the camera. Which pair turns it is the player's setting
-        // (`CORDIAL_POINTER_ACCEL`, and Settings). Raw is what other engines use,
-        // because acceleration makes a fast sweep turn the camera further than a slow
-        // one over the same distance; accelerated is the default because players
+        // Locked: the camera. The pair is the player's setting
+        // (`CORDIAL_POINTER_ACCEL`). Accelerated by default because players
         // preferred it.
         let (dx, dy) =
             cordial_window_policy::camera_motion(pointer_acceleration(), (_dx, _dy), (dx_unaccel, dy_unaccel));
@@ -97,33 +88,22 @@ unsafe extern "C" fn relative_pointer_motion(
         w.dispatch_relative_motion(fixed_to_f32(dx) * scale, fixed_to_f32(dy) * scale);
         return;
     }
-    // Unlocked: the cursor over Roblox's own interface, which always follows the
-    // desktop's acceleration.
+    // Unlocked: the cursor follows the desktop's acceleration. The sample is not
+    // sent here; `pass_mouse_move` takes what accumulated instead of the position
+    // difference, so one movement is not counted twice.
     //
-    // The sample does not go to the engine here. `wl_pointer.motion` is the only source
-    // of the absolute position, so `pass_mouse_move` takes what has accumulated in
-    // place of the difference of two positions. That is what stops one movement being
-    // counted twice.
+    // Event order is unspecified: KWin and Mutter send the relative one after, so
+    // each report carries the movement before it. A compositor that varied the
+    // order would double one and drop the next (`INFERRED` that none does; see
+    // `a_relative_sample_delivered_after_its_own_absolute_report_corrupts_the_next_one`).
     //
-    // The protocol does not say which of the two events comes first. A sample that
-    // arrives before its absolute report waits and is used once. One that arrives after
-    // it, as on KWin and Mutter, is handed to the next report, so each carries the
-    // movement before it. If the order varied from sample to sample, one movement would
-    // be sent twice and the next not at all:
-    // `a_relative_sample_delivered_after_its_own_absolute_report_corrupts_the_next_one`.
-    // `INFERRED` that no compositor varies it.
-    //
-    // In the engine's pixels, like the absolute positions it stands in for.
+    // In the engine's pixels, like the absolute positions.
     let scale = w.scale();
     super::input::MOUSE_MOTION.accumulate(fixed_to_f32(_dx) * scale, fixed_to_f32(_dy) * scale);
 }
 
-/// Whether to pass the compositor's accelerated deltas through to the camera.
-///
-/// Read from the environment once and changeable afterwards through
-/// [`set_pointer_acceleration`] (the live-settings socket, ADR-044). One relaxed load,
-/// because a locked pointer reports at the mouse's full rate. The unlocked cursor never
-/// asks.
+/// Whether to pass accelerated deltas to the camera. Read from the environment
+/// once and changeable through [`set_pointer_acceleration`] (ADR-044).
 fn pointer_acceleration() -> bool {
     pointer_acceleration_cell().load(std::sync::atomic::Ordering::Relaxed)
 }

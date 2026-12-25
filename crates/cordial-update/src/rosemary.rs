@@ -1,35 +1,21 @@
 //! Fetching Rosemary itself, for the Cordial (rosemary) runtime (ADR-068).
 //!
-//! Rosemary is the fork's own program (`luohoa97/rosemary`, GPL-3.0-only), and
-//! its CI publishes one AppImage per architecture, a `SHA256SUMS` for both, and
-//! a GitHub build-provenance bundle per AppImage. This module finds the newest
-//! stable release for the host, downloads the AppImage and checks it before it
-//! is made executable, and keeps it under `<data>/cordial/rosemary/<version>/`
-//! behind a `current` pointer, with one previous version kept for rolling back.
+//! Rosemary is the fork's own program (`luohoa97/rosemary`, GPL-3.0-only); its releases carry an
+//! AppImage per published architecture, a `SHA256SUMS` and a GitHub build-provenance bundle per
+//! AppImage. The newest stable one for the host is checked before it is made executable and kept
+//! under `<data>/cordial/rosemary/<version>/` behind a `current` pointer, with one previous
+//! version for rolling back.
 //!
-//! **What "verified" means here, exactly.**
+//! **"Verified" means integrity, not authenticity.** The AppImage must match its `SHA256SUMS`
+//! line, the provenance bundle's in-toto subject must name the file and its digest, and it must be
+//! an ELF for the requested architecture. Both checksum and bundle come from the same release, so
+//! whoever can edit the release can replace them with the asset. The Sigstore signature chain is
+//! **not** verified, so nothing proves GitHub Actions built the file: the user is trusting the
+//! release host's TLS and the repository owner's account. INFERRED addable with a Sigstore client
+//! (ADR-068).
 //!
-//! 1. The AppImage's SHA-256 equals its line in the release's `SHA256SUMS`.
-//!    Both come from the same release on the same host, so this catches a
-//!    damaged or truncated download and a half-published release. It does
-//!    **not** catch somebody who can edit the release, who edits both files.
-//!    That is integrity, not authenticity.
-//! 2. The provenance bundle's in-toto subject names this file and carries this
-//!    file's digest. That is a cheap offline cross-check and it is only that:
-//!    the bundle is also served by the release, so a replaced asset with a
-//!    replaced bundle passes.
-//! 3. The file is an ELF whose machine matches the architecture asked for.
-//!
-//! **Not done, and not claimed.** The Sigstore signature chain in the bundle
-//! (the certificate, its Fulcio chain, the transparency-log entry) is not
-//! verified, so nothing here proves GitHub Actions built the file from the
-//! repository's workflow. INFERRED to be addable later with a Sigstore client;
-//! until then the release host's TLS and the repository owner's account are
-//! what the user is trusting. Why: ADR-068.
-//!
-//! Network access goes through [`Net`] so tests can run the whole path against
-//! fixtures: the real client is https-only, and a loopback server could not be
-//! reached through it.
+//! Network access goes through [`Net`] so tests can use fixtures: the real client is https-only
+//! and cannot reach a loopback server.
 
 use crate::provider::{Cancel, Progress};
 use crate::sha256::{Hasher, Sha256Hash};
@@ -92,10 +78,8 @@ pub enum Arch {
     Aarch64,
 }
 
-/// The architectures the fork's releases actually carry an AppImage for. The
-/// CI can build both, but the fork's Actions are off and the cloud builds are
-/// x86_64 only, so aarch64 is not here until a release ships one. Adding it is
-/// the whole change that turns Cordial (rosemary) on for ARM hosts.
+/// The architectures the fork's releases carry an AppImage for. Adding aarch64 here, once a
+/// release ships one, is the whole change that enables Cordial (rosemary) on ARM.
 pub const PUBLISHED: &[Arch] = &[Arch::X86_64];
 
 impl Arch {
@@ -364,9 +348,8 @@ fn write_pointer(root: &Path, name: &str, version: &str) -> std::io::Result<()> 
     std::fs::rename(&tmp, root.join(name))
 }
 
-/// Where a Rosemary is right now, in the order `cordial-rosemary` looks:
-/// `CORDIAL_ROSEMARY`, the managed copy, `rosemary` on `PATH`. The shell asks
-/// this to decide whether to fetch; the runtime has its own copy of the rule
+/// Where a Rosemary is, in the order `cordial-rosemary` looks: `CORDIAL_ROSEMARY`, the managed
+/// copy, `rosemary` on `PATH`. The runtime has its own copy of the rule
 /// (`cordial_rosemary::find_rosemary`) and a test there keeps the layouts equal.
 pub fn present(explicit: Option<&Path>, path: Option<&std::ffi::OsString>) -> Option<PathBuf> {
     if let Some(p) = explicit.filter(|p| !p.as_os_str().is_empty()) {
@@ -814,10 +797,8 @@ pub fn ensure_live(cancel: &Cancel, progress: &mut dyn FnMut(Progress)) -> Resul
     ensure(&root(), &repo, &Http { quick: false }, cancel, progress).map_err(|e| e.to_string())
 }
 
-/// [`fetch_latest`] for the host, falling back to a kept build when the
-/// network cannot be reached. A refusal is never softened: only "nothing
-/// answered" falls back, because an unreachable host says nothing about the
-/// file the user already has.
+/// [`fetch_latest`] for the host, falling back to a kept build **only** when nothing answered: an
+/// unreachable host says nothing about the file the user has, a refusal does.
 pub fn ensure(
     root: &Path,
     repo: &str,
@@ -843,13 +824,10 @@ pub fn update_enabled() -> bool {
         .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
 }
 
-/// The version of a newer stable release than the managed copy, asking only.
-///
-/// Nothing is downloaded or moved, so whether to install is the caller's
-/// decision: the shell asks `UpdateSettings::plan`, the same policy Roblox
-/// builds follow, and never installs behind the user's back. `None` when
-/// nothing managed is installed (the first install belongs to the download
-/// job), when the installed copy is current, or newer than any release offered.
+/// The version of a newer stable release than the managed copy, without downloading it: whether to
+/// install is the caller's decision, under the same `UpdateSettings::plan` as Roblox builds.
+/// `None` with nothing managed installed (the first install is the download job's) or nothing
+/// newer.
 pub fn newer_than_installed(
     root: &Path,
     repo: &str,

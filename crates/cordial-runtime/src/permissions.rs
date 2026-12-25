@@ -1,31 +1,13 @@
-//! `PermissionsProtocol` -- the engine asking the host whether it may use the
-//! microphone.
+//! `PermissionsProtocol`: the engine asking the host for the microphone.
 //!
-//! Voice could not ask for the mic. On Android the engine does not call
-//! `checkSelfPermission` for this (that is answered, and granted, in
-//! `android_classes.cpp`, and it changed nothing); it sends a message-bus
-//! request on protocol `PermissionsProtocol` and waits for Roblox's Java to
-//! answer it. Cordial replaces that Java, bound nothing, and the request went
-//! unanswered. `RBX::PermissionsProtocolCore::requestPermissions` and
-//! `hasPermissions` in the engine's symbol table, and the three method names
-//! next to the protocol name in its string pool, are the evidence for the shape.
+//! It does not use `checkSelfPermission` for this but a message-bus request that
+//! Roblox's Java answers, so Cordial must. Names come from the engine's and dex's
+//! string tables; response schemas are cross-checked against mocktail's
+//! `src/runtime/roblox_permissions_bridge.cc` (Apache-2.0). A status response to
+//! the discovery query cannot tell the engine the microphone is supported.
 //!
-//! The vocabulary is read from string tables, not from any implementation:
-//! the engine carries `PermissionsProtocol`, `PermissionsRequest`,
-//! `HasPermissions`, `SupportsPermissions`, `MICROPHONE_ACCESS`, `permissions`
-//! and `status`; the dex carries the same names plus `AUTHORIZED`, `DENIED`
-//! and `missingPermissions`. Response schemas are cross-checked against
-//! mocktail's Apache-2.0 `src/runtime/roblox_permissions_bridge.cc`: discovery
-//! returns a permission list, authorisation returns status and missing names,
-//! and the two Android-dialog queries return hidden upsells. A status response
-//! to discovery cannot tell the engine that microphone access is supported.
-//! Protocol publication followed by async resolution reached voice setup in a
-//! controlled run, and the completed capture path was then confirmed manually
-//! to transmit audible microphone audio in a live game.
-//!
-//! Granting the permission does not open the microphone. The rule in
-//! `native/audio_classes.cpp` stands: no capture stream exists until Roblox
-//! actually starts recording.
+//! Granting does not open the microphone: no capture stream exists until Roblox
+//! starts recording (`native/audio_classes.cpp`).
 
 use std::ffi::{c_char, c_int, c_void, CString, OsStr};
 
@@ -123,11 +105,8 @@ fn dual_response_enabled(value: Option<&OsStr>) -> bool {
     value != Some(OsStr::new("0"))
 }
 
-/// Bind discovery, authorisation and dialog queries. `symbol` resolves a name
-/// in the loaded engine.
-///
-/// Not fatal on failure, like `linking::arm`: a client without voice is still
-/// worth launching.
+/// Bind discovery, authorisation and dialog queries. Not fatal: a client without
+/// voice is still worth launching.
 pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
     let set = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_setRequestHandlerAsyncRaw");
     let respond = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_callResponseHandlerRaw");

@@ -1,13 +1,7 @@
-//! The arm64 guest's imports that M4's engine start-up reached
-//! (docs/vr/dynarmic-design.md §9.3): threads as bionic makes them, signals
-//! held virtually (§4), `setjmp`/`longjmp` on the guest's own registers,
-//! `struct epoll_event` in arm64's layout, `ALooper` callbacks, the
-//! `JNIEnv*`-taking NDK calls, and bionic's FORTIFY checks glibc does not
-//! export.
-//!
-//! The same rule as `guest_libc`: each does what bionic would for an arm64
-//! process or fails as the function documents, and none reports a success it
-//! did not have.
+//! The arm64 guest's imports that engine start-up reached
+//! (docs/vr/dynarmic-design.md §9.3). The same rule as `guest_libc`: each does
+//! what bionic would or fails as documented, and none reports a success it did
+//! not have.
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
@@ -50,16 +44,12 @@ extern "C" {
 /// attr, or no stack size in it, gets on the Quest.
 const BIONIC_DEFAULT_STACK: usize = (1 << 20) - (32 << 10);
 
-/// A guest thread's stack and the host thread's attributes, read from the
-/// guest's `pthread_attr_t`.
+/// A guest thread's stack and the host thread's attributes, from the guest's
+/// `pthread_attr_t`.
 ///
-/// On an x86-64 host the guest's attr *is* glibc's: `pthread_attr_init` and
-/// the setters dispatch to the host (`guest_link::FUNCS`), because bionic's
-/// LP64 layout and glibc x86-64's are both 56 bytes and Cordial's native path
-/// passes them through for the same reason (`bionic/pthread.rs`). So glibc's
-/// getters read it. The host thread is given its own attr rather than the
-/// guest's, because the guest's stack size describes guest frames: the host
-/// thread runs the translator and the thunks, and keeps the host's default.
+/// The guest's attr *is* glibc's (both 56 bytes; see `bionic/pthread.rs`). The
+/// host thread gets its own attr, because the guest's stack size describes guest
+/// frames and this thread runs the translator.
 unsafe fn thread_attrs(guest: *const c_void, host: *mut c_void) -> StackSpec {
     // SAFETY: the caller's guarantee that `host` is an initialised attr and
     // `guest` null or one.
@@ -142,11 +132,9 @@ fn thread_fault(pc: u64, when: &str, f: &Fault) -> ! {
     std::process::abort();
 }
 
-/// `pthread_create(thread, attr, start, arg)`: a host thread whose first act
-/// is to enter the guest at `start`, on a guest stack of the size the attr
-/// asks for (or the guest's own memory, if it gave some), with its own Jit
-/// (design §4). The attr's detach state and scheduling carry over to the
-/// host thread.
+/// `pthread_create`: a host thread that enters the guest at `start`, on its own
+/// Jit and a guest stack sized (or supplied) by the attr (design §4). Detach
+/// state and scheduling carry over.
 fn pthread_create_guest() -> Handler {
     // `CORDIAL_GUEST_THREADS=0` is a control: every creation fails with
     // EAGAIN, which the kernel also returns when it is out of threads.
@@ -174,12 +162,9 @@ fn pthread_create_guest() -> Handler {
             );
         }
         let s = Box::into_raw(Box::new(Start { rt: c.runtime().clone(), pc: c.x(2), arg: c.x(3), stack }));
-        // glibc writes the new pthread_t through the guest's own pointer
-        // before the thread runs, as bionic does. Copying it out afterwards
-        // raced the new thread: engine threads that compare pthread_self()
-        // with the handle their creator stored read zero, and a dispatcher
-        // that then believed no thread was its own recursed on the main
-        // thread until the guest stack ran out (§9.3).
+        // glibc must write the pthread_t through the guest's own pointer before
+        // the thread runs: copied out afterwards, the new thread raced it and
+        // recursed until its stack ran out (§9.3).
         // SAFETY: `thread_start` takes ownership of `s` if and only if
         // creation succeeds; the guest's pthread_t* is 8 bytes, as glibc's.
         let r = unsafe { pthread_create(c.x(0) as *mut u64, ha, thread_start, s as *mut c_void) };
@@ -194,11 +179,9 @@ fn pthread_create_guest() -> Handler {
     })
 }
 
-/// `pthread_exit(value)`: leaves every guest frame on the thread by
-/// travelling up as `Fault::ThreadExit` to `thread_start`, which runs the
-/// thread's destructors and returns `value`. glibc's own `pthread_exit` is
-/// never called: its forced unwind would meet the translator's frames, which
-/// have no unwind information (design §4).
+/// `pthread_exit`: travels up as `Fault::ThreadExit` to `thread_start`. glibc's
+/// own is never called, since its forced unwind would meet translator frames
+/// with no unwind information (design §4).
 fn pthread_exit() -> Handler {
     Box::new(|c| {
         count("pthread_exit");
@@ -228,12 +211,10 @@ fn pthread_getattr_np_guest() -> Handler {
 
 // ------------------------------------------------------------------ signals
 //
-// The host owns every real handler (design §4): dynarmic's fault handler
-// chains to Rust's, and a guest handler installed for real would be jumped
-// to as x86. So the guest's dispositions, masks and alternate stacks are
-// recorded here and reported back exactly as set, and delivering a signal to
-// a guest handler is not built: nothing here ever runs one. That is said
-// once per signal on stderr, so a run that depends on delivery shows where.
+// The host owns every real handler (design §4), since a guest handler would be
+// jumped to as x86. Guest dispositions, masks and alternate stacks are recorded
+// and reported back; delivery to a guest handler is not built, and that is said
+// once per signal on stderr.
 
 /// arm64 bionic's `struct sigaction` (LP64): `sa_flags` (int, padded), the
 /// handler, an 8-byte `sigset_t`, `sa_restorer`.
@@ -388,10 +369,9 @@ fn sigaltstack() -> Handler {
 
 const JMP_MAGIC: u64 = 0x636f_7264_6a6d_7031; // "cordjmp1"
 
-/// `setjmp(buf)`: the guest's callee-saved state at the call -- x19..x30, SP,
-/// d8..d15 -- into its own `jmp_buf` (bionic's is 32 words), with this
-/// thread and re-entry depth, so a `longjmp` that would cross a host frame is
-/// refused rather than performed.
+/// `setjmp`: the guest's callee-saved state (x19..x30, SP, d8..d15) into its
+/// 32-word `jmp_buf`, with the thread and re-entry depth so a `longjmp` across a
+/// host frame is refused.
 fn setjmp() -> Handler {
     extern "C" {
         fn pthread_self() -> u64;
@@ -642,11 +622,8 @@ fn sendto_chk() -> Handler {
     })
 }
 
-/// `ioctl(fd, request, arg)` for the requests whose numbers and argument
-/// layouts arm64 and x86-64 share: the generic `FIO*`/`TIOCGWINSZ` numbers
-/// (x86 uses the asm-generic ones for these) and the `SIOCGIF*` interface
-/// queries, whose `struct ifreq` (40 bytes) and `struct ifconf` (16) are
-/// the same on both LP64 ABIs. Any other request stops, naming its number.
+/// `ioctl` for the requests whose numbers and layouts arm64 and x86-64 share
+/// (`FIO*`, `TIOCGWINSZ`, `SIOCGIF*`). Any other stops, naming its number.
 fn ioctl() -> Handler {
     extern "C" {
         fn ioctl(fd: c_int, req: u64, ...) -> c_int;
@@ -705,11 +682,9 @@ fn eai_to_bionic(r: c_int) -> c_int {
     }
 }
 
-/// `getnameinfo(sa, salen, host, hostlen, serv, servlen, flags)`. bionic's
-/// `NI_*` are BSD's (NOFQDN 1, NUMERICHOST 2, NAMEREQD 4, NUMERICSERV 8,
-/// DGRAM 16) and glibc's another order (NUMERICHOST 1, NUMERICSERV 2,
-/// NOFQDN 4, NAMEREQD 8, DGRAM 16), and the `EAI_*` results differ in sign.
-/// A flag bionic does not define fails with EAI_BADFLAGS, as bionic's does.
+/// `getnameinfo`: bionic's `NI_*` flags are numbered differently from glibc's and
+/// `EAI_*` differ in sign, so both are translated. An unknown flag is
+/// EAI_BADFLAGS.
 fn getnameinfo() -> Handler {
     extern "C" {
         fn getnameinfo(
@@ -748,10 +723,8 @@ fn getnameinfo() -> Handler {
     })
 }
 
-/// `mallinfo()`: bionic's `struct mallinfo` is ten `size_t`s (80 bytes), so
-/// AAPCS64 returns it through the memory x8 points at. What it describes is
-/// the libc heap, which here is glibc's; `mallinfo2` reports it in the same
-/// ten words. The engine's own allocator is not libc's on either side.
+/// `mallinfo`: bionic's struct is ten `size_t`s, returned through x8. It reports
+/// glibc's heap; the engine's own allocator is not libc's on either side.
 fn mallinfo() -> Handler {
     #[repr(C)]
     struct Mallinfo2([usize; 10]);
@@ -795,23 +768,13 @@ fn strerror_r() -> Handler {
 
 // ------------------------------------------------------------ raw syscalls
 //
-// Two ways reach the kernel with arm64's numbering (asm-generic/unistd.h):
-// bionic's `syscall(nr, ...)`, an import, and the guest's own `svc #0`, which
-// the engine also executes directly (libroblox+0x32b8978, 2.740.927). Both
-// come here, so a number means the same thing whichever way it arrives.
-//
-// Calls whose arguments mean the same on both kernels -- scalars, and
-// pointers to structures both LP64 kernels lay out alike -- are renumbered to
-// x86-64's (arch/x86/entry/syscalls/syscall_64.tbl) and made for real. Calls
-// that change state the translator owns go to the same virtual answers the
-// libc imports get: the guest's memory map, which the Jits' translated code is
-// keyed by, and its signal dispositions, masks and alternate stacks, which are
-// recorded and never installed (design §4). `openat` goes where `open` does,
-// with arm64's O_* renumbered. Thread creation, exit and
-// `rt_sigreturn` have no virtual answer that could be given from a raw
-// syscall and are refused by name. Anything else fails with ENOSYS, which is
-// what a kernel says of a call it does not implement, named once on stderr so
-// the gap is visible.
+// bionic's `syscall()` and the guest's own `svc #0` (which the engine does use)
+// both come here with arm64's numbers (asm-generic/unistd.h). Calls whose
+// arguments mean the same on both kernels are renumbered and made for real.
+// Calls touching state the translator owns (the memory map its translated code
+// is keyed by, signals) get the same virtual answers as the libc imports, and
+// `openat` goes where `open` does, with O_* renumbered. Thread creation, exit
+// and `rt_sigreturn` are refused by name; the rest is ENOSYS, named once.
 const SYSCALLS: &[(u64, u64, &str)] = &[
     (17, 79, "getcwd"),
     (23, 32, "dup"),
@@ -1010,10 +973,8 @@ fn svc_log() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_GUEST_SVC_LOG").is_some())
 }
 
-/// The handler for the guest's own `svc #0` (`Runtime::set_syscall_handler`):
-/// x8 the number, x0..x5 the arguments, the kernel's answer back in x0. The
-/// first call of each number is logged with its arguments and PC;
-/// `CORDIAL_GUEST_SVC_LOG=1` logs every call.
+/// The handler for the guest's `svc #0`: x8 the number, x0..x5 the arguments.
+/// Each number is logged once; `CORDIAL_GUEST_SVC_LOG=1` logs every call.
 pub fn raw_syscall() -> Handler {
     static SEEN: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
     Box::new(|c| {
@@ -1331,11 +1292,8 @@ mod tests {
         // so opening a file with it fails as ENOTDIR rather than succeeding.
         let r = arm64_syscall(56, [root, path.as_ptr() as u64, 0o40000, 0, 0, 0], 0).unwrap().unwrap();
         assert_eq!(r, -20);
-        // With no native open, a path the working directory resolves stops by
-        // name rather than bypassing the path layer. Asked of `openat_via`
-        // directly: `NATIVE_OPEN` is process-wide, and any test in this binary
-        // that links a guest library sets it, which made the same assertion
-        // through `arm64_syscall` fail in CI whenever that test ran first.
+        // Asked of `openat_via` directly: `NATIVE_OPEN` is process-wide, and any
+        // test that links a guest library sets it.
         let cwd = crate::guest_libc::openat_via("open", None, -100, c"/x".as_ptr() as u64, 0, 0);
         assert!(cwd.is_err());
     }

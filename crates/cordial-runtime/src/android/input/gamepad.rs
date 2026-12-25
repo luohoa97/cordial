@@ -7,21 +7,11 @@ use super::{report_unregistered, ACTION_DOWN};
 
 // ------------------------------------------------------------------- gamepad
 //
-// The same passthrough pattern as the mouse and keyboard natives, with
-// one rule they do not need: these six are stored all together or not at all.
-//
-// A partial set is worse than none. `nativeSetGamepadSupportedKeyWithGamepadType`
-// is the call that tells the engine which buttons the pad has, and a build that
-// exported the event natives but not the registration ones would take button and
-// axis events for a device it had never been told the shape of. That looks
-// exactly like working gamepad support with half the inputs silently dead --
-// which is the failure `report_unregistered` exists to make visible, arriving in
-// the one form it cannot see, because each individual call would have succeeded.
-//
-// mocktail reaches the same conclusion from the other end and nulls its whole
-// gamepad symbol set when the `WithGamepadType` trio is incomplete
-// (`src/runtime/roblox_capability_resolver.cc`, Apache-2.0). The idea, not the
-// code.
+// The same passthrough pattern as mouse and keyboard, but these six are stored
+// all together or not at all. A build with the event natives and not the
+// registration ones would take events for a pad it never heard the shape of,
+// half the inputs silently dead with every call succeeding. mocktail does the
+// same (`src/runtime/roblox_capability_resolver.cc`, Apache-2.0).
 
 static GAMEPAD_CONNECT: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static GAMEPAD_DISCONNECT: std::sync::atomic::AtomicPtr<c_void> =
@@ -33,14 +23,9 @@ static GAMEPAD_SUPPORTED_KEY: std::sync::atomic::AtomicPtr<c_void> =
 static GAMEPAD_SUPPORTED_MOTION: std::sync::atomic::AtomicPtr<c_void> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-/// Store the gamepad natives, or refuse the lot and say which were missing.
-///
-/// Returns the names that did not resolve, empty when all six did. The caller
-/// prints them once at bring-up; nothing here logs, so that this stays testable
-/// without a loaded library.
-///
-/// The names are in the order the six arguments are, which is the order they are
-/// listed in `load.rs`.
+/// Store the gamepad natives, or refuse the lot and return the names that did not
+/// resolve. Names are in argument order, as in `load.rs`. Nothing is logged here
+/// so this is testable without a library.
 #[allow(clippy::too_many_arguments)]
 pub fn set_gamepad_natives(
     connect: *mut c_void,
@@ -108,22 +93,10 @@ pub fn deliver_gamepad_disconnect(id: i32) {
     }
 }
 
-/// What `nativeGamepadButtonEvent` wants in its third argument: 1 while the
-/// button is held, 0 once it is released.
-///
-/// **Not** Android's `KeyEvent` action, although the JNI parameter is called
-/// `action`. Measured on 2026-10-25 against the Roblox in-game menu on build
-/// 2.741.0.1061 (the engine flag at `0x7334cb0` reads 0, so the legacy path
-/// runs): a lone `action=0` left the menu untouched, and a lone `action=1`
-/// toggled it, twice over, for `B` and for `Start`. The engine stores the
-/// argument as the event's `value` and its input pipeline reads a non-zero
-/// value as held; the legacy path also derives a `2*isDown` flag from it, but
-/// nothing observable follows that flag.
-///
-/// Sending Android's convention instead holds every button from its release
-/// until its next press. Games read that as a stuck button: #113's "the
-/// buttons start pressing on their own", and a character that jumps on release
-/// and never stops, which is what a mobile jump button does while it is held.
+/// What `nativeGamepadButtonEvent` wants in its third argument: 1 while held, 0
+/// once released. **Not** Android's `KeyEvent` action despite the JNI name:
+/// sending that holds every button from its release until its next press (#113,
+/// ADR-064).
 const GAMEPAD_VALUE_HELD: i32 = 1;
 const GAMEPAD_VALUE_RELEASED: i32 = 0;
 
@@ -209,10 +182,7 @@ mod tests {
     use super::super::ACTION_UP;
     use super::*;
 
-    /// `nativeGamepadButtonEvent` takes a held value, not Android's action: a
-    /// press is 1 and a release is 0. Delivering the action instead leaves
-    /// every button held from its release until its next press, which games
-    /// read as a stuck button (#113).
+    /// A held value, not Android's action (#113); see [`GAMEPAD_VALUE_HELD`].
     #[test]
     fn a_gamepad_button_is_delivered_as_a_held_value_not_an_android_action() {
         assert_eq!(gamepad_button_value(ACTION_DOWN), 1, "a press is held");

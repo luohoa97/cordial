@@ -1,32 +1,20 @@
 //! Deciding what changed in a profile's plugin set, so a running client can start, stop or
-//! restart exactly the plugins that moved and never anything more than the diff says
+//! restart exactly the plugins that moved
 //! ([ADR-038](../../../docs/adr/ADR-038-plugin-hot-swap.md)).
 //!
-//! Everything here is pure: read the disk, compare two snapshots, say what changed.
-//! `plugin_host` acts on the answer, which is what makes [`diff`] testable without Deno,
-//! `bwrap` or a client.
+//! Everything here is pure (read the disk, compare snapshots); the plugin host acts on the
+//! answer, so [`diff`] is testable without Deno, `bwrap` or a client.
 //!
-//! ## Why this repeats `start_all`'s discovery
+//! [`desired_state`] repeats the discovery of `plugin_host::start_all`, silently, because it runs
+//! once a second. **The rule must stay the same in both:** system root first, then the user root
+//! skipping ids a built-in claims, unpacked plugins excluded.
 //!
-//! [`desired_state`] answers the same question as `plugin_host::start_all`, but silently: it
-//! runs once a second, and launch-shaped log lines every tick would drown the one thing worth
-//! reading, a change. The resolution rule must stay the same in both: system root first, then
-//! the user root skipping ids a built-in already claims, unpacked plugins excluded.
+//! Unpacked plugins (`CORDIAL_UNPACKED_PLUGINS`) reload through Deno's `--watch`, and two
+//! supervisors restarting one plugin would race, so neither side of the diff includes one.
 //!
-//! ## Why unpacked plugins are invisible here
-//!
-//! A `CORDIAL_UNPACKED_PLUGINS` entry already reloads through Deno's `--watch`. Two supervisors
-//! restarting one plugin is a race, so [`desired_state`] never returns one and the reconciler's
-//! "what is running" snapshot must not include one either (see
-//! `plugin_host::start_reconciler`).
-//!
-//! ## Why a plugin with no capability is simply absent
-//!
-//! `start_all` never spawns a plugin with an empty grant set, and [`desired_state`] applies the
-//! same test continuously, so revoking the last capability is reported like an uninstall. A
-//! plugin keeping at least one capability picks up the new set itself through
-//! `plugin_host::refresh_grant`; [`Change::Regrant`] only makes that visible in the log, it
-//! does not cause it.
+//! A plugin with no granted capability is never spawned, so revoking the last one reports like an
+//! uninstall. While one remains, `plugin_host::refresh_grant` carries the new set to the running
+//! plugin, and [`Change::Regrant`] only logs that.
 
 use crate::capability::Capability;
 use crate::manifest::{self, Plugin};
@@ -35,19 +23,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// "Are these the same bytes", for one plugin's own files.
-///
-/// `sha2` rather than a `std::hash::Hasher` is already a direct dependency of
-/// this crate for `ADR-037`'s content-addressed build store, so this reaches
-/// for the same tool rather than a second, weaker one: `DefaultHasher` only
-/// promises agreement within one process, which happens to be all this
-/// needed, but "happens to be enough" is how a codebase ends up with two
-/// hashing strategies for the same kind of question. A collision would show
-/// a real update as unchanged; nothing here is a security boundary that
-/// depends on one not happening, which is why this stays plain `Sha256`
-/// rather than something collision-resistant against an adversary -- the
-/// adversary model for a plugin's own files is ADR-003's process boundary,
-/// not this comparison.
+/// "Are these the same bytes", for one plugin's own files. Not a security boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fingerprint([u8; 32]);
 
@@ -55,15 +31,8 @@ impl Fingerprint {
     fn of(manifest_text: &[u8], entry: Option<&[u8]>) -> Fingerprint {
         let mut h = Sha256::new();
         h.update(manifest_text);
-        // A length-prefix byte tells "no entry" apart from "an empty entry
-        // module" -- both are real states (a data-only plugin never reaches
-        // this function at all, but a plugin whose entry momentarily reads
-        // as empty mid-write should not hash the same as one with none) --
-        // and, more importantly, tells `(a, "")` apart from `(a followed by
-        // nothing, "")` when two different-length manifests happen to
-        // concatenate to the same bytes as entry content shifts between
-        // them. Digests are fixed-width, so this only has to separate the
-        // two fields, not delimit a list.
+        // Tells no entry module from an empty one, and marks where the entry begins, so bytes
+        // moving between the two fields change the hash.
         h.update([entry.is_some() as u8]);
         if let Some(bytes) = entry {
             h.update(bytes);
@@ -72,39 +41,22 @@ impl Fingerprint {
     }
 }
 
-/// The fingerprint [`desired_state`] would compute for `plugin`, for a
-/// caller that already has one and wants to record what a *fresh* start
-/// looked like without re-running discovery.
-///
-/// `plugin_host::spawn_one` is that caller: `start_all` spawns a plugin the
-/// ordinary way, outside this module's own diff entirely, and still has to
-/// leave a [`Snapshot`] behind for the *next* `reconcile_tick` to compare
-/// against -- otherwise a plugin's first tick after an ordinary launch would
-/// find no `previous` entry for it and read a client that has been running
-/// for five minutes as a fresh install.
+/// The fingerprint [`desired_state`] would compute for `plugin`. An ordinary launch must record a
+/// [`Snapshot`] with it, or the first tick would read a running plugin as a fresh install.
 pub fn fingerprint_of(plugin: &Plugin) -> Fingerprint {
     let manifest_text = std::fs::read(plugin.dir.join("plugin.json")).unwrap_or_default();
     let entry_bytes = plugin.entry_path().ok().and_then(|p| std::fs::read(p).ok());
     Fingerprint::of(&manifest_text, entry_bytes.as_deref())
 }
 
-/// What a running plugin's supervisor remembers about it, without keeping a
-/// parsed [`Plugin`] around for the whole life of the process.
-///
-/// This is deliberately smaller than [`Desired`]: `cordial-runtime`'s `Shared`
-/// keeps one of these per running plugin for as long as the process runs, and
-/// a `Plugin` carries a manifest, a directory and a dependency list nothing
-/// after spawn time still needs. [`diff`] only ever compares the fingerprint
-/// and the granted set, so that is all a caller has to keep.
+/// What a running plugin's supervisor remembers about it: only what [`diff`] compares, not the
+/// whole parsed [`Plugin`].
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub fingerprint: Fingerprint,
     pub granted: BTreeSet<Capability>,
-    /// The manifest's own `version` string, carried along only so a restart
-    /// can be logged as "updated to 1.2.0" instead of "content changed" when
-    /// there is a version to say. Never compared by [`diff`] itself --
-    /// `fingerprint` already covers a version bump, because a version bump
-    /// with nothing else different still changes the manifest's bytes.
+    /// The manifest's `version`, only so a restart can be logged as an update. [`diff`] does not
+    /// compare it; a version bump changes the fingerprint.
     pub version: Option<String>,
 }
 
@@ -113,28 +65,16 @@ pub struct Snapshot {
 #[derive(Debug, Clone)]
 pub struct Desired {
     pub plugin: Plugin,
-    /// The raw grants-file entry for this id -- **not** intersected with
-    /// `plugin.requested`. Matches `start_all`'s own launch-time semantics
-    /// (`docs/plugin-api/capabilities.md` calls this out explicitly: "the grants file is
-    /// authoritative, and it is not intersected with the manifest"), so a
-    /// plugin whose files have not changed gets exactly what a fresh launch
-    /// would have given it. The narrower, intersected set a *restart* must
-    /// use is computed separately, by [`intersect_for_restart`], only at the
-    /// one call site that needs it -- see that function's doc for why.
+    /// The raw grants-file entry, **not** intersected with `plugin.requested`, as at launch
+    /// (`docs/plugin-api/capabilities.md`). A restart uses [`intersect_for_restart`] instead.
     pub granted: BTreeSet<Capability>,
     pub fingerprint: Fingerprint,
 }
 
 impl Desired {
-    /// What a caller that just started or restarted this plugin should keep
-    /// for the *next* tick's comparison -- always `self.granted`, the raw
-    /// grants-file entry, even when the process that was actually spawned
-    /// got the narrower, intersected set [`intersect_for_restart`] computes.
-    /// Recording the intersected set here instead would compare it against
-    /// next tick's raw `desired_state` output and read as a permanent
-    /// `Regrant` for any plugin whose manifest asks for less than the
-    /// profile has granted it -- a false change reported every tick,
-    /// forever, for a plugin nothing further happened to.
+    /// What to keep for the next tick after starting this plugin: always the raw `granted`, even
+    /// when the process got the narrower [`intersect_for_restart`] set. Recording that set would
+    /// read as a `Regrant` on every tick for ever.
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             fingerprint: self.fingerprint,
@@ -144,20 +84,11 @@ impl Desired {
     }
 }
 
-/// Every plugin this profile would run if Cordial launched fresh right now,
-/// keyed by id.
+/// Every plugin this profile would run if Cordial launched now, keyed by id: discovered, has
+/// code, enabled, and granted at least one capability (see the module doc).
 ///
-/// Mirrors `plugin_host::start_all`'s own gate -- discovered, has code,
-/// enabled in this profile, granted at least one capability -- silently; see
-/// the module doc for why this is a second copy of that resolution rule
-/// rather than a shared one, and why an unpacked plugin never appears here.
-///
-/// Reads a handful of small files (each plugin's `plugin.json` and, for a
-/// plugin with code, its entry module) every call. Cheap enough to call once
-/// a second for the plugin counts this project ships with; expensive to call
-/// on every request a plugin makes, which is why the reconciler that owns
-/// this call is a poll on its own timer and not a check folded into
-/// `plugin_host::serve`'s request loop the way `refresh_grant` is.
+/// Reads a few small files per plugin, fine once a second but not on every request, which is why
+/// the reconciler polls on its own timer.
 pub fn desired_state(system_root: &Path, user_root: &Path, profile_dir: &Path) -> BTreeMap<String, Desired> {
     let mut found: Vec<Plugin> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -175,12 +106,8 @@ pub fn desired_state(system_root: &Path, user_root: &Path, profile_dir: &Path) -
     let mut out = BTreeMap::new();
     for plugin in found {
         let id = plugin.manifest.id.clone();
-        // Data-only plugins (no `entry`) are not this reconciler's business:
-        // there is no process to start, stop or restart. Their `flags.json`
-        // and `overlay/` directory are read fresh by `flags::collect` and
-        // `register_static_overlays` at every launch with no capability
-        // check at all (ADR-021), and hot-reloading *those* is a different,
-        // unaddressed feature -- see this crate's ADR-038 for the boundary.
+        // Data-only plugins have no process to manage. Their flags and overlay are read at each
+        // launch with no capability check (ADR-021); hot-reloading those is outside ADR-038.
         if !plugin.has_code() {
             continue;
         }
@@ -201,39 +128,20 @@ pub fn desired_state(system_root: &Path, user_root: &Path, profile_dir: &Path) -
 /// next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// Not running; [`desired_state`] now wants it running. Covers a fresh
-    /// install, a plugin switched on in Settings, and a plugin granted its
-    /// first capability -- three user actions producing one outcome, because
-    /// `desired_state`'s gate does not distinguish why a plugin newly passes
-    /// it.
+    /// Not running and now wanted: a fresh install, switched on, or granted its first capability.
     Start,
-    /// Running; [`desired_state`] no longer wants it running at all.
-    /// Covers an uninstall, a plugin switched off in Settings, and a plugin's
-    /// last capability being revoked -- see the module doc for why the third
-    /// one belongs here rather than being left running with nothing granted.
+    /// Running and no longer wanted: uninstalled, switched off, or its last capability revoked.
     Stop,
-    /// Running, and still wanted, but its own files changed underneath it --
-    /// `plugin.json`, its entry module, or both. The version strings are
-    /// carried for the log line: equal (including both absent) means the
-    /// change is reported by fingerprint alone, "content changed"; different
-    /// means it is reported as a version bump.
+    /// Running and still wanted, but `plugin.json` or the entry module changed. The versions are
+    /// only for the log line.
     Restart { from_version: Option<String>, to_version: Option<String> },
-    /// Running, still wanted, files unchanged, but the profile's grant for it
-    /// differs. No action follows from this on its own --
-    /// `plugin_host::refresh_grant` already carries a running plugin's own
-    /// next request to the new grant, the same mechanism this reconciler
-    /// leans on rather than duplicates. `Regrant` exists so a caller can log
-    /// that the change was *seen*, not to trigger anything.
+    /// Only the profile's grant differs. Nothing to do: `plugin_host::refresh_grant` already
+    /// applies it, and this lets a caller log that it was seen.
     Regrant,
 }
 
-/// Compare what is running (`previous`) against what ought to be
-/// (`desired`), keyed by plugin id.
-///
-/// An id present in both with no difference this type tracks is absent from
-/// the result -- there is nothing to report, and a caller iterating the
-/// result never has to filter out a `NoChange` variant to find the ids that
-/// matter.
+/// Compare what is running (`previous`) with what ought to be (`desired`), keyed by plugin id. An
+/// id with no difference is absent from the result.
 pub fn diff(previous: &BTreeMap<String, Snapshot>, desired: &BTreeMap<String, Desired>) -> BTreeMap<String, Change> {
     let mut out = BTreeMap::new();
     for (id, want) in desired {
@@ -264,14 +172,13 @@ pub fn diff(previous: &BTreeMap<String, Snapshot>, desired: &BTreeMap<String, De
     out
 }
 
-/// What a hot-swapped plugin may use once its replacement starts: the profile's grant for it,
-/// narrowed to what the **new** manifest requests.
+/// What a hot-swapped plugin may use once its replacement starts: the profile's grant, narrowed
+/// to what the **new** manifest requests.
 ///
-/// Elsewhere the grants file is authoritative and is not intersected with the manifest
-/// (`docs/plugin-api/capabilities.md`). That is safe while the files on disk are the ones the
-/// user approved. Once they change under an existing grant, an update that drops a capability
-/// from its declared list must not keep what the old version earned. See
-/// [ADR-038](../../../docs/adr/ADR-038-plugin-hot-swap.md).
+/// Elsewhere the grants file is not intersected with the manifest, which is safe while the files
+/// are the ones the user approved. Once they change, an update that drops a capability must not
+/// keep what the old version earned
+/// ([ADR-038](../../../docs/adr/ADR-038-plugin-hot-swap.md)).
 pub fn intersect_for_restart(
     profile_granted: &BTreeSet<Capability>,
     new_manifest_requested: &BTreeSet<Capability>,
@@ -279,17 +186,9 @@ pub fn intersect_for_restart(
     profile_granted.intersection(new_manifest_requested).cloned().collect()
 }
 
-/// Why a plugin this profile wants running could not be started, and so must
-/// not be started again until something changes.
-///
-/// **The bug this exists for.** [`diff`] says `Start` for any wanted plugin
-/// that is not running. A plugin whose spawn *failed* is not running, so it
-/// was `Start` again one tick later, forever: three plugins on a machine with
-/// no interpreter logged nine lines a second for a whole play session,
-/// re-reading three manifests and re-failing three spawns each time, and every
-/// one of those retries was certain to fail the same way. "Not running" and
-/// "wanted" are not enough to justify an attempt; a failed attempt has to
-/// remember what it failed *against*.
+/// Why a plugin this profile wants running could not be started, and so must not be started again
+/// until something changes. A failed spawn is still "wanted and not running", so without this
+/// [`diff`] would retry it on every tick for ever.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlockKind {
     /// No interpreter on this machine. Lifts when one appears, and not
@@ -302,27 +201,16 @@ pub enum BlockKind {
     /// A spawn error that may pass by itself (out of descriptors, out of
     /// processes). Retried with a growing wait rather than every tick.
     Transient,
-    /// Not a failure: an update whose manifest asks for nothing this profile
-    /// has granted, so it has nothing it is allowed to run with. Lifts only
-    /// when the grant changes (the user approves it in Settings) or the
-    /// plugin's files change again.
+    /// Not a failure: an update asks for nothing this profile has granted. Lifts only when the
+    /// grant or the files change.
     ///
-    /// **This exists because the alternative was a bypass.** The restart path
-    /// stopped such a plugin and moved on, and the next tick read "wanted and
-    /// not running" as a plain `Start`, which hands over the raw grants-file
-    /// entry -- exactly the set ADR-038 says an update must not inherit. The
-    /// record is what makes "do not run it" survive the tick after the one
-    /// that decided it.
+    /// Without this record the next tick would read it as a plain `Start` and hand over the raw
+    /// grants-file entry, exactly what ADR-038 says an update must not inherit.
     NeedsApproval,
 }
 
-/// The health line for an update that cannot run until the profile approves
-/// what it asks for: `requested` is what the new manifest declares and
-/// `granted` what the profile holds.
-///
-/// Short on purpose -- it is a tooltip in Settings -- and it names the
-/// permissions, because "needs approval" alone leaves a user opening every
-/// switch to find the one that changed.
+/// The health line (a tooltip in Settings) for an update awaiting approval: it names the
+/// permissions `requested` by the new manifest and not `granted`.
 pub fn approval_message(requested: &BTreeSet<Capability>, granted: &BTreeSet<Capability>) -> String {
     let missing: Vec<&str> = requested.difference(granted).map(|c| c.name()).collect();
     if missing.is_empty() {
@@ -343,13 +231,9 @@ pub struct Blocked {
 }
 
 impl Blocked {
-    /// Record a failure of `kind` for a plugin whose files and grant were
-    /// `want`, given whatever was already recorded for it.
-    ///
-    /// Consecutive transient failures against unchanged files count up, which
-    /// is what lengthens the wait; anything else starts the count again,
-    /// because a plugin that was edited or re-granted has earned a prompt
-    /// retry rather than inheriting the previous state's patience.
+    /// Record a failure of `kind` against `want`. Consecutive transient failures on unchanged
+    /// files and grant count up and lengthen the wait; anything else starts again, so an edit or
+    /// re-grant gets a prompt retry.
     pub fn record(kind: BlockKind, previous: Option<&Blocked>, want: &Desired, now: std::time::Instant) -> Blocked {
         let same_state = previous.is_some_and(|p| p.fingerprint == want.fingerprint && p.granted == want.granted);
         let failures = match previous {
@@ -380,13 +264,8 @@ impl Blocked {
         Self::backoff(self.failures)
     }
 
-    /// Whether `want` deserves another attempt now.
-    ///
-    /// A changed fingerprint or grant always does: that is a different plugin
-    /// from the one that failed. Otherwise it depends on why it failed.
-    /// `runtime_present` is only consulted for [`BlockKind::RuntimeMissing`],
-    /// so a caller can make it a closure that stats the filesystem without
-    /// paying for that on every tick of every other kind of failure.
+    /// Whether `want` deserves another attempt now. A changed fingerprint or grant always does.
+    /// `runtime_present` is a closure, asked only for [`BlockKind::RuntimeMissing`].
     pub fn allows_retry(
         &self,
         want: &Desired,
@@ -421,8 +300,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> (PathBuf, PathBuf, PathBuf) {
-        let root = std::env::temp_dir().join(format!("cordial-reconcile-test-{name}"));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::scratch(name);
         let system = root.join("system");
         let user = root.join("user");
         let profile = root.join("profile");
@@ -510,11 +388,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(system.parent().unwrap());
     }
 
-    /// A fingerprint distinguishable by nothing but the byte it repeats --
-    /// `diff` only ever compares fingerprints for equality, so the `diff`
-    /// tests below only need two that differ and one that repeats, never a
-    /// real digest of real file bytes. The tests above this one already
-    /// exercise the real hasher, against real files on disk.
+    /// `diff` only compares fingerprints for equality, so these need not be real digests.
     fn fp(seed: u8) -> Fingerprint {
         Fingerprint([seed; 32])
     }
@@ -605,10 +479,8 @@ mod tests {
 
     #[test]
     fn restart_intersects_the_profiles_grant_with_the_new_manifests_request() {
-        // The scenario ADR-038 exists to close: version 1 requested and was
-        // granted flags.write; version 2's manifest only requests log. The
-        // grants file still says flags.write because nothing has asked the
-        // user about it again -- the restarted process must not get it.
+        // ADR-038's case: version 1 was granted flags.write, version 2 only requests log, and the
+        // restarted process must not get it.
         let profile_granted: BTreeSet<Capability> = [Capability::Log, Capability::FlagsWrite].into_iter().collect();
         let new_requested: BTreeSet<Capability> = [Capability::Log].into_iter().collect();
         let effective = intersect_for_restart(&profile_granted, &new_requested);

@@ -13,13 +13,10 @@ fn main() {
         );
     }
 
-    // The loader patches that change behaviour rather than add a trace:
-    // 0005 so a RELR-packed library is relocated at all, 0006 so the x86-64
-    // client can link the Quest build's arm64 objects for the translator
-    // (inert until `--guest-arm64` sets a guest machine). In that order, since
-    // 0006 is made against 0005. patches/README.md has both, and
-    // patches/apply.rs why the loader is compiled from a patched overlay
-    // under OUT_DIR rather than from the submodule.
+    // The loader patches that change behaviour rather than add a trace: 0005
+    // relocates a RELR-packed library, and 0006 (made against 0005, so applied
+    // after it) links the Quest build's arm64 objects for the translator. See
+    // patches/README.md, and patches/apply.rs for the overlay under OUT_DIR.
     let linker = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("mcpelauncher-linker");
     patched_overlay(
         &root.join("third_party/mcpelauncher-linker"),
@@ -40,11 +37,9 @@ fn main() {
         &["0009-libjnivm-say-what-was-not-found"],
     );
 
-    // Fedora 44's kernel headers use `__u128` in asm/sigcontext.h on aarch64,
-    // and bionic's older `linux/types.h` shadows the host's and does not
-    // define it, so linker.cpp stopped on "unknown type name '__u128'" and the
-    // aarch64 .rpm failed. Ubuntu's older headers do not name it, so the type
-    // is supplied only where the host's own header asks for it.
+    // Fedora 44's aarch64 kernel headers use `__u128` and bionic's `linux/types.h`
+    // shadows the host's without defining it, which fails linker.cpp. It is
+    // supplied only where the host header names it.
     let host_wants_u128 = cfg!(target_arch = "aarch64")
         && ["/usr/include/asm/sigcontext.h", "/usr/include/aarch64-linux-gnu/asm/sigcontext.h"]
             .iter()
@@ -61,15 +56,9 @@ fn main() {
         .define("CMAKE_BUILD_TYPE", "Release")
         .define("CORDIAL_LINKER_DIR", &linker)
         .define("CORDIAL_JNIVM_DIR", &jnivm)
-        // `CORDIAL_JNI_TRACE=1 cargo build` turns on libjnivm's trace.
-        //
-        // Not needed to learn which Java members Cordial lacks: patches/0009
-        // reports those in every build. This adds every call that was
-        // answered, which is how to see what happened around one.
-        //
-        // It is ruinously slow: the engine polls `MotionEvent.getRawX`/`getRawY`
-        // per pointer per frame and this writes a line for each, unbuffered. Use
-        // it to take an inventory, not to play.
+        // `CORDIAL_JNI_TRACE=1 cargo build` makes libjnivm log every JNI call it
+        // answers, for taking an inventory. It is far too slow to play with. Missing
+        // Java members are reported in every build by patches/0009.
         .define("CORDIAL_JNI_TRACE", if std::env::var_os("CORDIAL_JNI_TRACE").is_some() { "ON" } else { "OFF" })
         .build();
 
@@ -90,28 +79,15 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CORDIAL_JNI_TRACE");
 
     // Watch the whole native tree, not a hand-maintained list. A file missing
-    // from that list is not a build error — Cargo simply does not re-run this
-    // script, and the stale object from the previous build gets linked. That
-    // failure looks exactly like code that compiled but had no effect.
+    // from a list is not a build error: Cargo does not re-run this script and links
+    // the stale object, which looks like code that compiled and had no effect.
     for entry in std::fs::read_dir(&native).expect("native/ is readable") {
         let path = entry.expect("readable dir entry").path();
         println!("cargo:rerun-if-changed={}", path.display());
     }
 
-    // And the ported loader, for exactly the same reason.
-    //
-    // Watching only `native/` left a hole big enough to lose a change in: an
-    // edit to `linker_phdr.cpp` compiles nothing, links the previous static
-    // archive, and produces a binary that behaves as though the edit were never
-    // made. That is worse than a build error, and it has already cost one
-    // verification -- the change that stopped mapping the engine's text
-    // writable appeared to have no effect until `cargo clean -p
-    // cordial-linker-sys` forced the rebuild by hand.
-    //
-    // Cargo watches a directory recursively, so these are a few lines rather than
-    // a hand-maintained file list -- which is the same argument the comment
-    // above makes about `native/`, and it should have been applied here at the
-    // same time.
+    // The ported loader and libjnivm too, or an edit there links the previous
+    // static archive. Cargo watches a directory recursively.
     for dir in [
         "third_party/mcpelauncher-linker/bionic/linker",
         "third_party/mcpelauncher-linker/bionic/libdl",
@@ -124,10 +100,8 @@ fn main() {
         }
     }
 
-    // native/CMakeLists.txt includes cmake/CompilerCache.cmake, which sits
-    // outside native/ and reads these variables. Unwatched, setting
-    // CORDIAL_COMPILER_CACHE=off on an existing target never reconfigured
-    // CMake, so the control arm kept compiling through ccache.
+    // native/CMakeLists.txt includes cmake/CompilerCache.cmake, which reads these
+    // variables. Unwatched, changing them never reconfigures CMake.
     println!("cargo:rerun-if-changed={}", root.join("cmake").display());
     println!("cargo:rerun-if-env-changed=CORDIAL_COMPILER_CACHE");
     println!("cargo:rerun-if-env-changed=CMAKE_C_COMPILER_LAUNCHER");

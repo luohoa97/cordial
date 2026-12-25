@@ -1,19 +1,12 @@
 //! `clock_gettime(CLOCK_MONOTONIC)` as guest code.
 //!
-//! The engine calls `clock_gettime` about 0.26 M times a second in game
-//! (M7 second pass, docs/vr/dynarmic-design.md §9.9), and as a stub each is
-//! a translator exit and a host dispatch around a vDSO read that costs a
-//! fraction of either. `mrs cntpct_el0` is the cheap way to the same clock:
-//! dynarmic emits it as a direct call to `GetCNTPCT` (`native/shim.cpp`)
-//! without leaving translated code, and that reads the host's
-//! CLOCK_MONOTONIC at the 600 MHz dynarmic reports as CNTFRQ_EL0. This
-//! scales it back to nanoseconds. Going through 600 MHz and back loses under
-//! 2 ns, and both conversions round down, so the result never runs ahead of
-//! the host clock and never goes backwards.
-//!
-//! Every other clock -- CLOCK_REALTIME above all, which has no counter
-//! behind it -- branches to the host function's ordinary stub, as
-//! `string.rs` does past 128 bytes. Nothing the engine executes is changed.
+//! The engine calls it about 0.26 M times a second in game, and as a stub each
+//! call costs a translator exit around a much cheaper vDSO read
+//! (`docs/vr/dynarmic-design.md` §9.9). For `mrs cntpct_el0` dynarmic calls
+//! `GetCNTPCT` (`native/shim.cpp`) without leaving translated code: the host's
+//! CLOCK_MONOTONIC at 600 MHz. Scaling back to nanoseconds loses under 2 ns and
+//! rounds down, so it never runs ahead of the host or goes backwards. Other
+//! clocks branch to the host function's ordinary stub.
 //!
 //! ```text
 //!     cmp  w0, #1                  // CLOCK_MONOTONIC

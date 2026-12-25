@@ -25,10 +25,8 @@ fn ret(c: &Call, r: Result<Result<u64, i32>, Fault>) -> Result<(), Fault> {
     Ok(())
 }
 
-/// One test at a time. The remap tests unmap a page and map it again with
-/// MAP_FIXED, and a test running beside them could be given that page in
-/// between and then have it replaced under it -- a race between the tests,
-/// which a kernel has too, not one in what they test.
+/// One test at a time: a test running beside a remap test could be given the
+/// page just unmapped, then have it replaced under it by `MAP_FIXED`.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 struct World {

@@ -42,15 +42,8 @@ pub fn hit(index: usize) -> i64 {
         first
     };
 
-    // Once per symbol into the central register, so the end-of-run report can
-    // put libc stubs beside the JNI and framework gaps rather than in a table of
-    // their own that has to be correlated by hand.
-    //
-    // Except where returning zero *is* the documented answer. That report exists
-    // to name gaps, and a symbol whose contract says zero means "not enabled" is
-    // not a gap -- listing it sends whoever reads the log to implement something
-    // that is already correct, which is how ZSTD_trace_compress_begin came to be
-    // reported as missing when it was answering properly.
+    // Once per symbol into the central register, unless returning zero *is* the
+    // documented answer, which is not a gap.
     let gap = first && !answering_correctly(SYMBOLS[index].0);
     if gap {
         crate::unimplemented::record(crate::unimplemented::Kind::LibcStub, SYMBOLS[index].0);
@@ -71,22 +64,13 @@ pub fn hit(index: usize) -> i64 {
     0
 }
 
-/// Symbols where returning `0` is not a harmless placeholder but a lie the
-/// caller cannot survive, each with the sentence a person hitting it should
-/// read.
+/// Symbols where returning `0` is a lie the caller cannot survive, each with what
+/// to tell the person hitting it.
 ///
-/// Every stub returns `0`, which is right for most of them. For an entry here it
-/// is fatal: the caller is *told it succeeded* and proceeds.
-///
-/// **The list is empty, and that does not mean the danger is gone.** The pthread
-/// once and key functions that were on it are implemented in `bionic::pthread`
-/// now. `--lib-dir` without `--host-libc` still ends in SIGSEGV in the engine's
-/// static initialisers, and *which* stub it cannot survive is not established
-/// (`memset` is stubbed there and the run carries on past it). Add a symbol only
-/// when a run shows the process dying on it, not because it looks dangerous.
-///
-/// Bare `--lib-dir` stubs hundreds of libc symbols and is a diagnostic
-/// configuration that produces a work queue, not one the engine can run in.
+/// **Empty, which does not mean the danger is gone**: `--lib-dir` without
+/// `--host-libc` still crashes in static initialisers on an unidentified stub (not
+/// `memset`, which the run gets past). Add a symbol only when a run shows the
+/// process dying on it.
 const FATAL: &[(&str, &str)] = &[];
 
 fn is_fatal(symbol: &str) -> Option<&'static str> {
@@ -94,10 +78,6 @@ fn is_fatal(symbol: &str) -> Option<&'static str> {
 }
 
 /// Say what happened and stop, rather than returning a lie and crashing later.
-///
-/// A named exit beats a SIGSEGV by the whole distance between "this symbol is
-/// not implemented, here is the switch that resolves it" and a core dump three
-/// frames into someone else's thread-local teardown.
 fn fatal(symbol: &str, why: &str) -> ! {
     eprintln!();
     eprintln!("[stub] {symbol} is not implemented, and returning a placeholder would crash.");
@@ -105,10 +85,7 @@ fn fatal(symbol: &str, why: &str) -> ! {
     eprintln!("       Pass --host-libc to resolve libc from the host, which is what the");
     eprintln!("       --game-activity path does and why that path does not hit this.");
     report();
-    // `_exit` for the same reason the loader uses it: Roblox's static
-    // initialisers registered atexit handlers that expect a live Android
-    // process, and running them here would replace this message with the crash
-    // it exists to prevent.
+    // `_exit`: the engine's atexit handlers expect a live Android process.
     unsafe { libc_exit(1) }
 }
 
@@ -117,20 +94,9 @@ extern "C" {
     fn libc_exit(status: std::ffi::c_int) -> !;
 }
 
-/// Every stub called at least once, most-called first. This is the work queue.
-/// Symbols where a zero return is the contract rather than a shortfall.
-///
-/// zstd's tracing hooks are the whole list today. `zstd_trace.h` says of
-/// `ZSTD_trace_compress_begin` and `ZSTD_trace_decompress_begin`: "@returns
-/// Non-zero if tracing is enabled". Zero therefore means tracing is off, and
-/// zstd skips the matching `_end` call entirely. Implementing them to return
-/// non-zero would oblige us to produce `ZSTD_Trace` records that nothing here
-/// consumes -- the stub would start lying, which is the failure AGENTS.md's rule
-/// about stubs is written to prevent, arriving from the unusual direction.
-///
-/// They stay in the stub table so the symbol still resolves and the call still
-/// gets an answer; what changes is that the end-of-run report stops calling that
-/// answer a gap.
+/// Symbols where a zero return is the contract: zstd's trace hooks, where zero
+/// means tracing is off and `_end` is skipped (`zstd_trace.h`). They stay
+/// stubbed but are not reported as gaps.
 fn answering_correctly(symbol: &str) -> bool {
     matches!(
         symbol,

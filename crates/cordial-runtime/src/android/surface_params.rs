@@ -1,17 +1,12 @@
 //! Re-delivering the surface and platform parameters to a running engine.
 //!
-//! The two `nativeAppBridgeV2UpdateSurface{App,Game}WithPlatformParams` natives
-//! are what the Java side calls whenever a `SurfaceView` it owns changes, and
-//! Sober's log shows them again well after startup, not once. Cordial calls them
-//! at start (`bin/load/`) and never again.
-//!
-//! This exists to run one experiment on a client already in the state under
-//! investigation: after a join through the app shell's own Play button, a new
-//! game DataModel is created inside the running engine, and nothing here hands
-//! it the parameters a Java `SurfaceView` callback would have. Whether that is
-//! why WASD and Space do nothing there is `INFERRED` until a client in that
-//! state is seen to recover from this call, so it is reachable only through the
-//! development control socket's `updatesurface` verb.
+//! The Java side calls `nativeAppBridgeV2UpdateSurface{App,Game}WithPlatformParams`
+//! whenever a `SurfaceView` it owns changes, well after startup too. Cordial
+//! calls them at start (`bin/load/`), again for the app when a session ends
+//! (`game_launch`), and on demand through the development control socket's
+//! `updatesurface` verb. That verb is an experiment: whether a missing delivery
+//! is why WASD and Space do nothing after a join from the app shell's Play
+//! button is `INFERRED` until a client in that state recovers from it.
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::Mutex;
