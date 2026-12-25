@@ -180,8 +180,9 @@ finish-args:
   # `GtkFileDialog`, which is the portal inside a sandbox, and the portal hands
   # over the chosen file itself.
   - --filesystem=~/.var/app/org.vinegarhq.Sober/data/sober/packages:ro
-  # NetworkManager's `Metered` property, read-only, so the updater can ask the
-  # same question inside the sandbox that it asks outside it.
+  # NetworkManager's `Metered` property, so the updater can ask the same question
+  # inside the sandbox that it asks outside it. Cordial only reads it, but the
+  # grant is not read-only: it allows any call NetworkManager itself would.
   #
   # Without this there is no system bus at all — `Could not connect: No such
   # file or directory` — and `metered::current` fails closed to Unknown, which
@@ -227,18 +228,13 @@ finish-args:
   # without it, which is the honest behaviour and also a silently missing
   # feature. `ClientCount` answers with the grant.
   - --talk-name=com.feralinteractive.GameMode
-  # The AT-SPI accessibility bridge needs *both* of these, and the name on its
-  # own would have been a stub that lies.
-  #
-  # `org.a11y.Bus.GetAddress` answers as soon as the name is granted — and hands
-  # back `unix:path=/run/user/1001/at-spi/bus`, a socket that is not in the
-  # sandbox. So the bridge would have got past the lookup it currently fails at
-  # and died one step later, on a connect, with a less obvious message. Granting
-  # the name alone would have looked like a fix and moved the failure.
-  #
-  # With both, a Peer.Ping to org.a11y.atspi.Registry round-trips.
-  - --talk-name=org.a11y.Bus
-  - --filesystem=xdg-run/at-spi
+  # **Nothing for accessibility, on purpose.** Flatpak gives every application
+  # a filtered accessibility bus and its address in `AT_SPI_BUS_ADDRESS`, which
+  # is what GTK, WebKit and `accessibility.rs` use. This used to grant
+  # `org.a11y.Bus` and `xdg-run/at-spi`, which is the host's bus unfiltered:
+  # measured, a sandbox with both listed every accessible application on the
+  # desktop, and without them the same call was refused. A test in
+  # `accessibility.rs` fails if either comes back.
   # notify.send and url.open are not listed here at all: both go through
   # org.freedesktop.portal.Notification and org.freedesktop.portal.OpenURI,
   # which Flatpak already exposes to every sandboxed app without a
