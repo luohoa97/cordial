@@ -237,21 +237,14 @@ def shrink_png(path, max_width=900):
     magick = shutil.which("magick") or shutil.which("convert")
     if not magick:
         return None, None
-    tmp = tempfile.mktemp(suffix=".png")
     try:
-        subprocess.run(
-            [magick, path, "-resize", f"{max_width}x>", "-strip", tmp],
+        png = subprocess.run(
+            [magick, path, "-resize", f"{max_width}x>", "-strip", "png:-"],
             capture_output=True, timeout=30,
-        )
-        if not os.path.exists(tmp):
-            return None, None
-        with open(tmp, "rb") as f:
-            return base64.b64encode(f.read()).decode(), "image/png"
+        ).stdout
     except Exception:
         return None, None
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+    return (base64.b64encode(png).decode(), "image/png") if png else (None, None)
 
 
 TOOLS = [
@@ -478,7 +471,10 @@ TOOLS = [
 
 
 def tool_screenshot(c, args):
-    path = args.get("path") or tempfile.mktemp(prefix="cordial-", suffix=".png")
+    path = args.get("path")
+    if not path:
+        fd, path = tempfile.mkstemp(prefix="cordial-", suffix=".png")
+        os.close(fd)
     desc = c.send(f"screenshot {path}", timeout=15)
     content = [{"type": "text", "text": f"captured {desc}"}]
     if args.get("inline", True):
@@ -544,16 +540,10 @@ def _replace_focused_text(c, verb, text):
     # A file rather than the socket line itself: devctl's protocol is one
     # command per line, and a multi-line or many-kilobyte payload cannot be
     # sent as one line of it the way `cordial_text` sends a short string.
-    path = tempfile.mktemp(prefix="cordial-", suffix=".txt")
-    with open(path, "w") as f:
+    with tempfile.NamedTemporaryFile("w", prefix="cordial-", suffix=".txt") as f:
         f.write(text)
-    try:
-        reply = c.send(f"{verb} {path}", timeout=15)
-    finally:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+        f.flush()
+        reply = c.send(f"{verb} {f.name}", timeout=15)
     return [{"type": "text", "text": reply}]
 
 
