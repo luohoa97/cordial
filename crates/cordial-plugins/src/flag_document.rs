@@ -45,9 +45,10 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
 
 /// `why` with the line of `text` that `key` is on in front. A parsed document has
 /// no positions, so this reads it again and stops with an error right after the
-/// name, since an error is what serde_json gives a line to.
+/// name, since an error is what serde_json gives a line to. A repeated name is
+/// reported where it comes last, which is the value serde_json keeps.
 fn on_its_line(text: &str, key: &str, why: String) -> String {
-    struct StopAfter<'a>(&'a str);
+    struct StopAfter<'a>(&'a str, usize);
 
     impl<'de> Visitor<'de> for StopAfter<'_> {
         type Value = ();
@@ -56,10 +57,13 @@ fn on_its_line(text: &str, key: &str, why: String) -> String {
             f.write_str("an object")
         }
 
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<(), A::Error> {
             while let Some(name) = map.next_key::<String>()? {
                 if name == self.0 {
-                    return Err(A::Error::custom("found"));
+                    self.1 -= 1;
+                    if self.1 == 0 {
+                        return Err(A::Error::custom("found"));
+                    }
                 }
                 map.next_value::<IgnoredAny>()?;
             }
@@ -67,9 +71,11 @@ fn on_its_line(text: &str, key: &str, why: String) -> String {
         }
     }
 
-    match serde_json::Deserializer::from_str(text).deserialize_map(StopAfter(key)) {
-        Err(found) => format!("line {}: {why}", found.line()),
-        Ok(()) => why,
+    // Stops at the first, then the second, until there is no further one.
+    let stop = |nth| serde_json::Deserializer::from_str(text).deserialize_map(StopAfter(key, nth)).err();
+    match (1..).map_while(stop).last() {
+        Some(found) => format!("line {}: {why}", found.line()),
+        None => why,
     }
 }
 
@@ -352,6 +358,7 @@ mod tests {
             ("{\"Bad\": [\n1, 2]}", "line 1"),
             ("{\n  \" \": \"1\"\n}", "line 2"),
             ("{\n  \"Good\": \"1\",\n  \"Bad\": True\n}", "line 3"),
+            ("{\n  \"Twice\": \"1\",\n  \"Twice\": null\n}", "line 3"),
         ] {
             let e = parse(text).unwrap_err();
             assert!(e.contains(line), "{text}\n{e}");
