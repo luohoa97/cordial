@@ -2,8 +2,8 @@
 
 **What changed:** `NativeUserJavaInterface.getPlatformName()` answered `"Android"`,
 then `"Linux"`, and since 2026-09-14 follows the profile's device identity:
-`pc-windows-11` (the default) answers `"Windows"`, `android-tablet` and
-`roblox-app` answer `"Android"`. `CORDIAL_PLATFORM_NAME=<name>` still overrides
+`roblox-app` (the default since 2026-12-25, `pc-windows-11` before that) and
+`android-tablet` answer `"Android"`, `pc-windows-11` answers `"Windows"`. `CORDIAL_PLATFORM_NAME=<name>` still overrides
 it. §1 records why `Linux` was chosen and why that was reversed; the rest of
 this file measured `Linux` against `Android` and still stands as a measurement.
 
@@ -413,6 +413,11 @@ ROBLOX Android App .. Tablet  android        tablet            false            
 RobloxApp/<v>(GlobalDist;..)  universalapp   computer          true             absent
 an ordinary browser           unknown        computer          true             PRESENT
 ```
+
+The same page read again on 2026-12-25 gives the same first and third rows. The
+two differ in `data-is-uwp-app` (`true` for the Windows string only) and
+`data-operating-system` (`windows` against `unknown`), and agree on
+`data-is-in-app`, `data-is-desktop` and `data-is-universal-app`, all `true`.
 
 The in-experience web view gets the embedded layout for every app identity and
 the full site only for a browser. Sober's string (`appData/LocalStorage/

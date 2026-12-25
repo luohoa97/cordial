@@ -420,7 +420,13 @@ pub struct HostWindow {
     /// `after-paint` has fired since. `None` when no lowering is being
     /// prepared. See [`HostWindow::arm_present_probe`].
     present_probe: std::cell::RefCell<Option<PresentProbe>>,
+    /// The bar under the game that [`HostWindow::set_notice`] last put up.
+    notice: std::cell::RefCell<Option<adw::Banner>>,
 }
+
+/// How long a notice stays up by itself: time to read it and use it, but not a
+/// strip off the game for the whole session.
+const NOTICE_TIME: Duration = Duration::from_secs(60);
 
 /// Geometry and surface key cached by [`HostWindow::set_canvas_cutout`] so
 /// identical per-tick syncs do not rebuild the opaque region. The input region
@@ -853,6 +859,7 @@ impl HostWindow {
             dialog_up: std::cell::Cell::new(false),
             canvas_in_input_region: std::cell::Cell::new(false),
             present_probe: std::cell::RefCell::new(None),
+            notice: std::cell::RefCell::new(None),
             editor_seeding,
             editor_changed,
             editor_activated,
@@ -1743,6 +1750,32 @@ impl HostWindow {
         // compositor, so ask for a frame once this call has returned.
         let w = self.window.clone();
         glib::idle_add_local_once(move || w.queue_draw());
+    }
+
+    /// Say `text` in a bar under the game until it is dismissed, replaced or
+    /// [`NOTICE_TIME`] old; `None` takes it down.
+    ///
+    /// Beside the game and not over it: the canvas is a surface on top of GTK's, so
+    /// a toast would need it lowered and would cover the page's own buttons. At the
+    /// foot, because KWin's title bar and fullscreen both hide the top bars.
+    pub fn set_notice(&self, text: Option<&str>) {
+        if let Some(old) = self.notice.take() {
+            self.toolbar.remove(&old);
+        }
+        let Some(text) = text else { return };
+        let banner = adw::Banner::new(text);
+        banner.set_use_markup(false);
+        banner.set_button_label(Some("Dismiss"));
+        banner.connect_button_clicked(|b| b.set_revealed(false));
+        self.toolbar.add_bottom_bar(&banner);
+        banner.set_revealed(true);
+        let weak = banner.downgrade();
+        glib::timeout_add_local_once(NOTICE_TIME, move || {
+            if let Some(banner) = weak.upgrade() {
+                banner.set_revealed(false);
+            }
+        });
+        self.notice.replace(Some(banner));
     }
 
     /// The preference in force.

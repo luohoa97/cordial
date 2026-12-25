@@ -27,7 +27,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Search and join from the launcher | Works | By name, game link or place ID, and the last games you played ([Join a game from the launcher](join-box.md)) |
 | Engine content store | Works | `RbxStorage` is a real SQLite database; cache hits rise across launches, so assets are not refetched every session |
 | Clean shutdown | Works | Full pause, stop and destroy sequence, seen in the engine's own log |
-| Signing in | Works | Quick login, or a password. A password with a two-step code works since 0.33.0, confirmed by a user ([#83](https://github.com/luohoa97/cordial/issues/83)). One of Roblox's checks may not respond, see [What is broken](#what-is-broken) |
+| Signing in | Works | Quick login, or a password. A password with a two-step code works since 0.33.0, confirmed by a user ([#83](https://github.com/luohoa97/cordial/issues/83)). One of Roblox's checks may not let you through, see [What is broken](#what-is-broken) |
 | Staying signed in | Works | Your sign-in is kept in the desktop keyring, or in a private file where there is no usable keyring. **Settings → Roblox → Saved sign-in** changes that; close Roblox first. Cordial (rosemary) keeps its own copy, which this does not move |
 | Profiles | Works | One per account, from the button at the left of the header bar ([Settings and profiles](settings.md#profiles)) |
 | Two accounts at once | Works | Two profiles, two instances, side by side; budget about 1.5 GB of memory each ([ADR-012](adr/ADR-012-profiles-and-instances.md)) |
@@ -75,9 +75,11 @@ continues in the older notes they link.
   fixed. Update and start it again. If it still crashes, open an issue with the
   text from the crash page. A start that freezes is restarted by itself, up to
   twice.
-- **The "press and hold" check when signing in may not respond**, mostly on
-  NVIDIA, or may keep asking you to try again. Use quick login, or sign in on
-  Cordial (rosemary). To report it, close the check first, then use **Report a
+- **The "press and hold" check when signing in may not let you through.** It may
+  not respond, mostly on NVIDIA, or it may say "please try again" after a full
+  hold, which has been seen on NVIDIA, AMD and Intel. Holding again has not
+  helped in any case we have a log of. Use quick login, or sign in on Cordial
+  (rosemary). To report it, close the check first, then use **Report a
   Problem → Save logs…** and add the file to an issue. It says how each press
   went and whether the check was completed.
 - **Roblox's web windows do not open on X11**, including inside gamescope. That
