@@ -575,8 +575,8 @@ twice) with only the User-Agent changed (instrument:
 
 | User-Agent | `Roblox.Hybrid.Bridge.isNative` | `Bridge.registerCallback` | `Hybrid.Navigation.navigateToFeature` arity | `navigateToFeature({feature:"CaptchaShown"})` |
 |---|---|---|---|---|
-| Cordial's default (`ROBLOX Windows App ... Desktop Hybrid()`) | `false` | absent | 2 | nothing reaches the bridge |
-| bare `RobloxApp/<v>(GlobalDist; Cordial)` | `false` | absent | not asked | not asked |
+| Cordial's default until 2026-12-25 (`ROBLOX Windows App ... Desktop Hybrid()`) | `false` | absent | 2 | nothing reaches the bridge |
+| bare `RobloxApp/<v>(GlobalDist; Cordial)`, the default since | `false` | absent | not asked | not asked |
 | mocktail's (`ROBLOX Android App <v> Tablet Hybrid()  GooglePlayStore ...`) | `true` | present | 0 | `executeRoblox` called |
 | Cordial's own `android-tablet` string (device block, `GooglePlayStore`) | `true` | present | 0 | `executeRoblox` called |
 | `Android App <v> Tablet Hybrid()` with a device block and the `Cordial` channel | `true` | present | 0 | `executeRoblox` called |
@@ -590,8 +590,8 @@ that part of 2704945 is now observed rather than inferred:
     {"moduleID":"Navigation","functionName":"navigateToFeature",
      "params":{"params":{"feature":"CaptchaShown"}},"callbackID":"<uuid>"}
 
-So under the default `pc-windows-11` identity **nothing a page does inside the
-web window reaches the host**, whatever the shim offers. Join works there only
+So under `pc-windows-11`, and under `roblox-app` too, **nothing a page does inside
+the web window reaches the host**, whatever the shim offers. Join works there only
 because `Roblox.Hybrid.Game.launchGame` is intercepted in the page (#40), a hook
 that exists because the bridge was silent. mocktail's web view helper and Sober
 both give their web views the Android shape whatever they tell the engine
