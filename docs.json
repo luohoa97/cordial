@@ -71,6 +71,7 @@
       {
         "group": "Releases",
         "pages": [
+          "releases/v0.37.3",
           "releases/v0.37.2",
           "releases/v0.37.1",
           "releases/v0.37.0",

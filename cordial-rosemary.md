@@ -65,7 +65,7 @@ Roblox's test channels refuse anonymous requests (HTTP 401, measured on
 
 When a build is downloaded, Cordial runs `rosemary shaders` on it, which translates the
 client's Metal shader libraries into Rosemary's shader cache so the first game does not
-translate them while drawing. It needs a Rosemary that has the command, and 0.5.31, the
+translate them while drawing. It needs a Rosemary that has the command, and 0.5.32, the
 one Cordial downloads today, does not: the step is skipped, the log says why, and the
 shaders are translated at use.
 Set `CORDIAL_SHADER_PRETRANSLATE=0` to skip it. It reads the downloaded app and writes
@@ -91,7 +91,7 @@ the window is in the background), not in Cordial.
 <Note>
 
 The prebuild is on the fork's `cordial` branch. The newest published
-Rosemary release, 0.5.20, has only the earlier compute-variant step, so
+Rosemary release, 0.5.32, has only the earlier compute-variant step, so
 Cordial's managed copy does not get the prebuild until a release is cut.
 
 </Note>

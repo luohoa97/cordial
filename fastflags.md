@@ -70,19 +70,13 @@ To edit the file yourself, it is one file per profile:
 
 <Warning>
 
-A name the engine does not know is accepted and ignored, silently. An invented flag looks exactly like a working one. If a flag seems to do nothing, check that it exists:
-
-```bash
-strings ~/.cache/cordial/lib/x86_64/libroblox.so | grep -x DebugGraphicsDisableVulkan
-```
-
-The file carries the `FFlag`/`FInt`/`FString` prefix; the engine's own table stores the name without one, which is why the `grep` drops it.
+A name Roblox does not know is accepted and ignored, silently. **Settings → FastFlags** lists, under the box, the names it finds neither in your Roblox build nor in Roblox's own settings. Check their spelling. It only warns, and saving works as usual.
 
 </Warning>
 
-Hundreds of engine flags carry a version number at the end of the name, and an override without the number is ignored. On Roblox 2.749.0.1427, `FFlagGraphicsVulkanExtendedDynamicState: false` changed nothing and `FFlagGraphicsVulkanExtendedDynamicState2: false` did. The `strings` check above misses this, because it finds the name without the number.
+No warning is not proof that a flag works. Nothing is checked before Roblox has been started once, or for Cordial (rosemary), and a flag Roblox's scripts define but its settings never set may be listed although it works (`INFERRED`).
 
-As a hint, not proof, look the name up in `~/.cache/cordial/enginesettings.json`, the copy of Roblox's settings that Cordial keeps (in a Flatpak, under `~/.var/app/io.github.luohoa97.Cordial/cache/cordial/`, `INFERRED`). If it lists the name with a number, use that one, even when the name without it is listed too, as both are in this example.
+Hundreds of engine flags carry a version number at the end of the name, and an override without the number is ignored without a warning. On Roblox 2.749.0.1427, `FFlagGraphicsVulkanExtendedDynamicState: false` changed nothing and `FFlagGraphicsVulkanExtendedDynamicState2: false` did. So look the name up in `~/.cache/cordial/enginesettings.json`, the copy of Roblox's settings that Cordial keeps (in a Flatpak, under `~/.var/app/io.github.luohoa97.Cordial/cache/cordial/`, `INFERRED`). If it lists the name with a number, use that one, even when the name without it is listed too, as both are in this example.
 
 To choose a graphics backend, use **Settings → General → Graphics**, not a flag. Cordial decides that before the engine starts.
 
@@ -213,7 +207,7 @@ On Wayland there is nothing to set: Cordial renders at your display's scale, fra
 
 <Note>
 
-A HiDPI display means more pixels to draw: four times as many at 200% (about three times for the 3D world), about 1.6 times at 125%. If games run slower than you would like, lower **Settings → General → Graphics → Render scale** ([Render scale](/settings#render-scale)).
+A HiDPI display means more pixels to draw: four times as many at 200% (about three times for the 3D world), about 1.6 times at 125%. If games run slower than you would like, lower **Settings → General → Graphics → Render scale** ([Render scale](/settings#render-scale)). It helps when your graphics card is the limit.
 
 </Note>
 

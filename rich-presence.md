@@ -24,6 +24,27 @@ The plugin is built in and starts enabled. The first time you open the **Plugins
 
 To stop it, switch **Discord Presence** off in **Settings → Plugins**. You can change any of its permissions there at any time. Grants belong to the profile.
 
+## Change the text and buttons
+
+Open the gear on **Discord Presence** in **Settings → Plugins**. A change applies the next time you start a game from the launcher.
+
+| Setting | What it replaces | Blank or default |
+|---|---|---|
+| **First line** | The line Cordial writes first: the experience name | Blank: Cordial's |
+| **Second line** | The line under it: `by <creator>` | Blank: Cordial's |
+| **Small picture tooltip** | The hover text `Roblox`, on a small picture a game sets without its own | Blank: Cordial's |
+| **Button for the game** | Off removes **Join server** / **See game page**. **Cordial on GitHub** stays | On |
+
+In the two lines and the tooltip, `{experience}` is the experience name and `{creator}` is who made it. For example, **First line** `Playing {experience}` and **Second line** `made by {creator}`.
+
+- If your text uses a placeholder that has no value (no game, the lookup failed, or a misspelt name), your text is not used for that line, and the line shows what it would without it.
+- A line with no placeholder shows all the time, including when you are not in a game.
+- A game that speaks BloxstrapRPC still wins: a line it sets or clears is left as it is.
+- Text is cut at 128 characters. One character is too short for Discord and is ignored.
+- With the macOS runtime the two placeholders have no value (INFERRED from the source, not run).
+
+The small picture tooltip has little to do: Cordial's own Roblox badge does not currently reach Discord, so there is only a small picture when a game sets one.
+
 ## Use your own Discord application
 
 By default the status appears as Cordial. To show a different name and icon, paste an application ID from [discord.com/developers/applications](https://discord.com/developers/applications) into the plugin's **Discord application ID** setting (the gear on its row in Settings → Plugins). It is 17 to 20 digits and is not a secret. Anything else is ignored, the plugin says so in its log, and the status stays Cordial's.

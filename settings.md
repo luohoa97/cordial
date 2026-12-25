@@ -40,8 +40,9 @@ that the window lost focus with every choice, so a game can still react to that.
 
 **Settings → General → Graphics → Render scale** sets how sharply the game is
 drawn, from 50% to 200%. **100%**, the default, is your screen's own resolution.
-Lower is faster and blurrier: 50% draws a quarter of the pixels. Higher is sharper
-and slower. Buttons and text keep their size.
+Lower is blurrier: 50% draws a quarter of the pixels. That is faster only when your
+graphics card is the limit, as it often is on a 4K screen. Higher is sharper and can be
+slower. Buttons and text keep their size.
 
 Once your screen's scale times Render scale reaches 200%, Roblox draws the 3D world
 with 80% of the pixels and stretches it. Buttons and text stay at full sharpness. So
