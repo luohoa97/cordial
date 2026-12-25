@@ -212,7 +212,11 @@ fn ask(view: &Rc<View>) {
             if let Some(view) = weak.upgrade() {
                 *view.offer.borrow_mut() = match outcome {
                     Ok(listed) => Offer::Listed(listed),
-                    Err(why) => Offer::Failed(why),
+                    Err(why) => {
+                        let line = crate::download_progress::loggable(&why);
+                        tracing::warn!(target: "update", "could not list versions to download: {line}");
+                        Offer::Failed(why)
+                    }
                 };
                 populate(&view);
             }
@@ -295,8 +299,7 @@ fn populate(view: &Rc<View>) {
 
     // Shown where the choice is, rather than only by the launch refusing: a
     // pin that cannot be honoured stops this profile launching at all.
-    let status = adw::ActionRow::builder().title("").build();
-    status.set_visible(false);
+    let status = crate::runtime_versions::status_row();
     // Derived from state rather than the click, because every choice
     // repopulates the page and an event's message would vanish with the rows.
     let target = pinned.clone().or_else(|| current.clone());
@@ -462,6 +465,11 @@ fn add_group(view: &Rc<View>, group: adw::PreferencesGroup) {
     view.groups.borrow_mut().push(group);
 }
 
+fn failed_listing_row(why: &str) -> adw::ActionRow {
+    // `why` quotes the mirror's address, and an `&` in markup blanks the subtitle.
+    adw::ActionRow::builder().title("Could not list versions to download").subtitle(why).use_markup(false).build()
+}
+
 fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
     let Some(rows) = view.download_rows.borrow().clone() else { return };
     while let Some(child) = rows.first_child() {
@@ -480,7 +488,7 @@ fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
             return;
         }
         Offer::Failed(why) => {
-            let row = adw::ActionRow::builder().title("Could not list versions to download").subtitle(why).build();
+            let row = failed_listing_row(why);
             let retry = icon_button("view-refresh-symbolic", "Ask again");
             retry.connect_clicked(move |_| {
                 if let Some(view) = weak.upgrade() {
@@ -700,5 +708,13 @@ mod tests {
     fn the_active_row_leads_with_being_active() {
         assert_eq!(subtitle(true, "118.7 MB"), "Active — used on launch · 118.7 MB");
         assert_eq!(subtitle(false, "118.7 MB"), "118.7 MB");
+    }
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn why_listing_failed_is_shown_as_written() {
+        adw::init().unwrap();
+        let why = "could not reach https://m.example.invalid/app_version?hl=en-US&package_name=x";
+        assert!(crate::shows(&failed_listing_row(why), why));
     }
 }
