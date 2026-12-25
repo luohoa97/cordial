@@ -862,15 +862,32 @@ fn move_legacy(legacy: &Path, target: PathBuf, client_running: fn() -> bool) -> 
 }
 
 /// Whether any `cordial-run` is up, asked of `/proc` before moving a directory
-/// nothing has locked. It reads `comm`, the main thread's name, which the engine
-/// changes, so a client that is in a game can be missed.
+/// nothing has locked.
 fn a_client_is_running() -> bool {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
+    a_client_is_running_in(Path::new("/proc"), std::process::id())
+}
+
+/// `comm` is the main thread's name, which the engine changes to `Main`, so the
+/// executable's name is asked too. `own_pid` is left out: `cordial-run` makes the
+/// move itself, and would otherwise always find a client.
+fn a_client_is_running_in(proc_root: &Path, own_pid: u32) -> bool {
+    let Ok(entries) = std::fs::read_dir(proc_root) else {
         return false;
     };
-    entries
-        .flatten()
-        .any(|e| std::fs::read_to_string(e.path().join("comm")).is_ok_and(|comm| comm.trim() == "cordial-run"))
+    entries.flatten().any(|e| {
+        // Numbers only: `self` would be this process again.
+        e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()).is_some_and(|pid| pid != own_pid)
+            && (std::fs::read_to_string(e.path().join("comm")).is_ok_and(|comm| comm.trim() == "cordial-run")
+                || std::fs::read_link(e.path().join("exe")).is_ok_and(|exe| is_client_binary(&exe)))
+    })
+}
+
+/// A binary replaced by an upgrade reads ` (deleted)`, and Nix's wrapper runs
+/// the real one as `.cordial-run-wrapped`.
+fn is_client_binary(exe: &Path) -> bool {
+    exe.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+        matches!(name.strip_suffix(" (deleted)").unwrap_or(name), "cordial-run" | ".cordial-run-wrapped")
+    })
 }
 
 /// Make a profile directory readable only by its owner. It can hold a live
@@ -1569,6 +1586,31 @@ mod tests {
         assert!(!profile.join("data").exists(), "the link itself goes");
         assert!(shared.join("system.reg").is_file(), "a shared prefix is not this profile's");
         assert!(disk.join("file").is_file(), "what the link pointed at stays");
+    }
+
+    #[test]
+    fn a_client_is_found_after_the_engine_renames_its_main_thread() {
+        let root = crate::scratch("proc");
+        let process = |pid: &str, comm: &str, exe: &str| {
+            std::fs::create_dir_all(root.join(pid)).unwrap();
+            std::fs::write(root.join(pid).join("comm"), format!("{comm}\n")).unwrap();
+            let _ = std::fs::remove_file(root.join(pid).join("exe"));
+            std::os::unix::fs::symlink(exe, root.join(pid).join("exe")).unwrap();
+        };
+        let running = || a_client_is_running_in(&root, 7);
+        // Itself, under its number and as `self`.
+        process("7", "cordial-run", "/usr/bin/cordial-run");
+        process("self", "cordial-run", "/usr/bin/cordial-run");
+        process("8", "Main", "/usr/bin/cordial-shell");
+        assert!(!running());
+        for exe in ["/app/bin/cordial-run", "/usr/bin/cordial-run (deleted)", "/nix/bin/.cordial-run-wrapped"] {
+            process("9", "Main", exe);
+            assert!(running(), "{exe}");
+        }
+        // And by name alone, when the link cannot say.
+        process("9", "cordial-run", "/usr/bin/other");
+        assert!(running());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
