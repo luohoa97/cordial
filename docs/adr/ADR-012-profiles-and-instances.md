@@ -116,6 +116,14 @@ what is measured is that *any* process the client execs inherits the lock, and
 the sandbox is the client's one exec. Fixed here as a consequence of adopting
 the descriptor properly rather than by design.
 
+**`cordial-session` does the same for what it starts.** It stands between the
+launcher and the Rosemary runtime, so the locks it was handed, on the profile and
+on the build, go to the runtime and not to the plugins it runs
+(`profile::Handed`). `cordial-rosemary`, Rosemary and what Rosemary starts still
+inherit them. That is meant for the Rosemary server and game, which write into
+the profile. That a program the game opens, such as a browser, keeps the profile
+busy too is **`INFERRED`**: it depends on what Rosemary closes before starting it.
+
 **Rejected: an escape hatch for running two clients on one profile.** It was
 considered, because the case is real — somebody testing wants two windows on one
 account. It is refused on this ADR's own terms and on AGENTS.md's. The two

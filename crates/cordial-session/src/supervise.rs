@@ -115,6 +115,8 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     let Some((program, args)) = cfg.command.split_first() else {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "no runtime command given"));
     };
+    // The launcher's locks are for the runtime, not for the plugins started here.
+    let handed = cordial_host_core::profile::Handed::keep();
     let tracker = Arc::new(Tracker::default());
     host::install(Box::new(SessionEnv::new(cfg.profile.clone(), tracker.clone())));
 
@@ -160,6 +162,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    handed.pass_to(&mut command);
     let mut child =
         command.spawn().map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", Path::new(program).display())))?;
     tracing::info!(target: "session", "runtime started, pid {}", child.id());

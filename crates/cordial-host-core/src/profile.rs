@@ -37,7 +37,9 @@ const ESRCH: c_int = 3;
 /// exit, which reads as the client failing to start.
 const LOCK_EX_NB: c_int = 2 | 4;
 
-/// `F_SETFD` from `fcntl.h`. Setting the flags to 0 clears `FD_CLOEXEC`.
+/// `F_GETFD` and `F_SETFD` from `fcntl.h`. Setting the flags to 0 clears
+/// `FD_CLOEXEC`.
+const F_GETFD: c_int = 1;
 const F_SETFD: c_int = 2;
 
 /// Put back on the handed-down descriptor once the client has adopted it (see
@@ -132,6 +134,53 @@ impl Claim {
             std::os::unix::process::CommandExt::pre_exec(command, move || {
                 if fcntl(fd, F_SETFD, 0 as c_int) != 0 {
                     return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Descriptors this process was started with beyond the standard three, the
+/// launcher's profile and build locks among them.
+#[derive(Debug)]
+pub struct Handed(Vec<c_int>);
+
+impl Handed {
+    /// For a process between the launcher and the game (`cordial-session`): from
+    /// now on nothing it starts gets these, except what [`Self::pass_to`] is
+    /// given, or a plugin left running would keep the profile busy. Call it
+    /// before starting anything.
+    pub fn keep() -> Handed {
+        let listed: Vec<c_int> = std::fs::read_dir("/proc/self/fd")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.parse().ok())
+            .collect();
+        // What this process opened for itself already has the flag, and so is
+        // left out. SAFETY: both commands are safe for any number, a closed one
+        // returning EBADF.
+        let handed: Vec<c_int> =
+            listed.into_iter().filter(|&fd| fd > 2 && unsafe { fcntl(fd, F_GETFD) } == 0).collect();
+        for &fd in &handed {
+            // SAFETY: as above.
+            unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) };
+        }
+        Handed(handed)
+    }
+
+    /// Leave them open in the process `command` starts.
+    pub fn pass_to(&self, command: &mut std::process::Command) {
+        let fds = self.0.clone();
+        // SAFETY: the closure only calls `fcntl`, which is async-signal-safe,
+        // and these descriptors stay open for as long as this process runs.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(command, move || {
+                for &fd in &fds {
+                    if fcntl(fd, F_SETFD, 0 as c_int) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
                 }
                 Ok(())
             });
@@ -1224,6 +1273,38 @@ mod tests {
 
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    /// Between the launcher and the game, the game must hold the profile and a
+    /// plugin started beside it must not.
+    #[test]
+    fn a_handed_lock_goes_to_the_game_and_to_nothing_else_started() {
+        let (_root, _g) = scratch("between");
+        let claim = acquire("default").unwrap();
+        // As it arrives after `hand_to` and an `exec`.
+        // SAFETY: `F_SETFD` on a descriptor this test holds open.
+        unsafe { fcntl(claim.file.as_raw_fd(), F_SETFD, 0 as c_int) };
+        let handed = Handed::keep();
+
+        let sleep = || {
+            let mut command = std::process::Command::new("sleep");
+            command.arg("30");
+            command
+        };
+        let mut plugin = sleep().spawn().unwrap();
+        let mut command = sleep();
+        handed.pass_to(&mut command);
+        let mut game = command.spawn().unwrap();
+        drop(claim);
+
+        let while_playing = acquire("default");
+        let _ = game.kill();
+        let _ = game.wait();
+        let afterwards = acquire("default");
+        let _ = plugin.kill();
+        let _ = plugin.wait();
+        assert!(matches!(while_playing, Err(Error::Busy(..))), "the game must hold the profile");
+        assert!(afterwards.is_ok(), "the plugin, still running, kept the profile: {afterwards:?}");
     }
 
     #[test]

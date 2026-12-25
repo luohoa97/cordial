@@ -455,6 +455,7 @@ dependencies = [
 name = "cordial-session"
 version = "0.37.2"
 dependencies = [
+ "cordial-host-core",
  "cordial-log",
  "cordial-plugin-host",
  "cordial-plugins",
