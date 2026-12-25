@@ -24,7 +24,7 @@ use libadwaita as adw;
 use libadwaita::glib;
 use webkit6::prelude::*;
 
-pub use crate::web_session::forget as forget_cookies;
+pub use crate::web_session::{forget as forget_cookies, keep_cookies_in, CookieStore};
 use crate::{web_session, webview_captcha, webview_policy};
 use cordial_webview_core::report::{bump, check_outcome, check_provider, counted, Counts, Hold, Refusals};
 

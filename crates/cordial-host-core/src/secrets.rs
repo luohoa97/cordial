@@ -31,6 +31,7 @@ use keyring::{ask, encode_keyring, read_keyring, read_keyring_with};
 pub(crate) use keyring::{service, Answer, Ask};
 use migration::adopt_file;
 
+pub(crate) use choice::KINDS;
 pub use choice::{change, overridden, requested, saved, Choice};
 
 const SERVICE: &str = "org.freedesktop.secrets";
@@ -67,6 +68,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 pub enum Kind {
     Cookies,
     Identity,
+    /// What the web windows remember between runs, without the login.
+    WebCookies,
 }
 
 impl Kind {
@@ -74,6 +77,7 @@ impl Kind {
         match self {
             Kind::Cookies => "cookies",
             Kind::Identity => "identity",
+            Kind::WebCookies => "web-cookies",
         }
     }
 
@@ -219,9 +223,10 @@ fn is_marker(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.len() == 0)
 }
 
-/// Whether a body holds a signed-in session. Only cookies can be without one:
-/// an identity is never written for nobody. The engine's jar is not empty while
-/// signed out, so being there says nothing.
+/// Whether a body holds a signed-in session, or is to be treated like one. Only
+/// the engine's cookies can be without: an identity is never written for nobody,
+/// and the web windows' cookies say themselves whose they are. The engine's jar
+/// is not empty while signed out, so being there says nothing.
 fn holds_session(kind: Kind, body: &str) -> bool {
     kind != Kind::Cookies
         || body

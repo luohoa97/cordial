@@ -871,7 +871,7 @@ fn remove_with(
     let claim = acquire(name).map_err(RemoveError::Claim)?;
     let dir = claim.profile_dir().to_path_buf();
     let (store, mut keyring_unreached) = pick_store();
-    let kinds = [crate::secrets::Kind::Cookies, crate::secrets::Kind::Identity];
+    let kinds = crate::secrets::KINDS;
     // The files first and on their own, so that a failure after this is the
     // keyring's.
     for kind in kinds {
@@ -1111,7 +1111,7 @@ mod tests {
     /// asking the keyring for the deleted one's.
     #[test]
     fn a_profile_deleted_with_the_keyring_locked_does_not_hand_its_login_on() {
-        use crate::secrets::{Ask, Kind, Store};
+        use crate::secrets::{Ask, Store};
         let (_root, _g) = scratch("remove-locked");
         create("again");
         let locked = || (Store::File, Some("locked".to_string()));
@@ -1129,11 +1129,11 @@ mod tests {
             }
             _ => Ok(None),
         };
-        for kind in [Kind::Identity, Kind::Cookies] {
+        for kind in crate::secrets::KINDS {
             assert_eq!(crate::secrets::load_with(Store::Keyring, &dir, kind, &keyring), None);
         }
-        assert_eq!(removed.get(), 2, "and the items go");
-        assert!(!dir.join("cookies").exists() && !dir.join("identity").exists());
+        assert_eq!(removed.get(), 3, "and the items go");
+        assert!(crate::secrets::KINDS.iter().all(|kind| !dir.join(kind.name()).exists()));
     }
 
     #[test]

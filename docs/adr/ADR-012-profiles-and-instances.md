@@ -535,3 +535,30 @@ the lock as the menu opens, a busy profile stays choosable (the dialog behind
 Roblox offers to close its holder), an unusable one does not, deletion still
 asks first and is still refused for a held profile, and "Choose a Profile" in the
 busy dialog opens the menu. Code: `profile_switcher.rs`.
+
+## Added 2026-12-25: what web windows remember
+
+Web windows share one cookie jar for a run, and part of it is kept for the next
+run, so that a page meets the same visitor again, as in a browser.
+
+**WebKit does not keep it.** Its persistent jar is a file that would hold
+`.ROBLOSECURITY` in plain text, which this document rules out, and it cannot be
+told to leave one cookie out. So WebKit's jar stays in memory, and Cordial saves
+a copy as a third secret beside the login and the identity (`web-cookies`), in
+whichever store the user has chosen. Deleting a profile and changing the store
+cover it like the other two.
+
+Kept: cookies for roblox.com with an expiry date, which is stored as the page set
+it and never extended. Not kept: cookies that a browser drops when it closes;
+other sites' cookies; and the four that the engine owns, the login among them,
+because the engine hands those to every window and an old copy could win.
+Local storage is not kept.
+
+**One account's cookies never serve another.** The saved copy names its account,
+or nobody. Signing in on the same jar puts the account's name on it. A second
+account, a sign-out, or a page that signs in by itself drops the jar and the
+saved copy, the security check's own cookies included. Carrying those over would
+tell the page that two accounts belong to one person, and that is the user's to
+disclose.
+
+Cookies set in the last three seconds before the client quits may be lost.

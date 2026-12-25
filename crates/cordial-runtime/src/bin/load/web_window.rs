@@ -45,6 +45,11 @@ pub(crate) fn install_webview_presenter() {
             }
         });
     });
+    cordial_window::webview::keep_cookies_in(cordial_window::webview::CookieStore {
+        load: cordial_runtime::web_cookies::load,
+        save: cordial_runtime::web_cookies::save,
+        forget: cordial_runtime::web_cookies::forget,
+    });
     // The other direction: a command the page issues, back into the engine. Here because
     // `cordial-runtime` depends on `cordial-window` and not the reverse, so only this binary
     // sees both.
