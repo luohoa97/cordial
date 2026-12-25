@@ -116,9 +116,9 @@ pub fn bridge_message_acceptable(policy: &UriPolicy, len: usize) -> Result<(), &
 }
 
 /// The path of `uri` for a log line: no query or fragment, and any segment that
-/// is not a short plain word replaced by `<id>`, since either can carry a ticket
-/// or an identifier (`docs/analysis/webview-surface.md` section 4). What is left
-/// says which page was asked for.
+/// is not a short plain word or an API version replaced by `<id>`, since either
+/// can carry a ticket or an identifier (`docs/analysis/webview-surface.md`
+/// section 4). What is left says which page was asked for.
 pub fn loggable_path(uri: &str) -> String {
     let Ok(parsed) = gtk4::glib::Uri::parse(uri, gtk4::glib::UriFlags::NONE) else {
         return "(unparseable)".into();
@@ -130,13 +130,18 @@ pub fn loggable_path(uri: &str) -> String {
     let word = |segment: &str| {
         segment.len() <= 32 && segment.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-' || b == b'_')
     };
+    // Hidden, the version made `/v2/captcha` read as a captcha with somebody's
+    // identifier in its address (#293).
+    let version = |segment: &str| {
+        segment.strip_prefix('v').is_some_and(|n| matches!(n.len(), 1 | 2) && n.bytes().all(|b| b.is_ascii_digit()))
+    };
     let mut shown: Vec<&str> = Vec::new();
     for (index, segment) in path.split('/').enumerate() {
         if index >= 9 {
             shown.push("...");
             break;
         }
-        shown.push(if segment.is_empty() || word(segment) { segment } else { "<id>" });
+        shown.push(if segment.is_empty() || word(segment) || version(segment) { segment } else { "<id>" });
     }
     shown.join("/")
 }
@@ -177,6 +182,10 @@ mod tests {
             loggable_path("https://www.roblox.com/challenge/0f8fad5b-d9cb-469f-a165-70867728950e"),
             "/challenge/<id>"
         );
+        assert_eq!(loggable_path("https://apis.roblox.com/v2/captcha"), "/v2/captcha");
+        for hidden in ["v123", "v1a", "2"] {
+            assert_eq!(loggable_path(&format!("https://apis.roblox.com/{hidden}/captcha")), "/<id>/captcha");
+        }
         assert_eq!(loggable_path("https://www.roblox.com"), "/");
         assert_eq!(loggable_path("not a uri"), "(unparseable)");
     }

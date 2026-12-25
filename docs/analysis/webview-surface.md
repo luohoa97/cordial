@@ -769,6 +769,14 @@ nothing is added to the page.
   on a retry`** lists those where a later request with the same method and
   address, query aside, was accepted, so they are unlikely to matter. The
   `request answered 403` line is printed when it happens and cannot know which.
+- **`request answered 403: apis.roblox.com/rotating-client-service/v1/register`**
+  is normal. The page asks once without a token and again with the one the 403
+  carries. Firefox, Chrome and WebKitGTK's MiniBrowser get the same 403, then 200.
+- **`request answered 403: apis.roblox.com/v2/captcha`** once is only the button
+  appearing. The page asks before anyone presses: 200 lets the person through
+  with no button, 403 carries what draws it. It asks again only when HUMAN's
+  script accepts a hold. So after a hold that led nowhere, one such line means
+  HUMAN's script refused it, and two mean Roblox refused it afterwards.
 - **A `press` line** is printed once the next press starts or the window closes,
   so its time in the log is late; the line says when the press began. Its answers
   are to requests started after the button went down, by host and status.
@@ -778,6 +786,12 @@ nothing is added to the page.
 - **`completed`, `invalidated` and `never completed`** come from the names of the
   page's own bridge messages, which only arrive with the native-bridge
   User-Agent (section 10).
+
+The two 403 lines come from recordings and the page's own script, both of
+2026-12-25. Each of three failed checks on 0.37.2 had one of each, and a second
+`/v2/captcha` in one window has not been seen. Up to 0.37.3 the log hid the
+version, so they read `/rotating-client-service/<id>/register` and
+`/<id>/captcha` (#293).
 
 A sign-in check that was shown or invalidated, had a press of a second or more
 and was never completed also puts a bar under the game when its window closes,
