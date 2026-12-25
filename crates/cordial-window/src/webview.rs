@@ -24,7 +24,8 @@ use libadwaita as adw;
 use libadwaita::glib;
 use webkit6::prelude::*;
 
-use crate::{webview_captcha, webview_policy};
+pub use crate::web_session::forget as forget_cookies;
+use crate::{web_session, webview_captcha, webview_policy};
 use cordial_webview_core::report::{bump, check_outcome, check_provider, counted, Counts, Hold, Refusals};
 
 /// The two message-handler names mocktail's bridge registers
@@ -287,10 +288,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
         return None;
     }
 
-    // Ephemeral: cookies stay in memory. ADR-012 keeps the session in the
-    // desktop secret service, and WebKit's own jar on disk would be a second
-    // copy of it. One profile per process, so no other window can share it.
-    let network_session = webkit6::NetworkSession::new_ephemeral();
+    let network_session = web_session::session(request.roblox_session_cookie.as_deref());
     if let Some(cookie_value) = &request.roblox_session_cookie {
         if let Some(cookie_manager) = network_session.cookie_manager() {
             let mut cookie = webkit6::soup::Cookie::new(".ROBLOSECURITY", cookie_value, ".roblox.com", "/", -1);

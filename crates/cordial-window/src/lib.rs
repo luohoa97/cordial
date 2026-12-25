@@ -30,6 +30,8 @@ pub mod window_state;
 pub mod x11_editor;
 pub use cordial_webview_core::captcha as webview_captcha;
 #[cfg(feature = "webview")]
+mod web_session;
+#[cfg(feature = "webview")]
 pub mod webview;
 
 /// How long to wait for the settings portal. The call sits in front of the

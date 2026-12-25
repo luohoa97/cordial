@@ -82,7 +82,7 @@ run() {
             *disabled_routing*) extra=(CORDIAL_BROWSER_ACCOUNT_ROUTING=0) ;;
             hidden_title_bar*) extra=(CORDIAL_TITLE_BAR=hidden) ;;
             # WebKit's sandbox does not start in the CI container.
-            a_closed_web_window*) extra=(WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1) ;;
+            a_closed_web_window*|web_windows_*) extra=(WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1) ;;
         esac
         home=$(mktemp -d "$work/home/XXXX")
         ran=$((ran + 1))
