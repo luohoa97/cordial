@@ -9,12 +9,13 @@
 //! everywhere.
 //!
 //! Removed, in this order per line: saved-session lines and chat channel text
-//! (`[FLog::...Chat...]`), replaced by a marker; ids and names already learned,
-//! the home directory (`~`), `/home/<name>` and profile names under
-//! `instances/`, often the account's; the value after any key naming a secret,
-//! a user id, a username or typed text (`text=`); every URL's query, fragment
-//! and `user:pass@`, since an authentication URL is identified by its query;
-//! and any `_|WARNING:` value, how Roblox starts a session cookie.
+//! (`[FLog::...Chat...]`, and the same under `DFLog` and `SFLog`), replaced by a
+//! marker; ids and names already learned, the home directory (`~`),
+//! `/home/<name>` and profile names under `instances/`, often the account's; the
+//! value after any key naming a secret, a user id, a username or typed text
+//! (`text=`); every URL's query, fragment and `user:pass@`, since an
+//! authentication URL is identified by its query; and any `_|WARNING:` value,
+//! how Roblox starts a session cookie.
 //!
 //! It is pattern matching and will miss a secret nobody thought of, so the user
 //! is told it is redacted, not safe, and the rules are over-eager on purpose.
@@ -490,12 +491,15 @@ fn replace_after(text: &str, marker: &str, with: &str) -> String {
     out
 }
 
-/// `[FLog::...]` for a channel that carries what people said, or `None`.
+/// The line up to and including its channel, if that channel carries what
+/// people said, or `None`. Dynamic and synced channels print as `DFLog` and
+/// `SFLog`. The earliest match wins, so a tag typed into a message is not kept.
 fn chat_prefix(line: &str) -> Option<&str> {
-    let p = line.find("[FLog::")?;
-    let close = p + line[p..].find(']')?;
-    let channel = line[p + 7..close].to_ascii_lowercase();
-    channel.contains("chat").then(|| &line[..=close])
+    line.match_indices('[').find_map(|(p, _)| {
+        let tag = ["[FLog::", "[DFLog::", "[SFLog::"].into_iter().find(|t| line[p..].starts_with(t))?;
+        let close = p + line[p..].find(']')?;
+        line[p + tag.len()..close].to_ascii_lowercase().contains("chat").then(|| &line[..=close])
+    })
 }
 
 /// A log file chosen for the archive.

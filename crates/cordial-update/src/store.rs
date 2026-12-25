@@ -919,19 +919,20 @@ pub fn resolve(choice: Choice<'_>, entries: &[Entry]) -> Resolved {
 
 /// Which builds a garbage collection removes.
 ///
-/// Kept: the newest entry, every pinned one, every one in use, and the `spare` newest of the rest.
-/// A pinned build does not count against `spare`, or two pins would evict the build before the
-/// newest. Returns only names that are versions and are in `entries`, so nothing it returns can be
-/// a path outside the store.
+/// Kept: the newest entry, the newest launchable one ([`latest`]), every pinned one, every one in
+/// use, and the `spare` newest of the rest. A pinned build does not count against `spare`, or two
+/// pins would evict the build before the newest. Returns only names that are versions and are in
+/// `entries`, so nothing it returns can be a path outside the store.
 pub fn gc_plan(entries: &[Entry], pins: &[String], in_use: &[String], spare: usize) -> Vec<String> {
     let mut by_age: Vec<&Entry> = entries.iter().filter(|e| is_valid_version(&e.version)).collect();
     by_age.sort_by(|a, b| compare(&b.version, &a.version));
     let newest = by_age.first().map(|e| e.version.clone());
+    let runnable = latest(entries).map(|e| e.version.clone());
     let mut spared = 0usize;
     let mut doomed = Vec::new();
     for entry in by_age {
         let v = &entry.version;
-        if Some(v) == newest.as_ref() || pins.contains(v) || in_use.contains(v) {
+        if Some(v) == newest.as_ref() || Some(v) == runnable.as_ref() || pins.contains(v) || in_use.contains(v) {
             continue;
         }
         if spared < spare {
@@ -1380,6 +1381,17 @@ mod tests {
         let remaining: Vec<Entry> = all.into_iter().filter(|e| !doomed.contains(&e.version)).collect();
         assert!(gc_plan(&remaining, &[], &[], 0).is_empty(), "applying the plan and asking again changes nothing");
         assert!(gc_plan(&[], &[], &[], 1).is_empty());
+    }
+
+    #[test]
+    fn gc_keeps_the_newest_launchable_build_behind_newer_ones_that_cannot_launch() {
+        let all = [
+            fake("2.740.0.5", true, false),
+            fake("2.739.0.1", false, true),
+            fake("2.738.0.1397", true, true),
+            fake("2.734.0.917", true, true),
+        ];
+        assert_eq!(gc_plan(&all, &[], &[], SPARE), ["2.734.0.917"]);
     }
 
     #[test]

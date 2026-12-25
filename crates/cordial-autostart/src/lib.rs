@@ -98,8 +98,11 @@ pub fn quote(word: &str) -> String {
     out
 }
 
-/// The autostart file's text.
+/// The autostart file's text. `exec` is a command line as [`quote`] makes it;
+/// its backslashes are doubled here because the file's string escapes are undone
+/// before the quoting is read.
 pub fn entry_text(exec: &str) -> String {
+    let exec = exec.replace('\\', "\\\\");
     format!(
         "[Desktop Entry]\nType=Application\nName=Cordial\nComment=Opens Cordial when you log in\n\
          Exec={exec}\nIcon=io.github.luohoa97.Cordial\nTerminal=false\nNoDisplay=true\n\
@@ -259,5 +262,14 @@ mod tests {
     fn a_path_with_reserved_characters_is_quoted_and_a_plain_one_is_not() {
         assert_eq!(quote("/usr/bin/cordial-shell"), "/usr/bin/cordial-shell");
         assert_eq!(quote("/a b/c$d%e"), "\"/a b/c\\$d%%e\"");
+    }
+
+    /// The file has its own escape rule, read before the quoting: a lone `\$` is
+    /// not a valid escape in a desktop file, so the backslash is written twice.
+    #[test]
+    fn a_quoted_backslash_is_escaped_again_in_the_file() {
+        let text = entry_text(&quote("/a b/c$d"));
+        assert!(text.contains(r#"Exec="/a b/c\\$d""#), "{text}");
+        assert!(entry_text(&quote(r"/a\b")).contains(r#"Exec="/a\\\\b""#));
     }
 }

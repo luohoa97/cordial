@@ -242,6 +242,14 @@ mod tests {
     }
 
     #[test]
+    fn a_filtered_flag_reaches_the_macos_client_with_its_list() {
+        let json = settings_json(&[flag("FFlagA_PlaceFilter", "True;1818"), flag("FFlagB", "True")]);
+        let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(doc["FFlagA_PlaceFilter"], "True;1818");
+        assert_eq!(doc["FFlagB"], true);
+    }
+
+    #[test]
     fn an_overlay_file_replaces_one_asset_without_writing_through_the_link() {
         let root = scratch("overlay");
         let app = app_in(&root);

@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde::de::{Deserializer as _, Error as _, IgnoredAny, MapAccess, Visitor};
+
 /// Where a profile's own flags document lives, defined here so the window and the client name the
 /// same file.
 ///
@@ -20,8 +22,8 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
 /// Parse the text of a flags document into name/value pairs.
 ///
 /// Bloxstrap exports paste in unchanged. Booleans and numbers become strings, as
-/// `cordial_runtime::flags::read_layer` does. An object, array or null is refused **by name**. An
-/// empty document is `Ok` and empty, which is how the editor clears the file.
+/// `cordial_runtime::flags::read_layer` does. An object, array or null is refused **by name and
+/// line**. An empty document is `Ok` and empty, which is how the editor clears the file.
 pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
     if text.trim().is_empty() {
         return Ok(BTreeMap::new());
@@ -33,11 +35,48 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
     let mut values = BTreeMap::new();
     for (key, value) in obj {
         if key.trim().is_empty() {
-            return Err("a flag with an empty name".to_string());
+            return Err(on_its_line(text, key, "a flag with an empty name".to_string()));
         }
-        values.insert(key.clone(), value_text(key, value)?);
+        let value = value_text(key, value).map_err(|why| on_its_line(text, key, why))?;
+        values.insert(key.clone(), value);
     }
     Ok(values)
+}
+
+/// `why` with the line of `text` that `key` is on in front. A parsed document has
+/// no positions, so this reads it again and stops with an error right after the
+/// name, since an error is what serde_json gives a line to. A repeated name is
+/// reported where it comes last, which is the value serde_json keeps.
+fn on_its_line(text: &str, key: &str, why: String) -> String {
+    struct StopAfter<'a>(&'a str, usize);
+
+    impl<'de> Visitor<'de> for StopAfter<'_> {
+        type Value = ();
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<(), A::Error> {
+            while let Some(name) = map.next_key::<String>()? {
+                if name == self.0 {
+                    self.1 -= 1;
+                    if self.1 == 0 {
+                        return Err(A::Error::custom("found"));
+                    }
+                }
+                map.next_value::<IgnoredAny>()?;
+            }
+            Ok(())
+        }
+    }
+
+    // Stops at the first, then the second, until there is no further one.
+    let stop = |nth| serde_json::Deserializer::from_str(text).deserialize_map(StopAfter(key, nth)).err();
+    match (1..).map_while(stop).last() {
+        Some(found) => format!("line {}: {why}", found.line()),
+        None => why,
+    }
 }
 
 /// A JSON value as the string Roblox stores, or why it has none.
@@ -70,9 +109,13 @@ pub enum Kind {
     Unknown,
 }
 
+/// Endings that make a flag's value a list, such as `True;<place>;<place>`, in
+/// place of the one value its prefix promises.
+const LISTS: [&str; 4] = ["_PlaceFilter", "_UniverseFilter", "_DataCenterFilter", "_IXP"];
+
 pub fn kind_of(name: &str) -> Kind {
     let bare = name.strip_prefix('D').or_else(|| name.strip_prefix('S')).unwrap_or(name);
-    if bare.starts_with("FFlag") {
+    let kind = if bare.starts_with("FFlag") {
         Kind::Bool
     } else if bare.starts_with("FInt") {
         Kind::Int
@@ -82,6 +125,12 @@ pub fn kind_of(name: &str) -> Kind {
         Kind::Text
     } else {
         Kind::Unknown
+    };
+    // Only with a real prefix, so that a misspelt one is still listed as unrecognised.
+    if kind != Kind::Unknown && LISTS.iter().any(|ending| name.ends_with(ending)) {
+        Kind::Text
+    } else {
+        kind
     }
 }
 
@@ -310,6 +359,22 @@ mod tests {
         assert!(e.contains("Listy"), "{e}");
     }
 
+    /// The name alone still leaves a long paste to be searched.
+    #[test]
+    fn every_refusal_says_which_line() {
+        for (text, line) in [
+            ("{\n  \"Good\": \"1\",\n  \"Bad\": {\n    \"nested\": 1\n  },\n  \"Last\": \"2\"\n}", "line 3"),
+            ("{\n  \"Good\": \"1\",\n\n  \"Bad\": null\n}", "line 4"),
+            ("{\"Bad\": [\n1, 2]}", "line 1"),
+            ("{\n  \" \": \"1\"\n}", "line 2"),
+            ("{\n  \"Good\": \"1\",\n  \"Bad\": True\n}", "line 3"),
+            ("{\n  \"Twice\": \"1\",\n  \"Twice\": null\n}", "line 3"),
+        ] {
+            let e = parse(text).unwrap_err();
+            assert!(e.contains(line), "{text}\n{e}");
+        }
+    }
+
     /// Clearing is not a parse failure.
     #[test]
     fn an_empty_document_clears_rather_than_failing() {
@@ -395,6 +460,24 @@ mod tests {
         assert_eq!(got.flags["FIntRenderShadowIntensity"], "0");
         assert_eq!(got.flags["FLogAudio"], "Info");
         assert_eq!(got.flags["DFLogWebSocketTraceError"], "Warning,6");
+    }
+
+    /// Roblox's own settings have several hundred of these, and the value is a list
+    /// whatever the prefix says.
+    #[test]
+    fn a_filtered_flag_keeps_its_list() {
+        let text = r#"{
+            "FFlagA_PlaceFilter": "True;1818;606849621",
+            "DFIntB_DataCenterFilter": "5;101",
+            "DFFlagC_UniverseFilter": "False;13058",
+            "FFlagD_IXP": "1;Layer.Name;flagbank"
+        }"#;
+        let got = import(text).unwrap();
+        assert!(got.skipped.is_empty(), "{:?}", got.skipped);
+        assert_eq!(got.flags, parse(text).unwrap());
+        assert_eq!(kind_of("FFalgA_PlaceFilter"), Kind::Unknown);
+        // Only as a suffix.
+        assert!(check("FFlagPlaceFilter", "True;1818").is_err());
     }
 
     /// Sober's config: only `fflags`, JSON bools and numbers allowed, and the

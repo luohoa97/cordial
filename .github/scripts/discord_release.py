@@ -65,6 +65,9 @@ def clip(text: str, limit: int) -> str:
     return text[: limit - 1].rstrip() + "…"
 
 
+FENCE_END = "\n```"
+
+
 def close_open_fence(text: str) -> str:
     """Re-close a code fence that the trim cut through.
 
@@ -73,7 +76,7 @@ def close_open_fence(text: str) -> str:
     release notes rather than in the thing that truncated them.
     """
     if text.count("```") % 2 == 1:
-        return text + "\n```"
+        return text + FENCE_END
     return text
 
 
@@ -83,7 +86,8 @@ def trim_body(body: str, budget: int, url: str) -> str:
         return body
 
     tail = f"\n\n**[Read the full release notes]({url})**"
-    room = max(budget - len(tail), 0)
+    # The cut may land inside a code fence, and closing it takes room as well.
+    room = max(budget - len(tail) - len(FENCE_END), 0)
 
     cut = body[:room]
     # Prefer a paragraph break, then any line break, over slicing a sentence
