@@ -1653,6 +1653,16 @@ mod tests {
         assert_eq!(full.axes[5], Some(18));
     }
 
+    /// An Xbox Series pad over Bluetooth reports its triggers as the brake and
+    /// accelerator pedals, with the right stick on Z and RZ.
+    #[test]
+    fn triggers_reported_as_gas_and_brake_are_triggers() {
+        use super::Layout;
+        // X Y Z RZ, GAS, BRAKE and a hat: bits 0, 1, 2, 5, 9, 10, 16, 17.
+        let layout = Layout::from_capabilities("", "30627");
+        assert_eq!(layout.axes, [0, 1, 11, 14, 18, 17, 15, 16].map(Some), "GAS is the right trigger, BRAKE the left");
+    }
+
     /// The one table entry, and the version that decides which driver's layout
     /// it is.
     #[test]
