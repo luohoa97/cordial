@@ -1202,6 +1202,17 @@ fn watch_teardown(finished: &std::sync::atomic::AtomicBool, limit: std::time::Du
     on_expiry();
 }
 
+/// Copy the registrations into the stats another thread may read, after every
+/// change to them.
+fn publish_registrations(l: &Looper, regs: &[Registration]) {
+    l.stats.registered.store(regs.len(), Ordering::Relaxed);
+    *l.stats.registered_detail.lock().unwrap_or_else(|e| e.into_inner()) = regs
+        .iter()
+        .map(|r| format!("{}:{}:{}", r.fd, r.ident, if r.callback.is_some() { "cb" } else { "-" }))
+        .collect::<Vec<_>>()
+        .join(",");
+}
+
 /// Add a descriptor to the calling thread's looper so `pollOnce` returns as soon
 /// as it is readable.
 ///
@@ -1225,12 +1236,7 @@ fn watch_input_fd(fd: c_int) -> bool {
     {
         let mut regs = l.registrations.borrow_mut();
         regs.push(Registration { fd, ident: IDENT_DISPLAY_CONNECTION, callback: None, data: std::ptr::null_mut() });
-        l.stats.registered.store(regs.len(), Ordering::Relaxed);
-        *l.stats.registered_detail.lock().unwrap_or_else(|e| e.into_inner()) = regs
-            .iter()
-            .map(|r| format!("{}:{}:{}", r.fd, r.ident, if r.callback.is_some() { "cb" } else { "-" }))
-            .collect::<Vec<_>>()
-            .join(",");
+        publish_registrations(l, &regs);
     }
     true
 }
@@ -1316,12 +1322,7 @@ extern "C" fn looper_add_fd(
             callback,
             data,
         });
-        l.stats.registered.store(regs.len(), Ordering::Relaxed);
-        *l.stats.registered_detail.lock().unwrap_or_else(|e| e.into_inner()) = regs
-            .iter()
-            .map(|r| format!("{}:{}:{}", r.fd, r.ident, if r.callback.is_some() { "cb" } else { "-" }))
-            .collect::<Vec<_>>()
-            .join(",");
+        publish_registrations(l, &regs);
     }
     1
 }
@@ -1335,7 +1336,7 @@ extern "C" fn looper_remove_fd(looper: *mut c_void, fd: c_int) -> c_int {
     let mut regs = l.registrations.borrow_mut();
     let before = regs.len();
     regs.retain(|r| r.fd != fd);
-    l.stats.registered.store(regs.len(), Ordering::Relaxed);
+    publish_registrations(l, &regs);
     if regs.len() < before {
         1
     } else {
@@ -1847,7 +1848,10 @@ mod tests {
         assert_eq!(out_fd, fd);
         assert_ne!(out_events & EVENT_INPUT, 0);
 
+        let detail = || as_looper(looper).unwrap().stats.registered_detail.lock().unwrap().clone();
+        assert!(detail().contains(&format!("{fd}:42:-")), "{}", detail());
         assert_eq!(looper_remove_fd(looper, fd), 1);
+        assert!(!detail().contains(&format!("{fd}:42:-")), "a removed fd is still listed: {}", detail());
         // SAFETY: closing the descriptor this test opened.
         unsafe { close(fd) };
     }
