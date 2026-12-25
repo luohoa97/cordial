@@ -16,9 +16,7 @@ pub(super) fn serve(
     // `None` so the first request always rereads the grant.
     let mut grants_seen: Option<std::time::SystemTime> = None;
     let denials_path = denials::path_in(store.profile_dir());
-    // What has already been written to `denials_path`, so a plugin retrying a
-    // refused call costs one disk write. Never cleared, even if the capability
-    // is granted and revoked again.
+    // See `note_denial`.
     let mut denied_already: BTreeSet<Capability> = BTreeSet::new();
     while let Some(req) = proc.next_request() {
         let req = match req {
@@ -33,13 +31,7 @@ pub(super) fn serve(
         refresh_grant(&grants_path, &id, &mut broker, &shared, &mut grants_seen);
         let auth = authorise(&mut broker, &id, &req);
         if let Err(Response::Denied { capability, .. }) = &auth {
-            if let Some(cap) = Capability::parse(capability) {
-                if denied_already.insert(cap) {
-                    if let Err(e) = denials::record(&denials_path, &id, cap) {
-                        tracing::warn!(target: "plugins", "plugin {id}: could not record the {capability} denial: {e}");
-                    }
-                }
-            }
+            note_denial(&mut denied_already, &denials_path, &id, capability);
         }
         let response = match auth {
             Err(refusal) => refusal,
@@ -63,6 +55,18 @@ pub(super) fn serve(
     shared.stopping.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     env().unregister_overlay(&id);
     proc.kill();
+}
+
+/// Record a refused capability in `path`, the first time only, so a plugin
+/// retrying the call costs one disk write. `seen` is never cleared, even if the
+/// capability is granted and revoked again.
+pub(super) fn note_denial(seen: &mut BTreeSet<Capability>, path: &Path, id: &str, capability: &str) {
+    let Some(cap) = Capability::parse(capability) else { return };
+    if seen.insert(cap) {
+        if let Err(e) = denials::record(path, id, cap) {
+            tracing::warn!(target: "plugins", "plugin {id}: could not record the {capability} denial: {e}");
+        }
+    }
 }
 
 /// Re-read `id`'s grant if the file's `mtime` changed (a failed metadata read is
