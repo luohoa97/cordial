@@ -983,6 +983,49 @@ mod tests {
         assert!(!dir.join("fps-flex").exists(), "the wrapper itself is gone");
     }
 
+    /// The entry `git archive` writes ahead of a commit's files: the commit id, and no file.
+    fn append_global_header(b: &mut tar::Builder<Vec<u8>>) {
+        let comment = b"52 comment=0123456789012345678901234567890123456789\n";
+        let mut h = tar::Header::new_ustar();
+        h.set_size(comment.len() as u64);
+        h.set_mode(0o666);
+        h.set_entry_type(tar::EntryType::XGlobalHeader);
+        h.set_cksum();
+        b.append_data(&mut h, "pax_global_header", &comment[..]).unwrap();
+    }
+
+    #[test]
+    fn an_archive_made_by_git_archive_installs() {
+        // Bare, and with the `--prefix=demo/` that a tag tarball has.
+        for prefix in ["", "demo/"] {
+            let mut b = tar::Builder::new(Vec::new());
+            append_global_header(&mut b);
+            append_file(&mut b, &format!("{prefix}plugin.json"), MANIFEST.as_bytes(), 0o644);
+            append_file(&mut b, &format!("{prefix}main.ts"), b"export default {}", 0o644);
+            let archive = compress(b.into_inner().unwrap());
+
+            let root = scratch("git-archive");
+            let (_plugin, dir) = install_local(&archive, &root).unwrap_or_else(|e| panic!("prefix {prefix:?}: {e}"));
+            assert!(dir.join("main.ts").is_file(), "prefix {prefix:?}");
+            assert!(!dir.join("pax_global_header").exists(), "it is not one of the plugin's files");
+        }
+    }
+
+    #[test]
+    fn a_wrapper_directory_behind_a_root_entry_is_stripped() {
+        // `tar -C parent .` where `parent` holds only the plugin's folder.
+        let mut b = tar::Builder::new(Vec::new());
+        append_dir(&mut b, "./");
+        append_dir(&mut b, "./fps-flex/");
+        append_file(&mut b, "./fps-flex/plugin.json", MANIFEST.as_bytes(), 0o644);
+        append_file(&mut b, "./fps-flex/main.ts", b"export default {}", 0o644);
+        let archive = compress(b.into_inner().unwrap());
+
+        let root = scratch("wrapper-behind-root");
+        let (_plugin, dir) = install_local(&archive, &root).unwrap_or_else(|e| panic!("{e}"));
+        assert!(dir.join("main.ts").is_file());
+    }
+
     #[test]
     fn a_root_manifest_is_never_second_guessed() {
         // The guard that keeps this change from touching any archive that
