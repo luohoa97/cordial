@@ -70,6 +70,15 @@ fn a_closed_web_window_is_freed() {
         window.set_default_size(1280, 720);
         window.present();
         let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows roblox.com");
+        let page = page_in(&dialog);
+        page.load_html("<p>size</p>", Some("https://www.roblox.com/"));
+        run(10, || !page.is_loading());
+        // The window the page is in: its own on a plain host, the host itself on
+        // libadwaita's, which a small display may have shrunk.
+        let (width, height) = if window.is::<adw::Window>() { window.default_size() } else { (900, 700) };
+        let size = format!("{width}x{height}");
+        assert_eq!(ask(&page, "outerWidth + 'x' + outerHeight"), size, "{}", window.type_().name());
+        drop(page);
         if let Some(host) = window.downcast_ref::<adw::Window>() {
             // A window the page opens for itself is built separately.
             let page = page_in(&dialog);
