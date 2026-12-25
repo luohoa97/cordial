@@ -123,10 +123,13 @@ impl PresencePayload {
 
     fn to_activity(&self) -> Value {
         let mut activity = serde_json::Map::new();
-        if let Some(d) = &self.details {
+        // An empty line is one the game cleared. An activity replaces the one before it, so
+        // leaving the line out shows nothing. Sent as `""` it is below the 2 characters Discord
+        // takes, and Discord refuses the whole activity (INFERRED from its documented limits).
+        if let Some(d) = self.details.as_deref().filter(|d| !d.is_empty()) {
             activity.insert("details".into(), json!(d));
         }
-        if let Some(s) = &self.state {
+        if let Some(s) = self.state.as_deref().filter(|s| !s.is_empty()) {
             activity.insert("state".into(), json!(s));
         }
         if self.start.is_some() || self.end.is_some() {

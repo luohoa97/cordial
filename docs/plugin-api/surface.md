@@ -52,8 +52,8 @@ You cannot withdraw or update a notification. Cordial picks the portal id (`cord
 | Parameter | Type | Required | Notes |
 |---|---|---|---|
 | `client_id` | string | yes | A Discord application snowflake, ASCII digits only |
-| `details` | string | no | First line, at most 128 characters |
-| `state` | string | no | Second line, at most 128 characters |
+| `details` | string | no | First line, at most 128 characters. An empty string shows no line. |
+| `state` | string | no | Second line, at most 128 characters. An empty string shows no line. |
 | `start` | integer | no | Unix seconds. Alone it shows an elapsed counter. |
 | `end` | integer | no | Unix seconds. With `start` it shows a countdown. |
 | `large_image_key` | string | no | A key Cordial issued, not a URL. An empty string clears the picture. |
