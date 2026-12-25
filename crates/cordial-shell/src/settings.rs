@@ -158,6 +158,14 @@ pub(crate) fn choose_file(parent: &gtk::Window, title: &str, directory: bool, on
 pub(crate) const CONTENT_WIDTH: i32 = 640;
 pub(crate) const CONTENT_HEIGHT: i32 = 720;
 
+/// Why Cordial (rosemary) cannot honour the row called `name`, if it cannot.
+fn rosemary_cannot(name: &str) -> Option<&'static str> {
+    if name == frame_rate::NAME {
+        return Some(frame_rate::ROSEMARY_CANNOT);
+    }
+    setting(name).and_then(|s| s.rosemary_cannot)
+}
+
 /// Grey out, or restore, the rows under `root` whose setting Cordial (rosemary)
 /// cannot honour, according to the runtime stored in `game_runtime`. A row says
 /// which setting it is by its widget name.
@@ -167,7 +175,7 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
     while let Some(widget) = next {
         apply_runtime_support(&widget, runtime);
         if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
-            if let Some(reason) = setting(&row.widget_name()).and_then(|s| s.rosemary_cannot) {
+            if let Some(reason) = rosemary_cannot(&row.widget_name()) {
                 // The row's own subtitle and sensitivity are kept on it while
                 // it is greyed, so switching back restores both. A row can be
                 // dead before this, such as MangoHud's without its layer.
@@ -461,22 +469,28 @@ mod tests {
 
         // A row with no name of its own answers with its type's, `AdwSwitchRow`.
         for name in all.iter().map(|r| r.widget_name()).filter(|n| !n.starts_with("Adw")) {
-            assert!(setting(&name).is_some(), "a row is named {name}, which is not a setting");
+            let known = setting(&name).is_some() || name == frame_rate::NAME;
+            assert!(known, "a row is named {name}, which is not a setting");
         }
         // As on a PC without MangoHud's layer, whatever this one has.
         let dead = all.iter().find(|r| r.widget_name() == "mangohud").unwrap();
         dead.set_sensitive(false);
-        for s in SETTINGS {
-            let Some(reason) = s.rosemary_cannot else { continue };
-            let row = all.iter().find(|r| r.widget_name() == s.key);
-            let row = row.unwrap_or_else(|| panic!("{} has no row to grey out", s.key));
+        let greyed: Vec<_> = SETTINGS
+            .iter()
+            .map(|s| s.key)
+            .chain([frame_rate::NAME])
+            .filter_map(|key| Some((key, rosemary_cannot(key)?)))
+            .collect();
+        for &(key, reason) in &greyed {
+            let row = all.iter().find(|r| r.widget_name() == key);
+            let row = row.unwrap_or_else(|| panic!("{key} has no row to grey out"));
             let row = row.downcast_ref::<adw::ActionRow>().expect("only an ActionRow has a subtitle for the reason");
             // Not always sensitive: MangoHud's is not without its layer.
             let before = (row.subtitle(), row.get_sensitive());
             apply_runtime_support(dialog.upcast_ref(), Some("rosemary"));
-            assert!(!row.get_sensitive() && row.subtitle().unwrap().starts_with(reason), "{}", s.key);
+            assert!(!row.get_sensitive() && row.subtitle().unwrap().starts_with(reason), "{key}");
             apply_runtime_support(dialog.upcast_ref(), None);
-            assert_eq!((row.subtitle(), row.get_sensitive()), before, "{}", s.key);
+            assert_eq!((row.subtitle(), row.get_sensitive()), before, "{key}");
         }
 
         assert!(!dead.get_sensitive(), "switching runtimes brought a dead switch to life");
@@ -491,11 +505,17 @@ mod tests {
         dialog.present(Some(&parent));
         let mut all = Vec::new();
         rows(dialog.upcast_ref(), &mut all);
-        for s in SETTINGS {
-            let Some(reason) = s.rosemary_cannot else { continue };
-            let row = all.iter().find(|r| r.widget_name() == s.key).and_then(|r| r.downcast_ref::<adw::ActionRow>());
-            let row = row.unwrap_or_else(|| panic!("{} has no row to grey out", s.key));
-            assert!(!row.get_sensitive() && row.subtitle().unwrap().starts_with(reason), "{} at open", s.key);
+        // The Frame rate row fills itself in each time its page is shown, so look
+        // after leaving the page and coming back.
+        for page in ["general", "fastflags", "general"] {
+            dialog.set_visible_page_name(page);
+            pump(300);
+        }
+        for (key, reason) in greyed {
+            let row = all.iter().find(|r| r.widget_name() == key).and_then(|r| r.downcast_ref::<adw::ActionRow>());
+            let row = row.unwrap_or_else(|| panic!("{key} has no row to grey out"));
+            assert!(key != frame_rate::NAME || row.is_mapped(), "its page was never shown");
+            assert!(!row.get_sensitive() && row.subtitle().unwrap().starts_with(reason), "{key} at open");
         }
     }
 }

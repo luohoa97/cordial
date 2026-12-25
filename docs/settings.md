@@ -57,6 +57,8 @@ across, or your screen's own width if that is more.
 **Settings → General → Graphics → Frame rate** sets how many frames a second
 Roblox aims for. Unlike the settings above it is saved per profile, as a
 [FastFlag](fastflags.md#raise-the-frame-rate). **Automatic** follows your monitor.
+It works in Cordial (android) only: Roblox's macOS client ignores the flag, so the
+row is greyed out with Cordial (rosemary).
 
 ## Profiles
 

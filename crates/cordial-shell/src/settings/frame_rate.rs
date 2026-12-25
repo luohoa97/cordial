@@ -13,6 +13,12 @@ use libadwaita::prelude::*;
 
 const FLAG: &str = "DFIntTaskSchedulerTargetFps";
 
+/// The row's widget name. It is not a `shell.json` key, so `settings_table` has
+/// no entry for it and the reason below is looked up by this name instead.
+pub(super) const NAME: &str = "frame_rate";
+/// Why Cordial (rosemary) cannot honour it (ADR-071).
+pub(super) const ROSEMARY_CANNOT: &str = "Roblox's macOS client ignores it.";
+
 /// Stops at 240 because the engine is reported to (#101).
 const RATES: [&str; 8] = ["30", "60", "90", "120", "144", "165", "180", "240"];
 
@@ -51,8 +57,9 @@ fn choices(current: Option<&str>) -> Vec<String> {
     rates
 }
 
-pub(super) fn build_row(profile_dir: Option<PathBuf>) -> adw::ComboRow {
-    let row = adw::ComboRow::builder().title("Frame rate").subtitle(SUBTITLE).build();
+/// `greyed` answers whether the row is greyed out for the runtime right now.
+pub(super) fn build_row(profile_dir: Option<PathBuf>, greyed: impl Fn() -> bool + Clone + 'static) -> adw::ComboRow {
+    let row = adw::ComboRow::builder().name(NAME).title("Frame rate").subtitle(SUBTITLE).build();
     let Some(path) = profile_dir.map(|dir| fd::path_in(&dir)) else {
         row.set_sensitive(false);
         return row;
@@ -71,11 +78,14 @@ pub(super) fn build_row(profile_dir: Option<PathBuf>) -> adw::ComboRow {
         let (path, rates, filling) = (path.clone(), rates.clone(), filling.clone());
         move |row: &adw::ComboRow| {
             let current = read(&path);
-            row.set_sensitive(current.is_ok());
-            row.set_subtitle(match &current {
-                Ok(_) => SUBTITLE,
-                Err(_) => "The flag list has an error. Fix it on the FastFlags page first.",
-            });
+            // This runs each time the page is shown, and would undo the greying.
+            if !greyed() {
+                row.set_sensitive(current.is_ok());
+                row.set_subtitle(match &current {
+                    Ok(_) => SUBTITLE,
+                    Err(_) => "The flag list has an error. Fix it on the FastFlags page first.",
+                });
+            }
             let current = current.unwrap_or_default();
             let offered = choices(current.as_deref());
             let selected = current.and_then(|c| offered.iter().position(|r| *r == c)).map_or(0, |i| i as u32 + 1);
