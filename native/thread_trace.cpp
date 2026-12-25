@@ -1,17 +1,15 @@
-// `pthread_create`: an alternate signal stack for every thread the engine starts,
-// and a trace of each when asked.
+// `pthread_create`: an alternate signal stack for every thread the engine
+// starts, and a trace of each when asked.
 //
 // On aarch64 bionic's `pthread_attr_t` is 56 bytes against glibc's 64, so
-// `cordial_pthread_attr_real` resolves `attr` to `pthread.rs`'s correctly sized
-// object before `::pthread_create`. On x86_64 the layouts agree.
+// `cordial_pthread_attr_real` resolves `attr` to `pthread.rs`'s object first. On
+// x86_64 they agree.
 //
-// Every thread goes through `trampoline`, which gives it a signal stack: without
-// one a stack overflow cannot deliver its `SIGSEGV` and the process dies printing
-// nothing (ADR-078).
+// Without the signal stack a stack overflow cannot deliver its `SIGSEGV` and the
+// process dies printing nothing (ADR-078).
 //
-// With `CORDIAL_LOG=linker::threads=trace` it also logs the caller of
-// `pthread_create`, the start function and the new thread's tid, from inside the
-// new thread before it runs anything (docs/analysis/flag-init.md §29).
+// `CORDIAL_LOG=linker::threads=trace` also logs the caller, start function and
+// tid from inside the new thread (docs/analysis/flag-init.md §29).
 
 #include <cstdint>
 #include <cstdio>
@@ -28,14 +26,8 @@ namespace {
 
 bool g_trace = false;
 
-// libroblox.so is loaded by Cordial's own bionic linker, not the host
-// dynamic loader, so the host's `dladdr` has never heard of it and cannot
-// resolve an address inside it. `/proc/self/maps` is the one place that
-// mapping is recorded regardless of which loader made it. Found once, on
-// first use — magic-statics initialisation is thread-safe without a mutex —
-// and cached, because thread creation happens throughout the run and
-// re-parsing the map file on every one of them would be a needless cost on
-// a call this frequent once the game is up.
+// Cordial's bionic linker loaded libroblox.so, so the host's `dladdr` cannot
+// resolve it; `/proc/self/maps` can. Cached on first use.
 uintptr_t libroblox_base() {
     static const uintptr_t base = [] {
         FILE* f = std::fopen("/proc/self/maps", "r");
@@ -59,10 +51,7 @@ uintptr_t libroblox_base() {
     return base;
 }
 
-// `addr` printed as `libroblox.so+0x…` when it falls inside that mapping,
-// or as a bare address otherwise — a caller or start routine outside
-// libroblox.so is itself a fact worth seeing plainly rather than folding into
-// a meaningless offset.
+// `libroblox.so+0x…` inside that mapping, else the bare address.
 void format_addr(char* buf, size_t n, uintptr_t addr) {
     uintptr_t base = libroblox_base();
     if (base != 0 && addr >= base) {
@@ -147,11 +136,8 @@ extern "C" int cordial_pthread_create(pthread_t* thread, const pthread_attr_t* a
 #if defined(__aarch64__)
     attr = reinterpret_cast<const pthread_attr_t*>(cordial_pthread_attr_real(attr));
 #endif
-    // `__builtin_return_address(0)` reads the address `call` pushed for this
-    // frame — a compiler-known fixed slot, not a walk of the frame-pointer
-    // chain, so it is exact regardless of `-fomit-frame-pointer` and does not
-    // run into the "no frame pointers" caveat that makes anything past the
-    // innermost frame guesswork elsewhere in this codebase.
+    // `__builtin_return_address(0)` is a fixed slot, not a frame-pointer walk, so
+    // it is exact with `-fomit-frame-pointer`.
     void* caller = __builtin_return_address(0);
     ThreadStart* ctx = new ThreadStart{start_routine, arg, (uintptr_t)caller};
     int rc = ::pthread_create(thread, attr, trampoline, ctx);

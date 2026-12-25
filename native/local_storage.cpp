@@ -1,30 +1,24 @@
 // `com.roblox.protocols.localstorageplatforminterface.generated.*`, and
-// `nativeUpdateScreenOrientation`, which shares the file only because both are
-// small. `CMakeLists.txt` lists sources by name, so a new `.cpp` must be added
-// there.
+// `nativeUpdateScreenOrientation`. `CMakeLists.txt` lists sources by name, so a
+// new `.cpp` must be added there.
 //
-// This is the small per-user key/value store the engine asks the platform to hold
-// (`ILocalStorageHandlerCore`, `IPlatformLocalStorageHandler`). It is **not**
-// `RbxStorage`, the content cache (docs/analysis/flag-init.md §12).
+// The small per-user key/value store the engine asks the platform to hold. It is
+// **not** `RbxStorage`, the content cache (docs/analysis/flag-init.md §12).
 //
-// `setPlatformImpl` takes a Java object implementing
-// `IPlatformLocalStorageHandler`, and the engine calls back into it;
-// `PlatformLocalStorageHandler` below is that object. The `$CppProxy` natives are
-// the reverse direction and are not used here. That the call follows asset manager
-// set-up is from mocktail's `ConfigureLocalStorage` (Apache-2.0); nothing is
-// transcribed from it.
+// `setPlatformImpl` takes a Java object the engine calls back into,
+// `PlatformLocalStorageHandler` below. The `$CppProxy` natives are the reverse
+// direction and unused. That the call follows asset manager set-up is from
+// mocktail's `ConfigureLocalStorage` (Apache-2.0); nothing is transcribed.
 //
-// **This handles secrets.** `getSecureValue`/`setSecureValue` and their
-// `ForUser`/`ForCurrentUser` twins carry per-account credentials. Nothing below
-// prints a value or a user id at any verbosity; only key names and byte counts.
+// **This handles secrets.** The `getSecureValue`/`setSecureValue` families carry
+// per-account credentials. Nothing below prints a value or a user id at any
+// verbosity, only key names and byte counts.
 //
-// The store itself is in Rust (`crates/cordial-runtime/src/bin/load/`, keyring
-// first, then a fallback), reached through the four `cordial_local_storage_*`
-// externs.
+// The store is in Rust (`crates/cordial-runtime/src/bin/load/`, keyring first),
+// reached through the four `cordial_local_storage_*` externs.
 //
-// **Never make a stub lie.** A value that was never stored, or that the keyring
-// would not hand back, is `null`, not `""`, which the engine could not tell from
-// an empty value.
+// **Never make a stub lie.** A value never stored, or not handed back by the
+// keyring, is `null`, not `""`, which the engine could not tell from empty.
 
 #include <jnivm.h>
 
@@ -48,36 +42,16 @@ using jnivm::String;
 
 jnivm::ENV* process_env();
 
-// Every other file in this directory carries its own copy of this rather than
-// sharing a header -- see the comment on `to_jni` in `init_params.cpp` for
-// what it does that a raw `jnivm::JNITypes<...>::ToJNIType` call would skip
-// silently (the class pointer, and keeping the object alive in the local
-// frame). Kept identical here on purpose.
+// A copy, as elsewhere in this directory; see `to_jni` in `init_params.cpp` for
+// what a raw cast would skip.
 template <class T>
 static auto to_jni(jnivm::ENV* env, const std::shared_ptr<T>& p) {
     return jnivm::JNITypes<std::shared_ptr<T>>::ToJNIType(env, p);
 }
 
-namespace {
-std::shared_ptr<String> S(const char* v) {
-    return std::make_shared<String>(std::string(v ? v : ""));
-}
-} // namespace
-
-/// `CORDIAL_LOG=local_storage=trace` -- did the engine ever call this interface?
-///
-/// `docs/analysis/flag-init.md` §40 established that handing the platform
-/// implementation over stops the engine's "Not available on the current
-/// platform" warning, and read that as the engine having accepted it. That is
-/// evidence about the *registration*, not about any later call: an interface
-/// can be accepted and then never used, and nothing in this file could tell
-/// the two apart. This is the probe that can. Off by default, because the
-/// ordinary client should not print a line every time the engine reads a
-/// platform token.
-///
-/// **Never a value, never a user id**, per this file's header and
-/// `secrets.rs`'s. Key names and byte counts only, which is the same line the
-/// Rust side draws.
+/// `CORDIAL_LOG=local_storage=trace`: did the engine ever call this interface?
+/// Accepting the registration does not show a later call. Never a value or a
+/// user id.
 static bool trace_local_storage() {
     return cordial_log_enabled(CORDIAL_LOG_TRACE, "local_storage");
 }
@@ -93,27 +67,17 @@ static void note_call(const char* method, const char* key) {
     }
 }
 
-// Defined in `android_classes.cpp`, beside `NativeUserJavaInterface` --
-// `init_params.cpp` already forward-declares the same four for
-// `StartAppParams`, with the comment explaining why this project has one
-// source for "who is signed in" rather than a header. Only the two needed
-// here are repeated.
+// Defined in `android_classes.cpp`, the one source of who is signed in.
 jlong identity_user_id();
 bool identity_known();
 
-// The Rust side of the secure store. Declared here rather than pulled from a
-// generated header for the reason every cross-language boundary in this
-// directory is: `cordial-linker-sys`, which owns the usual generated bindings
-// for `native/`, was off limits to the task that added this file, so these
-// four symbols are declared directly against what
-// `crates/cordial-runtime/src/bin/load/` exports with `#[no_mangle]`.
+// The Rust side of the secure store, exported with `#[no_mangle]` by
+// `crates/cordial-runtime/src/bin/load/`.
 //
-// Return codes, shared by all four: `0` succeeded (a "not found" read is a
-// success that found nothing, not a failure); anything negative is a reason
-// to answer the engine honestly rather than to guess. `cordial_local_storage_get`
-// additionally distinguishes "absent" (`1` not set) from "present" (`1` set,
-// `*out_len` gives the length written) so the caller never has to infer one
-// from the other.
+// All four return `0` for success (a read that found nothing included) and a
+// negative value for a reason to answer the engine with nothing.
+// `cordial_local_storage_get` reports presence in `found`, and the length
+// written in `*out_len`.
 extern "C" {
 int cordial_local_storage_get(long long user_id, const char* key, char* out, size_t out_cap,
                                int* found, size_t* out_len);
@@ -124,12 +88,8 @@ int cordial_local_storage_delete_user(long long user_id);
 } // extern "C"
 
 // ---------------------------------------------------------------------------
-// Which user "current" means.
-//
-// The interface has three families of method -- plain, `...ForUser(long)` and
-// `...ForCurrentUser` -- plus `deleteCurrentUserValues()`, which is not even
-// given a user id to work with. All four have to agree on one answer, kept
-// here rather than re-derived per call.
+// Which user "current" means. The plain, `ForUser`, `ForCurrentUser` and
+// `deleteCurrentUserValues()` methods all have to agree, so it is kept here.
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -155,24 +115,17 @@ jlong current_user_locked() {
 
 /// `java.lang.ref.WeakReference` and `java.lang.System.identityHashCode`.
 ///
-/// **These are djinni's, not local storage's.** djinni builds a real
-/// `WeakReference` object; unimplemented, its `<init>` is a stub returning null
-/// and `DJINNI_ASSERT(weakRef)` fails on every later call. A stub
-/// `identityHashCode` returning 0 collapses djinni's proxy cache. See
-/// docs/analysis/flag-init.md §40.
-///
-/// The reference is genuinely weak (`std::weak_ptr`): libjnivm has no collector,
-/// so a strong one would pin every object djinni wraps.
-///
-/// If a second djinni surface needs these, move them somewhere neutral.
+/// **These are djinni's.** Unimplemented, `WeakReference.<init>` returns null
+/// and `DJINNI_ASSERT(weakRef)` fails on every later call, and a zero
+/// `identityHashCode` collapses its proxy cache (docs/analysis/flag-init.md
+/// §40). The reference is a `std::weak_ptr`: libjnivm has no collector, so a
+/// strong one would pin every wrapped object.
 class WeakReference : public Object {
 public:
     std::weak_ptr<Object> referent;
 
-    /// libjnivm rewrites an instance `<init>` lookup into a static one with
-    /// the return type folded into the signature -- `NativeFlagsInitResult` in
-    /// `init_params.cpp` carries the full explanation, and the trace line
-    /// above shows the rewritten signature this has to match exactly.
+    /// libjnivm rewrites an instance `<init>` lookup into a static one returning
+    /// the class (see `NativeFlagsInitResult` in `init_params.cpp`).
     static std::shared_ptr<WeakReference> ctor(ENV* env, Class*, std::shared_ptr<Object> o) {
         auto p = std::make_shared<WeakReference>();
         p->referent = o;
@@ -196,14 +149,9 @@ public:
     }
 };
 
-/// `java.lang.System`, only `identityHashCode`.
-///
-/// Java's contract is "distinct for distinct objects, stable for the life of
-/// the object, 0 for null". The object address satisfies all three here
-/// because libjnivm objects do not move. Shifted right by four because glibc
-/// aligns every allocation to sixteen bytes, so the bottom four bits are
-/// always zero and fifteen sixteenths of djinni's buckets would never be used
-/// without the shift.
+/// `java.lang.System`, only `identityHashCode`: the object address, which is
+/// stable since libjnivm objects do not move. Shifted right by four, the
+/// alignment bits, or most of djinni's buckets would go unused.
 class SystemClass : public Object {
 public:
     static jint identityHashCode(ENV*, Class*, std::shared_ptr<Object> o) {
@@ -221,19 +169,11 @@ public:
     }
 };
 
-/// `java.util.HashSet`, enough of it for `getUsers()`'s return value.
+/// `java.util.HashSet`, enough of it (`size`, `isEmpty`) for `getUsers()`.
 ///
-/// **What this is not**: a real enumeration of every user this profile has
-/// ever stored a value for. Building that would mean listing every item the
-/// desktop keyring holds for this profile and reading each one's attributes
-/// back, which is a second, heavier D-Bus round trip this call has never been
-/// measured to need. What it reports instead is honest on its own narrower
-/// terms -- the users Cordial has actually seen this run, seeded from the
-/// signed-in identity and grown by `setCurrentUser`/`setSecureValueForUser` --
-/// which for the account-per-profile shape this project runs is the same set
-/// either way. `size()`/`isEmpty()` only, matching `JavaMap`'s and
-/// `JavaList`'s "enough of it" in `init_params.cpp`; no iterator, because
-/// nothing here has needed one to observe.
+/// Not an enumeration of every user ever stored, which would cost a second
+/// keyring round trip: it is the users Cordial has seen this run, the same set
+/// with one account per profile.
 class UserSet : public Object {
 public:
     std::set<jlong> ids;
@@ -249,13 +189,10 @@ public:
     }
 };
 
-/// `com.roblox.protocols.localstorageplatforminterface.generated.IPlatformLocalStorageHandler`
+/// `...generated.IPlatformLocalStorageHandler`
 ///
-/// One instance, constructed once by `cordial_local_storage_set_platform_impl`
-/// below and held by the engine for the life of the process -- the same
-/// lifetime `cookies.cpp`'s `g_handler` documents for the same reason: the
-/// engine calls back into this from its own thread, long after the call that
-/// registered it returned, so nothing here may be a local.
+/// One instance, held by the engine for the life of the process and called from
+/// its own thread, so nothing here may be a local.
 class PlatformLocalStorageHandler : public Object {
 public:
     jlong getCurrentUser(ENV*) {
@@ -369,12 +306,9 @@ private:
         return current_user_locked();
     }
 
-    /// A single fixed-size buffer rather than the usual libjnivm two-call
-    /// growth protocol: these are credentials and small platform tokens, not
-    /// documents, and `secrets.rs`'s own bodies (a cookie jar, a whole
-    /// identity record) are smaller than this in ordinary operation. A value
-    /// that does not fit is refused rather than truncated -- a truncated
-    /// credential is a corrupt one, and corrupt is a worse answer than absent.
+    /// A fixed buffer: these are credentials and tokens, not documents. A value
+    /// that does not fit is refused, since a truncated credential is a corrupt
+    /// one.
     static constexpr size_t kMaxValue = 8192;
 
     static std::shared_ptr<String> read(ENV*, jlong userId, const std::shared_ptr<String>& key) {
@@ -390,11 +324,8 @@ private:
         int rc = cordial_local_storage_get(static_cast<long long>(userId), k.c_str(), buf.data(),
                                            buf.size(), &found, &len);
         if (rc != 0 || !found) {
-            // Absent, a locked keyring, a value too large for `kMaxValue`, or
-            // any other reason the store could not answer -- all of them are
-            // "nothing stored" to the engine. `crates/cordial-runtime/src/bin/
-            // bin/load/` is where the distinction is logged; nothing here lies
-            // about which one happened by returning "" for any of them.
+            // Absent, a locked keyring or a value over `kMaxValue` are all
+            // "nothing stored" to the engine; Rust logs which.
             return nullptr;
         }
         if (len > buf.size()) {
@@ -419,19 +350,13 @@ private:
     }
 };
 
-/// The descriptors this file actually registered, printed under
+/// The descriptors this file registered, printed under
 /// `CORDIAL_LOG=local_storage=trace`.
 ///
-/// Not decoration. libjnivm derives every hook's signature from the C++ types
-/// of the function it is handed, by way of a `typeid`-keyed map that any other
-/// registration can move out from under it -- which is exactly the bug §40
-/// found, where `jnivm::Object` was left pointing at `android/app/Application`
-/// and every `Object`-taking hook here registered under a descriptor the
-/// engine would never ask for. **That failure is silent in both directions**:
-/// the JNI trace prints the descriptor the *engine* asked for, which is always
-/// the right one, and nothing prints what the registered side spelled. This
-/// does. Compare it against `tools/dex_method.py --class
-/// localstorageplatforminterface`, which is the ground truth.
+/// libjnivm derives them from the C++ types through a `typeid`-keyed map that
+/// another registration can move (flag-init.md §40), and the JNI trace only
+/// shows what the *engine* asked for. Compare with `tools/dex_method.py --class
+/// localstorageplatforminterface`.
 static void dump_registered(ENV* env, const char* name) {
     if (!trace_local_storage()) {
         return;
@@ -447,12 +372,9 @@ static void dump_registered(ENV* env, const char* name) {
     }
 }
 
-/// `ILocalStorageHandlerCore$CppProxy`, registered only so a null return from
-/// `setPlatformImpl` can be read: if the constructor here is reached, the engine
-/// built a core and the null was libjnivm's; if not, the engine built none.
-///
-/// `nativeRef` exists because djinni's `JniInterface` constructor looks the field
-/// up on the proxy class.
+/// `ILocalStorageHandlerCore$CppProxy`, registered so a null from
+/// `setPlatformImpl` can be read: if this constructor is reached, the engine
+/// built a core. `nativeRef` exists because djinni looks the field up.
 class LocalStorageHandlerCoreProxy : public Object {
 public:
     jlong nativeRef = 0;
@@ -496,12 +418,10 @@ void register_local_storage_classes(ENV* env) {
 
 extern "C" {
 
-/// `ILocalStorageHandlerCore.setPlatformImpl(IPlatformLocalStorageHandler) ->
-/// ILocalStorageHandlerCore`
-///
-/// A static native (mocktail passes the class as the receiver). The returned core
-/// is discarded. It needs the `WeakReference` and `identityHashCode` classes above
-/// (docs/analysis/flag-init.md §40).
+/// `ILocalStorageHandlerCore.setPlatformImpl(IPlatformLocalStorageHandler)`, a
+/// static native (mocktail passes the class as the receiver). The returned core
+/// is discarded. Needs the `WeakReference` and
+/// `identityHashCode` classes above (docs/analysis/flag-init.md §40).
 int cordial_local_storage_set_platform_impl(void* fn, char* err, size_t err_len) {
     using Call = jobject (*)(JNIEnv*, jclass, jobject);
     auto* env = cordial::process_env();
@@ -517,16 +437,9 @@ int cordial_local_storage_set_platform_impl(void* fn, char* err, size_t err_len)
         jobject core = reinterpret_cast<Call>(fn)(env->GetJNIEnv(),
                                                   (jclass)cordial::to_jni(env, cls),
                                                   (jobject)cordial::to_jni(env, handler));
-        // The return was discarded until now and the discard hid a fact worth
-        // having: djinni's `setPlatformImpl` returns the core it built, so a
-        // null here means the engine declined to build one and everything
-        // downstream is moot. Reported rather than acted on -- nothing has
-        // found a use for the object itself.
-        // A Java exception left pending here would be djinni's, thrown out of
-        // the call and never looked at by anybody -- which is how §40's
-        // `weakRef` failure went unnoticed for as long as it did. Cleared as
-        // well as reported: libjnivm keeps it on the ENV, and the next thing
-        // to make a JNI call on this thread would otherwise inherit it.
+        // A null core means the engine declined to build one. A pending Java
+        // exception would be djinni's: report it and clear it, or the next JNI
+        // call on this thread inherits it.
         auto* jni = env->GetJNIEnv();
         bool pending = jni->ExceptionCheck() == JNI_TRUE;
         if (pending) {
@@ -547,11 +460,9 @@ int cordial_local_storage_set_platform_impl(void* fn, char* err, size_t err_len)
     }
 }
 
-/// `NativeInputInterface.nativeUpdateScreenOrientation(I)V`, with the descriptor
-/// from the dex (docs/analysis/flag-init.md §16).
-///
-/// The values are Android's `Configuration.ORIENTATION_*`, the same two
-/// `init_params.cpp`'s `Configuration` reports.
+/// `NativeInputInterface.nativeUpdateScreenOrientation(I)V`, descriptor from the
+/// dex (docs/analysis/flag-init.md §16). The values are Android's
+/// `Configuration.ORIENTATION_*`, as in `init_params.cpp`.
 int cordial_update_screen_orientation(void* fn, int width, int height, char* err, size_t err_len) {
     constexpr jint kOrientationPortrait = 1;
     constexpr jint kOrientationLandscape = 2;

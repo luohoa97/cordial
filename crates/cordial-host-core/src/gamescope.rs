@@ -1,18 +1,15 @@
-//! Running inside gamescope.
-//! [ADR-058](../../../docs/adr/ADR-058-partydeck-and-gamescope.md) has the
-//! measurements.
+//! Running inside gamescope. See
+//! [ADR-058](../../../docs/adr/ADR-058-partydeck-and-gamescope.md).
 //!
-//! Gamescope offers two displays and **Cordial's Wayland backend can use
-//! neither**: without `--expose-wayland` `WAYLAND_DISPLAY` is the *empty
-//! string* (set, so a presence check picks Wayland and GTK fails to start);
-//! with it, the compositor has no `wl_subcompositor`, which embedding the
-//! engine's surface needs (ADR-011). So the game opens through gamescope's
-//! Xwayland (ADR-024), which costs in-app web views and so sign-in from inside
-//! the window.
+//! Cordial's Wayland backend can use neither of the displays gamescope offers.
+//! Without `--expose-wayland`, `WAYLAND_DISPLAY` is set but *empty*, so a presence
+//! check picks Wayland and GTK fails to start. With it, the compositor has no
+//! `wl_subcompositor`, which embedding the engine's surface needs (ADR-011). So
+//! the game opens through Xwayland (ADR-024), which costs in-app web views and
+//! with them sign-in from inside the window.
 //!
-//! The rule is a pure function here so the launcher's banner, `--doctor` and
-//! the loader cannot disagree, and so it can be tested without touching the
-//! process environment.
+//! A pure function, so the launcher's banner, `--doctor` and the loader cannot
+//! disagree.
 
 /// The variable gamescope exports to its child and nothing else does: the name
 /// of gamescope's own Wayland socket, set whether or not `--expose-wayland` was
@@ -26,11 +23,9 @@ pub fn inside(marker: Option<&str>) -> bool {
 
 /// Whether there is a Wayland compositor the game can embed into.
 ///
-/// An empty `WAYLAND_DISPLAY` is no compositor, which is the whole of the
-/// bug above. A gamescope socket is a compositor that cannot host the
-/// subsurface, and is refused too -- but only when there is an X display to fall
-/// back on, because a gamescope started with no Xwayland has nothing else and
-/// the Wayland attempt at least says why it failed.
+/// An empty `WAYLAND_DISPLAY` is no compositor. A gamescope socket cannot host
+/// the subsurface and is refused too, but only when there is an X display to fall
+/// back on: without one, the Wayland attempt at least says why it failed.
 pub fn wayland_usable(wayland_display: Option<&str>, display: Option<&str>, marker: Option<&str>) -> bool {
     if !wayland_display.is_some_and(|v| !v.is_empty()) {
         return false;

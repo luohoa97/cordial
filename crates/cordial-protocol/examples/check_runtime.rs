@@ -2,14 +2,9 @@
 //! listening: `cargo run -p cordial-protocol --features conformance --example
 //! check_runtime -- <session_dir> [--stop] [--id <runtime id>]`.
 //!
-//! `<session_dir>` is the directory holding the runtime's `ctl.sock`. The cases
-//! connect more than once (a reattach, a second controller that supersedes the
-//! first), so whatever launcher was attached to that runtime is replaced and
-//! told so; point this at a runtime nothing else is controlling. `--stop` also
-//! sends `lifecycle.stop`, which ends the runtime, so it runs last.
-//!
-//! Exit status 0 when no case failed. A skipped case is not a failure and is
-//! printed as one.
+//! `<session_dir>` holds the runtime's `ctl.sock`. The cases replace whatever
+//! launcher is attached, so point it at a runtime nothing else controls.
+//! `--stop` sends `lifecycle.stop` last. A skipped case is not a failure.
 
 use cordial_protocol::conformance::{run_against_runtime, Link, RuntimeOpts};
 use std::process::ExitCode;

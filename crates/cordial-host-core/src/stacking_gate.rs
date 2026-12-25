@@ -1,27 +1,20 @@
-//! When the engine's canvas may be lowered under the GTK window.
+//! When the engine's canvas may be lowered under the GTK window, which is how a
+//! text editor or web-view dialog is drawn over the game.
 //!
-//! Lowering it is how a text editor or web-view dialog is drawn over the game,
-//! and it is only correct once the compositor holds a GTK buffer whose canvas
-//! rectangle is transparent. Any earlier shows the last GTK buffer, painted
-//! with the canvas above and opaque throughout: a grey screen for as long as
-//! GTK does not present (issue #53).
+//! **No committed GTK frame, no lowering.** Before the compositor holds a buffer
+//! with the canvas rectangle transparent, lowering shows GTK's previous one,
+//! opaque throughout: a grey screen for as long as GTK does not present (issue #53). If
+//! no frame arrives the canvas stays above, the editor is invisible (the smaller
+//! failure) and the attempt is repeated. ADR-047.
 //!
-//! So: **no committed GTK frame, no lowering.** If none arrives the canvas
-//! stays above, the editor is invisible (a smaller failure than grey) and the
-//! attempt is repeated. ADR-047.
-//!
-//! This module is only the decision, so the rule is a test. What counts as a
-//! committed frame is `HostWindow`'s business.
+//! Only the decision lives here, so it can be tested. What counts as a committed
+//! frame is `HostWindow`'s business.
 
 use std::time::{Duration, Instant};
 
-/// How long one attempt waits for GTK to commit a frame.
-///
-/// A healthy compositor presents within a couple of refresh intervals; the old
-/// blocking wait allowed 40 ms and never once ran out on the maintainer's
-/// machines. This is deliberately far longer, because running out now costs a
-/// visible retry rather than a lowered canvas, and a VM's first frame after the
-/// engine has been busy can take a good while.
+/// How long one attempt waits for GTK to commit a frame. Far longer than the
+/// couple of refresh intervals a healthy compositor takes, because running out
+/// costs a visible retry and a VM's first frame after a busy spell can be slow.
 pub const CONFIRM_TIMEOUT: Duration = Duration::from_millis(750);
 
 /// The pause between a failed attempt and the next one. Long enough that a GTK

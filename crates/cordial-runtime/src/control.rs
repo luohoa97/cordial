@@ -1,64 +1,26 @@
-//! The Android runtime's end of `cordial.runtime/1` (ADR-055, `docs/runtime-spec.md`).
+//! The Android runtime's end of `cordial.runtime/1` (ADR-055,
+//! `docs/runtime-spec.md`). The server is `cordial-runtime-core` (ADR-066); what
+//! is here is the settings table, the quit door and the publishers.
 //!
-//! The server itself -- socket, handshake, event queue, pump -- is
-//! `cordial-runtime-core`, shared with the other first-party runtime (ADR-066).
-//! What is left here is what only this process can answer: the settings table,
-//! the quit door, and the publishers the log watcher and plugin host call.
+//! JSON lines on `ctl.sock` in a `0700` session directory under the profile. **The
+//! runtime listens and the launcher connects**, so a restarted launcher finds the
+//! same runtime.
 //!
-//! The launcher and this process are two programs, and this is the channel they
-//! talk over: JSON lines on a Unix socket, `ctl.sock`, in a `0700` session
-//! directory under the profile. **The runtime listens and the launcher
-//! connects**, because the launcher can be restarted while a game runs and has
-//! to find the same runtime again. That is the whole of why this is a path and
-//! not a descriptor handed over at spawn.
+//! `settings.set`/`get` go through [`crate::live_settings::apply`], the one
+//! implementation per setting. `lifecycle.stop` sets
+//! [`crate::android::looper::request_quit`]. Only events something publishes are
+//! declared, since a declared event nothing sends is a stub that lies.
 //!
-//! What it serves, and what it will not:
+//! **Events never block an engine thread**: they go into a bounded `EventQueue`
+//! that drops and counts (`events.dropped`), and a pump thread does the writing
+//! with a timeout.
 //!
-//! * `hello`, and version negotiation: the live set is the intersection of the
-//!   two sides' capabilities, each at the lower version, and a request for
-//!   anything outside it is `unsupported`. A request before `hello` is
-//!   `not_ready`.
-//! * `settings.set` and `settings.get` over the closed key set, through
-//!   [`crate::live_settings::apply`], the table that used to sit behind the
-//!   version-0 settings socket, so one setting has one implementation.
-//!   `settings.get` carries the per-key declaration (`live` or `next-launch`),
-//!   which ADR-044's table used to hold only in the launcher.
-//! * `lifecycle.stop`, mapped to [`crate::android::looper::request_quit`], the
-//!   door the window's close button and `close_on_leave` already use. The grace
-//!   is the launcher's: it sends `SIGTERM` after it, and `SIGTERM` lands on the
-//!   same flag.
-//! * `state.get`: the latest value of each event below, for a launcher that
-//!   attached late or reattached.
-//! * Events: `game.joined`, `game.left`, `session.state`, `engine.version` and
-//!   `game.presence`. Nothing else is declared, because a declared event that
-//!   nothing publishes is a stub that lies. `lifecycle.ready` and `health` are
-//!   not sent: the engine has no ready signal anyone publishes, and the
-//!   launcher's freeze recovery reads the engine's log itself.
+//! **Closing the socket does not stop the runtime** (ADR-031); a newer controller
+//! supersedes an older one. A line that does not parse closes the connection; an
+//! out-of-range value is dropped and counted (spec section 9).
 //!
-//! **Events never block an engine thread.** They are produced on the log
-//! watcher's thread and on whichever thread resolves an icon, and go into
-//! [`EventQueue`], whose `push` takes a lock for a `VecDeque` operation and
-//! returns. At 256 waiting it drops the newest and counts, and the count goes
-//! out as `events.dropped`. A pump thread of this module's own does the
-//! blocking write, with a timeout, so a launcher that stops reading costs a
-//! dropped connection and not a stalled engine.
-//!
-//! **Closing the socket does not stop the runtime.** The launcher closing its
-//! window is the ordinary case (ADR-031), and a launcher that crashes should
-//! not take a game with it. On EOF the connection thread ends and the listener
-//! keeps listening; the next `hello` is a reattach. A newer controller replaces
-//! an older one, which is sent `bye {reason:"superseded"}`.
-//!
-//! **A line that does not parse closes the connection, never the runtime.** A
-//! frame that parses but carries an out-of-range value is dropped and counted,
-//! and the connection stays, which is the split `docs/runtime-spec.md` section 9
-//! draws.
-//!
-//! Nothing here can run anything, read a file on a peer's say-so or reach the
-//! engine: the verb set is closed (ADR-001, ADR-003). It is also not `devctl`,
-//! which is opt-in and can inject input and capture frames (ADR-019) and is not
-//! part of the protocol. Access is by directory: `0700`, inside a profile the
-//! plugin sandbox does not bind.
+//! The verb set is closed: nothing here runs code, reads a file on a peer's
+//! say-so or reaches the engine (ADR-001, ADR-003). It is not `devctl` (ADR-019).
 
 use cordial_protocol::msg::{self, ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
@@ -68,10 +30,9 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-/// The id this runtime gives in its handshake, and the one the launcher expects
-/// of the built-in runtime. A manifest's `id` is what the launcher trusts for
-/// keyring entries and its report, never this one (spec section 1); the built-in
-/// runtime has no manifest, so the launcher holds the same constant.
+/// This runtime's handshake id. The launcher trusts a manifest's `id`, not this
+/// (spec section 1); the built-in runtime has no manifest, so both share a
+/// constant.
 pub use cordial_runtime_link::BUILTIN_RUNTIME_ID as RUNTIME_ID;
 
 /// The real thing: this process.
@@ -114,14 +75,9 @@ impl Backend for Engine {
     }
 }
 
-/// ADR-044's classification, as this runtime declares it.
-///
-/// The keys the wire carries are live. The rest are the launch-environment
-/// settings this process reads once, which a running game cannot take: they are
-/// listed so the launcher can say "next launch" from the runtime's own word and
-/// not from its private copy of the table, and they are not in
-/// `cordial_protocol::settings::KEYS`, so `settings.set` cannot carry them and
-/// reports them in `ignored` like any other key it does not take.
+/// ADR-044's classification. Wire keys are live; the launch-environment ones are
+/// listed so the launcher can say "next launch", and `settings.set` reports them
+/// in `ignored`.
 pub fn declared_settings() -> BTreeMap<String, Applies> {
     let mut m: BTreeMap<String, Applies> =
         cordial_protocol::settings::KEYS.iter().map(|k| (k.to_string(), Applies::Live)).collect();
@@ -131,12 +87,8 @@ pub fn declared_settings() -> BTreeMap<String, Applies> {
     m
 }
 
-/// The keys this runtime reads from its launch environment and cannot change in
-/// a running game. A test holds it to the launcher's `settings_table`: the graphics backend and device
-/// profile are settled before engine initialisation, the present mode is a
-/// swapchain field only the engine rebuilds, the Vulkan layers load at instance
-/// creation, the unpacked-plugin list is built once (ADR-038), and the engine
-/// is told about the touchscreen (ADR-079) and its density once.
+/// Keys read from the launch environment that a running game cannot take. A test
+/// holds this to the launcher's `settings_table`.
 pub const NEXT_LAUNCH_KEYS: [&str; 8] = [
     "graphics",
     "graphics_optimization_mode",
@@ -150,13 +102,10 @@ pub const NEXT_LAUNCH_KEYS: [&str; 8] = [
 
 static SERVER: OnceLock<Server> = OnceLock::new();
 
-/// Start serving for this process. Failure is reported and ignored: a runtime
-/// that cannot take a controller still plays, and the launcher then has no
-/// channel and says so, rather than the game refusing to start.
+/// Start serving. Failure is logged and ignored: the game still runs.
 ///
-/// Called where `live_settings::start` was, and nowhere earlier: the profile
-/// has latched by then, and the profile lock has been claimed, so no other
-/// runtime owns the directory a stale session is cleaned out of.
+/// Call no earlier than after the profile has latched and its lock is claimed,
+/// since a stale session directory is cleaned out.
 pub fn start() {
     if SERVER.get().is_some() {
         return;
@@ -201,11 +150,8 @@ pub fn game_left() {
     }
 }
 
-/// Mirror a core event that plugins also receive. Called from
-/// `plugin_host::publish_core`, which every producer already goes through, so
-/// there is one place that knows which of them the launcher wants. Events with
-/// no protocol counterpart (`client.launch` and `client.shutdown` are the
-/// launcher's own to synthesise) fall through.
+/// Mirror a core event plugins also receive, called from
+/// `plugin_host::publish_core`, which every producer goes through.
 pub fn mirror_core_event(name: &str, payload: &Value) {
     let Some(server) = SERVER.get() else { return };
     match name {
@@ -220,11 +166,8 @@ pub fn mirror_core_event(name: &str, payload: &Value) {
     }
 }
 
-/// The wire's presence from the plugin payload. The payload also carries
-/// `place_id` and `job_id`, which the wire's presence does not, and strings the
-/// protocol bounds at 512 bytes, so the projection is typed and truncated here
-/// rather than leaving the launcher to drop a whole presence for one long
-/// `details`.
+/// The wire's presence from the plugin payload, typed and truncated to the
+/// protocol's 512 bytes so one long `details` does not lose the whole presence.
 fn presence_from(payload: &Value) -> msg::GamePresence {
     let text = |k: &str| payload.get(k).and_then(Value::as_str).map(bound);
     msg::GamePresence {

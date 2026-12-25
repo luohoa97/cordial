@@ -1,26 +1,11 @@
-//! What one asset costs to read out of the APK, through the entry points the
-//! engine actually calls.
-//!
-//! Ignored by default and driven by the environment, because it needs a real
-//! Roblox APK and Cordial ships none. Run it with:
+//! What one asset costs to read from the APK through the three calls the engine
+//! makes (`AAssetManager_open`, `AAsset_getBuffer`, `AAsset_close`), each name
+//! once so every read misses the cache. Needs a real APK:
 //!
 //! ```text
 //! CORDIAL_BENCH_APK=/path/to/base.apk \
 //!   cargo test -p cordial-runtime --test apk_read_cost -- --ignored --nocapture
 //! ```
-//!
-//! **Why this exists rather than a bespoke script.** AGENTS.md's rule is that
-//! an ad-hoc harness usually ends up scoring something that turns out to be
-//! constant across every run. This scores the one thing the zip change touches
-//! and nothing else: `AAssetManager_open` -> `AAsset_getBuffer` ->
-//! `AAsset_close`, the same three calls Roblox makes, over the same names, on
-//! the same file. It is a control for that change and is not a frame rate, a
-//! present count, or any other proxy for one.
-//!
-//! It reads the APK's own `content/textures/ui` tree -- the menu chrome -- one
-//! name at a time, each name once, so every read is a cache miss and therefore
-//! a real trip through the zip. That is deliberately the worst case and
-//! deliberately the case a menu opening for the first time hits.
 
 use std::path::PathBuf;
 use std::time::Instant;

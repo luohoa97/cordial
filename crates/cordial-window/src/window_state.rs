@@ -1,61 +1,37 @@
-//! What state a window was left in, kept per profile:
-//! `<profile_dir>/window.json` for the launcher and `game-window.json` for the
-//! one Roblox runs in. Two files because a maximised launcher does not mean a
-//! maximised game.
+//! What state a window was left in, kept per profile (ADR-013, so a fullscreen
+//! choice on a throwaway profile does not follow the user): `window.json` for the
+//! launcher and `game-window.json` for the one Roblox runs in.
 //!
-//! Width, height, maximised, fullscreen, the set the GNOME HIG names. The size
-//! is the *unmaximised* one (`gtk_window_get_default_size`), and the save sites
-//! in `window.rs` write nothing while maximised or fullscreen, because a
-//! transition in flight reports their extent through the same properties.
+//! The size is the *unmaximised* one, and nothing writes it while maximised or
+//! fullscreen, because a transition in flight reports their extent through the
+//! same properties. There is no position: Wayland cannot place a toplevel
+//! (ADR-011).
 //!
-//! Per profile, not `shell.json`, by ADR-013: a fullscreen choice made on a
-//! throwaway profile must not follow the user to the one they play on. A missing
-//! file means [`WindowState::default`].
-//!
-//! No position: Wayland has no request that places a toplevel (ADR-011), so
-//! saving one would be a setting nothing could restore.
-//!
-//! A restored fullscreen window with a broken renderer must still have a way
-//! out, so both windows restore before they are shown and their handlers
-//! (`win.fullscreen` in the launcher, direct F11 before engine key delivery in
-//! the game) are installed before the first frame.
+//! Both windows restore before they are shown, with their F11 handlers installed
+//! before the first frame, so a restored fullscreen window with a broken renderer
+//! still has a way out.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// One profile's remembered window state. `#[serde(default)]` on the struct
-/// and `Option` on the size fields mean a file written before a field existed,
-/// or one with only `fullscreen` in it, still loads -- same shape as
-/// the launcher's `ShellConfig` and `cordial-host-core`'s `NetworkConfig`.
+/// One profile's remembered window state. `#[serde(default)]` lets a file written
+/// before a field existed still load.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct WindowState {
     pub fullscreen: bool,
-    /// Maximised, which is a different question from fullscreen and has to be
-    /// stored separately: a window can be neither, either, or -- as far as GTK
-    /// is concerned -- both, and unfullscreening one that was maximised before
-    /// must put it back to maximised rather than to its floating size.
+    /// Separate from fullscreen: leaving fullscreen on a window that was maximised
+    /// must put it back to maximised, not to its floating size.
     pub maximised: bool,
-    /// The windowed size to restore -- meaningless while `fullscreen` is
-    /// true, but kept regardless of it, because a window has to have *some*
-    /// default size to fall back to the moment it leaves fullscreen. `None`
-    /// means "nothing saved yet"; `window.rs` falls back to its own built-in
-    /// default in that case, the same 540x340 it used before this file
-    /// existed.
+    /// The windowed size to restore, kept even while fullscreen because leaving it
+    /// needs one. `None` uses the window's built-in default.
     pub width: Option<i32>,
     pub height: Option<i32>,
 }
 
 impl WindowState {
-    /// Discard a saved size that could not have come from a real window.
-    ///
-    /// `host_window.rs`'s `fit_within` floors a *requested* size against the
-    /// monitor by `min`-ing it, and `i32::min` of a negative number and a
-    /// positive one is the negative number -- so an out-of-range value here
-    /// would not be floored by that clamp, it would slip straight past it.
-    /// Nothing this module writes can produce such a value; this guards
-    /// against a file this process did not write, the same posture
-    /// `profile::is_valid_name` takes on a name typed into a text field.
+    /// Discard a saved size no real window had. `fit_within` clamps a requested size
+    /// with `min`, which a negative value would slip straight past.
     fn sanitised(self) -> Self {
         const MAX_SIDE: i32 = 16384; // Comfortably past any real display; a
                                      // floor against nonsense, not a policy.
@@ -68,10 +44,8 @@ impl WindowState {
     }
 }
 
-/// Which window a record is about.
-///
-/// An enum rather than a filename passed by the caller, so that the two names
-/// are decided once here and a typo cannot invent a third window.
+/// Which window a record is about. An enum so a caller cannot invent a third
+/// file name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which {
     /// The launcher: the profile menu, Play and Join.
@@ -89,18 +63,9 @@ impl Which {
     }
 }
 
-/// This profile's window-state file for `which`.
-///
-/// `CORDIAL_WINDOW_STATE` overrides it outright -- the same development-switch
-/// shape as `CORDIAL_NETWORK`, `CORDIAL_FLAGS` and `CORDIAL_SHELL_CONFIG`, not
-/// a supported per-profile arrangement, because it makes one file serve every
-/// profile, which is the thing every one of those files exists to stop.
-///
-/// **The override applies to the launcher only.** Pointing both windows at one
-/// path would make the override do the very thing two files exist to prevent,
-/// and silently: a run under it would look like the game window inheriting the
-/// launcher's geometry, which is a bug somebody would then go looking for in
-/// this file.
+/// This profile's window-state file for `which`. `CORDIAL_WINDOW_STATE` overrides
+/// it as a development switch, for the launcher only: one path for both windows
+/// would make the game window silently inherit the launcher's geometry.
 pub fn path_in(profile_dir: &Path, which: Which) -> PathBuf {
     if which == Which::Launcher {
         if let Some(override_path) = std::env::var_os("CORDIAL_WINDOW_STATE") {
@@ -110,15 +75,8 @@ pub fn path_in(profile_dir: &Path, which: Which) -> PathBuf {
     profile_dir.join(which.file())
 }
 
-/// Read a profile's window state, or the default if there is nothing to read.
-///
-/// Same default-on-anything-wrong shape as `shell_config::load` and
-/// `network::load`: a missing file is the ordinary case -- every profile that
-/// existed before this change has none -- and a malformed one is far more
-/// likely to be an interrupted write than an attack, so both fall back to
-/// [`WindowState::default`] rather than refusing to start. A launcher that
-/// would not open because its own window-geometry file was corrupt would be a
-/// far worse failure than the one this file exists to fix.
+/// Read a profile's window state. A missing or malformed file (likely an
+/// interrupted write) gives the default rather than refusing to start.
 pub fn load(profile_dir: &Path, which: Which) -> WindowState {
     let path = path_in(profile_dir, which);
     let Ok(text) = std::fs::read_to_string(&path) else {
@@ -137,30 +95,18 @@ pub fn load(profile_dir: &Path, which: Which) -> WindowState {
     }
 }
 
-/// Save a profile's window state.
-///
-/// `create_dir_all` rather than requiring the profile to already exist, the
-/// same posture `network::save` takes: this is settings-file plumbing, not the
-/// credential path `profile::acquire`'s `restrict_to_owner` exists for, and it
-/// must not take that function's lock -- a fullscreen toggle on the launcher's
-/// own window must work whether or not a client happens to be running against
-/// the profile currently selected in the row above it, and `profile::acquire`
-/// would refuse exactly when one is.
+/// Save a profile's window state. It must not take `profile::acquire`'s lock:
+/// that refuses while a client runs on the profile, and a fullscreen toggle in
+/// the launcher has to work regardless.
 pub fn save(profile_dir: &Path, which: Which, state: &WindowState) -> std::io::Result<()> {
     std::fs::create_dir_all(profile_dir)?;
     let text = serde_json::to_string_pretty(state).expect("WindowState always serialises");
     std::fs::write(path_in(profile_dir, which), text)
 }
 
-/// Restore `state` onto `window` before it is shown, and keep the file up to
-/// date for the rest of its life.
-///
-/// One call rather than the handful of handlers `window.rs` wires by hand, and
-/// the difference between the two is worth naming: the launcher re-reads which
-/// profile is selected on every save, because its profile row can change while
-/// the window is open. A window that belongs to one running client cannot, so
-/// this takes the directory once.
-///
+/// Restore `state` onto `window` before it is shown and keep the file up to date.
+/// The directory is taken once, unlike in `window.rs`, where the selected profile
+/// can change while the launcher is open.
 pub fn remember(window: &gtk4::Window, profile_dir: PathBuf, which: Which) {
     use libadwaita::glib;
     use libadwaita::prelude::*;
@@ -204,10 +150,8 @@ pub fn remember(window: &gtk4::Window, profile_dir: PathBuf, which: Which) {
         });
     }
 
-    // Size, debounced, for the same reason `window.rs` debounces it: GTK fires
-    // these on every step of an interactive drag and a write per step would be
-    // tens of writes a second into a profile directory that has a live session
-    // beside it.
+    // Size is debounced as in `window.rs`: GTK fires these on every step of a
+    // drag.
     let pending: std::rc::Rc<std::cell::Cell<Option<glib::SourceId>>> = std::rc::Rc::new(std::cell::Cell::new(None));
     let schedule = {
         let window = window.clone();
@@ -298,10 +242,7 @@ mod tests {
 
     #[test]
     fn a_config_written_before_the_size_fields_existed_still_loads() {
-        // Everyone who saved a window.json before `width`/`height` existed has
-        // one holding only `fullscreen`. `#[serde(default)]` is what makes
-        // this true; worth a test rather than a note, the same reasoning
-        // `shell_config.rs`'s own version of this test gives.
+        // Older files hold only `fullscreen`; `#[serde(default)]` makes them load.
         let dir = scratch("older-schema");
         std::fs::write(path_in(&dir, Which::Launcher), r#"{"fullscreen":true}"#).unwrap();
         let state = load(&dir, Which::Launcher);
@@ -311,11 +252,7 @@ mod tests {
 
     #[test]
     fn an_out_of_range_size_is_discarded_rather_than_handed_to_gtk() {
-        // The reason `sanitised` exists, spelled out: `fit_within` clamps a
-        // requested size by `min`-ing it against the monitor, and `i32::min`
-        // of a negative number and a positive one is the negative number --
-        // so a tampered or truncated file could otherwise hand GTK a size
-        // that clamp does not defend against at all.
+        // `fit_within` clamps a size with `min`, which a negative value slips past.
         let dir = scratch("out-of-range");
         std::fs::write(path_in(&dir, Which::Launcher), r#"{"fullscreen":false,"width":-1,"height":0}"#).unwrap();
         let state = load(&dir, Which::Launcher);
@@ -405,11 +342,6 @@ mod tests {
         assert_eq!(state.width, Some(900));
     }
 
-    // No test sets `CORDIAL_WINDOW_STATE` itself: it is process-wide, cargo
-    // runs this file's tests in parallel threads of one process, and every
-    // other test above calls `load`/`save` without expecting a redirect --
-    // `network.rs` makes the same choice for `CORDIAL_NETWORK`, for the same
-    // reason. `profile.rs`'s own tests need a shared mutex to test their
-    // process-wide override safely at all; this file has nothing that override
-    // is worth that machinery for.
+    // No test sets `CORDIAL_WINDOW_STATE`: it is process-wide and the other tests
+    // run in parallel threads of the same process.
 }

@@ -1,10 +1,6 @@
-//! Adds the games played in the macOS client to the profile's play history, which
-//! the launcher shows (ADR-083).
-//!
-//! Less than the Android runtime's `play_session` writes: no name, which the
-//! launcher asks Roblox for, and no FPS, because the frames are not presented
-//! here. Saved every minute too, because closing the window in a game may not
-//! report leaving.
+//! Adds games played in the macOS client to the profile's play history
+//! (ADR-083), without name or FPS, which this runtime does not have. Saved every
+//! minute too, because closing the window may not report leaving.
 
 use cordial_host_core::play_history::{self, Played};
 use std::path::PathBuf;

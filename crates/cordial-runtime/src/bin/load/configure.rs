@@ -30,14 +30,13 @@ fn call_native(lib: linker::Library, name: &str, call: impl FnOnce(*mut c_void) 
 /// The base URL, files and cache directories, before `initializeNativeCode`.
 pub(crate) fn set_directories_early(lib: linker::Library, dirs: &EngineDirs) {
     let EngineDirs { files, cache, external, .. } = dirs;
-    // The engine has two deadlines inside `initializeNativeCode` that these setters
-    // have to beat. It builds `RbxStorage` from the files and the cache directory
-    // together, so one of the two is as good as neither; and it composes the flag
-    // cache's tombstone path once and keeps it. docs/analysis/flag-init.md §46.
+    // `initializeNativeCode` has deadlines these setters must beat: it builds
+    // `RbxStorage` from the files and cache directories together, and composes the
+    // flag cache's tombstone path once (docs/analysis/flag-init.md §46).
     //
     // `CORDIAL_EARLY_DIRS=off` is the control, `all` or `1` makes every call, and a
     // comma-separated subset of `baseurl`, `files`, `cache`, `external`, `base`
-    // picks them one by one.
+    // picks them.
     let which = std::env::var("CORDIAL_EARLY_DIRS").unwrap_or_else(|_| "files,cache,baseurl".to_string());
     if which == "off" || which == "0" {
         return;
@@ -47,10 +46,9 @@ pub(crate) fn set_directories_early(lib: linker::Library, dirs: &EngineDirs) {
         tracing::warn!(target: "startup", "could not create {external}: {e}");
     }
     let early: &[(&str, Vec<&str>)] = &[
-        // First, because the engine names its local store after the site and loads it
-        // once. Set any later, it loads `_appStorage.json` and then saves that over
-        // `appStorage.json`, losing everything there. The second string is the API
-        // origin, as mocktail passes it; the site given twice stops a join with
+        // First: the engine names its local store after the site and loads it
+        // once, so set later it saves `_appStorage.json` over `appStorage.json`.
+        // The second string is the API origin; the site twice stops a join with
         // "Signing in is required".
         ("nativeSetBaseUrl", vec!["https://www.roblox.com/", "https://api.roblox.com/"]),
         ("nativeSetFilesDirectory", vec![files.as_str()]),
@@ -114,13 +112,10 @@ pub(crate) fn create_directory_tree(dirs: &EngineDirs) {
     // engine is given.
     cordial_runtime::android::system::set_files_dir(std::path::Path::new(files.as_str()));
 
-    // Part of the app's private data on a real device. `RbxStorage::init` asks how
-    // much room it has first, and a `statvfs` of a missing directory fails, so the
-    // engine declines to start its storage and says nothing.
-    //
-    // The list is mocktail's (Apache-2.0, `src/libc_shim/libc_shim.cc`
-    // `EnsureDefaultDataLayout`). Created under the working directory as well,
-    // because the engine builds some of these paths relative to it.
+    // `RbxStorage::init` silently declines to start if `statvfs` fails on a
+    // missing directory. The list is mocktail's (Apache-2.0,
+    // `src/libc_shim/libc_shim.cc` `EnsureDefaultDataLayout`); also made under the
+    // working directory, which some paths are relative to.
     for base in [root.as_str(), "."] {
         for rel in [
             "files",
@@ -149,19 +144,13 @@ pub(crate) fn create_directory_tree(dirs: &EngineDirs) {
     }
 }
 
-/// Delete the memory profiler files earlier launches left, 100 KB each.
+/// Delete the memory profiler files earlier launches left.
 ///
-/// `memProfStorage<pid>.json` is the last launch's, which the engine reports on and
-/// deletes. While its Lua app comes up twice it does that twice over, and the second
-/// pass truncates the file under the first one's mapping: a write before it is
-/// extended again is a `SIGBUS`, which is how a relaunch crashed. With none left it
-/// has nothing to map. What that costs is the engine's report on the last session's
-/// memory. `_memProfStorage<pid>.json` is from builds before 0.36.0, which had not
-/// told the engine its site; it never looks at those.
+/// A leftover `memProfStorage<pid>.json` can be truncated under the engine's own
+/// mapping while the Lua app comes up twice, and a relaunch dies with `SIGBUS`.
 ///
-/// Call it with the profile claimed (ADR-012) and before the engine is loaded, or
-/// one of these is a live client's: the engine maps its own as soon as it runs, and
-/// looks for the others milliseconds later.
+/// Call with the profile claimed (ADR-012) and before the engine is loaded, or one
+/// of these is a live client's.
 pub(crate) fn remove_old_profiler_files(local_storage: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(local_storage) else { return };
     for entry in entries.flatten() {
@@ -175,11 +164,8 @@ pub(crate) fn remove_old_profiler_files(local_storage: &std::path::Path) {
     }
 }
 
-/// Delete the empty `ContentProvider_<pid>` folders earlier launches left, one each.
-///
-/// `remove_dir` refuses a folder with anything in it, so only empty ones can go.
-/// `ContentProvider_2` is [`create_directory_tree`]'s own. Call it with the profile
-/// claimed and before the engine is loaded, as for the profiler files.
+/// Delete the empty `ContentProvider_<pid>` folders earlier launches left
+/// (`remove_dir` refuses a non-empty one). Call as for the profiler files.
 pub(crate) fn remove_empty_content_provider_dirs(cache: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(cache) else { return };
     for entry in entries.flatten() {
@@ -230,7 +216,7 @@ pub(crate) fn init_storage_manager(lib: linker::Library, dirs: &EngineDirs) {
     let EngineDirs { files, cache, .. } = dirs;
     if let Some(f) = lib.symbol("Java_com_roblox_client_LocalStorageManager_initStorageManagerNativeV3") {
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        match unsafe { linker::game_activity::init_storage_manager(f, &files, &cache) } {
+        match unsafe { linker::game_activity::init_storage_manager(f, files, cache) } {
             Ok(()) => {
                 tracing::debug!(target: "startup", "storage manager initialised")
             }
@@ -271,10 +257,8 @@ pub(crate) fn set_engine_settings(lib: linker::Library, dirs: &EngineDirs, asset
             engine_version,
         ),
         (
-            // The channel platform of the application. The real app passes
-            // `GoogleAndroidApp`, which is in the dex and not in libroblox.so.
-            // `AndroidApp` is a different thing, the name client_settings.rs
-            // fetches the settings document under.
+            // The real app passes `GoogleAndroidApp`; `AndroidApp` is the other
+            // name, under which client_settings.rs fetches settings.
             "Java_com_roblox_engine_jni_NativeSettingsInterface_nativeOverrideChannelPlatformName",
             SETTINGS,
             "GoogleAndroidApp",
@@ -312,11 +296,9 @@ pub(crate) fn set_directories(lib: linker::Library, dirs: &EngineDirs) {
 
 /// `setWebviewUserAgent`, with the string `InitParams.userAgent` was built with.
 pub(crate) fn set_web_user_agent(lib: linker::Library) {
-    // Read back from native/init_params.cpp's `build_user_agent` rather than built
-    // again, so the engine and the desktop web view cannot disagree about what this
-    // client claims to be. The engine can ask for this value too
-    // (`getWebViewUserAgent`); nothing shows that it asks before a window opens, so
-    // it is told here.
+    // Read back from `build_user_agent` (native/init_params.cpp), so the engine
+    // and the web view cannot disagree. Told here, since the engine is not known
+    // to ask before a window opens.
     match cordial_runtime::webview::user_agent() {
         None => tracing::warn!(
             target: "webview",
@@ -346,10 +328,9 @@ pub(crate) fn set_web_user_agent(lib: linker::Library) {
 
 /// Resolve the cookie natives and listen for changes to the engine's jar.
 pub(crate) fn wire_cookies(lib: linker::Library) {
-    // The engine keeps its cookie jar in memory only: on Android the Java side
-    // persists it and hands it back at startup. The handler is registered as early
-    // as it resolves, because one registered after a `Set-Cookie` never hears of
-    // it. Restoring has to wait for the app bridge (`app_bridge::restore_cookies`).
+    // The engine keeps cookies in memory only; the host persists them. Register
+    // the handler early, or it misses earlier `Set-Cookie`s. Restoring waits for
+    // the app bridge (`app_bridge::restore_cookies`).
     if cordial_runtime::cookies::enabled() {
         match lib.symbol("Java_com_roblox_engine_jni_NativeSettingsInterface_nativeSetMultipleCookies") {
             None => tracing::warn!(

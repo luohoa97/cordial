@@ -1,15 +1,9 @@
 //! Host-to-guest entry points: a host function pointer that runs a guest
-//! function (design §3.3).
-//!
-//! Needed wherever the host keeps a guest function to call later as though
-//! it were its own -- a JNI native the engine hands to `RegisterNatives` is
-//! the case at hand: libjnivm will call it with a SysV frame, and the address
-//! it was given is arm64 code. Each entry is one 16-byte slot in a page of
-//! x86-64 code built once, up front, and never written again: the slot loads
-//! its index and jumps to `cg_host_entry_common`, which saves the SysV
-//! argument registers, and `cg_host_entry_dispatch` below reads them by the
-//! entry's type list and makes the guest call. The page is Cordial's own; no
-//! guest byte is involved.
+//! function (design §3.3), for what the host keeps and later calls as its own,
+//! such as a JNI native given to `RegisterNatives`. Each is a 16-byte slot in a
+//! page of x86-64 code, built once and never rewritten, which loads its index
+//! and jumps to `cg_host_entry_common`; `cg_host_entry_dispatch` then makes the
+//! guest call by the entry's type list. No guest byte is involved.
 
 use std::ffi::c_void;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -154,9 +148,8 @@ extern "C" fn cg_host_entry_dispatch(index: u64, regs: *mut EntryRegs) {
             Ret::F64 => regs.xmm0 = [r.v0[0], 0],
             Ret::F32 => regs.xmm0 = [r.v0[0] & 0xffff_ffff, 0],
         },
-        // The host caller has no way to receive a guest fault. On Android
-        // a native that faults takes the process with it; this does the
-        // same, and says where.
+        // The host caller cannot receive a guest fault. On Android a
+        // faulting native takes the process with it, and so does this.
         Err(f) => {
             eprintln!("cordial-guest: guest function {name} at {pc:#x}, called by the host, stopped: {f:?}");
             for c in last_fault_context() {

@@ -1,10 +1,7 @@
-//! The page names along the bottom of Settings.
-//!
-//! libadwaita gives all seven one equal width and ellipsizes what does not fit,
-//! so at twice the text size they read "Gen…", "Upd…", "Fast…". This lays the
-//! same buttons out in the same equal widths, and takes a second row only when
-//! one would cut a name. `AdwWrapLayout` would do it, but is libadwaita 1.7 and
-//! the floor here is 1.5.
+//! The page names along the bottom of Settings. libadwaita gives them equal
+//! widths and ellipsizes what does not fit, unreadable at twice the text size,
+//! so this takes a second row when a name would be cut. `AdwWrapLayout` needs
+//! libadwaita 1.7; the floor is 1.5.
 
 use libadwaita as adw;
 use libadwaita::glib;

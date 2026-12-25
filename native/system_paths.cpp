@@ -1,13 +1,9 @@
 // Android's `/system` tree, served from a directory Cordial owns.
 //
-// The engine asks for paths like `/system/fonts/NotoSansCJK-Regular.ttc`. With no
-// `/system`, it turns the failed lookup into an *empty* path and throws during
-// startup: `RBXCRASH: UnhandledException (St13runtime_error Path does not exist:
-// "")`.
-//
-// Serving it is part of what an Android runtime owes the code it hosts. Cordial
-// owns the symbol table, so the redirect is at the libc boundary. C++ because
-// `open` is variadic.
+// Without it the engine turns a failed `/system/fonts/...` lookup into an *empty*
+// path and throws at startup (`Path does not exist: ""`). The redirect is at the
+// libc boundary, since Cordial owns the symbol table. C++ because `open` is
+// variadic.
 
 #include <atomic>
 #include <cstdarg>
@@ -35,16 +31,13 @@ namespace {
 char g_root[PATH_MAX];
 size_t g_root_len = 0;
 
-/// `CORDIAL_LOG=linker::paths=trace`, pushed in from Rust by
-/// `cordial_set_path_trace` so an untraced call costs one bool. Every function here is fixed-arity except `open`,
-/// which is forwarded properly, so this is safe to leave on — unlike
-/// `CORDIAL_TRACE=1`, which wraps variadics with fixed-arity declarations and
-/// makes the engine abort.
+/// `CORDIAL_LOG=linker::paths=trace`, set from Rust by `cordial_set_path_trace`
+/// so an untraced call costs one bool. Safe to leave on: only `open` is
+/// variadic and it is forwarded properly, unlike `CORDIAL_TRACE=1`, which makes
+/// the engine abort.
 ///
-/// These wrappers are the only place the path calls are intercepted. An earlier
-/// version had a second set in `trace.rs`; because both landed in the same
-/// symbol map the tracing copy silently won and the redirect never ran, which
-/// looked exactly like the redirect not working.
+/// Keep these the only interception of the path calls: a second set in
+/// `trace.rs` once won the symbol map and the redirect never ran.
 bool g_trace = false;
 
 void trace(const char* call, const char* path, const char* result) {
@@ -67,10 +60,8 @@ void trace_i(const char* call, const char* path, long r) {
     trace(call, path, b);
 }
 
-/// Rewrite `/system/<rest>` to `<root>/<rest>`.
-///
-/// Returns null when the path is not under `/system`, which is the overwhelming
-/// majority of calls — the cost on that path is one `strncmp`.
+/// Rewrite `/system/<rest>` to `<root>/<rest>`, or null when not under
+/// `/system`.
 const char* remap(const char* path, char* buf, size_t n) {
     if (!path || g_root_len == 0) {
         return nullptr;
@@ -147,21 +138,18 @@ DIR* s_opendir(const char* path) {
     return d;
 }
 
-/// The one wrapper that never answers with the overlay's location. The engine
-/// would hold a path outside the asset folder, where a later write is no longer
-/// recognised as an asset write and lands on the plugin's file. So it answers for
-/// the original, and for a name only an overlay has, with the path as asked.
+/// The one wrapper that never answers with the overlay's location: a later write
+/// there would not be seen as an asset write and would land on the plugin's
+/// file. It answers for the original, or for an overlay-only name, the path as
+/// asked.
 char* s_realpath(const char* path, char* resolved) {
     char system[PATH_MAX];
     const char* remapped = remap(path, system, sizeof system);
     const char* real = remapped ? remapped : path;
-    // glibc's `realpath(path, NULL)` `malloc`s the result for the caller to free. The
-    // engine frees with its own statically linked allocator (mimalloc), which faults on a
-    // pointer it never issued. Its `malloc` is not exported, so the only safe move is
-    // never to make the host allocation: resolve into a stack buffer for the trace and
-    // report failure, which callers of this form must handle.
-    //
-    // `vasprintf` and `getcwd(NULL, n)` get the same treatment in foreign_alloc.cpp.
+    // **Never let glibc `malloc` the result**: the engine frees with its own
+    // mimalloc, which faults on a pointer it did not issue. So `realpath(path,
+    // NULL)` resolves into a stack buffer for the trace and reports failure.
+    // `vasprintf` and `getcwd(NULL, n)` likewise, in foreign_alloc.cpp.
     char tmp[PATH_MAX];
     char* out = resolved ? resolved : tmp;
     const int saved = errno;
@@ -200,10 +188,8 @@ bool is_write(int flags) {
     return (flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC | O_APPEND)) != 0;
 }
 
-/// `open` is variadic: the mode argument exists only for `O_CREAT`/`O_TMPFILE`.
-/// Reading it unconditionally would walk the register save area for an argument
-/// the caller never pushed, which is the mistake that makes `CORDIAL_TRACE=1`
-/// abort the engine.
+/// `open` is variadic: the mode exists only for `O_CREAT`/`O_TMPFILE`, and
+/// reading it otherwise reads an argument the caller never pushed.
 int s_open(const char* path, int flags, ...) {
     unsigned mode = 0;
     if (flags & (O_CREAT | O_TMPFILE)) {
@@ -227,15 +213,12 @@ int s_open_2(const char* path, int flags) {
     return r;
 }
 
-/// `statvfs`, redirected for two reasons.
+/// `statvfs`, redirected for two reasons: path translation, and **struct layout**
+/// (glibc has an `int __f_unused` after `f_fsid`, so bionic code reading
+/// `f_flag` gets padding).
 ///
-/// **Path translation**, like every other path-taking call. A call missing from
-/// the table is also missing from `CORDIAL_TRACE_PATHS=1`, so absence there proves
-/// nothing.
-///
-/// **Struct layouts differ.** glibc inserts an `int __f_unused` after `f_fsid`, so
-/// bionic code reading `f_flag` (`ST_RDONLY`) gets padding. Fill the bionic shape
-/// by hand.
+/// A call missing from the table is also missing from the path trace, so absence
+/// there proves nothing.
 struct bionic_statvfs {
     unsigned long f_bsize;
     unsigned long f_frsize;

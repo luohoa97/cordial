@@ -1,11 +1,7 @@
-//! Feral GameMode for Cordial (rosemary): the same D-Bus request the Android
-//! runtime makes, sent through `gdbus` because this crate links no D-Bus and has
-//! no unsafe code (ADR-036).
-//!
-//! It is a request, not a wrapper: a machine without gamemoded gets a refusal,
-//! which is reported and not fatal. Registered is the `rosemary run` process;
-//! whether gamemoded applies its tuning to that process's children is
-//! **INFERRED**, unmeasured.
+//! Feral GameMode for Cordial (rosemary), requested through `gdbus` because this
+//! crate links no D-Bus and has no unsafe code (ADR-036). A refusal is reported,
+//! not fatal. The `rosemary run` process is registered; that gamemoded's tuning
+//! reaches its children is **INFERRED**.
 
 use std::process::Command;
 
@@ -14,11 +10,9 @@ pub fn enabled(env: Option<&str>) -> bool {
     env != Some("0")
 }
 
-/// The `gdbus` arguments for `RegisterGame` or `UnregisterGame` of `pid`.
-///
-/// Inside a Flatpak the pid is the sandbox's, which gamemoded on the host
-/// refuses (`-1`, seen on a laptop bundle), so the request goes through the
-/// desktop portal, which translates the pid. Outside one it asks gamemoded.
+/// The `gdbus` arguments for `RegisterGame` or `UnregisterGame` of `pid`. In a
+/// Flatpak the pid is the sandbox's, which the host's gamemoded refuses, so the
+/// request goes through the portal, which translates it.
 pub fn arguments(register: bool, pid: u32, sandboxed: bool) -> Vec<String> {
     let method = if register { "RegisterGame" } else { "UnregisterGame" };
     let (dest, object, interface) = if sandboxed {
@@ -59,11 +53,9 @@ impl Route {
     }
 }
 
-/// The routes to try for a register, in order. A sandbox tries the portal first
-/// and falls back to a direct call: the portal can fail on its own terms (a
-/// laptop run reported `PIDFD_GET_PID_NAMESPACE ioctl failed`), and the direct
-/// call still works whenever the pid is the same one the host sees. A sandbox
-/// cannot read the host's pid for itself, so no translation is attempted.
+/// The routes to try for a register, in order. A sandbox falls back from the
+/// portal, which can fail on its own terms, to a direct call, which works when
+/// the pid is the one the host sees.
 pub fn routes(sandboxed: bool) -> Vec<Route> {
     if sandboxed {
         vec![Route::Portal, Route::Direct]

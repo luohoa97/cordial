@@ -1,20 +1,15 @@
 //! Roblox's release notes, so the header-bar button has something to show.
 //!
-//! The up-to-date state of that button shows the current version and its changelog, so this is
-//! fetched whether or not there is an update, and it is the half of the check that works for the
+//! Fetched whether or not there is an update, and it is the half of the check that works for the
 //! Android build (see [`version`](crate::version)).
 //!
-//! Roblox posts them to the DevForum, which is Discourse, which serves every page as JSON if you
-//! ask for `.json`. The category is fetched by slug (`/c/updates/release-notes.json`), not by its
-//! numeric id, which a reorganisation could change.
+//! They are DevForum (Discourse) topics, fetched as JSON by category slug
+//! (`/c/updates/release-notes.json`) rather than numeric id, which a reorganisation could change.
+//! **A topic must be fetched by slug and id:** `/t/4763851.json` answers 403,
+//! `/t/release-notes-for-732/4763851.json` answers 200. That is routing, not permission.
 //!
-//! **A topic must be fetched by slug *and* id.** `/t/4763851.json` answers **403**;
-//! `/t/release-notes-for-732/4763851.json` answers 200. That is Discourse's routing, not a
-//! permission problem.
-//!
-//! Every entry is titled `Release Notes for NNN`, and `NNN` is the engine major (the `732` in
-//! `0.732.23.7321040`), so the newest number is the newest engine Roblox has shipped. Entries
-//! with no number (the pinned "About" post) are dropped.
+//! Entries are titled `Release Notes for NNN`, where `NNN` is the engine major (the `732` in
+//! `0.732.23.7321040`); entries with no number are dropped.
 
 use crate::http;
 use crate::Unreachable;
@@ -60,11 +55,8 @@ pub struct Notes {
 impl Notes {
     /// A plain-text rendering, for a label.
     ///
-    /// Crude on purpose and not a sanitiser: it drops tags and unescapes the
-    /// five XML entities, which is enough for a summary line and is not enough
-    /// for anything that renders markup. Nothing in Cordial should feed this to
-    /// a widget that interprets what comes out — the popover shows text, and
-    /// [`Release::web_url`] is the way to read the whole thing.
+    /// **Not a sanitiser:** it drops tags and unescapes five entities. Never feed it to a widget
+    /// that interprets markup; [`Release::web_url`] is the way to read the whole thing.
     pub fn text(&self) -> String {
         strip_tags(&self.html)
     }
@@ -91,12 +83,8 @@ pub fn notes(release: &Release) -> Result<Notes, Unreachable> {
     parse_notes(&value).map_err(|why| Unreachable::Malformed { url, why })
 }
 
-/// Read a Discourse category listing.
-///
-/// Split from the request so the shape stays pinned to a body that was
-/// observed. Sorted newest-major first rather than trusting the listing's own
-/// order, which is Discourse's to change and is by activity rather than by
-/// version.
+/// Read a Discourse category listing, sorted by major rather than in Discourse's order, which is
+/// by activity. Split from the request so tests can pin it to an observed body.
 pub fn parse_releases(value: &serde_json::Value) -> Result<Vec<Release>, String> {
     let topics = value
         .get("topic_list")
@@ -142,25 +130,18 @@ pub fn parse_notes(value: &serde_json::Value) -> Result<Notes, String> {
     })
 }
 
-/// `Release Notes for 732` -> `732`.
-///
-/// The last run of digits in the title, rather than a prefix match on "Release
-/// Notes for": the category has been titled several ways over the years and the
-/// number is the part that has not moved.
+/// `Release Notes for 732` -> `732`: the last run of digits, since the title's wording has varied.
 fn major_in_title(title: &str) -> Option<u32> {
     title.split(|c: char| !c.is_ascii_digit()).rfind(|s| !s.is_empty()).and_then(|s| s.parse().ok())
 }
 
 // ------------------------------------------------- the Creator Hub docs table
 //
-// The DevForum post announces a release but does not list what changed, so the changes come from
-// the Creator Hub.
-//
-// Fetch `/docs/updates`, read the per-deploy `"buildId"` out of its `__NEXT_DATA__`, ask
-// `_next/data/<buildId>/updates.json` for the navigation, and follow the entry Roblox itself labels
-// "Current release". Do not derive the page from the engine number: `release-notes-<major>` is a
-// dead route. This is Next.js hydration data, not a documented public API, chosen over scraping
-// rendered HTML, which changed under us
+// The DevForum post does not list what changed, so the changes come from the Creator Hub: read the
+// per-deploy `"buildId"` out of `/docs/updates`, ask `_next/data/<buildId>/updates.json` for the
+// navigation, and follow the entry labelled "Current release". Do not derive the page from the
+// engine number (`release-notes-<major>` is a dead route). This is Next.js hydration data, not a
+// public API, chosen over scraping rendered HTML
 // ([ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md)).
 
 /// The Creator Hub's release-notes index. Fetched first, and only for its
@@ -170,14 +151,8 @@ pub const DOCS_UPDATES_URL: &str = "https://create.roblox.com/docs/updates";
 
 const DOCS_HOST: &str = "https://create.roblox.com/docs";
 
-/// `https://create.roblox.com/docs/_next/data/<build_id><path>.json`
-///
-/// Next.js serves a page's own props at this URL once its build id is known,
-/// `path` being the ordinary site path — `/updates` for the index,
-/// `/updates/2026-08-24` for one week — with `.json` appended. It is the data
-/// the shell HTML asks a browser to hydrate with; asking for it directly is
-/// what turns "scrape what the page renders" into "read what Roblox already
-/// serves as data".
+/// `https://create.roblox.com/docs/_next/data/<build_id><path>.json`, the props Next.js serves for
+/// the site path `path`.
 fn docs_data_url(build_id: &str, path: &str) -> String {
     format!("{DOCS_HOST}/_next/data/{build_id}{path}.json")
 }
@@ -188,40 +163,25 @@ pub struct Entry {
     pub text: String,
     /// `Improvements` or `Fixes`, as Roblox groups them.
     pub kind: String,
-    /// `Live` or `Pending`. Every dated page measured 2026-08-28 answered
-    /// `Live` throughout — the `Pending` distinction now lives on its own
-    /// `/updates/pending` page, in a different shape with no per-entry status
-    /// at all — so this is carried rather than assumed, in case that changes
-    /// back.
+    /// `Live` or `Pending`. Dated pages have only said `Live` since pending notes moved to
+    /// `/updates/pending`; carried in case that changes back.
     pub status: String,
 }
 
-/// Which rule found the changelog on screen. Kept distinct from a bare
-/// `Vec<Entry>` so a caller can say when the ordinary path did not apply,
-/// rather than silently passing off a fallback as Roblox's own current
-/// release.
+/// Which rule found the changelog, so a caller can say when it is showing a fallback rather than
+/// Roblox's current release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocsSource {
     /// Roblox's navigation named this one "Current release" — the direct
     /// answer to "find the latest release", with no version comparison
     /// anywhere in reaching it.
     CurrentRelease,
-    /// The navigation carried no entry titled "Current release" — renamed,
-    /// restructured — so this is the newest `/updates/<date>` entry instead,
-    /// found by comparing the dates spelled out in the navigation's own
-    /// paths rather than giving up.
+    /// No entry is titled "Current release", so this is the newest `/updates/<date>` one.
     Newest { date: String },
 }
 
-/// Fetch and read whatever Roblox currently calls the latest release.
-///
-/// Three requests, run in order because each needs what the last one found,
-/// and none of them an engine number:
-///
-/// 1. [`DOCS_UPDATES_URL`], for its build id.
-/// 2. That build's navigation data, to find the path Roblox filed under
-///    "Current release" — or, failing that, the newest dated entry.
-/// 3. The page at that path.
+/// Fetch and read what Roblox currently calls the latest release: the index for its build id, the
+/// navigation for the "Current release" path (or the newest dated one), then that page.
 pub fn docs_notes() -> Result<(DocsSource, Vec<Entry>), Unreachable> {
     let shell = http::get_text(DOCS_UPDATES_URL)?;
     let build_id = find_build_id(&shell).ok_or_else(|| Unreachable::Malformed {
@@ -239,12 +199,8 @@ pub fn docs_notes() -> Result<(DocsSource, Vec<Entry>), Unreachable> {
     Ok((source, entries))
 }
 
-/// Pull the build id Next.js stamped this deploy with out of the shell page.
-///
-/// A plain substring search rather than a JSON parse of the whole blob: the
-/// shell's `__NEXT_DATA__` is the entire site's navigation tree, over 100 kB
-/// measured 2026-08-28, and every byte of it other than this one field is
-/// discarded here.
+/// The build id Next.js stamped on the shell page, by substring search: the rest of the 100 kB
+/// `__NEXT_DATA__` blob would be discarded anyway.
 fn find_build_id(html: &str) -> Option<String> {
     const NEEDLE: &str = "\"buildId\":\"";
     let start = html.find(NEEDLE)? + NEEDLE.len();
@@ -263,10 +219,8 @@ fn pick_release(nav: &serde_json::Value) -> Result<(DocsSource, String), String>
     if let Some((_, path)) = items.iter().find(|(title, _)| *title == "Current release") {
         return Ok((DocsSource::CurrentRelease, (*path).to_string()));
     }
-    // Roblox renaming or restructuring a label is the ordinary hazard for a
-    // documentation site, not a reason to show nothing — so fall back to the
-    // newest dated entry. `/updates/<date>` sorts correctly as a plain string
-    // because the date inside it is fixed-width and big-endian.
+    // A renamed label is no reason to show nothing. `/updates/<date>` sorts as a plain string
+    // because the date is fixed-width and year first.
     items
         .iter()
         .filter_map(|(_, path)| date_of_updates_path(path).map(|date| (date, *path)))
@@ -275,12 +229,8 @@ fn pick_release(nav: &serde_json::Value) -> Result<(DocsSource, String), String>
         .ok_or_else(|| "no entry titled \"Current release\" and no /updates/<date> entry either".into())
 }
 
-/// Walk the navigation tree for every `{title, path}` pair, at any depth.
-///
-/// By shape rather than by the `heading`/`navigation`/`section` route to it —
-/// the same reasoning as [`collect_entries`] below: that nesting is Roblox's
-/// own content structure to rearrange, and a title next to a path is the part
-/// that would have to change for this to break.
+/// Every `{title, path}` pair in the navigation tree, at any depth: found by shape, since the
+/// nesting is Roblox's to rearrange.
 fn collect_nav_items<'a>(value: &'a serde_json::Value, out: &mut Vec<(&'a str, &'a str)>) {
     match value {
         serde_json::Value::Object(map) => {
@@ -302,11 +252,8 @@ fn collect_nav_items<'a>(value: &'a serde_json::Value, out: &mut Vec<(&'a str, &
     }
 }
 
-/// `/updates/2026-08-24` -> `Some("2026-08-24")`. Anything else —
-/// `/updates/pending`, a `null` path, a reference page — is `None`, which is
-/// what keeps the fallback from ever landing on the pending page: it carries
-/// no `ReleaseNotesType`/`Status` at all, a different shape from every dated
-/// page, measured 2026-08-28.
+/// `/updates/2026-08-24` -> `Some("2026-08-24")`; anything else is `None`, which keeps the
+/// fallback off `/updates/pending`, whose entries have no `ReleaseNotesType` or `Status`.
 fn date_of_updates_path(path: &str) -> Option<String> {
     let date = path.strip_prefix("/updates/")?;
     let bytes = date.as_bytes();
@@ -317,16 +264,8 @@ fn date_of_updates_path(path: &str) -> Option<String> {
     is_date.then(|| date.to_string())
 }
 
-/// Pull the entries out of one release page's data.
-///
-/// Split from the request so the shape stays pinned to a page that was
-/// observed, the same arrangement as [`parse_releases`]. Reading `value` by
-/// shape in [`collect_entries`] rather than by its
-/// `pageProps.data.releaseNoteContents.content` path is what would let this
-/// keep working if Roblox nests the same three fields somewhere else again —
-/// it is exactly that nesting that changed, from an HTML table's
-/// `__NEXT_DATA__` script to a dedicated JSON response, between when this
-/// module was first written and 2026-08-28.
+/// Pull the entries out of one release page's data. Split from the request so tests can pin it to
+/// an observed page.
 pub fn parse_docs_notes(value: &serde_json::Value) -> Result<Vec<Entry>, String> {
     let mut out = Vec::new();
     collect_entries(value, &mut out);
@@ -336,13 +275,9 @@ pub fn parse_docs_notes(value: &serde_json::Value) -> Result<Vec<Entry>, String>
     Ok(out)
 }
 
-/// Walk the blob for anything shaped like an entry.
-///
-/// By shape rather than by path: the route to it runs through Next's own
-/// `props`/`pageProps` nesting, which is a framework's private arrangement and
-/// not something Roblox has promised to keep. The field names are the part that
-/// would have to change for this to break, and if they do it fails loudly in
-/// [`parse_docs_notes`] rather than showing an empty changelog.
+/// Walk the blob for anything shaped like an entry. By shape, not path: the `pageProps` nesting is
+/// the framework's, and it has already changed once. If the field names change,
+/// [`parse_docs_notes`] fails loudly instead of showing an empty changelog.
 fn collect_entries(value: &serde_json::Value, out: &mut Vec<Entry>) {
     match value {
         serde_json::Value::Object(map) => {
@@ -371,14 +306,13 @@ fn collect_entries(value: &serde_json::Value, out: &mut Vec<Entry>) {
 
 /// One note's text, as Pango markup for the label that shows it.
 ///
-/// The notes are markdown, so they go through a real parser: hand-pairing `**` matched the stars in
-/// `2 ** 8` against a later marker and deleted what was between. Everything interpolated is escaped
-/// first, because these strings come off the network and a stray `<` would turn the label into a
-/// parse error and blank the changelog.
+/// The notes are markdown and go through a real parser: pairing `**` by hand matched the stars in
+/// `2 ** 8` and deleted what was between. Everything interpolated is escaped first, because it
+/// comes off the network and a stray `<` would blank the changelog.
 ///
-/// Code spans carry Roblox's own link syntax (`Class.Decal.Rotation`, or
-/// `Class.Decal.Rotation|Rotation` with the label after the pipe). [`display_of`] reduces those,
-/// only inside a code span, which keeps a literal `` `**error-type**` `` intact.
+/// Code spans carry Roblox's link syntax (`Class.Decal.Rotation`, or `...Rotation|Rotation` with
+/// the label after the pipe), which [`display_of`] reduces only inside a code span, so a literal
+/// `` `**error-type**` `` survives.
 pub fn markdown_to_pango(text: &str) -> String {
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
@@ -402,11 +336,8 @@ pub fn markdown_to_pango(text: &str) -> String {
             // list this crate is building itself.
             Event::SoftBreak | Event::HardBreak => out.push(' '),
             Event::End(TagEnd::Paragraph) => out.push(' '),
-            // Raw HTML in a note is shown as the characters it is made of, not
-            // dropped and not interpreted. Dropping it silently loses whatever
-            // the note said — a bullet mentioning a `<script>` tag came out
-            // with a hole in the middle of the sentence — and interpreting it
-            // would let a fetched string choose the markup in a widget.
+            // Raw HTML is shown as its characters: dropping it leaves a hole in the sentence, and
+            // interpreting it would let a fetched string choose the widget's markup.
             Event::Html(h) | Event::InlineHtml(h) => out.push_str(&escape(&h)),
             // Links keep their words and lose their destination: the window has
             // no browser in it and a bare URL in a bullet is noise.
@@ -439,16 +370,10 @@ fn display_of(reference: &str) -> String {
     reference.to_string()
 }
 
-/// The table as Pango markup, grouped the way Roblox groups it.
+/// The table as Pango markup, grouped as Roblox groups it: Improvements then Fixes, `Pending`
+/// marked because that note is not in the build you can run now.
 ///
-/// Improvements first and Fixes after, each in the order published, with
-/// `Pending` marked because the distinction is the useful part: a Live note
-/// describes the build you can be running now and a Pending one does not.
-///
-/// **Markup, not text.** `Entry::text` is already Pango markup from
-/// [`markdown_to_pango`], so everything this adds around it — the headings, the
-/// status suffix — is escaped on the way in and the whole string has to go to a
-/// label with `use_markup` set. Handing this to one without it shows the tags.
+/// The result must go to a label with `use_markup` set.
 pub fn render_entries(entries: &[Entry]) -> String {
     let mut out = String::new();
     let mut kinds: Vec<&str> = Vec::new();
@@ -519,15 +444,8 @@ mod tests {
          "title":"Release Notes for 732","created_at":"2026-07-29T18:44:52.923Z"}
     ]}}"#;
 
-    /// Trimmed from the real response to
-    /// `.../_next/data/<buildId>/updates/2026-07-27.json`, fetched 2026-08-28.
-    /// Four of the real fifteen entries, kept whole rather than edited: entry
-    /// zero is the same `Class.Decal.Rotation|Rotation` note this file has
-    /// quoted since 2026-08-03, when it was read out of the old HTML scrape --
-    /// Roblox's own text has outlived the two page shapes this module has
-    /// parsed it from. The wrapper levels are kept deliberately: walking by
-    /// shape rather than by path in [`collect_entries`] is the thing being
-    /// tested, because that nesting is the framework's to rearrange.
+    /// Trimmed from the real `updates/2026-07-27.json` response: four entries kept whole, with the
+    /// wrapper levels, because walking by shape in [`collect_entries`] is what is tested.
     const DOCS_PAGE: &str = r#"{"pageProps":{"data":{"releaseNoteContents":{"title":"Week of July 27, 2026","lastUpdated":"2026-08-25T21:10:17.410Z","content":[
         {"ReleaseNotesText":"Adds the `Class.Decal.Rotation|Rotation` property to `Class.Texture` and `Class.Decal` instances to support UV map rotations.","ReleaseNotesType":"Improvements","Status":"Live"},
         {"ReleaseNotesText":"Adds `Class.InputBinding.DisplayName` and `Class.InputBinding.DisplayImage` in service of `Class.InputActionLabel`. Also adds the read-only `Class.InputAction.PreferredBinding` property for creators who want full control over how bindings are displayed in custom UI.","ReleaseNotesType":"Improvements","Status":"Live"},
@@ -541,10 +459,7 @@ mod tests {
 
     #[test]
     fn the_entries_come_out_of_the_per_page_json_directly() {
-        // No `__NEXT_DATA__` script and no rendered table to fall back to any
-        // more -- the endpoint this module asks for now answers with exactly
-        // this, and nothing else, which is the whole improvement over the HTML
-        // scrape it replaced.
+        // The endpoint answers with exactly this shape, with no rendered table to fall back to.
         let entries = parse_docs_notes(&docs_page()).unwrap();
         assert_eq!(entries.len(), 4);
         assert_eq!(entries[0].kind, "Improvements");
@@ -563,11 +478,8 @@ mod tests {
 
     #[test]
     fn the_rendering_marks_whatever_is_not_live_yet() {
-        // Every dated page measured 2026-08-28 answered `Live` throughout -- the
-        // `Pending` distinction now lives on `/updates/pending`, in a shape with
-        // no per-entry status at all -- so `DOCS_PAGE` cannot exercise this any
-        // more and these are constructed directly instead, to keep the marking
-        // logic itself covered against the day a dated page carries one again.
+        // Dated pages answer only `Live`, so `DOCS_PAGE` cannot cover the `Pending` marking and
+        // these are built directly, against the day one carries it again.
         let entries = vec![
             Entry { text: "Shipped already.".into(), kind: "Improvements".into(), status: "Live".into() },
             Entry { text: "Not out yet.".into(), kind: "Improvements".into(), status: "Pending".into() },
@@ -582,10 +494,7 @@ mod tests {
 
     #[test]
     fn markdown_becomes_pango_markup_and_a_code_span_keeps_its_stars() {
-        // Both of these are real 732 notes, shortened. The second is why a real
-        // parser replaced the hand-rolled marker stripping: `**error-type**` is
-        // the literal string the bug produced, and the parser hands it back as
-        // code rather than as emphasis, so it survives whole.
+        // Real 732 notes, shortened. `**error-type**` must come back as code, not emphasis.
         assert_eq!(
             markdown_to_pango("Adds a **Use Bounding Boxes** setting for the draggers."),
             "Adds a <b>Use Bounding Boxes</b> setting for the draggers."
@@ -634,21 +543,14 @@ mod tests {
 
     #[test]
     fn a_page_that_changed_shape_fails_loudly_rather_than_showing_an_empty_changelog() {
-        // The failure that matters. If Roblox renames the fields or moves them
-        // somewhere `collect_entries` does not reach, an empty list reads
-        // exactly like a release with nothing in it, and the window would
-        // quietly claim Roblox published no changes.
+        // If Roblox renames or moves the fields, an empty list reads like a release with no
+        // changes.
         assert!(parse_docs_notes(&serde_json::json!({"pageProps": {"data": {}}})).is_err());
         assert!(parse_docs_notes(&serde_json::json!(null)).is_err());
     }
 
-    /// The live service, on request only.
-    ///
-    /// `cargo test -p cordial-update -- --ignored --nocapture` prints what the
-    /// window would show. Ignored by default because it is three network
-    /// requests and the rest of this file is pinned to captured shapes -- but
-    /// the whole point of this module is a service somebody else controls, and
-    /// a fixture cannot tell you the day they rename a field.
+    /// The live service: `cargo test -p cordial-update -- --ignored --nocapture` prints what the
+    /// window would show. A fixture cannot tell you the day Roblox renames a field.
     #[test]
     #[ignore = "fetches create.roblox.com"]
     fn the_real_service_still_answers() {
@@ -691,13 +593,8 @@ mod tests {
         assert_eq!(find_build_id("<html><body>no script here</body></html>"), None);
     }
 
-    /// Trimmed from the real response to
-    /// `.../_next/data/<buildId>/updates.json`, fetched 2026-08-28: the
-    /// "Release notes" section of the navigation, with `Recent releases` cut
-    /// to two of its real nine entries. `Current release` and the `null` path
-    /// on `Recent releases` itself are both real and both worth keeping --
-    /// the second is what [`collect_nav_items`] has to skip rather than
-    /// mistake for a release.
+    /// Trimmed from the real `updates.json` response. The `null` path on `Recent releases` is
+    /// real, and [`collect_nav_items`] must skip it.
     const DOCS_NAV: &str = r#"{"pageProps":{"navigation":{"navigationContent":[
         {"heading":"Release notes","navigation":[
             {"title":"Current release","path":"/updates/2026-08-24"},
@@ -719,10 +616,7 @@ mod tests {
 
     #[test]
     fn pick_release_falls_back_to_the_newest_dated_entry_if_the_label_is_gone() {
-        // Roblox renaming the label is the hazard this exists for -- not a
-        // hypothetical, since the DevForum-keyed route this replaced was itself
-        // a rename. `Current release` is edited out here to force the path
-        // this function must not treat as a failure.
+        // `Current release` edited out: a renamed label must not be a failure.
         let without_label = DOCS_NAV.replace("Current release", "This week");
         let nav = serde_json::from_str(&without_label).unwrap();
         let (source, path) = pick_release(&nav).unwrap();

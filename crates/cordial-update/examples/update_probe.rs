@@ -4,16 +4,8 @@
 //! cargo run -p cordial-update --example update_probe
 //! ```
 //!
-//! Every endpoint this crate talks to, asked once, with the answer printed
-//! rather than summarised. It exists because ADR-015 accepts that distribution
-//! URLs and version endpoints are Roblox's to change without notice, and the
-//! first question anyone will have when this stops working is "what does it
-//! actually say now" — which should be one command rather than a debugging
-//! session. Sober's own habit of checking every launch is the same idea.
-//!
-//! It writes nothing and downloads nothing. The APK is the one thing this does
-//! not fetch, deliberately: a probe that pulls 115 MB is a probe nobody runs
-//! twice.
+//! Every endpoint this crate talks to, asked once and printed, for when Roblox moves something
+//! without notice (ADR-015). Writes nothing and never fetches the APK unless asked to.
 
 use cordial_update::{changelog, download, engine, http, install, metered, settings, version};
 
@@ -56,10 +48,8 @@ fn main() {
     }
 
     println!("== roblox's deployment cdn");
-    // The claim `Source::official` rests on is that Roblox publishes no Android
-    // build, and that claim is worth one request rather than an afternoon. The
-    // desktop path is the control in the same run: if both fail, the network is
-    // the story, and if only the Android one fails, the absence is real.
+    // `Source::official` rests on Roblox publishing no Android build. The desktop path is the
+    // control: if only the Android one fails, the absence is real.
     for (what, url) in [("desktop", download::DEPLOY_HISTORY), ("android", download::ANDROID_DEPLOY_HISTORY)] {
         match http::get_text(url) {
             // The body is hundreds of kilobytes of deployment lines, so this
@@ -121,10 +111,8 @@ fn main() {
     match download::Source::configured() {
         Ok(source) => {
             println!("  {} ({})", source.url, source.hash);
-            // Only when asked, and only into a directory the caller named. This
-            // is how somebody who has just filled in a distribution URL checks
-            // that it streams and hashes as published, without having to wire
-            // the whole shell up first.
+            // Only when asked, into a directory the caller named, to check a filled-in URL
+            // streams and hashes as published.
             match std::env::var_os(INTO) {
                 Some(into) => fetch(&source, std::path::Path::new(&into)),
                 None => println!("  set {INTO}=<directory> to actually fetch it"),

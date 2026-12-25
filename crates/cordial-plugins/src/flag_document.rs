@@ -1,41 +1,29 @@
 //! The on-disk shape of a flags file, shared by the launcher and the client.
 //!
-//! **It is in `cordial-plugins` for a dependency reason, so do not move it back.** By subject
-//! it belongs in `cordial_runtime::flags`, which owns flag layering, but `cordial-runtime`
-//! depends on `cordial-shell`, so the settings window cannot depend on the runtime without a
-//! cycle.
-//!
-//! Two implementations would be the bug: if the window accepted a document the client calls
-//! malformed, the user would see "Saved 40 flags" and a game with none.
+//! **It is in `cordial-plugins` for a dependency reason, so do not move it back** to
+//! `cordial_runtime::flags`: `cordial-runtime` depends on `cordial-shell`, so the settings window
+//! cannot depend on the runtime. Two implementations would be the bug, a window saying "Saved 40
+//! flags" over a game with none.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::de::{Deserializer as _, Error as _, IgnoredAny, MapAccess, Visitor};
 
-/// Where a profile's own flags document lives.
+/// Where a profile's own flags document lives, defined here so the window and the client name the
+/// same file.
 ///
-/// **Here rather than only in `cordial_runtime::flags` for the same reason as
-/// everything else in this module: the window and the client must name the same
-/// file.** The settings window computed `profile_dir.join("flags.json")`
-/// directly in its first draft, which is right until somebody sets
-/// `CORDIAL_FLAGS` -- at which point the window edits one file and the client
-/// reads another, and the page reports a save that changes nothing.
-///
-/// `CORDIAL_FLAGS` makes one file serve every profile, so it is a development
-/// switch rather than a supported arrangement; it is honoured here anyway,
-/// because a switch that half the program obeys is worse than one nothing does.
+/// `CORDIAL_FLAGS` makes one file serve every profile. It is a development switch, honoured here
+/// because one that half the program obeys is worse than none.
 pub fn path_in(profile_dir: &Path) -> PathBuf {
     std::env::var_os("CORDIAL_FLAGS").map(PathBuf::from).unwrap_or_else(|| profile_dir.join("flags.json"))
 }
 
 /// Parse the text of a flags document into name/value pairs.
 ///
-/// Bloxstrap exports (a flat object of strings) paste in unchanged. Booleans and numbers become
-/// strings, as `cordial_runtime::flags::read_layer` does. An object, array or null is refused
-/// **by name and line**, so nobody bisects a long paste to find it.
-///
-/// An empty document is `Ok` and empty: that is how the editor clears the file.
+/// Bloxstrap exports paste in unchanged. Booleans and numbers become strings, as
+/// `cordial_runtime::flags::read_layer` does. An object, array or null is refused **by name and
+/// line**. An empty document is `Ok` and empty, which is how the editor clears the file.
 pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
     if text.trim().is_empty() {
         return Ok(BTreeMap::new());
@@ -104,14 +92,9 @@ fn value_text(key: &str, value: &serde_json::Value) -> Result<String, String> {
 pub enum Kind {
     Bool,
     Int,
-    /// **Not a number.** A log channel is declared as a bare verbosity
-    /// (`FLogNetwork = "7"`) or as a severity name with an optional sub-level
-    /// (`FLogAudio = "Info"`, `DFLogWebSocketTraceError = "Warning,6"`), and
-    /// which one a channel wants is a property of its own C++ declaration,
-    /// which nothing here can see -- see `cordial_runtime::flags::read_layer`.
-    /// So it takes anything. Treating `FLog` as an integer, which the first
-    /// version of this check did, refused every real severity name and, in an
-    /// all-or-nothing import, failed a whole list over one of them.
+    /// **Not a number.** A log channel takes a bare verbosity (`"7"`) or a severity with an
+    /// optional sub-level (`"Info"`, `"Warning,6"`) depending on its C++ declaration, which
+    /// nothing here can see, so it takes anything.
     Log,
     Text,
     /// No recognised prefix. Kept, and reported, since names such as
@@ -137,13 +120,9 @@ pub fn kind_of(name: &str) -> Kind {
 
 /// The value to store for `raw` under `name`, or why it cannot be.
 ///
-/// Booleans come out as `True`/`False`, which is how Roblox's own settings
-/// document and every Bloxstrap export spell them. An integer flag takes a
-/// whole number, and a JSON number such as `144.0` that is one is written
-/// `144`. Everything else is kept exactly as given.
-///
-/// This is the one implementation the settings page, the client's loader and
-/// the `--import-flags` argv path share, so what one accepts the others read.
+/// Booleans come out as `True`/`False`, as Roblox and Bloxstrap spell them; an integer flag takes
+/// a whole number (`144.0` becomes `144`); anything else is kept as given. Shared by the settings
+/// page, the client's loader and `--import-flags`, so what one accepts the others read.
 pub fn check(name: &str, raw: &str) -> Result<String, String> {
     reason_to_refuse(name, raw).map_or_else(|| Ok(normalise(name, raw)), |why| Err(format!("{name}: {why}")))
 }
@@ -226,16 +205,9 @@ pub struct Imported {
 
 /// Read a flag list from another launcher, **per entry**.
 ///
-/// A flat object of flags is taken as it is. A Sober `config.json` (an object
-/// with an `fflags` object) contributes only that object, minus the
-/// `FFlagExample` placeholder a fresh install carries. Which one it is decided
-/// by the document, so one Import button serves both.
-///
-/// **One bad line does not cost the rest.** The value check used to be
-/// all-or-nothing, so a single `FLogAudio: "Info"` refused by an over-strict
-/// type check failed forty valid flags with it. A document that is not JSON, or
-/// not an object, is still an error: there is nothing to take entries from.
-/// An entry that fails is reported in `skipped` and the others are kept.
+/// A flat object of flags is taken as it is; a Sober `config.json` contributes only its `fflags`
+/// object, minus the `FFlagExample` placeholder. One bad entry is reported in `skipped` and the
+/// rest are kept. A document that is not JSON or not an object is an error.
 pub fn import(text: &str) -> Result<Imported, String> {
     let parsed: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not valid JSON: {e}"))?;
     let object =
@@ -294,10 +266,8 @@ pub fn describe_skipped(imported: &Imported) -> String {
     imported.skipped.iter().map(|s| format!("{}: {}", s.name, s.why)).collect::<Vec<_>>().join("\n")
 }
 
-/// Where Sober keeps its `config.json`, in the order to look: the Flatpak's
-/// config directory, which is how VinegarHQ distributes it, then the XDG one a
-/// native install would use. **INFERRED** for the second; no native Sober
-/// install has been looked at.
+/// Where Sober keeps its `config.json`, in the order to look: the Flatpak's config directory, then
+/// the XDG one. **INFERRED** for the second; no native Sober install has been looked at.
 pub fn sober_config_candidates() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
@@ -318,16 +288,11 @@ pub fn summary(imported: &Imported, added: usize, changed: usize) -> String {
     text
 }
 
-/// Write a flags document to `path`, replacing whatever was there.
+/// Write a flags document to `path`, through a temporary and a rename: the client ignores a
+/// half-written one, losing every flag.
 ///
-/// Through a temporary and a rename, like
-/// `cordial_runtime::flags::write_plugin_layer`: the client reads this file at
-/// startup and a half-written document is reported as malformed and ignored,
-/// which loses every flag rather than the one being edited.
-///
-/// An empty set writes `{}` rather than deleting the file. A file that is
-/// present and empty says somebody cleared it; an absent one says nothing, and
-/// the two are worth telling apart when a flag has stopped working.
+/// An empty set writes `{}` rather than deleting: "somebody cleared it" differs from "never
+/// written" when a flag stops working.
 pub fn write(path: &Path, values: &BTreeMap<String, String>) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;

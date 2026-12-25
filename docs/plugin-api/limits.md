@@ -28,4 +28,3 @@ A method Cordial knows but has not wired an effect for answers `error`, not `den
 | Message | Where |
 |---|---|
 | `flags.setDynamic is not implemented yet` | The client's plugin host. Permanent: its effect needs a live write into the engine's flag table. |
-| `no broker wired for "assets.override"` | The `cordial-plugins` crate's test-only `Session`. |

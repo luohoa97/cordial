@@ -1,15 +1,11 @@
-//! What a crash says about itself before the process dies (ADR-078).
-//!
-//! A fault in the engine used to end the log mid-sentence: the exit status said
-//! `SIGSEGV`, and which thread and which library were only in a core dump the
-//! reporter did not have. This prints those to stderr, which the launcher puts
-//! on the crash page and in the session file, and then lets the signal do what
-//! it was going to do.
+//! What a crash says about itself before the process dies (ADR-078): thread and
+//! library, to stderr, which reaches the crash page and the session file. Then the
+//! signal does what it was going to do.
 //!
 //! Everything from [`on_crash`] down runs in a signal handler, on a thread that
-//! may hold any lock and have a broken heap. So: no `tracing`, no allocation, no
-//! locks, and the large buffers are static, because the alternate stack Rust
-//! gives a thread is 8 KiB and the kernel's own frame takes up to half of it.
+//! may hold any lock and have a broken heap: no `tracing`, no allocation, no
+//! locks, and large buffers are static, since the alternate stack Rust gives a
+//! thread is 8 KiB and the kernel's frame takes up to half of it.
 
 use std::cell::UnsafeCell;
 use std::ffi::{c_int, c_void};
@@ -41,10 +37,9 @@ static PREVIOUS: OnceLock<[libc::sigaction; SIGNALS.len()]> = OnceLock::new();
 /// The thread writing the report, or 0. Whoever sets it owns [`SCRATCH`].
 static REPORTER: AtomicI32 = AtomicI32::new(0);
 
-/// Take the fatal signals. Before the engine loads, whose constructors can
-/// already crash (issue 174); before `old_cpu::install`, which must end up in
-/// front of this for `SIGILL`; and before the first arm64 translator, which
-/// keeps the `SIGSEGV` handler it finds and calls it for faults it did not cause.
+/// Take the fatal signals: before the engine loads, whose constructors can crash;
+/// before `old_cpu::install`, which must end up in front for `SIGILL`; and before
+/// the first arm64 translator, which chains to the `SIGSEGV` handler it finds.
 pub fn install() {
     let previous = SIGNALS.map(|(signal, _)| {
         // SAFETY: an all-zero sigaction is valid, and this only queries.
@@ -96,10 +91,9 @@ extern "C" fn on_crash(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
     // with the interrupted registers, which is what the core dump then shows.
     unsafe {
         let mut next: libc::sigaction = std::mem::zeroed();
-        // Rust's handler ends a stack overflow with an abort. Caught here, that
-        // needs a second frame on its 8 KiB signal stack, and where the
-        // processor's frames are too large for two the kernel kills the process
-        // with SIGSEGV instead.
+        // Rust's handler aborts on a stack overflow. Catching that needs a second
+        // frame on its 8 KiB signal stack, and where frames are too large for two
+        // the kernel kills the process with SIGSEGV instead.
         libc::sigaction(libc::SIGABRT, &next, std::ptr::null_mut());
         // Rust's handler returns from a signal it does not recognise and relies
         // on the instruction faulting again. A signal somebody sent has no such
@@ -153,9 +147,8 @@ unsafe fn report(signal: c_int, info: &libc::siginfo_t, context: &libc::ucontext
     let _ = write!(out, "    at ");
     scratch.modules.describe(pc, out);
     let _ = writeln!(out);
-    // Through `/proc/self/mem`, which fails where a plain read would fault:
-    // glibc marks a thread's guard page with `madvise`, so the map shows it as
-    // part of the stack, or of the stack next to it.
+    // Through `/proc/self/mem`, which fails where a plain read would fault: a
+    // `madvise`d guard page shows in the map as part of a stack.
     // SAFETY: a NUL-terminated path.
     let memory = unsafe { libc::open(c"/proc/self/mem".as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
     let (mut at, end) = (stack.0 & !7, stack.1.min(stack.0.saturating_add(STACK_BYTES)));

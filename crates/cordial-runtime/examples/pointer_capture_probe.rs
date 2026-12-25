@@ -1,28 +1,8 @@
-//! Opens the Wayland window and drives the pointer-capture path with no
-//! Roblox APK, no engine and no `libjnivm` — the same shape as
-//! `accessibility_probe.rs`, and for the same reason.
-//!
-//! Pointer capture is four new hand-written protocol messages
-//! (`zwp_pointer_constraints_v1.lock_pointer`,
-//! `zwp_locked_pointer_v1.set_cursor_position_hint`, its `destroy`, and
-//! `zwp_relative_pointer_manager_v1.get_relative_pointer`), and a
-//! hand-written signature that is wrong by one argument corrupts the wire
-//! rather than failing cleanly — `wayland.rs`'s module doc records that
-//! family of crash twice. The riskiest part of the change is therefore the
-//! part a full client run is *worst* at exercising, because reaching it
-//! needs a person holding a mouse button.
-//!
-//! It also exists because the honest place to run a lock test is a nested
-//! headless compositor on its own `WAYLAND_DISPLAY`, and the Roblox engine
-//! does not survive in one — measured, on an unmodified tree as a control:
-//! `mutter --headless --virtual-monitor 1280x800` dies within a second of
-//! the engine starting to present, and takes the client with it
-//! (`Gdk-Message: Error 32 (Broken pipe)`). An ordinary GTK client in the
-//! same nested compositor runs indefinitely. So the choice was between
-//! testing the lock against the developer's own session — where a bug in it
-//! captures their real cursor, which is precisely the accident this is
-//! supposed to prevent — and testing it without the engine. This is the
-//! second option.
+//! Opens the Wayland window and drives the pointer-capture path with no APK,
+//! engine or libjnivm, so a lock can be tested in a nested compositor instead of
+//! on the developer's own session (the engine does not survive `mutter
+//! --headless`). A wrong hand-written protocol signature corrupts the wire, so
+//! this path needs exercising.
 //!
 //! ```text
 //! mutter --headless --wayland --wayland-display=probe --virtual-monitor 1280x800 &
@@ -30,11 +10,8 @@
 //!     cargo run --release --example pointer_capture_probe -- 8
 //! ```
 //!
-//! What it cannot show: that a lock, once granted, actually moves the
-//! camera. A headless compositor has no pointer device, so the compositor
-//! has nothing to lock and never sends `locked`. That half needs a person
-//! with a mouse in an experience and is not something this binary should
-//! pretend to have done.
+//! It cannot show that a granted lock moves the camera: a headless compositor has
+//! no pointer device and never sends `locked`.
 
 fn main() {
     // The lock's trace goes through the client's subscriber; without it
@@ -58,16 +35,9 @@ fn main() {
     let (w, h, _) = window.geometry();
     println!("window up at {w}x{h}; pumping for {seconds}s");
 
-    // `CORDIAL_PROBE_FULLSCREEN=1` — the only way to get the pointer over the
-    // canvas without moving somebody's mouse for them.
-    //
-    // A compositor grants a lock when the surface has pointer focus, and a
-    // client cannot place its own window under the cursor on Wayland. It can
-    // ask to cover the whole output, which puts the cursor over the canvas
-    // wherever the cursor already is, and `gtk_window_fullscreen` is a request
-    // this client makes about its own window — the same call
-    // `looper.rs`'s `CORDIAL_SCRIPT` timeline uses, and nothing that touches
-    // anyone else's session.
+    // `CORDIAL_PROBE_FULLSCREEN=1` puts the pointer over the canvas without
+    // moving anybody's mouse: a lock needs pointer focus, and fullscreen is a
+    // request about this client's own window.
     if std::env::var_os("CORDIAL_PROBE_FULLSCREEN").is_some() {
         println!("going fullscreen so that the pointer is over the canvas");
         cordial_runtime::android::wayland::instr_set_fullscreen(true);

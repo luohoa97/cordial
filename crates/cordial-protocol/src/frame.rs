@@ -177,10 +177,9 @@ impl DecodeError {
 }
 
 impl DecodeError {
-    /// Whether a receiver closes the connection on this (spec section 9). A line
-    /// that is not a frame at all does. A well-formed frame carrying an
-    /// out-of-range value ([`Limit`](DecodeError::Limit)) is dropped and counted,
-    /// and the connection stays.
+    /// Whether a receiver closes the connection on this (spec section 9): yes for
+    /// a line that is not a frame, no for an out-of-range value
+    /// ([`Limit`](DecodeError::Limit)), which is dropped and counted.
     pub fn closes_connection(&self) -> bool {
         !matches!(self, DecodeError::Limit(_))
     }
@@ -201,10 +200,8 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-/// Parse one line (with or without its trailing newline).
-///
-/// The cap is checked first, on the raw length, so an oversized line never
-/// reaches the parser. The string bound is checked on the result.
+/// Parse one line, with or without its newline. The length cap is checked first,
+/// so an oversized line never reaches the parser.
 pub fn decode_line(line: &str) -> Result<Frame, DecodeError> {
     let line = line.strip_suffix('\n').unwrap_or(line);
     let line = line.strip_suffix('\r').unwrap_or(line);

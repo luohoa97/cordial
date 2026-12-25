@@ -3,24 +3,17 @@
 /// The camera buttons, as the bits `pointer_buttons` holds them in.
 pub(super) const CAMERA_BUTTONS: i32 = super::input::BUTTON_SECONDARY | super::input::BUTTON_TERTIARY;
 
-/// How a camera drag survives the release Hyprland invents when its lock activates, and
-/// how the real release is found afterwards. The mechanism, read from Hyprland's source
-/// and seen on the wire, is in
+/// Keeps a camera drag alive through the release Hyprland invents when its lock
+/// activates, and finds the real release afterwards. Mechanism:
 /// [ADR-060](../../../../../docs/adr/ADR-060-hyprland-takes-the-camera-button-when-the-lock-activates.md).
 ///
-/// Activating a lock on the toplevel takes pointer focus off the canvas, and Hyprland
-/// releases every held button with it. The physical release is then never sent as a
-/// `wl_pointer.button`: all it leaves is a `wl_pointer.frame` with nothing in front of
-/// it.
+/// Hyprland then releases every held button and never sends the physical release,
+/// only an empty `wl_pointer.frame`. So a camera-button release while the lock is
+/// pending is set aside: a `leave` next means it was Hyprland's, a frame or the
+/// batch's end first means it was the player's. The frame matters because a quick
+/// click's real release and the lock's `leave` can share a batch.
 ///
-/// So a camera-button release that arrives while the lock is pending is set aside. If
-/// the canvas's `leave` comes next, it was Hyprland's and the drag carries on as held.
-/// If a `wl_pointer.frame` or the batch's end comes first, it was the player's and is
-/// delivered. The frame matters: a quick click's real release and the lock's `leave` can
-/// share a batch, and only the real one is closed by a frame before the `leave`.
-/// Once held, an empty frame after `locked` is the physical release.
-///
-/// Pure bookkeeping, so every transition can be tested without a compositor.
+/// Pure bookkeeping, testable without a compositor.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct DragHold {
     /// Camera buttons whose release arrived with the lock pending and is waiting
@@ -53,13 +46,10 @@ impl DragHold {
         promoted
     }
 
-    /// The batch of events has been dispatched. A release still set aside had no
-    /// `leave` behind it, so it was real; a hold whose lock never confirmed has run out
-    /// of time to. Returns the buttons to release now.
-    ///
-    /// A hold also gives up after a long silence, whatever the lock says: a compositor
-    /// that stopped sending the frame would leave the camera turning until the next
-    /// click. `last_event_ms` is the last pointer event of any kind.
+    /// The batch has been dispatched: a release still set aside was real, and a
+    /// hold whose lock never confirmed has run out. Returns the buttons to
+    /// release. A hold also gives up after a long silence (`last_event_ms`), in
+    /// case a compositor stops sending the frame and the camera keeps turning.
     pub(super) fn batch_end(&mut self, now_ms: i64, lock_active: bool, last_event_ms: i64) -> i32 {
         let mut out = std::mem::take(&mut self.deferred);
         if self.held != 0 {
@@ -72,13 +62,10 @@ impl DragHold {
         out
     }
 
-    /// A `wl_pointer.frame` arrived having carried `events` events. Returns the
-    /// buttons to release.
-    ///
-    /// Anything still set aside was the player's: Hyprland sends its own release and
-    /// the `leave` with no frame between them. An empty frame under a confirmed lock
-    /// releases every held button, because each came up in something the pointer
-    /// could not report, and only one frame is needed to say so.
+    /// A `wl_pointer.frame` that carried `events` events; returns the buttons to
+    /// release. A release still set aside was the player's, since Hyprland sends
+    /// no frame between its release and the `leave`. An empty frame under a
+    /// confirmed lock releases every held button.
     pub(super) fn frame(&mut self, events: u32, lock_active: bool) -> i32 {
         let mut out = std::mem::take(&mut self.deferred);
         if events == 0 && lock_active {

@@ -1,14 +1,8 @@
-//! The bar and the line of status shown while Cordial fetches the Roblox build.
+//! The bar and status line shown while Cordial fetches the Roblox build. A
+//! widget rather than a window: it replaces the button that was pressed.
 //!
-//! The same primitives as `window::starting_dialog`. It is a widget, not a
-//! window: it replaces the button that was pressed, so the screen the download
-//! was started from reports it.
-//!
-//! The bar is determinate because the number is measured: bytes as they arrive
-//! against the server's `Content-Length`. Without a declared length it pulses
-//! rather than guess a denominator. The time estimate is a plain average, shown
-//! only once there is enough of a sample and rounded to whole minutes past
-//! sixty seconds.
+//! The bar is determinate against the server's `Content-Length` and pulses
+//! without one rather than guess a denominator.
 
 use libadwaita::gtk;
 use libadwaita::gtk::glib;
@@ -83,10 +77,7 @@ impl Meter {
         &self.root
     }
 
-    /// Show it, and start pulsing.
-    ///
-    /// Pulsing until the first byte arrives, because looking for a build and
-    /// opening a connection take a moment, and a bar frozen at zero during it
+    /// Show it, pulsing until the first byte arrives: a bar frozen at zero
     /// reads as a download that failed to start.
     pub fn start(&self) {
         self.root.set_visible(true);
@@ -138,10 +129,9 @@ impl Meter {
                             bytes(*total),
                             bytes(left)
                         );
-                        // Only once there is a sample worth dividing by. Three
-                        // seconds of a transfer that has not reached its steady
-                        // rate produces an estimate off by an order of
-                        // magnitude, and a wrong number here is worse than none.
+                        // Only with a few seconds of sample: an early estimate
+                        // can be off by an order of magnitude, which is worse
+                        // than none.
                         if elapsed > 3.0 && *done > 0 {
                             let rate = *done as f64 / elapsed;
                             if rate > 1024.0 {
@@ -182,12 +172,9 @@ impl Meter {
         self.status.set_label(text);
     }
 
-    /// Stopped by the user. Not a failure, and deliberately not styled as one.
-    ///
-    /// The bar goes back to empty rather than staying where it got to, because
-    /// a part-full bar next to an idle button reads as a download still in
-    /// progress -- and nothing was kept: a cancelled fetch removes what it
-    /// wrote, exactly as a failed one does.
+    /// Stopped by the user, so not styled as a failure. The bar is emptied,
+    /// since a part-full one reads as still downloading, and a cancelled fetch
+    /// removes what it wrote.
     pub fn stopped(&self) {
         self.stop_pulsing();
         self.bar.set_fraction(0.0);
@@ -209,19 +196,11 @@ impl Meter {
 /// there is: it lives as the button's child and goes when the icon comes back.
 const PULSING: &str = "cordial-pulsing";
 
-/// The header bar's update button, while a download runs.
+/// The header bar's update button becomes the bar while a download runs,
+/// because the meter's window may be closed or never opened.
 ///
-/// **The button becomes the bar.** The meter above only exists inside the
-/// Roblox Build window, and that window can be closed part-way through a 229 MB
-/// fetch -- or never opened at all, when automatic updates download in the
-/// background -- which left nothing on screen saying a download was happening.
-/// The button is the one control that is always there and already means "the
-/// Roblox build".
-///
-/// Stateless on purpose: the bar is the button's child, so whoever finishes the
-/// download puts the icon back with `set_icon_name`, GTK replaces the child, and
-/// the pulse callback goes with the widget it was attached to. There is no
-/// second piece of state to forget to clear.
+/// Stateless on purpose: the bar is the button's child, so `set_icon_name`
+/// restores the icon, drops the child and ends its pulse callback.
 pub fn show_on_button(button: &gtk::Button, step: Option<&Step>) {
     let bar = match button.child().and_downcast::<gtk::ProgressBar>() {
         Some(bar) => bar,
@@ -283,12 +262,9 @@ fn button_tooltip(done: u64, total: Option<u64>) -> String {
     }
 }
 
-/// The meter in a row of its own, hidden until a download starts.
-///
-/// One home for what the Android list and every other runtime's list share. A
-/// bare hidden box inside an expander still leaves an empty sliver row, which
-/// reads as a double separator, so the box gets a `ListBoxRow` that is hidden
-/// with it.
+/// The meter in a row of its own, hidden until a download starts. The
+/// `ListBoxRow` is hidden with the box, or an empty sliver row reads as a
+/// double separator.
 pub struct MeterRow {
     pub meter: Rc<Meter>,
     pub row: gtk::ListBoxRow,

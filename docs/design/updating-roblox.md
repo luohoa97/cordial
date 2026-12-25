@@ -106,10 +106,9 @@ because it was not wrong:
 their call.** The contradiction is real and reachable: both switches off with
 *Update in background* selected can never download anything. What the argument
 above was actually objecting to is a page that expresses a contradiction
-*silently*, so the contradiction is named instead —
-`cordial_update::settings::NEVER_DOWNLOADS` is the sentence, the settings page
-shows it as a warning row that appears exactly when both switches are off, and
-`may_download` gives the same words back when a download is held.
+*silently*, so the contradiction was named instead, with a warning row.
+**Superseded:** there is one switch now, so no combination downloads nothing and
+the row is gone; `may_download` says why a download is held.
 
 `UpdateSettings::plan` is still total, which is the property the two-dropdown
 shape was chosen for: every combination of the three controls and each of
