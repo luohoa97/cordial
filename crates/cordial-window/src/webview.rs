@@ -257,6 +257,20 @@ pub struct WindowRequest {
     pub user_agent: Option<String>,
 }
 
+/// Present `dialog`, and give the window it may get of its own a size to report.
+///
+/// Where the compositor draws the title bar (KWin) the host is a plain
+/// `gtk::Window`, and `AdwDialog` then opens a separate window with no default
+/// size. WebKitGTK answers `outerWidth` and `outerHeight` with the default size,
+/// so every page was told its browser window is 0 by 0.
+fn present_with_size(dialog: &adw::Dialog, parent: &impl IsA<gtk4::Widget>) {
+    dialog.present(Some(parent));
+    let window = dialog.root().and_downcast::<gtk4::Window>();
+    if let Some(window) = window.filter(|w| w.default_width() <= 0 || w.default_height() <= 0) {
+        window.set_default_size(dialog.content_width(), dialog.content_height());
+    }
+}
+
 /// Open a web window for `request`, attached to `parent`. Returns the dialog for a
 /// later `closeWindow` or `mutateWindow`. A URL the policy refuses opens nothing
 /// and says so, so it cannot look as though nobody was listening.
@@ -546,7 +560,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     empty_once_closed(&dialog, || ());
 
     view.load_uri(&request.url);
-    dialog.present(Some(parent));
+    present_with_size(&dialog, parent);
 
     // For [`close_current`]. `closed` untracks it only if it is still this
     // dialog, so an older one's late signal does not erase a newer one.
@@ -1752,7 +1766,7 @@ fn create_popup_view(
         let host = webview_policy::evaluate(&v.uri().map(|u| u.to_string()).unwrap_or_default()).host;
         header.set_title_widget(Some(&adw::WindowTitle::new(&host, "")));
         dialog.set_title(&host);
-        dialog.present(Some(&chrome_parent));
+        present_with_size(&dialog, &chrome_parent);
     });
     // The counterpart to `create`: a page calling `window.close()` on itself.
     // Closing the dialog rather than leaving an unresponsive window up with
