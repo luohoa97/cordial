@@ -24,12 +24,26 @@ fn connection() -> Option<&'static zbus::Connection> {
     CONNECTION.get_or_init(|| cordial_bus::session().ok()).as_ref()
 }
 
+/// Service, object and interface to ask. In a Flatpak our pid is the sandbox's,
+/// which to gamemoded names some other process on the host, so the request goes
+/// to the portal, which translates it. There is no fallback to the direct call
+/// there: it could tune a stranger. The portal route is INFERRED, not run in a
+/// Flatpak.
+fn destination(sandboxed: bool) -> (&'static str, &'static str, &'static str) {
+    if sandboxed {
+        ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.GameMode")
+    } else {
+        (SERVICE, OBJECT, SERVICE)
+    }
+}
+
 /// gamemoded answers a successful method call with `-1` (pid refused) or `-2`
 /// (already registered), so read the reply.
 fn call_daemon(method: &str) -> Result<i32, String> {
     let conn = connection().ok_or_else(|| "no session bus".to_string())?;
     let pid = std::process::id() as i32;
-    cordial_bus::call(conn, SERVICE, OBJECT, SERVICE, method, &(pid,)).map_err(|e| e.to_string())
+    let (service, object, interface) = destination(cordial_plugins::sandbox::in_flatpak());
+    cordial_bus::call(conn, service, object, interface, method, &(pid,)).map_err(|e| e.to_string())
 }
 
 /// What this process has asked of gamemoded, and what it was told.
@@ -290,6 +304,17 @@ mod tests {
         for off in ["0", "off", "false", "no", " 0 "] {
             assert!(!enabled_for(Some(off)), "{off:?}");
         }
+    }
+
+    /// A Flatpak's pid is the sandbox's, and names another process to gamemoded;
+    /// only the portal translates it.
+    #[test]
+    fn a_sandbox_asks_the_portal_and_a_host_asks_gamemoded() {
+        assert_eq!(
+            destination(true),
+            ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.GameMode")
+        );
+        assert_eq!(destination(false), (SERVICE, OBJECT, SERVICE));
     }
 
     use super::TEST_GUARD as GLOBALS;

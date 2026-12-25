@@ -781,8 +781,8 @@ restores the exact monitor.
   `glBufferStorage`...). The NVIDIA host has them; Android's GLES would not.
 - Each re-entry depth on a thread has its own Jit and its own copy of any
   code it runs: 62 Jits for 40 threads, about 4.6 MiB of code each.
-- `getnameinfo` with bionic's flags is right on the guest path; the native
-  x86-64 path still passes bionic's `NI_*` to glibc unchanged.
+- `getnameinfo` with bionic's flags is right on the guest path, and since
+  2026-12-25 on the native x86-64 path too (`native/netdb_compat.cpp`).
 
 ## 9.4 Measured at M5
 

@@ -204,11 +204,6 @@ fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// The name of the Roblox badge asset in Cordial's Discord application, the key
-/// Bloxstrap uses. Discord draws no badge until an image of that name is uploaded
-/// to the application's Rich Presence assets.
-const ROBLOX_BADGE_KEY: &str = "roblox";
-
 /// What Cordial shows for a game that says nothing of its own.
 ///
 /// Resolved once per experience by [`resolve_game_in_background`].
@@ -261,7 +256,7 @@ fn presence_payload() -> serde_json::Value {
         map.entry("large_image_key").or_insert_with(|| serde_json::json!(crate::roblox_api::universe_key(universe)));
     }
     // A Discord application asset, not a URL; see `ROBLOX_BADGE_KEY`.
-    map.entry("small_image_key").or_insert_with(|| serde_json::json!(ROBLOX_BADGE_KEY));
+    map.entry("small_image_key").or_insert_with(|| serde_json::json!(cordial_plugins::presence::ROBLOX_BADGE_KEY));
     fill_lines(map, DEFAULTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref());
     payload
 }

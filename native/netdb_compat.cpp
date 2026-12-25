@@ -1,4 +1,5 @@
-// `getaddrinfo` across the bionic/glibc boundary.
+// `getaddrinfo`, `getnameinfo` and `gai_strerror` across the bionic/glibc
+// boundary. The `NI_*` flags and `EAI_*` codes are numbered differently too.
 //
 // **bionic and glibc disagree about `struct addrinfo` and the `AI_*` constants.**
 //
@@ -93,6 +94,18 @@ int eai_to_bionic(int g) {
     }
 }
 
+// Passed through, bionic's NI_NUMERICHOST (2) is glibc's NI_NUMERICSERV, and an
+// address asked for as text became a reverse DNS lookup.
+int ni_to_host(int b) {
+    int g = 0;
+    if (b & 0x01) g |= NI_NOFQDN;
+    if (b & 0x02) g |= NI_NUMERICHOST;
+    if (b & 0x04) g |= NI_NAMEREQD;
+    if (b & 0x08) g |= NI_NUMERICSERV;
+    if (b & 0x10) g |= NI_DGRAM;
+    return g;
+}
+
 void free_bionic_list(BionicAddrinfo* p) {
     while (p) {
         BionicAddrinfo* next = p->ai_next;
@@ -172,6 +185,21 @@ void cordial_freeaddrinfo(BionicAddrinfo* p) {
     free_bionic_list(p);
 }
 
+/// bionic takes the two buffer lengths as `size_t`, glibc as `socklen_t`.
+int cordial_getnameinfo(const struct sockaddr* sa, socklen_t salen, char* host, size_t hostlen,
+                        char* serv, size_t servlen, int flags) {
+    return eai_to_bionic(::getnameinfo(sa, salen, host, static_cast<socklen_t>(hostlen), serv,
+                                       static_cast<socklen_t>(servlen), ni_to_host(flags)));
+}
+
+const char* cordial_gai_strerror(int b) {
+    // Indexed by bionic's code. 1 is no glibc code at all: "Unknown error".
+    static const int host[] = {0, EAI_ADDRFAMILY, EAI_AGAIN, EAI_BADFLAGS, EAI_FAIL, EAI_FAMILY,
+                               EAI_MEMORY, EAI_NODATA, EAI_NONAME, EAI_SERVICE, EAI_SOCKTYPE,
+                               EAI_SYSTEM, 1, 1, EAI_OVERFLOW};
+    return ::gai_strerror(b >= 0 && b < 15 ? host[b] : 1);
+}
+
 } // extern "C"
 
 extern "C" struct CordialNetdbSymbol {
@@ -183,6 +211,8 @@ extern "C" const CordialNetdbSymbol* cordial_netdb_symbols(size_t* count) {
     static const CordialNetdbSymbol table[] = {
         {"getaddrinfo", (void*)&cordial_getaddrinfo},
         {"freeaddrinfo", (void*)&cordial_freeaddrinfo},
+        {"getnameinfo", (void*)&cordial_getnameinfo},
+        {"gai_strerror", (void*)&cordial_gai_strerror},
     };
     *count = sizeof(table) / sizeof(table[0]);
     return table;

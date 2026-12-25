@@ -1259,6 +1259,50 @@ mod netdb_tests {
         }
     }
 
+    /// What the engine's import of `name` binds to: Cordial's override, else the
+    /// host's.
+    fn bound(name: &str, host: usize) -> usize {
+        function_overrides().into_iter().find(|(n, _)| *n == name).map_or(host, |(_, a)| a as usize)
+    }
+
+    #[test]
+    fn getnameinfo_and_gai_strerror_take_bionics_numbers() {
+        type Getnameinfo = unsafe extern "C" fn(*const u8, u32, *mut c_char, usize, *mut c_char, usize, c_int) -> c_int;
+        type GaiStrerror = unsafe extern "C" fn(c_int) -> *const c_char;
+        // SAFETY: Cordial's shim or the host's own, which agree on the registers.
+        let (gni, strerror) = unsafe {
+            (
+                std::mem::transmute::<usize, Getnameinfo>(bound(
+                    "getnameinfo",
+                    libc::getnameinfo as *const () as usize,
+                )),
+                std::mem::transmute::<usize, GaiStrerror>(bound(
+                    "gai_strerror",
+                    libc::gai_strerror as *const () as usize,
+                )),
+            )
+        };
+        // AF_INET, port 443, 127.0.0.1.
+        let mut sa = [2u8, 0, 1, 0xbb, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+        let (mut host, mut serv) = ([0 as c_char; 64], [0 as c_char; 16]);
+        let text = |p: *const c_char| {
+            // SAFETY: a NUL-terminated string from the call under test.
+            unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        };
+        // bionic's NI_NUMERICHOST | NI_NUMERICSERV.
+        // SAFETY: a whole sockaddr_in and two buffers with their lengths.
+        let rc = unsafe { gni(sa.as_ptr(), 16, host.as_mut_ptr(), 64, serv.as_mut_ptr(), 16, 2 | 8) };
+        assert_eq!((rc, text(host.as_ptr()).as_str(), text(serv.as_ptr()).as_str()), (0, "127.0.0.1", "443"));
+        // An unknown family is bionic's EAI_FAMILY, not glibc's -6.
+        sa[0] = 0xff;
+        // SAFETY: as above.
+        let rc = unsafe { gni(sa.as_ptr(), 16, host.as_mut_ptr(), 64, serv.as_mut_ptr(), 16, 2 | 8) };
+        assert_eq!(rc, 5);
+        // SAFETY: the host's own answer for its EAI_NONAME, and ours for bionic's 8.
+        let (ours, hosts) = unsafe { (strerror(8), libc::gai_strerror(libc::EAI_NONAME)) };
+        assert_eq!(text(ours), text(hosts));
+    }
+
     #[test]
     fn a_numeric_lookup_returns_the_bionic_layout() {
         lookup_numeric(gai(), freeai());
