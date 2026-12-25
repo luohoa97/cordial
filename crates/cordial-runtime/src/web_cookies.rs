@@ -87,7 +87,9 @@ impl Jar {
             return;
         }
         if text.len() > MAX_BYTES {
+            // Nor the smaller jar from before, which the pages have changed since.
             tracing::warn!(target: "webview", "the web windows' cookies are not saved: {} bytes", text.len());
+            self.erase(store, dir);
             return;
         }
         match secrets::save(store, dir, KIND, &text) {
@@ -248,7 +250,8 @@ mod tests {
     fn a_jar_nobody_can_place_or_too_large_is_not_saved() {
         let dir = scratch("refused");
         save_as(Owner::Unknown, &dir);
+        save_as(Owner::Nobody, &dir);
         run(Owner::Nobody).write(Store::File, &dir, Owner::Nobody, &json!(["x".repeat(MAX_BYTES)]));
-        assert!(!dir.join(KIND.name()).exists());
+        assert_eq!(run(Owner::Nobody).load(Store::File, &dir), None, "nor is the jar it grew out of kept");
     }
 }

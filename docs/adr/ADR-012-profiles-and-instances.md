@@ -560,5 +560,7 @@ account, a sign-out, or a page that signs in by itself drops the jar and the
 saved copy, the security check's own cookies included. Carrying those over would
 tell the page that two accounts belong to one person, and that is the user's to
 disclose.
+A sign-out is noticed at the next web window or sign-in, since no notification of
+one has been seen to fire. Until then the saved copy stays.
 
 Cookies set in the last three seconds before the client quits may be lost.
