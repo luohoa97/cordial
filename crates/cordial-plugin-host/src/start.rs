@@ -206,6 +206,8 @@ pub(super) fn spawn_one(
 ) -> Spawn {
     use cordial_plugins::reconcile::BlockKind;
     let id = plugin.manifest.id.clone();
+    // They differ only for an update that asks for less than was granted.
+    let ceiling = (effective_granted != tracked_granted).then(|| plugin.requested.clone());
     let entry = match plugin.entry_path() {
         Ok(e) => e,
         Err(e) => {
@@ -262,7 +264,7 @@ pub(super) fn spawn_one(
             let grants_path = grants_path.to_path_buf();
             std::thread::Builder::new()
                 .name(format!("plugin:{id}"))
-                .spawn(move || serve(proc, broker, store, shared, plugin_dir, declared, grants_path))
+                .spawn(move || serve(proc, broker, store, shared, plugin_dir, declared, grants_path, ceiling))
                 .ok();
             tracing::debug!(target: "plugins", "plugin {id}: started");
             // Clear the old warning, or people learn to ignore warnings.

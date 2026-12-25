@@ -767,18 +767,32 @@ fn a_grant_written_after_the_broker_was_built_still_reaches_it() {
     let mut broker = Broker::new();
     let shared = Shared::new();
     let mut last_seen = None;
-    refresh_grant(&path, "discord-presence", &mut broker, &shared, &mut last_seen);
+    refresh_grant(&path, "discord-presence", None, &mut broker, &shared, &mut last_seen);
     assert!(!broker.allows("discord-presence", Capability::PresenceSet));
 
     // Past `mtime` resolution, or the write could keep the same one.
     std::thread::sleep(std::time::Duration::from_millis(1050));
     grants::set(&path, "discord-presence", Capability::PresenceSet, true).unwrap();
 
-    refresh_grant(&path, "discord-presence", &mut broker, &shared, &mut last_seen);
+    refresh_grant(&path, "discord-presence", None, &mut broker, &shared, &mut last_seen);
     assert!(
         broker.allows("discord-presence", Capability::PresenceSet),
         "a grant written after the broker existed must still reach it"
     );
+}
+
+#[test]
+fn an_update_that_asks_for_less_does_not_get_the_old_grant_back() {
+    // The file still says what version 1 was granted, and the first request always re-reads it.
+    let dir = scratch_profile("narrowed-update");
+    let path = grants::path_in(&dir);
+    grants::set(&path, "p", Capability::StateRead, true).unwrap();
+    grants::set(&path, "p", Capability::PresenceSet, true).unwrap();
+    let version_2_asks_for = BTreeSet::from([Capability::PresenceSet]);
+    let mut broker = Broker::new();
+    refresh_grant(&path, "p", Some(&version_2_asks_for), &mut broker, &Shared::new(), &mut None);
+    assert!(broker.allows("p", Capability::PresenceSet));
+    assert!(!broker.allows("p", Capability::StateRead), "the update got back what it stopped asking for");
 }
 
 // `refresh_grant` also updates the plugin's `Listener`. That half is not tested,
@@ -793,11 +807,11 @@ fn refresh_grant_does_nothing_when_the_file_has_not_changed() {
     let mut broker = Broker::new();
     let shared = Shared::new();
     let mut last_seen = None;
-    refresh_grant(&path, "p", &mut broker, &shared, &mut last_seen);
+    refresh_grant(&path, "p", None, &mut broker, &shared, &mut last_seen);
     assert!(broker.allows("p", Capability::Log));
     let seen_after_first = last_seen;
 
-    refresh_grant(&path, "p", &mut broker, &shared, &mut last_seen);
+    refresh_grant(&path, "p", None, &mut broker, &shared, &mut last_seen);
     assert_eq!(last_seen, seen_after_first, "no write happened, so the recorded mtime must not move");
 }
 
