@@ -806,6 +806,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An import may be older than every build already kept. Reporting it as
+    /// installed and collecting it in the same call leaves nothing to pin.
+    #[test]
+    fn the_build_just_filed_is_not_collected_for_being_old() {
+        let dir = std::env::temp_dir().join(format!("cordial-after-filing-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("builds");
+        for v in ["2.742.0.9", "2.740.0.5", "2.736.0.1408", "2.700.0.1"] {
+            kept_entry(&root, v);
+        }
+        after_filing(&crate::install::Store { root: root.clone(), protect: Vec::new }, "2.700.0.1", &dir.join("slot"));
+        let left: Vec<String> = crate::store::list_in(&root).into_iter().map(|e| e.version).collect();
+        // Newest, the spare and the one just filed; 2.736 is still collected.
+        assert_eq!(left, ["2.742.0.9", "2.740.0.5", "2.700.0.1"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A slot that is a real directory is somebody's engine and is not replaced.
     #[test]
     fn after_a_filing_a_real_slot_directory_is_left_alone() {
