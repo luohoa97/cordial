@@ -15,7 +15,8 @@
 //!
 //! **Every bridge message is origin-checked**, since this is where a user signs in
 //! and pays: each navigation passes [`crate::webview_policy::evaluate`], and each
-//! message is checked against the page's *current* address. Popups get the same
+//! message is checked against the page's *current* address. Only the page itself
+//! can send one, never a frame inside it ([`BRIDGE_WORLD`]). Popups get the same
 //! registration and checks ([`install_popup_handling`]).
 
 use adw::prelude::*;
@@ -28,11 +29,24 @@ pub use crate::web_session::{forget as forget_cookies, keep_cookies_in, CookieSt
 use crate::{web_session, webview_captcha, webview_policy};
 use cordial_webview_core::report::{bump, check_outcome, check_provider, counted, Counts, Hold, Refusals};
 
-/// The two message-handler names mocktail's bridge registers
-/// (`third_party/mocktail-webview/webview_helper_policy.h`), so a page written for
-/// either app finds them. Whether it gets an answer is the origin check.
+/// The bridge's message handler, and the method the page calls on
+/// `window.__globalRobloxAndroidBridge__`. mocktail registers the iOS app's
+/// `RobloxWKHybrid` as well; no page has been seen to ask for it, and a page can
+/// only reach it through the `window.webkit` that [`BRIDGE_WORLD`] keeps away.
 const BRIDGE_EXECUTE_ROBLOX: &str = "executeRoblox";
-const BRIDGE_ROBLOX_WK_HYBRID: &str = "RobloxWKHybrid";
+
+/// The script world the bridge's handlers are registered in.
+///
+/// WebKit offers a handler to every frame of the world it is registered in, and
+/// `script-message-received` does not say which frame sent a message, so in the
+/// page's own world a third-party frame could post a command and be judged by the
+/// address of the page around it. Nothing but [`bridge_relay`] runs in this world,
+/// and it runs in the top frame only.
+const BRIDGE_WORLD: &str = "cordial-bridge";
+
+/// The DOM event that carries a message from the page's world to [`bridge_relay`].
+/// Not a secret: only the page's own origin can dispatch on its document.
+const BRIDGE_EVENT: &str = "cordial-bridge";
 
 /// Cordial's own third handler, not part of Roblox's contract. Registered only
 /// under [`bridge_probe_enabled`], for the shim's probe to report through.
@@ -102,24 +116,6 @@ pub fn close_current() -> bool {
     }
 }
 
-#[derive(Clone, Copy)]
-enum BridgeHandler {
-    ExecuteRoblox,
-    RobloxWkHybrid,
-}
-
-impl BridgeHandler {
-    /// The registered handler name this variant answers for, so a rejection
-    /// log can say which of the two contracts a malformed message arrived
-    /// on without printing the message itself.
-    fn name(self) -> &'static str {
-        match self {
-            BridgeHandler::ExecuteRoblox => BRIDGE_EXECUTE_ROBLOX,
-            BridgeHandler::RobloxWkHybrid => BRIDGE_ROBLOX_WK_HYBRID,
-        }
-    }
-}
-
 /// A one-word JS type name for the rejection log. Never the value, which may be
 /// whatever the page and the engine are mid-conversation about.
 fn describe_value_shape(value: &webkit6::javascriptcore::Value) -> &'static str {
@@ -144,26 +140,15 @@ fn describe_value_shape(value: &webkit6::javascriptcore::Value) -> &'static str 
     }
 }
 
-fn forward_script_message(view: &webkit6::WebView, value: &webkit6::javascriptcore::Value, handler: BridgeHandler) {
-    // Two handler contracts, as in mocktail: `executeRoblox`'s command is the
-    // object's whole JSON, `RobloxWKHybrid`'s is the envelope's string
-    // `command`. The wrong one sends the engine the wrong bytes.
-    let command = match handler {
-        BridgeHandler::ExecuteRoblox if value.is_object() => value.to_json(0).map(|s| s.to_string()),
-        BridgeHandler::RobloxWkHybrid if value.is_object() => value
-            .object_get_property("command")
-            .filter(|property| property.is_string())
-            .and_then(|property| property.to_string_as_bytes())
-            .and_then(|bytes| std::str::from_utf8(bytes.as_ref()).ok().map(str::to_owned)),
-        _ => None,
-    };
-    // Log the handler and the JS type, never the value. This tells a malformed
-    // message apart from the silence of an unanswered popup.
+fn forward_script_message(view: &webkit6::WebView, value: &webkit6::javascriptcore::Value) {
+    // The command is the object's whole JSON, as in mocktail.
+    let command = value.is_object().then(|| value.to_json(0).map(|s| s.to_string())).flatten();
+    // Log the JS type, never the value. This tells a malformed message apart from
+    // the silence of an unanswered popup.
     let Some(command) = command.filter(|command| !command.is_empty()) else {
         tracing::warn!(
             target: "webview",
-            "rejected a malformed {} bridge command (arrived as {})",
-            handler.name(),
+            "rejected a malformed {BRIDGE_EXECUTE_ROBLOX} bridge command (arrived as {})",
             describe_value_shape(value),
         );
         return;
@@ -179,7 +164,7 @@ fn forward_script_message(view: &webkit6::WebView, value: &webkit6::javascriptco
     // `bridge` tracing; a stalled sign-in otherwise looks like a silent page
     // (#83).
     let described = webview_policy::describe_command(&command).unwrap_or_else(|| "(not a hybrid command)".into());
-    tracing::debug!(target: "webview", "bridge command {described} ({} bytes, via {})", command.len(), handler.name());
+    tracing::debug!(target: "webview", "bridge command {described} ({} bytes)", command.len());
     report(|r| bump(&mut r.bridge, described));
     match BRIDGE_SINK.get() {
         Some(sink) => sink(&command),
@@ -663,10 +648,7 @@ fn hybrid_launch_prelude() -> String {
         format!(
             r#"
   const __cordialHybridLog = (text) => {{
-    try {{
-      const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.{log};
-      if (h) h.postMessage(text);
-    }} catch (_) {{ /* the fix must never be the reason the page breaks */ }}
+    try {{ send("{log}", text); }} catch (_) {{ /* the fix must never be the reason the page breaks */ }}
   }};
   let __cordialHybridArmed = false;
   const __cordialTryIntercept = (hybrid) => {{
@@ -961,7 +943,7 @@ fn bridge_object() -> String {
         format!(
             r#"const bridgeImpl = {{}};
   Object.defineProperty(bridgeImpl, "{a}", {{
-    value: (query) => handler.postMessage(JSON.parse(query)),
+    value: (query) => send("{a}", query),
     enumerable: true, writable: false, configurable: false
   }});
   const bridge = new Proxy(bridgeImpl, {{
@@ -981,7 +963,7 @@ fn bridge_object() -> String {
         format!(
             r#"const bridge = {{}};
   Object.defineProperty(bridge, "{a}", {{
-    value: (query) => handler.postMessage(JSON.parse(query)),
+    value: (query) => send("{a}", query),
     enumerable: true, writable: false, configurable: false
   }});"#,
             a = BRIDGE_EXECUTE_ROBLOX,
@@ -989,20 +971,20 @@ fn bridge_object() -> String {
     }
 }
 
-/// The script every view needs, popups included. WebKitGTK exposes only
-/// `window.webkit.messageHandlers.executeRoblox.postMessage`, but the page calls
+/// The script every view needs, popups included. The page calls
 ///
 /// ```text
 /// window.__globalRobloxAndroidBridge__.executeRoblox(jsonString)
 /// ```
 ///
 /// and without that global concludes it is not in an app. Adapted from mocktail
-/// (`src/webview/webview_helper_policy.cc`, Apache-2.0).
+/// (`src/webview/webview_helper_policy.cc`, Apache-2.0), except that the page has
+/// no message handler of its own: `send` hands the string to [`bridge_relay`].
 ///
-/// Not writable or configurable, so a page cannot replace it, and not defined
-/// without the handler. Policy is still checked on every message, as this runs in
-/// the page's world. **Never log the payload.** The `if (!handler) return;` is not
-/// a race: `user-content-manager` is construct-only.
+/// Not writable or configurable, so a page cannot replace it. Policy is still
+/// checked on every message, as this runs in the page's world. **Never log the
+/// payload.** `send` throws when nothing took the message, so that a page is never
+/// told a lost command was delivered.
 fn bridge_shim() -> String {
     let hybrid_launch_prelude = hybrid_launch_prelude();
     let probe_prelude = probe_prelude();
@@ -1010,19 +992,32 @@ fn bridge_shim() -> String {
     format!(
         r#"(() => {{
   "use strict";
+  const send = (handler, text) => {{
+    const message = new CustomEvent("{BRIDGE_EVENT}", {{ cancelable: true, detail: JSON.stringify([handler, text]) }});
+    if (document.dispatchEvent(message)) {{ throw new Error("the app did not take the message"); }}
+  }};
 {hybrid_launch_prelude}
 {probe_prelude}
-  const handlers = window.webkit && window.webkit.messageHandlers;
-  const handler = handlers && handlers.{a};
-  if (!handler) {{ return; }}
   {bridge_object}
   try {{
     Object.defineProperty(window, "__globalRobloxAndroidBridge__", {{
       value: bridge, enumerable: true, writable: false, configurable: false
     }});
   }} catch (_) {{ /* a page may not replace the native bridge */ }}
-}})();"#,
-        a = BRIDGE_EXECUTE_ROBLOX,
+}})();"#
+    )
+}
+
+/// The other half of [`bridge_shim`], in [`BRIDGE_WORLD`]: posts what the page
+/// hands over to the handler it names.
+fn bridge_relay() -> String {
+    format!(
+        r#"document.addEventListener("{BRIDGE_EVENT}", (message) => {{
+  const [handler, text] = JSON.parse(message.detail);
+  const command = handler === "{BRIDGE_EXECUTE_ROBLOX}" ? JSON.parse(text) : text;
+  window.webkit.messageHandlers[handler].postMessage(command);
+  message.preventDefault();
+}});"#
     )
 }
 
@@ -1143,13 +1138,11 @@ fn press_probe_script() -> String {
         .to_string()
 }
 
-/// Register the bridge handlers and inject [`bridge_shim`]. Shared with popups,
-/// which a sign-in or payment flow could not talk to without it.
+/// Register the bridge handlers and inject [`bridge_shim`] and [`bridge_relay`].
+/// Shared with popups, which a sign-in or payment flow could not talk to without it.
 fn register_bridge(user_content: &webkit6::UserContentManager) {
-    for handler in [BRIDGE_EXECUTE_ROBLOX, BRIDGE_ROBLOX_WK_HYBRID] {
-        if !user_content.register_script_message_handler(handler, None) {
-            tracing::warn!(target: "webview", "could not register the {handler} bridge handler");
-        }
+    if !user_content.register_script_message_handler(BRIDGE_EXECUTE_ROBLOX, Some(BRIDGE_WORLD)) {
+        tracing::warn!(target: "webview", "could not register the {BRIDGE_EXECUTE_ROBLOX} bridge handler");
     }
     // Registered only under the probe switch: a handler nothing ever asks for
     // is harmless to leave registered, but there is no reason to hand a page
@@ -1163,31 +1156,22 @@ fn register_bridge(user_content: &webkit6::UserContentManager) {
     // Independent of `bridge_probe_enabled()` -- see [`hybrid_launch_enabled`]'s
     // own doc for why the fix's own status reporting cannot depend on the
     // diagnostic probe being on.
-    if hybrid_launch_enabled() && !user_content.register_script_message_handler(HYBRID_LAUNCH_LOG, None) {
+    if hybrid_launch_enabled() && !user_content.register_script_message_handler(HYBRID_LAUNCH_LOG, Some(BRIDGE_WORLD)) {
         tracing::warn!(target: "webview", "could not register the {HYBRID_LAUNCH_LOG} handler");
     }
 
-    // **`TopFrame` is load-bearing.** `script-message-received` does not say
-    // which frame sent a message, so policy is checked against `view.uri()`,
-    // the top document. With `AllFrames` a third-party iframe could post a
-    // command and be judged as roblox.com
-    // (`docs/analysis/webview-surface.md` section 11).
-    //
-    // `CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES=1` is diagnostic only: it widens
-    // injection with **no** origin attribution, so never ship it on.
-    let frames = if std::env::var_os("CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES").is_some() {
-        tracing::info!(
-            target: "webview",
-            "CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES=1: injecting the bridge shim into every \
-             frame, diagnostic-only -- see register_bridge's doc before treating this as a fix"
-        );
-        webkit6::UserContentInjectedFrames::AllFrames
-    } else {
-        webkit6::UserContentInjectedFrames::TopFrame
-    };
+    // **`TopFrame` is load-bearing**, for the relay above all: see [`BRIDGE_WORLD`].
+    user_content.add_script(&webkit6::UserScript::for_world(
+        &bridge_relay(),
+        webkit6::UserContentInjectedFrames::TopFrame,
+        webkit6::UserScriptInjectionTime::Start,
+        BRIDGE_WORLD,
+        &[],
+        &[],
+    ));
     user_content.add_script(&webkit6::UserScript::new(
         &bridge_shim(),
-        frames,
+        webkit6::UserContentInjectedFrames::TopFrame,
         webkit6::UserScriptInjectionTime::Start,
         &[],
         &[],
@@ -1211,17 +1195,12 @@ fn register_bridge(user_content: &webkit6::UserContentManager) {
 fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webkit6::WebView) {
     // Weakly: the view owns this manager, so a strong reference back would mean
     // neither is ever freed.
-    for (name, handler) in [
-        (BRIDGE_EXECUTE_ROBLOX, BridgeHandler::ExecuteRoblox),
-        (BRIDGE_ROBLOX_WK_HYBRID, BridgeHandler::RobloxWkHybrid),
-    ] {
-        let bridge_view = view.downgrade();
-        user_content.connect_script_message_received(Some(name), move |_manager, value| {
-            if let Some(view) = bridge_view.upgrade() {
-                forward_script_message(&view, value, handler);
-            }
-        });
-    }
+    let bridge_view = view.downgrade();
+    user_content.connect_script_message_received(Some(BRIDGE_EXECUTE_ROBLOX), move |_manager, value| {
+        if let Some(view) = bridge_view.upgrade() {
+            forward_script_message(&view, value);
+        }
+    });
     if bridge_probe_enabled() {
         user_content.connect_script_message_received(Some(BRIDGE_PROBE), move |_manager, value| {
             let text = value
@@ -1943,29 +1922,13 @@ mod tests {
         assert!(r.user_agent.is_none());
     }
 
-    /// `open()` needs a live display, so only the handler names are pinned: a typo
-    /// leaves a page posting to nothing, with no error.
-    #[test]
-    fn the_bridge_handler_names_match_mocktails() {
-        assert_eq!(BRIDGE_EXECUTE_ROBLOX, "executeRoblox");
-        assert_eq!(BRIDGE_ROBLOX_WK_HYBRID, "RobloxWKHybrid");
-    }
-
-    /// `forward_script_message`'s malformed-command log names a handler by
-    /// this, so a typo here would make the log lie about which contract a
-    /// bad message arrived on -- pinned the same way the constants above are.
-    #[test]
-    fn bridge_handler_name_matches_its_registered_handler() {
-        assert_eq!(BridgeHandler::ExecuteRoblox.name(), BRIDGE_EXECUTE_ROBLOX);
-        assert_eq!(BridgeHandler::RobloxWkHybrid.name(), BRIDGE_ROBLOX_WK_HYBRID);
-    }
-
-    /// The shim still installs the global the page calls, under the handler name
-    /// `postMessage` is registered against.
+    /// A typo in either name leaves a page posting to nothing. That a message
+    /// arrives, and from which frames, needs a display: `tests/webview_window.rs`.
     #[test]
     fn the_bridge_shim_installs_the_android_bridge_global() {
         let shim = bridge_shim();
         assert!(shim.contains("__globalRobloxAndroidBridge__"));
         assert!(shim.contains(BRIDGE_EXECUTE_ROBLOX));
+        assert_eq!(BRIDGE_EXECUTE_ROBLOX, "executeRoblox");
     }
 }

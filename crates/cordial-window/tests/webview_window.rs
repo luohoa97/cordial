@@ -208,6 +208,64 @@ fn a_closed_web_window_is_freed() {
     }
 }
 
+/// The engine acts on what the bridge brings it, and is told the address of the
+/// page, not of whatever a frame in it holds.
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn web_bridge_answers_the_page_and_no_frame_inside_it() {
+    adw::init().unwrap();
+    gtk4::Settings::default().expect("settings").set_gtk_enable_animations(false);
+    let commands = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = commands.clone();
+    cordial_window::webview::set_bridge_sink(move |command| sink.lock().unwrap().push(command.to_string()));
+
+    let window = gtk4::Window::new();
+    window.set_default_size(1280, 720);
+    window.present();
+    let request = cordial_window::webview::WindowRequest { url: "about:blank".into(), ..Default::default() };
+    let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows about:blank");
+    let page = page_in(&dialog);
+    // The sandboxed frame has an origin of its own, as a frame from another site has.
+    page.load_html(
+        r#"<body><script>
+          const told = [];
+          addEventListener("message", (e) => told.push(e.data));
+          const inside = (name) => `<script>
+            let sent = "";
+            for (const handler of ["executeRoblox", "RobloxWKHybrid"]) {
+              try {
+                window.webkit.messageHandlers[handler].postMessage({ command: "{}", frame: "${name}" });
+                sent += " " + handler;
+              } catch (_) {}
+            }
+            const has = [typeof window.webkit, typeof window.__globalRobloxAndroidBridge__];
+            parent.postMessage("${name}: " + has + sent, "*");
+          <\/script>`;
+          for (const [name, sandbox] of [["same origin"], ["other origin", "allow-scripts"]]) {
+            const frame = document.createElement("iframe");
+            if (sandbox) frame.sandbox = sandbox;
+            frame.srcdoc = inside(name);
+            document.body.append(frame);
+          }
+        </script>"#,
+        Some("https://www.roblox.com/"),
+    );
+    run(10, || ask(&page, "String(told.length)") == "2");
+    assert_eq!(
+        ask(&page, "told.sort().join('; ')"),
+        "other origin: undefined,undefined; same origin: undefined,undefined"
+    );
+
+    // Sent last, so that whatever a frame got through is already in the list.
+    let call = r#"window.__globalRobloxAndroidBridge__.executeRoblox('{"from":"the page"}'); 'sent'"#;
+    assert_eq!(ask(&page, call), "sent");
+    run(5, || !commands.lock().unwrap().is_empty());
+    assert_eq!(*commands.lock().unwrap(), [r#"{"from":"the page"}"#]);
+    // A command that is not JSON is the page's error to see, not a silent loss.
+    let malformed = "try { __globalRobloxAndroidBridge__.executeRoblox('no'); 'sent' } catch (_) { 'refused' }";
+    assert_eq!(ask(&page, malformed), "refused");
+}
+
 /// Open a web window on `window`, let `script` run in a roblox.com page in it,
 /// close it, and return what the script answered. No network: the window opens
 /// on `about:blank` and the page is supplied here.
