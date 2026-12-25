@@ -379,7 +379,10 @@ fn push_roblox(w: &Rc<Wizard>) {
             let copy = copy.clone();
             let found = found.clone();
             crate::updater::on_worker_reporting(
-                move |_: &dyn Fn(())| quest_adb::roblox(adb.as_ref(), &device.serial),
+                move |_: &dyn Fn(())| {
+                    quest_adb::roblox(adb.as_ref(), &device.serial)
+                        .inspect_err(|e| log_failure("the headset did not answer", e, &device.serial))
+                },
                 |_| {},
                 move |answer| match answer {
                     Ok(Roblox::Installed { version, paths }) => {
@@ -446,6 +449,13 @@ fn push_roblox(w: &Rc<Wizard>) {
     w.dialog.push_subpage(&nav);
 }
 
+/// adb names the headset by its serial number, which has no place in a log that
+/// gets attached to a public issue.
+fn log_failure(what: &str, why: &str, serial: &str) {
+    let why = crate::download_progress::loggable(why).replace(serial, "<serial>");
+    tracing::warn!(target: "update", "{what}: {why}");
+}
+
 // --- 5. Copy --------------------------------------------------------------
 
 fn push_copy(w: &Rc<Wizard>, paths: Vec<String>) {
@@ -495,7 +505,7 @@ fn push_copy(w: &Rc<Wizard>, paths: Vec<String>) {
                             .map_err(|e| e.to_string())
                     });
                     let _ = std::fs::remove_dir_all(&staging);
-                    result
+                    result.inspect_err(|e| log_failure("the copy from the headset did not finish", e, &device.serial))
                 },
                 move |(fraction, line): (f64, String)| {
                     bar_p.set_fraction(fraction);

@@ -264,3 +264,31 @@ fn without_a_link_the_runtime_gets_a_signal() {
     assert!(summary.stopped && !summary.linked);
     assert_eq!(summary.exit_code, Some(7), "it was killed, not asked");
 }
+
+/// The other half of keeping the locks from the plugins: the runtime must still
+/// get them, or a game would hold no profile. Through the built binary, handed
+/// the lock the way the launcher hands it.
+#[test]
+fn the_runtime_is_handed_the_launchers_lock() {
+    let root = std::env::temp_dir().join(format!("cordial-session-lock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::env::set_var("CORDIAL_PROFILE_ROOT", root.join("profiles"));
+    let claim = cordial_host_core::profile::acquire("default").unwrap();
+    let held = root.join("held");
+
+    let mut session = std::process::Command::new(env!("CARGO_BIN_EXE_cordial-session"));
+    session
+        .arg("--profile-dir")
+        .arg(claim.profile_dir())
+        .args(["--", "sh", "-c", "ls -l /proc/self/fd > \"$0\""])
+        .arg(&held)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("CORDIAL_PLUGIN_DIR", root.join("plugins"));
+    claim.hand_to(&mut session);
+    assert!(session.status().unwrap().success());
+
+    let held = std::fs::read_to_string(held).unwrap();
+    assert!(held.contains("profiles/default/.lock"), "{held}");
+    let _ = std::fs::remove_dir_all(&root);
+}

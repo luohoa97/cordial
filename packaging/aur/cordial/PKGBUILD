@@ -2,8 +2,9 @@
 # Maintainer: LimesKey <arch@limeskey.com>
 # Contributor: luohoa97 <luohoa97@users.noreply.github.com>
 #
-# Builds a tagged release. cordial-git builds the tip of main, and everything
-# not about which commit gets built should stay identical between the two.
+# Builds a tagged release. cordial-git builds the tip of main; its header lists
+# what differs on purpose, and everything else not about which commit gets built
+# should stay identical between the two.
 #
 # .github/workflows/release.yml runs makepkg on this file for every tag and
 # attaches the result to the GitHub release, which cordial-bin then repackages.

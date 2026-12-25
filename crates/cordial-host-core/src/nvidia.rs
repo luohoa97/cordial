@@ -35,6 +35,14 @@ pub fn is_nvidia(vendor_id: u32) -> bool {
 
 // ------------------------------------------------------------ driver version
 
+/// Whether `driverVersion` is in NVIDIA's own packing. Mesa's NVK reports
+/// NVIDIA's vendor id too, but packs as Vulkan does, and its major is Mesa's
+/// (26), where the proprietary driver has been past 300 since before Vulkan. The
+/// major sits in the same bits either way.
+fn nvidia_packed(vendor_id: u32, major: u32) -> bool {
+    is_nvidia(vendor_id) && major >= 100
+}
+
 /// A driver version as NVIDIA packs it into
 /// `VkPhysicalDeviceProperties.driverVersion`.
 ///
@@ -52,6 +60,11 @@ pub struct DriverVersion {
 impl DriverVersion {
     pub fn from_packed(packed: u32) -> Self {
         DriverVersion { major: packed >> 22, minor: (packed >> 14) & 0xff, patch: (packed >> 6) & 0xff }
+    }
+
+    /// The ordinary Vulkan packing, 10 bits, 10 and 12, which Mesa uses.
+    pub fn from_vulkan(packed: u32) -> Self {
+        DriverVersion { major: packed >> 22, minor: (packed >> 12) & 0x3ff, patch: packed & 0xfff }
     }
 
     /// `major.minor` alone when there is no patch, as NVIDIA prints `550.120`,
@@ -207,7 +220,11 @@ impl Gate {
 }
 
 pub fn gate(real_vendor_id: u32, real_packed_driver: u32, over: Option<VendorOverride>) -> Gate {
-    let real = DriverVersion::from_packed(real_packed_driver);
+    let real = if nvidia_packed(real_vendor_id, real_packed_driver >> 22) {
+        DriverVersion::from_packed(real_packed_driver)
+    } else {
+        DriverVersion::from_vulkan(real_packed_driver)
+    };
     match over {
         None => Gate { vendor_id: real_vendor_id, driver: real, overridden: false },
         Some(o) => Gate {
@@ -232,11 +249,13 @@ pub fn identity_line(name: &str, real_vendor_id: u32, device_id: u32, g: &Gate) 
             g.vendor_id,
             g.driver.text()
         ));
-    } else if is_nvidia(real_vendor_id) {
+    } else if nvidia_packed(real_vendor_id, g.driver.major) {
         line.push_str(&format!(
             " driver {} (packed; see the kernel module's version for the exact one)",
             g.driver.text()
         ));
+    } else {
+        line.push_str(&format!(" driver {}.{}.{}", g.driver.major, g.driver.minor, g.driver.patch));
     }
     line
 }
@@ -633,10 +652,13 @@ mod tests {
 
     #[test]
     fn the_identity_line_round_trips_the_vendor_the_gate_used() {
-        let intel = gate(0x8086, pack(25, 0, 0), None);
-        let line = identity_line("Intel(R) Graphics", 0x8086, 0xa7a0, &intel);
-        assert_eq!(vendor_from_identity_line(&line), Some(0x8086));
-        assert!(!line.contains("driver"), "no NVIDIA-packed version is claimed for other vendors: {line}");
+        // Mesa 26.3.3, as Vulkan packs it. NVIDIA's split would read 26.0.192.
+        let mesa = (26 << 22) | (3 << 12) | 3;
+        for (name, vendor) in [("AMD Radeon RX 6800 XT (RADV NAVI21)", 0x1002), ("NVIDIA (NVK AD107)", 0x10de)] {
+            let line = identity_line(name, vendor, 0x73bf, &gate(vendor, mesa, None));
+            assert_eq!(vendor_from_identity_line(&line), Some(vendor));
+            assert!(line.ends_with(" device 0x73bf driver 26.3.3"), "{line}");
+        }
 
         let nv = gate(0x10de, pack(550, 163, 1), None);
         let line = identity_line("NVIDIA GeForce RTX 4060", 0x10de, 0x2882, &nv);

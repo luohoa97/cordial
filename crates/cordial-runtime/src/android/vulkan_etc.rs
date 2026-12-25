@@ -1084,8 +1084,6 @@ extern "C" fn create_image_view(device: *mut c_void, info: *const c_void, alloc:
 
 fn hash(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ data.len() as u64;
-    // `chunks_exact`, not `slice::as_chunks`, which needs Rust 1.88 where this
-    // workspace declares 1.75. Same words, same remainder, same hash.
     let mut words = data.chunks_exact(8);
     for c in &mut words {
         let w = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);

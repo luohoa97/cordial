@@ -37,7 +37,9 @@ const ESRCH: c_int = 3;
 /// exit, which reads as the client failing to start.
 const LOCK_EX_NB: c_int = 2 | 4;
 
-/// `F_SETFD` from `fcntl.h`. Setting the flags to 0 clears `FD_CLOEXEC`.
+/// `F_GETFD` and `F_SETFD` from `fcntl.h`. Setting the flags to 0 clears
+/// `FD_CLOEXEC`.
+const F_GETFD: c_int = 1;
 const F_SETFD: c_int = 2;
 
 /// Put back on the handed-down descriptor once the client has adopted it (see
@@ -132,6 +134,53 @@ impl Claim {
             std::os::unix::process::CommandExt::pre_exec(command, move || {
                 if fcntl(fd, F_SETFD, 0 as c_int) != 0 {
                     return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Descriptors this process was started with beyond the standard three, the
+/// launcher's profile and build locks among them.
+#[derive(Debug)]
+pub struct Handed(Vec<c_int>);
+
+impl Handed {
+    /// For a process between the launcher and the game (`cordial-session`): from
+    /// now on nothing it starts gets these, except what [`Self::pass_to`] is
+    /// given, or a plugin left running would keep the profile busy. Call it
+    /// before starting anything.
+    pub fn keep() -> Handed {
+        let listed: Vec<c_int> = std::fs::read_dir("/proc/self/fd")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.parse().ok())
+            .collect();
+        // What this process opened for itself already has the flag, and so is
+        // left out. SAFETY: both commands are safe for any number, a closed one
+        // returning EBADF.
+        let handed: Vec<c_int> =
+            listed.into_iter().filter(|&fd| fd > 2 && unsafe { fcntl(fd, F_GETFD) } == 0).collect();
+        for &fd in &handed {
+            // SAFETY: as above.
+            unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) };
+        }
+        Handed(handed)
+    }
+
+    /// Leave them open in the process `command` starts.
+    pub fn pass_to(&self, command: &mut std::process::Command) {
+        let fds = self.0.clone();
+        // SAFETY: the closure only calls `fcntl`, which is async-signal-safe,
+        // and these descriptors stay open for as long as this process runs.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(command, move || {
+                for &fd in &fds {
+                    if fcntl(fd, F_SETFD, 0 as c_int) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
                 }
                 Ok(())
             });
@@ -305,9 +354,18 @@ impl Holder {
         pids
     }
 
-    /// Whether any process of the family is still running.
+    /// The game behind a holder that is only its wrapper (`cordial-session`,
+    /// `cordial-rosemary`). Neither has `ROSEMARY_PREFIX` itself, so forcing one
+    /// closed left the game running and the profile busy.
+    fn wrapped_game(&self) -> Vec<u32> {
+        let Some((_, rest)) = self.command.split_once("--profile-dir ") else { return Vec::new() };
+        let dir = rest.split(" --").next().unwrap_or(rest);
+        rosemary_processes(&Path::new(dir).join("rosemary").join("prefix"))
+    }
+
+    /// Whether any process of the family, or a wrapped game, is still running.
     pub fn family_running(&self) -> bool {
-        self.family().iter().any(|pid| Path::new(&format!("/proc/{pid}")).exists())
+        self.family().into_iter().chain(self.wrapped_game()).any(|pid| Path::new(&format!("/proc/{pid}")).exists())
     }
 
     /// Roughly how long it has been up, for a sentence rather than a log line.
@@ -354,7 +412,7 @@ impl Holder {
         Ok(())
     }
 
-    /// `SIGKILL` the holder and its family. Only after [`Self::ask_to_stop`] has
+    /// `SIGKILL` the holder, its family and a wrapped game. Only after [`Self::ask_to_stop`] has
     /// had its chance (`window.rs` escalates): the engine gets none to finish
     /// writing `rbx-storage.db` or a cookie. Guarded like `ask_to_stop`.
     pub fn force_stop(&self) -> Result<(), String> {
@@ -364,7 +422,7 @@ impl Holder {
                 self.pid, self.command
             ));
         }
-        for pid in self.family() {
+        for pid in self.family().into_iter().chain(self.wrapped_game()) {
             // SAFETY: as in `ask_to_stop`.
             if unsafe { kill(pid as c_int, SIGKILL) } != 0 {
                 let e = std::io::Error::last_os_error();
@@ -405,6 +463,40 @@ impl Holder {
         }
         Some(raw.to_string())
     }
+}
+
+/// Processes of this user whose environment names `prefix` as their Rosemary
+/// prefix and which are running Rosemary: the client and the `rosemary server`
+/// that outlives it. Both tests are needed, or a browser started by `xdg-open`
+/// from the game, which inherits the variable, would be killed too. Through
+/// `/proc`, since `cordial-rosemary` may not hold the unsafe code a subreaper
+/// needs (ADR-036).
+pub fn rosemary_processes(prefix: &Path) -> Vec<u32> {
+    let want = format!("ROSEMARY_PREFIX={}", prefix.display());
+    let me = std::process::id();
+    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+    dir.flatten()
+        .filter_map(|e| e.file_name().to_string_lossy().parse::<u32>().ok())
+        .filter(|pid| *pid != me)
+        .filter(|pid| {
+            std::fs::read(format!("/proc/{pid}/environ"))
+                .map(|raw| raw.split(|b| *b == 0).any(|entry| entry == want.as_bytes()))
+                .unwrap_or(false)
+        })
+        .filter(|pid| runs_rosemary(*pid))
+        .collect()
+}
+
+/// Whether `pid` has a program called `rosemary` mapped. Not `/proc/<pid>/exe`,
+/// which is the dynamic loader when the AppImage uses its own glibc. The second
+/// name is what the Nix package's wrapper runs.
+fn runs_rosemary(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/maps")).is_ok_and(|maps| {
+        String::from_utf8_lossy(&maps).lines().any(|line| {
+            let line = line.trim_end_matches(" (deleted)");
+            line.ends_with("/rosemary") || line.ends_with("/.rosemary-wrapped")
+        })
+    })
 }
 
 /// Which process has `path` open, if it can be told. Not from `/proc/locks`,
@@ -469,7 +561,9 @@ impl Error {
                  \n    cordial-run --profile <another-name> ...\n\n\
                  or a whole data root of its own, which is what this repository asks agents \
                  and test runs to do:\n\
-                 \n    XDG_DATA_HOME=~/.cache/cordial-<yours> cordial-run ...\n\n\
+                 \n    XDG_DATA_HOME=~/.cache/cordial-<yours>/data \\\n    \
+                 XDG_CACHE_HOME=~/.cache/cordial-<yours>/cache \\\n    \
+                 XDG_CONFIG_HOME=~/.cache/cordial-<yours>/config cordial-run ...\n\n\
                  To take this profile back instead, close the client holding it — named \
                  above, when Cordial could see which process that is.",
             ),
@@ -745,9 +839,10 @@ impl std::fmt::Display for RemoveError {
 ///
 /// The sign-in is erased first, from the keyring too: entries are keyed by the
 /// profile's directory (`secrets::attributes`), so a token left behind would be
-/// inherited by a later profile at the same path. If an erase fails, nothing is
-/// deleted. A keyring that cannot be reached does not stop the deletion and is
-/// reported in [`Removed`].
+/// inherited by a later profile at the same path. If a file cannot be destroyed,
+/// nothing is deleted. A keyring that cannot be reached, or stops answering,
+/// does not stop the deletion: it is reported in [`Removed`], and the next
+/// profile of this name starts signed out.
 ///
 /// Refused while the profile is held. The directory is renamed aside before
 /// removal, so an interrupted deletion leaves no half-profile under the old
@@ -756,27 +851,47 @@ impl std::fmt::Display for RemoveError {
 ///
 /// Adapted from DamnShabu/stacked's `remove_profile` (GPL-3.0-or-later).
 pub fn remove(name: &str) -> Result<Removed, RemoveError> {
-    remove_with(name, || match crate::secrets::usable() {
+    let pick = || match crate::secrets::usable() {
         Ok(()) => (crate::secrets::Store::Keyring, None),
         Err(why) => (crate::secrets::Store::File, Some(why)),
-    })
+    };
+    remove_with(name, pick, &crate::secrets::service)
 }
 
-/// [`remove`] with the choice of secret store made by the caller, so the file
-/// branch is testable without a session bus.
-pub fn remove_with(
+/// [`remove`] with the choice of secret store and the keyring given by the
+/// caller, so it is testable without a session bus.
+fn remove_with(
     name: &str,
     pick_store: impl FnOnce() -> (crate::secrets::Store, Option<String>),
+    ask: &dyn Fn(crate::secrets::Ask) -> crate::secrets::Answer,
 ) -> Result<Removed, RemoveError> {
     if !list().iter().any(|n| n == name) {
         return Err(RemoveError::Missing);
     }
     let claim = acquire(name).map_err(RemoveError::Claim)?;
     let dir = claim.profile_dir().to_path_buf();
-    let (store, keyring_unreached) = pick_store();
-    for kind in [crate::secrets::Kind::Cookies, crate::secrets::Kind::Identity] {
-        crate::secrets::erase(store, &dir, kind)
+    let (store, mut keyring_unreached) = pick_store();
+    let kinds = [crate::secrets::Kind::Cookies, crate::secrets::Kind::Identity];
+    // The files first and on their own, so that a failure after this is the
+    // keyring's.
+    for kind in kinds {
+        crate::secrets::erase_with(crate::secrets::Store::File, &dir, kind, ask)
             .map_err(|e| RemoveError::Erase(format!("could not erase the saved {}: {e}", kind.name())))?;
+    }
+    if store == crate::secrets::Store::Keyring {
+        keyring_unreached = kinds
+            .iter()
+            .try_for_each(|&kind| crate::secrets::erase_with(store, &dir, kind, ask))
+            .map_err(|e| e.to_string())
+            // Keyed by the path too.
+            .and_then(|()| crate::secrets::erase_engine_values(&dir, ask))
+            .err();
+    }
+    if keyring_unreached.is_some() {
+        for kind in kinds {
+            crate::secrets::owe_sign_out(&dir, kind)
+                .map_err(|e| RemoveError::Delete(format!("could not record the sign-out: {e}")))?;
+        }
     }
     // Outside the profile, and it shows what was played on it.
     if let Err(e) = crate::play_history::clear(&dir) {
@@ -935,6 +1050,11 @@ mod tests {
         (crate::secrets::Store::File, None)
     }
 
+    /// The file store's deletion, which must not ask the keyring anything.
+    fn silent(_: crate::secrets::Ask) -> crate::secrets::Answer {
+        unreachable!("the file store must not touch the keyring")
+    }
+
     #[test]
     fn deleting_a_profile_removes_its_directory_and_its_saved_sign_in() {
         let (root, _g) = scratch("remove");
@@ -951,7 +1071,7 @@ mod tests {
             std::fs::write(character.join("avatar"), "who").unwrap();
         }
 
-        assert_eq!(remove_with("gone", file_store).unwrap(), Removed::default());
+        assert_eq!(remove_with("gone", file_store, &silent).unwrap(), Removed::default());
 
         assert!(!dir.exists(), "the directory must be gone");
         assert_eq!(characters.map(|c| c.exists()), [false, true], "and its character in the cache");
@@ -964,7 +1084,7 @@ mod tests {
         let (_root, _g) = scratch("remove-busy");
         let running = acquire("live").unwrap();
         std::fs::write(dir("live").unwrap().join("cookies"), "session").unwrap();
-        assert!(matches!(remove_with("live", file_store), Err(RemoveError::Claim(Error::Busy(..)))));
+        assert!(matches!(remove_with("live", file_store, &silent), Err(RemoveError::Claim(Error::Busy(..)))));
         assert!(dir("live").unwrap().join("cookies").is_file(), "a refused deletion must delete nothing");
         drop(running);
     }
@@ -972,7 +1092,7 @@ mod tests {
     #[test]
     fn a_profile_that_does_not_exist_is_missing_and_is_not_created() {
         let (_root, _g) = scratch("remove-missing");
-        assert!(matches!(remove_with("nothing", file_store), Err(RemoveError::Missing)));
+        assert!(matches!(remove_with("nothing", file_store, &silent), Err(RemoveError::Missing)));
         assert!(list().is_empty(), "asking to delete must not create it");
     }
 
@@ -982,9 +1102,100 @@ mod tests {
         let (root, _g) = scratch("remove-leftover");
         create("again");
         std::fs::create_dir_all(root.join(".again.removing/data")).unwrap();
-        remove_with("again", file_store).unwrap();
+        remove_with("again", file_store, &silent).unwrap();
         assert!(!root.join(".again.removing").exists());
         assert!(!list().contains(&"again".to_string()));
+    }
+
+    /// The item is keyed by the path, so a new profile of the same name is
+    /// asking the keyring for the deleted one's.
+    #[test]
+    fn a_profile_deleted_with_the_keyring_locked_does_not_hand_its_login_on() {
+        use crate::secrets::{Ask, Kind, Store};
+        let (_root, _g) = scratch("remove-locked");
+        create("again");
+        let locked = || (Store::File, Some("locked".to_string()));
+        assert!(remove_with("again", locked, &silent).unwrap().keyring_unreached.is_some());
+        create("again");
+        let dir = dir("again").unwrap();
+
+        // The next launch, unlocked, with the old items still there.
+        let removed = std::cell::Cell::new(0);
+        let keyring = |request| match request {
+            Ask::Read(_) => Ok(Some("the old login".to_string())),
+            Ask::Remove(_) => {
+                removed.set(removed.get() + 1);
+                Ok(None)
+            }
+            _ => Ok(None),
+        };
+        for kind in [Kind::Identity, Kind::Cookies] {
+            assert_eq!(crate::secrets::load_with(Store::Keyring, &dir, kind, &keyring), None);
+        }
+        assert_eq!(removed.get(), 2, "and the items go");
+        assert!(!dir.join("cookies").exists() && !dir.join("identity").exists());
+    }
+
+    #[test]
+    fn a_keyring_that_stops_answering_does_not_stop_the_deletion() {
+        use crate::secrets::{Ask, Kind, Store};
+        let (_root, _g) = scratch("remove-wedged");
+        create("gone");
+        let dir = dir("gone").unwrap();
+        let answering = || (Store::Keyring, None);
+        let removed = remove_with("gone", answering, &|_| Err("it did not answer".to_string())).unwrap();
+        assert_eq!(removed.keyring_unreached.as_deref(), Some("it did not answer"));
+        assert!(!dir.exists());
+
+        // And the sign-out is owed to the next profile of that name.
+        create("gone");
+        let old = |request| match request {
+            Ask::Read(_) => Ok(Some("the old login".to_string())),
+            _ => Ok(None),
+        };
+        assert_eq!(crate::secrets::load_with(Store::Keyring, &dir, Kind::Identity, &old), None);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_destroyed_still_stops_the_deletion() {
+        let (_root, _g) = scratch("remove-stuck");
+        create("stuck");
+        // A directory where the file goes, which cannot be overwritten.
+        let dir = dir("stuck").unwrap();
+        std::fs::create_dir(dir.join("cookies")).unwrap();
+        let answering = || (crate::secrets::Store::Keyring, None);
+        let removed = remove_with("stuck", answering, &|_| Ok(None));
+        assert!(matches!(removed, Err(RemoveError::Erase(_))));
+        assert!(dir.exists());
+    }
+
+    #[test]
+    fn deleting_a_profile_takes_its_engine_values_and_no_other_profiles() {
+        use crate::secrets::{Ask, Store, LOCAL_STORAGE_SCHEMA};
+        let (_root, _g) = scratch("remove-values");
+        // One path begins with the whole of the other.
+        create("p");
+        create("p2");
+        let value = |name: &str| {
+            std::collections::HashMap::from([
+                ("xdg:schema".to_string(), LOCAL_STORAGE_SCHEMA.to_string()),
+                ("application".to_string(), "cordial".to_string()),
+                ("profile".to_string(), dir(name).unwrap().display().to_string()),
+                ("user".to_string(), "1".to_string()),
+                ("key".to_string(), "K".to_string()),
+            ])
+        };
+        let items = std::cell::RefCell::new(vec![value("p"), value("p2")]);
+        // A search matches items that have every attribute asked for, exactly.
+        let keyring = |request| {
+            if let Ask::Remove(wanted) = request {
+                items.borrow_mut().retain(|item| !wanted.iter().all(|(k, v)| item.get(k) == Some(v)));
+            }
+            Ok(None)
+        };
+        let removed = remove_with("p", || (Store::Keyring, None), &keyring).unwrap();
+        assert_eq!(removed, Removed::default());
+        assert_eq!(*items.borrow(), [value("p2")]);
     }
 
     /// **Needs a session bus and a Secret Service**, and writes one entry
@@ -1224,6 +1435,38 @@ mod tests {
         let _ = child.wait();
     }
 
+    /// Between the launcher and the game, the game must hold the profile and a
+    /// plugin started beside it must not.
+    #[test]
+    fn a_handed_lock_goes_to_the_game_and_to_nothing_else_started() {
+        let (_root, _g) = scratch("between");
+        let claim = acquire("default").unwrap();
+        // As it arrives after `hand_to` and an `exec`.
+        // SAFETY: `F_SETFD` on a descriptor this test holds open.
+        unsafe { fcntl(claim.file.as_raw_fd(), F_SETFD, 0 as c_int) };
+        let handed = Handed::keep();
+
+        let sleep = || {
+            let mut command = std::process::Command::new("sleep");
+            command.arg("30");
+            command
+        };
+        let mut plugin = sleep().spawn().unwrap();
+        let mut command = sleep();
+        handed.pass_to(&mut command);
+        let mut game = command.spawn().unwrap();
+        drop(claim);
+
+        let while_playing = acquire("default");
+        let _ = game.kill();
+        let _ = game.wait();
+        let afterwards = acquire("default");
+        let _ = plugin.kill();
+        let _ = plugin.wait();
+        assert!(matches!(while_playing, Err(Error::Busy(..))), "the game must hold the profile");
+        assert!(afterwards.is_ok(), "the plugin, still running, kept the profile: {afterwards:?}");
+    }
+
     #[test]
     fn a_client_nobody_handed_a_lock_takes_one() {
         // The bug this change fixes: `cordial-run --profile X` is a documented
@@ -1255,7 +1498,9 @@ mod tests {
         assert!(text.starts_with("refused"), "{text}");
         assert!(text.contains("already open"), "{text}");
         assert!(text.contains(&format!("process {}", std::process::id())), "{text}");
-        assert!(text.contains("XDG_DATA_HOME"), "{text}");
+        for var in ["XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"] {
+            assert!(text.contains(var), "{text}");
+        }
         assert!(text.contains("--profile"), "{text}");
 
         let _ = child.wait();
@@ -1397,6 +1642,39 @@ mod tests {
             Holder { pid: 649889, command: "/usr/bin/grep -r something".into(), running_for: None, prefix: None };
         let err = holder.force_stop().expect_err("a stranger's process must be refused");
         assert!(err.contains("not a Cordial client"), "{err}");
+    }
+
+    #[test]
+    fn forcing_a_wrapper_closed_ends_the_game_behind_it_and_not_the_browser() {
+        let (root, _g) = scratch("wrapped");
+        let dir = root.join("default");
+        // Anything with a file called `rosemary` mapped counts as Rosemary.
+        let rosemary = root.join("rosemary");
+        std::fs::copy("/usr/bin/sleep", &rosemary).unwrap();
+        let start = |program: &Path| {
+            let mut command = std::process::Command::new(program);
+            command.arg("30").env("ROSEMARY_PREFIX", dir.join("rosemary").join("prefix"));
+            command.spawn().unwrap()
+        };
+        let (mut game, mut browser) = (start(&rosemary), start(Path::new("sleep")));
+        let mut wrapper = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let command = format!("cordial-session --profile-dir {} --runtime-id x", dir.display());
+        let holder = Holder { pid: wrapper.id(), command, running_for: None, prefix: None };
+
+        holder.force_stop().unwrap();
+        let _ = wrapper.wait();
+        let started = std::time::Instant::now();
+        while game.try_wait().unwrap().is_none() && started.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let game_ended = game.try_wait().unwrap().is_some();
+        let browser_running = browser.try_wait().unwrap().is_none();
+        for child in [&mut game, &mut browser] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert!(game_ended, "the game outlived the force close");
+        assert!(browser_running, "the browser was killed with the game");
     }
 
     #[test]

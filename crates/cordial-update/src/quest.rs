@@ -177,10 +177,15 @@ pub fn import_files(files: &[PathBuf], root: &Path, trusted: &[String]) -> Resul
     })();
     let _ = std::fs::remove_dir_all(&gathering);
     let version = result?;
-    // Bounded like the phone store, and nothing to protect: there is no pin,
-    // and the newest entry -- the one just filed or found -- is always kept.
-    store::gc_in(root, &[], store::QUEST_SPARE);
+    collect(root, &version);
     Ok(version)
+}
+
+/// Bounded like the phone store. `version` is kept however old it is, as
+/// somebody just asked for it: Play does not run it while a newer one is here,
+/// and the list of builds says so.
+fn collect(root: &Path, version: &str) {
+    store::gc_in(root, &[version.to_string()], store::QUEST_SPARE);
 }
 
 /// Every shared library directly under `lib/arm64-v8a/`.
@@ -190,10 +195,14 @@ fn libraries_in(apk_path: &Path) -> Result<Vec<String>, Refused> {
     let archive = zip::ZipArchive::new(std::io::BufReader::new(file))
         .map_err(|e| apk::Refusal::NotAZip { path: apk_path.display().to_string(), why: e.to_string() })?;
     let prefix = format!("lib/{ABI}/");
-    Ok(archive
+    let names = archive
         .file_names()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| apk::Refusal::NotAZip { path: apk_path.display().to_string(), why: e.to_string() })?;
+    Ok(names
+        .into_iter()
         .filter(|n| n.strip_prefix(&prefix).is_some_and(|leaf| leaf.ends_with(".so") && !leaf.contains('/')))
-        .map(str::to_string)
+        .map(|n| n.into_owned())
         .collect())
 }
 
@@ -248,6 +257,21 @@ mod tests {
         std::fs::write(e.join(engine::LIBRARY), b"x").unwrap();
         assert!(current_in(&dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_import_older_than_everything_kept_survives_its_own_collection() {
+        let root = scratch("older-import");
+        for v in ["2.710.0.1", "2.720.0.1", "2.730.0.1", "2.740.0.1", "2.750.0.1"] {
+            let e = root.join(v);
+            std::fs::create_dir_all(&e).unwrap();
+            std::fs::write(e.join(engine::LIBRARY), b"x").unwrap();
+            std::fs::write(e.join(BASE_APK), b"x").unwrap();
+        }
+        collect(&root, "2.710.0.1");
+        let kept: Vec<_> = list_in(&root).into_iter().map(|e| e.version).collect();
+        assert_eq!(kept, ["2.750.0.1", "2.740.0.1", "2.730.0.1", "2.710.0.1"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -4,11 +4,14 @@
 
 ## Amendment, 2026-12-24: a `network.json` that cannot be used refuses
 
-A file that could not be read, was not JSON or named an unknown `mode` used to
-count as no requirement, so a damaged or mistyped `vpn-required` profile
-launched without its VPN. Only a missing file means no requirement now. The
-refusal names the file, and it is corrected or deleted by hand. The cost is that
-a `mode` added by a newer version stops an older one launching the profile.
+A file that could not be read, was not JSON, named an unknown `mode` or
+misspelt the key `mode` used to count as no requirement, so a damaged or mistyped
+`vpn-required` profile launched without its VPN. Now it refuses, as does any key
+other than `mode` and `check`, the only two ever read. A missing file, or `{}`,
+means no requirement. The refusal names the file and the key, and the file is
+corrected or deleted by hand. The cost is that a key or a `mode` added by a newer
+version stops an older one launching the profile, and so does a comment added as
+a key.
 
 ## Amendment, 2026-09-08: the check is the operator's command, not one project's
 

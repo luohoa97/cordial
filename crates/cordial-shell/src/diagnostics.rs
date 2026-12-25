@@ -91,9 +91,9 @@ fn distro() -> String {
     "unknown".into()
 }
 
-fn uname() -> String {
+fn uname(what: &str) -> String {
     std::process::Command::new("uname")
-        .arg("-a")
+        .arg(what)
         .output()
         .ok()
         .filter(|o| o.status.success())
@@ -179,6 +179,13 @@ fn vr() -> String {
     cordial_shell::vr::Readiness::gather(config.vr_openxr_runtime.as_deref()).summary()
 }
 
+/// The machine in one line, for the top of the session log. Not the hostname,
+/// so not `uname -a`. No install method: asking the package manager took up to
+/// 7.8 s (ADR-045), and this runs before the window.
+pub fn machine() -> String {
+    format!("{}, {}, {}", distro(), session(), uname("-srm"))
+}
+
 /// The whole block, ready to paste into an issue.
 pub fn report() -> String {
     let mut out = String::new();
@@ -196,7 +203,7 @@ pub fn report() -> String {
         ("Build", cordial_shell::version::origin().text()),
         ("Roblox", roblox()),
         ("Runtime", runtime()),
-        ("System", uname()),
+        ("System", uname("-a")),
         ("Distro", distro()),
         ("Session", session()),
         // Always present, saying so when there is no NVIDIA module: a
@@ -270,6 +277,14 @@ mod tests {
                 assert!(!text.contains(&home), "the diagnostics block leaked {home}:\n{text}");
             }
         }
+    }
+
+    /// `uname -a` has the hostname as its second word; `-srm` is three words.
+    #[test]
+    fn the_machine_line_names_the_kernel_and_not_the_host() {
+        let kernel = uname("-srm");
+        assert_eq!(kernel.split_whitespace().count(), 3, "{kernel}");
+        assert!(machine().ends_with(&kernel), "{}", machine());
     }
 
     /// The copied text is the block and then the checks, and the block is

@@ -455,10 +455,6 @@ impl Provider for ApkPure {
         "apkpure"
     }
 
-    fn needs_network(&self) -> bool {
-        true
-    }
-
     /// No retry on the broad filter, deliberately: it would let an ARM-only release become "the
     /// newest version" and send every later step towards a build that cannot start.
     /// `docs/analysis/apk-mirrors.md` has a real one.
@@ -585,7 +581,7 @@ fn held(files: &[PathBuf]) -> (Option<PathBuf>, Option<PathBuf>) {
             engine = Some(f.clone());
         }
         if assets.is_none()
-            && (0..zip.len()).any(|i| zip.by_index(i).map(|e| e.name().starts_with("assets/")).unwrap_or(false))
+            && (0..zip.len()).any(|i| zip.by_index(i).is_ok_and(|e| e.name().is_ok_and(|n| n.starts_with("assets/"))))
         {
             assets = Some(f.clone());
         }

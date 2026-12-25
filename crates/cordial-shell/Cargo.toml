@@ -3,6 +3,7 @@ name = "cordial-shell"
 description = "Core shell: window, landing page and minimal settings fallback that boots before the UI plugin takes over (ADR-002)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish = false
 
@@ -80,7 +81,7 @@ gtk4 = { version = "0.11", features = ["v4_12", "gnome_42"] }
 # zip to set a user up rather than telling them to run `unzip` first. Same
 # version and the same minimal feature set `cordial-runtime` already pins, so
 # this adds an edge to an already-resolved dependency rather than a new one.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # Roblox's servers send a character's files as gzip whether asked or not. `zip`
 # already brings this one.
 flate2 = "1"

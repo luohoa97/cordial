@@ -157,9 +157,12 @@ pub fn inspect(path: &Path, limits: Limits) -> Result<Summary, Refusal> {
         let entry = archive
             .by_index(i)
             .map_err(|e| Refusal::NotAZip { path: path.display().to_string(), why: format!("entry {i}: {e}") })?;
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|e| Refusal::NotAZip { path: path.display().to_string(), why: format!("entry {i}: {e}") })?
+            .into_owned();
         check_path(&name)?;
-        check_mode(&name, entry.unix_mode())?;
+        check_mode(&name, full_mode(&entry))?;
         declared = declared.saturating_add(entry.size());
         if declared > limits.max_total_bytes {
             return Err(Refusal::TooLarge { limit: limits.max_total_bytes });
@@ -211,8 +214,12 @@ pub fn extract_with(apk: &Path, wanted: &str, into: &Path, limits: Limits) -> Re
 
     // Checked again on the entry actually written: `by_name` is a second lookup, so the pass
     // above may have checked something else.
-    check_path(entry.name())?;
-    check_mode(entry.name(), entry.unix_mode())?;
+    let name = entry
+        .name()
+        .map_err(|e| Refusal::NotAZip { path: apk.display().to_string(), why: e.to_string() })?
+        .into_owned();
+    check_path(&name)?;
+    check_mode(&name, full_mode(&entry))?;
 
     let leaf = Path::new(wanted).file_name().and_then(|n| n.to_str()).ok_or(Refusal::EmptyPath)?.to_string();
     std::fs::create_dir_all(into).map_err(|e| Refusal::Io { path: into.display().to_string(), why: e.to_string() })?;
@@ -301,6 +308,12 @@ const S_IFBLK: u32 = 0o060_000;
 const S_IFDIR: u32 = 0o040_000;
 const S_IFCHR: u32 = 0o020_000;
 const S_IFIFO: u32 = 0o010_000;
+
+/// The entry's Unix mode with its setuid and setgid bits. `zip` 9 clears both in `unix_mode`, which
+/// would leave [`check_mode`] nothing to refuse.
+fn full_mode<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Option<u32> {
+    entry.unix_mode().map(|mode| mode | ((entry.external_attributes() >> 16) & 0o6000))
+}
 
 /// An entry is a regular file or a directory with no setuid or setgid bit; nothing else is
 /// accepted. `None` (no Unix attributes) is a regular file, so a zip can only be checked for what

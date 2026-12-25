@@ -13,6 +13,7 @@ pub mod events;
 pub mod gamemode;
 pub mod history;
 
+use cordial_host_core::profile::rosemary_processes;
 use cordial_protocol::msg::{ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
 use serde_json::Value;
@@ -276,39 +277,6 @@ pub fn flatpak_library_path(conf: &Path, user: Option<&OsStr>) -> Option<OsStrin
     std::env::join_paths(dirs).ok()
 }
 
-/// Processes of this user whose environment names `prefix` as their Rosemary
-/// prefix and which are running Rosemary: the client and the `rosemary server`
-/// that outlives it. Both tests are needed, or a browser started by `xdg-open`
-/// from the game, which inherits the variable, would be killed too. Through
-/// `/proc`, since a subreaper needs unsafe code (ADR-036).
-pub fn stragglers(prefix: &Path) -> Vec<u32> {
-    let want = format!("ROSEMARY_PREFIX={}", prefix.display());
-    let me = std::process::id();
-    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
-    dir.flatten()
-        .filter_map(|e| e.file_name().to_string_lossy().parse::<u32>().ok())
-        .filter(|pid| *pid != me)
-        .filter(|pid| {
-            std::fs::read(format!("/proc/{pid}/environ"))
-                .map(|raw| raw.split(|b| *b == 0).any(|entry| entry == want.as_bytes()))
-                .unwrap_or(false)
-        })
-        .filter(|pid| runs_rosemary(*pid))
-        .collect()
-}
-
-/// Whether `pid` has a program called `rosemary` mapped. Not `/proc/<pid>/exe`,
-/// which is the dynamic loader when the AppImage uses its own glibc. The second
-/// name is what the Nix package's wrapper runs.
-fn runs_rosemary(pid: u32) -> bool {
-    std::fs::read(format!("/proc/{pid}/maps")).is_ok_and(|maps| {
-        String::from_utf8_lossy(&maps).lines().any(|line| {
-            let line = line.trim_end_matches(" (deleted)");
-            line.ends_with("/rosemary") || line.ends_with("/.rosemary-wrapped")
-        })
-    })
-}
-
 /// End everything left on `prefix`: ask, wait a moment, then insist. Run when
 /// the client has exited, because closing its window used to leave the server
 /// running and holding the profile lock.
@@ -318,18 +286,18 @@ pub fn sweep(prefix: &Path) {
             let _ = std::process::Command::new("kill").arg(sig).arg(pid.to_string()).status();
         }
     };
-    let found = stragglers(prefix);
+    let found = rosemary_processes(prefix);
     if found.is_empty() {
         return;
     }
     signal("-TERM", &found);
     for _ in 0..20 {
         std::thread::sleep(std::time::Duration::from_millis(100));
-        if stragglers(prefix).is_empty() {
+        if rosemary_processes(prefix).is_empty() {
             return;
         }
     }
-    signal("-KILL", &stragglers(prefix));
+    signal("-KILL", &rosemary_processes(prefix));
 }
 
 #[cfg(test)]

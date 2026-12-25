@@ -105,6 +105,7 @@ run cordial-shell src/lib.rs 'every_field_shape_actually_builds_a_widget'
 run cordial-shell src/main.rs '^(window::browser_|window::warning_dialog_|settings::tests::|landing::tests::|played::tests::|instructions::tests::)'
 run cordial-window tests/title_bar_window.rs .
 run cordial-window tests/webview_window.rs .
+run cordial-window tests/editor_window.rs .
 
 echo "$ran run, $failed failed"
 # None at all means a rename broke the selection above, not that all is well.

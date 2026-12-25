@@ -452,23 +452,26 @@ You stay signed in, and your plugins and what you allowed them to do are untouch
     clear_row
 }
 
+fn history_subtitle(games: &std::io::Result<usize>, none: &str) -> String {
+    match games {
+        Ok(0) => none.into(),
+        Ok(1) => "One game, with your time in it. It is only on this computer.".into(),
+        Ok(n) => format!("{n} games, with your time in each. It is only on this computer."),
+        Err(e) => format!("Could not read it: {e}"),
+    }
+}
+
 /// Clears what the launcher's cards and search rows show. Works while a client
 /// runs: the client reads the file again before it adds to it.
 fn history_row(window: &gtk::Window, dir: PathBuf, profile: &str) -> adw::ActionRow {
     use cordial_shell::play_history;
 
     let none = format!("Nothing played on the {profile} profile yet.");
-    let games = play_history::load(&dir).map_or(1, |games| games.len());
-    let row = adw::ActionRow::builder()
-        .title("Clear play history")
-        .subtitle(match games {
-            0 => none.clone(),
-            1 => "One game, with your time in it. It is only on this computer.".into(),
-            n => format!("{n} games, with your time in each. It is only on this computer."),
-        })
-        .build();
+    let games = play_history::load(&dir).map(|games| games.len());
+    let row = adw::ActionRow::builder().title("Clear play history").subtitle(history_subtitle(&games, &none)).build();
     let clear = suffix_button(&row, "Clear");
-    clear.set_sensitive(games > 0);
+    // One that cannot be read is still there to clear.
+    clear.set_sensitive(!matches!(games, Ok(0)));
     clear.add_css_class("destructive-action");
     let (window, shown) = (window.clone(), row.clone());
     clear.connect_clicked(move |clear| {
@@ -502,6 +505,14 @@ mod tests {
         assert!(where_sign_in_is_kept("keyring", gone()).contains("signed out"));
         assert!(!where_sign_in_is_kept("keyring", gone()).contains("file"));
         assert!(where_sign_in_is_kept("file", Ok(())).contains("plain-text file"));
+    }
+
+    #[test]
+    fn a_history_that_cannot_be_read_is_not_counted_as_one_game() {
+        let broken = Err(std::io::Error::other("expected value at line 1 column 1"));
+        let said = history_subtitle(&broken, "Nothing played.");
+        assert_eq!(said, "Could not read it: expected value at line 1 column 1");
+        assert!(history_subtitle(&Ok(1), "Nothing played.").starts_with("One game"));
     }
 
     fn entry(version: &str, source: Option<cordial_update::store::Source>) -> cordial_update::store::Entry {

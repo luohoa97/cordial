@@ -3,7 +3,8 @@ name = "cordial-protocol"
 description = "The wire protocol between the Cordial launcher and a Roblox runtime: JSON-line framing, handshake, typed messages, runtime manifest and conformance vectors"
 version = "0.1.0"
 edition.workspace = true
-rust-version.workspace = true
+# Its own, lower than the app's: others build against this crate.
+rust-version = "1.75"
 # Not `license.workspace = true`. The rest of Cordial is GPL-3.0-or-later; this
 # one crate is the interface other launchers and runtimes implement, so it is
 # permissive on purpose. CONTRIBUTING.md ("The licence is settled") names it as

@@ -86,7 +86,7 @@ pub fn extract_app(zip: &Path, into: &Path) -> Result<PathBuf, ExtractError> {
     let mut apps = std::collections::BTreeSet::new();
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| ExtractError::Zip(e.to_string()))?;
-        let name = entry.name().to_string();
+        let name = entry.name().map_err(|e| ExtractError::Zip(e.to_string()))?.into_owned();
         let rel = PathBuf::from(&name);
         if !contained(&rel) || through_symlink(into, &rel) {
             return Err(ExtractError::Escapes(name));

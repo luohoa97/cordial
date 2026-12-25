@@ -362,7 +362,10 @@ fn populate(view: &Rc<View>) {
         let (status_for_remove, weak_for_remove) = (status.clone(), weak.clone());
         remove.connect_clicked(move |_| match store::remove_in(&root, &version, &pinned_anywhere) {
             Ok(()) => repopulate_soon(&weak_for_remove),
-            Err(e) => show_status(&status_for_remove, "The build was not removed", &e),
+            Err(e) => {
+                tracing::warn!(target: "update", "Roblox {version} was not removed: {e}");
+                show_status(&status_for_remove, "The build was not removed", &e)
+            }
         });
         row.add_suffix(&remove);
 
@@ -599,6 +602,7 @@ fn connect_use(
                     true
                 }
                 Err(e) => {
+                    tracing::warn!(target: "settings", "could not save the Roblox version choice: {e}");
                     show_status(&status, "The choice was not saved", &e);
                     false
                 }

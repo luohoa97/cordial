@@ -747,9 +747,9 @@ pub fn apk_asset_names() -> Result<BTreeSet<String>, String> {
     let zip = manager.archive().ok_or_else(|| format!("cannot read {}", manager.apk.display()))?;
     Ok(zip
         .file_names()
-        .filter_map(|n| n.strip_prefix("assets/"))
+        .flatten()
+        .filter_map(|n| n.strip_prefix("assets/").map(str::to_string))
         .filter(|n| !n.is_empty() && !n.ends_with('/'))
-        .map(str::to_string)
         .collect())
 }
 
@@ -800,16 +800,16 @@ pub fn stale(apk: &BTreeSet<String>) -> Vec<Stale> {
     out
 }
 
-/// Overlay files the engine never asked for in this session. Weaker than
-/// [`stale`], and wherever it is shown that caveat must come with it: a run that
-/// never joins an experience leaves almost everything unrequested.
-pub fn unrequested() -> Vec<Stale> {
+/// Overlay files that `apk` has and the engine never asked for in this session.
+/// Weaker than [`stale`], and wherever it is shown that caveat must come with it:
+/// a run that never joins an experience leaves almost everything unrequested.
+pub fn unrequested(apk: &BTreeSet<String>) -> Vec<Stale> {
     let asked = requested();
     let index = index();
     let mut out: Vec<Stale> = index
         .files
         .iter()
-        .filter(|(name, _)| !asked.contains_key(*name))
+        .filter(|(name, _)| apk.contains(*name) && !asked.contains_key(*name))
         .map(|(name, r)| Stale { name: name.clone(), source: r.source.clone() })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1041,13 +1041,16 @@ impl AssetDir {
 /// `AssetDir` is. Subdirectories are skipped, as `AAssetDir_getNextFileName`
 /// does. `dir` may have surrounding slashes, and "" is the root. Overlays are not
 /// consulted: they replace files and are not known to add any.
-fn list_dir<'a>(entries: impl Iterator<Item = &'a str>, dir: &str) -> Vec<String> {
+fn list_dir<'a>(
+    entries: impl Iterator<Item = zip::result::ZipResult<std::borrow::Cow<'a, str>>>,
+    dir: &str,
+) -> Vec<String> {
     let dir = dir.trim_matches('/');
     let prefix = if dir.is_empty() { "assets/".to_string() } else { format!("assets/{dir}/") };
     let mut names: Vec<String> = entries
-        .filter_map(|e| e.strip_prefix(&prefix))
+        .flatten()
+        .filter_map(|e| e.strip_prefix(&prefix).map(str::to_string))
         .filter(|rest| !rest.is_empty() && !rest.contains('/'))
-        .map(str::to_string)
         .collect();
     names.sort();
     names.dedup();
@@ -1184,8 +1187,8 @@ mod overlay_tests {
         use std::io::Write;
         let mut out = std::io::Cursor::new(Vec::new());
         let mut w = zip::ZipWriter::new(&mut out);
-        let opts: zip::write::FileOptions<'_, ()> =
-            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let opts: zip::write::SimpleFileOptions =
+            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         for (name, bytes) in entries {
             w.start_file(*name, opts).unwrap();
             w.write_all(bytes).unwrap();
@@ -1889,14 +1892,15 @@ mod overlay_tests {
         let overlay = scratch("unrequested-overlay");
         write(&overlay, "content/textures/asked.png", b"a");
         write(&overlay, "content/textures/never.png", b"b");
+        write(&overlay, "content/textures/gone.png", b"c");
         register_plugin_root("pack", overlay);
 
         let apk: BTreeSet<String> =
             ["content/textures/asked.png".to_string(), "content/textures/never.png".to_string()].into_iter().collect();
-        assert!(stale(&apk).is_empty(), "both names exist in the build, so neither is stale");
+        assert_eq!(stale(&apk).len(), 1, "gone.png is the only name the build lacks");
 
         record("content/textures/asked.png", Served::Overlay(OverlaySource::Plugin("pack".into())));
-        let quiet = unrequested();
+        let quiet = unrequested(&apk);
         assert_eq!(quiet.len(), 1);
         assert_eq!(quiet[0].name, "content/textures/never.png");
 
