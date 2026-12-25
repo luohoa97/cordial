@@ -610,6 +610,20 @@ mod tests {
         assert!(activity["assets"]["large_image"].is_null(), "a cleared image must not become a URL: {activity}");
     }
 
+    /// A game clears a line by setting it to `""`, which arrives here as an empty string.
+    #[test]
+    fn a_cleared_line_is_left_out_of_the_activity() {
+        let payload = json!({"client_id": snowflake(), "details": "", "state": "In a lobby"});
+        let activity = PresencePayload::parse(&payload).unwrap().to_activity();
+        assert!(activity.get("details").is_none(), "a cleared line must not be sent: {activity}");
+        assert_eq!(activity["state"], "In a lobby");
+
+        let payload = json!({"client_id": snowflake(), "details": "Round 3", "state": ""});
+        let activity = PresencePayload::parse(&payload).unwrap().to_activity();
+        assert_eq!(activity["details"], "Round 3");
+        assert!(activity.get("state").is_none(), "a cleared line must not be sent: {activity}");
+    }
+
     /// Stands in for Discord: accepts one connection, reads a handshake
     /// frame, answers it, then reads one SET_ACTIVITY frame and reports its
     /// opcode and JSON body back over a channel — this is what "verify
