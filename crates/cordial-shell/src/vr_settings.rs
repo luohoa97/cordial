@@ -134,7 +134,8 @@ fn build_quest_group(
         )
         .build();
 
-    let status = adw::ActionRow::builder().title("Quest build").subtitle(quest_status()).build();
+    // A refused import says why, naming the file.
+    let status = adw::ActionRow::builder().title("Quest build").subtitle(quest_status()).use_markup(false).build();
     group.add(&status);
 
     // First and recommended. The same steps update it: Roblox stops accepting
@@ -271,6 +272,8 @@ fn build_runtime_group(
         .title("Runtime")
         .model(&gtk::StringList::new(&["Looking for OpenXR runtimes…"]))
         .sensitive(false)
+        // What is wrong with a runtime names its manifest's path.
+        .use_markup(false)
         .build();
     group.add(&combo);
 
@@ -383,4 +386,35 @@ fn build_runtime_group(
         });
     }
     (group, Box::new(fill))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn an_openxr_manifest_path_is_shown_as_written() {
+        adw::init().unwrap();
+        let manifest = "/nonexistent/R&D/openxr.json";
+        let config =
+            Rc::new(RefCell::new(ShellConfig { vr_openxr_runtime: Some(manifest.into()), ..Default::default() }));
+        let path = Rc::new(PathBuf::from("/nonexistent/shell.json"));
+        let page = build_vr_page(&adw::PreferencesDialog::new(), &gtk::Window::new(), config, path);
+        let ready =
+            || crate::find(&page, &|w| w.downcast_ref::<adw::ComboRow>().is_some_and(|r| r.is_sensitive())).is_some();
+        let context = glib::MainContext::default();
+        let started = std::time::Instant::now();
+        while !ready() {
+            assert!(started.elapsed().as_secs() < 30, "the scan never answered");
+            context.iteration(true);
+        }
+        assert!(crate::shows(&page, &format!("The chosen OpenXR runtime {manifest} no longer exists.")));
+
+        let status =
+            crate::find(&page, &|w| w.downcast_ref::<adw::ActionRow>().is_some_and(|r| r.title() == "Quest build"));
+        let status = status.and_downcast::<adw::ActionRow>().unwrap();
+        status.set_subtitle("/R&D/quest.apk was refused");
+        assert!(crate::shows(&status, "/R&D/quest.apk was refused"), "why an import failed");
+    }
 }

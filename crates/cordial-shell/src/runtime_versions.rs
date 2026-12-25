@@ -185,8 +185,7 @@ fn section(runtime: Rc<dyn Runtime>) -> adw::ExpanderRow {
         row.set_subtitle(note);
     }
     let MeterRow { meter, row: meter_row } = MeterRow::new();
-    let status = adw::ActionRow::builder().title("").build();
-    status.set_visible(false);
+    let status = status_row();
     let state = Rc::new(Section {
         runtime,
         row: row.clone(),
@@ -203,6 +202,12 @@ fn section(runtime: Rc<dyn Runtime>) -> adw::ExpanderRow {
     let held = RefCell::new(Some(state));
     row.connect_destroy(move |_| drop(held.take()));
     row
+}
+
+/// Where a build list says what went wrong.
+pub(crate) fn status_row() -> adw::ActionRow {
+    // Errors land here, with addresses and paths in them.
+    adw::ActionRow::builder().visible(false).use_markup(false).build()
 }
 
 fn add(state: &Rc<Section>, widget: &impl IsA<gtk::Widget>) {
@@ -797,5 +802,18 @@ mod tests {
         assert_eq!(macos_build_followed(true, Some(build), &root), None, "pinned");
         assert_eq!(macos_build_followed(false, None, &root), None, "another runtime is played");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn why_a_build_action_failed_is_shown_as_written() {
+        use super::status_row;
+        use libadwaita as adw;
+        use libadwaita::prelude::*;
+        adw::init().unwrap();
+        let row = status_row();
+        let why = "could not reach https://x.invalid/releases?page=1&per_page=1";
+        row.set_subtitle(why);
+        assert!(crate::shows(&row, why));
     }
 }

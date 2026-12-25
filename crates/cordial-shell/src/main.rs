@@ -55,6 +55,26 @@ use cordial_shell::window_state;
 #[cfg(test)]
 pub(crate) static PROFILE_ROOT_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The first widget under `from`, itself included, that is `wanted`.
+#[cfg(test)]
+pub(crate) fn find(
+    from: &impl IsA<libadwaita::gtk::Widget>,
+    wanted: &dyn Fn(&libadwaita::gtk::Widget) -> bool,
+) -> Option<libadwaita::gtk::Widget> {
+    let from = from.as_ref();
+    if wanted(from) {
+        return Some(from.clone());
+    }
+    std::iter::successors(from.first_child(), |c| c.next_sibling()).find_map(|c| find(&c, wanted))
+}
+
+/// Whether a label under `from` reads `text`. One given markup it cannot parse
+/// does not.
+#[cfg(test)]
+pub(crate) fn shows(from: &impl IsA<libadwaita::gtk::Widget>, text: &str) -> bool {
+    find(from, &|w| w.downcast_ref::<libadwaita::gtk::Label>().is_some_and(|l| l.text() == text)).is_some()
+}
+
 use libadwaita::gtk::gio;
 use libadwaita::prelude::*;
 use std::cell::RefCell;

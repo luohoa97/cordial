@@ -119,7 +119,8 @@ fn build_page(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Opt
 
     for group_name in order {
         let group = match group_name {
-            Some(name) => adw::PreferencesGroup::builder().title(name).build(),
+            // A group's title is always read as markup.
+            Some(name) => adw::PreferencesGroup::builder().title(gtk::glib::markup_escape_text(name)).build(),
             None => adw::PreferencesGroup::new(),
         };
         for field in fields.iter().filter(|f| f.group.as_deref() == group_name) {
@@ -305,18 +306,17 @@ pub fn show_whole_value(row: &adw::ComboRow) {
     row.set_factory(Some(&factory));
 }
 
-/// What every row needs besides its value. The title is the plugin author's
-/// string, so `use-markup` is off; the subtitle has no such property and is
-/// escaped.
+/// What every row needs besides its value. The title and description are the
+/// plugin author's strings, so `use-markup` is off, which on an `AdwActionRow`
+/// covers the subtitle as well.
 fn decorate(row: &impl IsA<adw::PreferencesRow>, field: &Declaration) {
     let row = row.as_ref();
     row.set_use_markup(false);
     if field.description.is_empty() {
         return;
     }
-    let escaped = gtk::glib::markup_escape_text(&field.description);
     if let Some(action) = row.dynamic_cast_ref::<adw::ActionRow>() {
-        action.set_subtitle(&escaped);
+        action.set_subtitle(&field.description);
     } else if let Some(entry) = row.dynamic_cast_ref::<adw::EntryRow>() {
         // `AdwEntryRow` has no subtitle at all — its title is the floating
         // label inside the field. The description would otherwise be silently
@@ -484,5 +484,31 @@ mod tests {
             }
         }
         assert_eq!(order, vec![None, Some("Tuning")]);
+    }
+
+    /// Whether a label under `from` reads `text`. One given markup it cannot
+    /// parse does not.
+    fn shows(from: &impl IsA<gtk::Widget>, text: &str) -> bool {
+        let from = from.as_ref();
+        from.downcast_ref::<gtk::Label>().is_some_and(|l| l.text() == text)
+            || std::iter::successors(from.first_child(), |c| c.next_sibling()).any(|c| shows(&c, text))
+    }
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn a_plugins_own_text_is_shown_as_written() {
+        adw::init().unwrap();
+        let written = ["Loud & clear", "R&D", "The monitor's \"Join\" <server>"];
+        let plugin = plugin_with(serde_json::json!([
+            {"key": "loud", "type": "bool", "title": written[0], "default": true,
+             "group": written[1], "description": written[2]}
+        ]));
+        let dir = std::env::temp_dir().join(format!("cordial-prefs-text-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let page = build_page(&adw::PreferencesDialog::new(), &plugin, Some(&dir));
+        for text in written {
+            assert!(shows(&page, text), "{text:?} is not on the page");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

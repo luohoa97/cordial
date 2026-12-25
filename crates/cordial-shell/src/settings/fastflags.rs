@@ -11,7 +11,7 @@ use libadwaita::prelude::*;
 
 use crate::shell_config::ShellConfig;
 
-use super::notice;
+use super::{notice, plain_toast};
 
 /// The colour tags the FastFlags editor paints with, in scanner order. A list
 /// because every user walks the whole set.
@@ -268,11 +268,11 @@ fn apply_flags(view: &gtk::TextView, dialog: &adw::PreferencesDialog, profile_di
     match cordial_plugins::flag_document::parse(&text) {
         // Named, because "invalid JSON" against a long paste makes
         // somebody bisect their own document by hand.
-        Err(e) => dialog.add_toast(adw::Toast::new(&format!("Not saved — {e}"))),
+        Err(e) => dialog.add_toast(plain_toast(&format!("Not saved — {e}"))),
         Ok(values) => {
             let target = cordial_plugins::flag_document::path_in(dir);
             match cordial_plugins::flag_document::write(&target, &values) {
-                Err(e) => dialog.add_toast(adw::Toast::new(&format!("Could not save: {e}"))),
+                Err(e) => dialog.add_toast(plain_toast(&format!("Could not save: {e}"))),
                 Ok(()) => {
                     // Show what was written, pretty-printed, so the editor and
                     // the file agree.
@@ -409,14 +409,14 @@ fn import_flags_file(view: &gtk::TextView, dialog: &adw::PreferencesDialog, prof
     let text = match std::fs::read_to_string(source) {
         Ok(t) => t,
         Err(e) => {
-            dialog.add_toast(adw::Toast::new(&format!("Could not read {}: {e}", source.display())));
+            dialog.add_toast(plain_toast(&format!("Could not read {}: {e}", source.display())));
             return;
         }
     };
     let imported = match fd::import(&text) {
         Ok(i) => i,
         Err(e) => {
-            dialog.add_toast(adw::Toast::new(&format!("Nothing imported: {e}")));
+            dialog.add_toast(plain_toast(&format!("Nothing imported: {e}")));
             return;
         }
     };
@@ -427,13 +427,13 @@ fn import_flags_file(view: &gtk::TextView, dialog: &adw::PreferencesDialog, prof
     let mut flags = match fd::parse(&current) {
         Ok(f) => f,
         Err(e) => {
-            dialog.add_toast(adw::Toast::new(&format!("Fix the editor first, then import: {e}")));
+            dialog.add_toast(plain_toast(&format!("Fix the editor first, then import: {e}")));
             return;
         }
     };
     let (added, changed) = fd::merge(&mut flags, &imported.flags);
     if let Err(e) = fd::write(&fd::path_in(profile_dir), &flags) {
-        dialog.add_toast(adw::Toast::new(&format!("Could not save: {e}")));
+        dialog.add_toast(plain_toast(&format!("Could not save: {e}")));
         return;
     }
     if let Ok(pretty) = serde_json::to_string_pretty(&flags) {
@@ -471,5 +471,24 @@ fn shown(text: &str) -> &str {
         ""
     } else {
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn a_file_name_in_a_toast_is_shown_as_written() {
+        adw::init().unwrap();
+        let window = adw::Window::new();
+        window.present();
+        let dialog = adw::PreferencesDialog::new();
+        dialog.present(Some(&window));
+        let nowhere = Path::new("/nonexistent");
+        import_flags_file(&gtk::TextView::new(), &dialog, nowhere, &nowhere.join("R&D.json"));
+        let said = "Could not read /nonexistent/R&D.json: No such file or directory (os error 2)";
+        assert!(crate::shows(&dialog, said));
     }
 }

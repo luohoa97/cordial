@@ -103,7 +103,8 @@ fn step(title: &str, content: &adw::PreferencesPage, action: Option<&gtk::Button
 }
 
 fn row(title: &str, subtitle: &str) -> adw::ActionRow {
-    adw::ActionRow::builder().title(title).subtitle(subtitle).subtitle_selectable(true).build()
+    // Plain text: these carry what `adb` and the headset said.
+    adw::ActionRow::builder().title(title).subtitle(subtitle).subtitle_selectable(true).use_markup(false).build()
 }
 
 // --- 1. What you need -----------------------------------------------------
@@ -550,4 +551,18 @@ fn push_done(w: &Rc<Wizard>, version: &str) {
     let dialog = w.dialog.clone();
     done.connect_clicked(move |_| while dialog.pop_subpage() {});
     w.dialog.push_subpage(&step("Done", &page, Some(&done)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn what_adb_says_is_shown_as_written() {
+        adw::init().unwrap();
+        let row = row("Quest <3 is ready", "adb: a & b");
+        assert!(crate::shows(&row, "Quest <3 is ready"));
+        assert!(crate::shows(&row, "adb: a & b"));
+    }
 }

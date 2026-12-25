@@ -303,6 +303,8 @@ fn change_sign_in_store(choice: Choice) -> Result<(), String> {
 fn sign_in_row(window: &gtk::Window) -> adw::ComboRow {
     let row = adw::ComboRow::builder()
         .title("Saved sign-in")
+        // The subtitle quotes the keyring's own error.
+        .use_markup(false)
         .model(&gtk::StringList::new(&STORES.map(|(_, label)| label)))
         .build();
     let saved = || STORES.iter().position(|(c, _)| *c == secrets::saved()).unwrap_or(0) as u32;
@@ -380,6 +382,8 @@ fn clear_data_row(window: &gtk::Window, profile_name: &str, profile_dir: Option<
 
     let clear_row = adw::ActionRow::builder()
         .title("Clear Roblox's stored data")
+        // A failed clear names the folder.
+        .use_markup(false)
         .subtitle(if bytes == 0 {
             format!("Nothing stored for the {profile_name} profile yet.")
         } else {
@@ -543,5 +547,17 @@ mod tests {
 
         let overridden = build_subtitle(Some(&sober), true);
         assert!(overridden.starts_with("CORDIAL_APK names the build for this run"), "{overridden}");
+    }
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn why_the_sign_in_or_the_clear_failed_is_shown_as_written() {
+        adw::init().unwrap();
+        let window = gtk::Window::new();
+        for row in [sign_in_row(&window).upcast(), clear_data_row(&window, "default", None)] {
+            let row: adw::ActionRow = row;
+            row.set_subtitle("Could not: /R&D said <no>");
+            assert!(crate::shows(&row, "Could not: /R&D said <no>"), "{}", row.title());
+        }
     }
 }
