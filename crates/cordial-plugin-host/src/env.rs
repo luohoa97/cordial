@@ -27,10 +27,9 @@ pub trait HostEnv: Send + Sync + 'static {
     fn write_plugin_flags(&self, id: &str, values: &BTreeMap<String, String>) -> Result<(), String>;
     /// What `state.get` answers.
     fn session_state(&self) -> cordial_plugins::state::SessionState;
-    /// An asset overlay root for a plugin. A runtime with no asset layer
-    /// accepts and ignores it, which is honest: the plugin is told `ok` only
-    /// because registration cannot fail, and nothing claims it took effect.
-    fn register_overlay(&self, id: &str, dir: PathBuf);
+    /// An asset overlay root for a plugin. A runtime that cannot serve it says
+    /// why, and the plugin is given that rather than told it was registered.
+    fn register_overlay(&self, id: &str, dir: PathBuf) -> Result<(), String>;
     fn unregister_overlay(&self, id: &str);
     /// Told of every core event on its way past, so a launcher on the other
     /// end of `cordial.runtime/1` hears what the plugins do.

@@ -125,8 +125,10 @@ fn assets_override(id: &str, req: &Request, plugin_dir: &Path) -> Response {
     match resolve_within(plugin_dir, rel) {
         Ok(resolved) => {
             let shown = resolved.display().to_string();
-            env().register_overlay(id, resolved);
-            Response::Ok { id: req.id, result: serde_json::json!({"registered": shown}) }
+            match env().register_overlay(id, resolved) {
+                Ok(()) => Response::Ok { id: req.id, result: serde_json::json!({"registered": shown}) },
+                Err(message) => Response::Error { id: req.id, message },
+            }
         }
         Err(message) => Response::Error { id: req.id, message },
     }

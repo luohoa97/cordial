@@ -214,6 +214,9 @@ const prefs = (await call("preferences.get")).result;
 
 A plugin, or the user directly, may supply files that resolve in place of Roblox's own for the same name. Nothing is written into the APK or into anything extracted from it, so there is no cleanup: stop consulting a root and the original resolves again ([ADR-010](../adr/ADR-010-plugin-asset-overlays.md), which reverses [ADR-004](../adr/ADR-004-plugin-asset-overrides.md)).
 
+> [!NOTE]
+> Plugin overlays work with Cordial (android) only. With [Cordial (rosemary)](../cordial-rosemary.md), the macOS client, `assets.override` answers with an error, a plugin's shipped `overlay/` is not applied, and only your own overlay folder is.
+
 ### Two routes
 
 **A shipped `overlay/` directory needs no capability.** Cordial registers it at launch, before the engine reads an asset. It is the only route for a data-only plugin, and the only reliable one, because **an asset served once stays cached for the rest of the process**: an overlay registered after a texture loads cannot change it.
@@ -235,6 +238,7 @@ await call("assets.override", { clear: true });
 | Refusal | Cause |
 |---|---|
 | `"../../etc" must be a path inside the plugin's own directory` | Absolute path or `..`. Refused rather than rewritten, as a manifest's `entry` is. |
+| `the macOS client cannot replace assets from a plugin, so nothing was registered` | The game is running on Cordial (rosemary). Carry on without the overlay. |
 
 The directory does not have to exist: registering a missing one succeeds and contributes no files. If an overlay appears to do nothing, check the path first. Your root is unregistered when your process ends, however it ends.
 

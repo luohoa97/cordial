@@ -163,8 +163,13 @@ impl HostEnv for Fake {
     fn session_state(&self) -> cordial_plugins::state::SessionState {
         Default::default()
     }
-    fn register_overlay(&self, id: &str, dir: PathBuf) {
+    /// Refuses the id `refused`, as a runtime with no asset layer refuses all.
+    fn register_overlay(&self, id: &str, dir: PathBuf) -> Result<(), String> {
+        if id == "refused" {
+            return Err("this runtime cannot replace assets".to_string());
+        }
         self.overlays.lock().unwrap().insert(id.to_string(), dir);
+        Ok(())
     }
     fn unregister_overlay(&self, id: &str) {
         self.overlays.lock().unwrap().remove(id);
@@ -196,7 +201,7 @@ fn fake() -> &'static Fake {
             fn session_state(&self) -> cordial_plugins::state::SessionState {
                 self.0.session_state()
             }
-            fn register_overlay(&self, id: &str, d: PathBuf) {
+            fn register_overlay(&self, id: &str, d: PathBuf) -> Result<(), String> {
                 self.0.register_overlay(id, d)
             }
             fn unregister_overlay(&self, id: &str) {
@@ -239,6 +244,22 @@ fn assets_override_registers_a_root_inside_the_plugins_own_directory() {
     let res = dispatch("themer", &clear, &store, &mut presence, &shared, &plugin_dir, &[]);
     assert!(matches!(res, Response::Ok { .. }), "{res:?}");
     assert_eq!(fake().overlays.lock().unwrap().get("themer"), None);
+}
+
+#[test]
+fn assets_override_answers_an_error_when_the_runtime_cannot_overlay() {
+    fake();
+    let store = scratch_store("assets-unsupported");
+    let mut presence = DiscordPresence::new();
+    let shared = Shared::new();
+    let plugin_dir = scratch_plugin_dir("assets-unsupported");
+    std::fs::create_dir_all(plugin_dir.join("overlay")).unwrap();
+
+    let req = call("assets.override", serde_json::json!({}));
+    match dispatch("refused", &req, &store, &mut presence, &shared, &plugin_dir, &[]) {
+        Response::Error { message, .. } => assert!(message.contains("cannot replace assets"), "{message}"),
+        other => panic!("told a plugin it was registered when it was not: {other:?}"),
+    }
 }
 
 #[test]
