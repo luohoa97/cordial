@@ -1,11 +1,14 @@
 //! Where the engine's `openWindow` goes: an in-app web view, or the browser.
 
 /// Install what an `openWindow` message is handed to. Called from the GTK thread;
-/// the engine publishes from its own, so each closure hops back.
+/// the engine may publish from any, so each closure hops back.
 #[cfg(feature = "webview")]
 pub(crate) fn install_webview_presenter() {
     cordial_runtime::webview::set_presenter(|request| {
-        gtk4::glib::MainContext::default().invoke(move || {
+        // Queued and not `MainContext::invoke`, which runs at once on the GTK thread:
+        // published from there, the cookies would be read back out of the engine from
+        // inside its own call.
+        gtk4::glib::idle_add_once(move || {
             let Some(window) = cordial_runtime::android::wayland::current() else {
                 tracing::warn!(
                     target: "webview",
@@ -14,8 +17,8 @@ pub(crate) fn install_webview_presenter() {
                 );
                 return;
             };
-            // Read here and not in `on_open_window`, whose thread may not be safe to
-            // block on a Secret Service round trip.
+            // Read here and not in `on_open_window`: this is the looper thread, which may
+            // read the engine's jar and wait for a Secret Service round trip.
             let cookies = cordial_runtime::webview::roblox_cookies(&cordial_runtime::profile::active());
             let app_storage =
                 cordial_runtime::profile::engine_data().join("files/appData/LocalStorage/appStorage.json");
@@ -48,9 +51,9 @@ pub(crate) fn install_webview_presenter() {
     cordial_window::webview::set_bridge_sink(cordial_runtime::webview::forward_bridge_message);
 
     // `on_close_window` cannot reach the shell's dialog, for the same reason, and can
-    // arrive on any thread.
+    // arrive on any thread. Queued like the open above, or it could overtake one.
     cordial_runtime::webview::set_close_handler(|| {
-        gtk4::glib::MainContext::default().invoke(|| {
+        gtk4::glib::idle_add_once(|| {
             cordial_window::webview::close_current();
         });
     });

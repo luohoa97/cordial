@@ -270,8 +270,9 @@ fn erase_from(store: Store, dir: &Path, signed_in: bool) -> std::io::Result<()> 
 }
 
 /// How often the jar is written even with no change announced. The engine's
-/// `onSetCookie` callback has never been seen to fire, so relying on it would
-/// lose a session when the client is killed.
+/// `onSetCookie` fires on a signed-out start, and the jar is then saved at the
+/// next poll, but nobody has watched it fire for a sign-in, so relying on it
+/// could lose a session when the client is killed.
 const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Pull and write when something has changed, and periodically regardless.
@@ -297,6 +298,58 @@ pub fn flush_if_dirty() {
     };
     if due {
         flush("periodic");
+    }
+}
+
+/// The engine's jar for every host worth asking about, in the form the store
+/// holds, and how many hosts the engine had named. `native` is [`PULL`], not 0.
+/// Call on the looper thread, never from inside the engine's cookie callback.
+fn pull_all(native: usize) -> (Vec<(String, Jar)>, usize) {
+    let mut hosts: BTreeSet<String> = SEED_HOSTS.iter().map(|h| h.to_string()).collect();
+    let observed = if let Ok(set) = OBSERVED.lock() {
+        hosts.extend(set.iter().cloned());
+        set.len()
+    } else {
+        0
+    };
+
+    let mut records: Vec<(String, Jar)> = Vec::new();
+    for host in hosts {
+        // SAFETY: `native as *mut std::ffi::c_void` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+        match unsafe {
+            cordial_linker_sys::game_activity::cookies_for_domain(native as *mut std::ffi::c_void, SETTINGS, &host)
+        } {
+            // Converted on the way out, so a restore is a straight hand-over.
+            Ok(jar) if !jar.is_empty() => {
+                let settable = to_settable(&jar);
+                if !settable.is_empty() {
+                    records.push((host, Jar::from_stored(settable)));
+                }
+            }
+            Ok(_) => {}
+            // Hosts and sizes are safe to name and are the only way anyone
+            // diagnoses a jar that will not round-trip. The value never is.
+            Err(e) => tracing::warn!(target: "cookies", "[cookies] {host}: {e}"),
+        }
+    }
+    (records, observed)
+}
+
+/// What the engine holds now, or the store at `dir` while it holds nothing. For
+/// a web window: with the keyring asked for and locked or missing, nothing is
+/// ever saved, and reading the store opened every window signed out and as
+/// another device. Same threads as [`pull_all`].
+pub fn current(dir: &Path) -> Vec<(String, Jar)> {
+    let native = PULL.load(Ordering::Acquire);
+    let live = if native == 0 { Vec::new() } else { pull_all(native).0 };
+    live_or_stored(live, || load(dir))
+}
+
+fn live_or_stored(live: Vec<(String, Jar)>, stored: impl FnOnce() -> Vec<(String, Jar)>) -> Vec<(String, Jar)> {
+    if live.is_empty() {
+        stored()
+    } else {
+        live
     }
 }
 
@@ -328,33 +381,7 @@ pub fn flush(reason: &str) {
         }
     }
 
-    let mut hosts: BTreeSet<String> = SEED_HOSTS.iter().map(|h| h.to_string()).collect();
-    let observed = if let Ok(set) = OBSERVED.lock() {
-        hosts.extend(set.iter().cloned());
-        set.len()
-    } else {
-        0
-    };
-
-    let mut records: Vec<(String, Jar)> = Vec::new();
-    for host in hosts {
-        // SAFETY: `native as *mut std::ffi::c_void` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        match unsafe {
-            cordial_linker_sys::game_activity::cookies_for_domain(native as *mut std::ffi::c_void, SETTINGS, &host)
-        } {
-            // Converted on the way out, so a restore is a straight hand-over.
-            Ok(jar) if !jar.is_empty() => {
-                let settable = to_settable(&jar);
-                if !settable.is_empty() {
-                    records.push((host, Jar::from_stored(settable)));
-                }
-            }
-            Ok(_) => {}
-            // Hosts and sizes are safe to name and are the only way anyone
-            // diagnoses a jar that will not round-trip. The value never is.
-            Err(e) => tracing::warn!(target: "cookies", "[cookies] {host}: {e}"),
-        }
-    }
+    let (records, observed) = pull_all(native);
     if records.is_empty() {
         // Logged so that "the engine had nothing" can be told from "never asked",
         // but not on the periodic tick.
@@ -634,6 +661,16 @@ mod tests {
         let read = load(&dir);
         assert_eq!(read.len(), 1, "only the well-formed record survives");
         assert_eq!(read[0].0, "roblox.com");
+    }
+
+    #[test]
+    fn a_web_window_gets_the_engines_jar_although_nothing_was_saved() {
+        let jar = |v: &str| vec![("roblox.com".to_string(), Jar::from_stored(v.into()))];
+        let live = live_or_stored(jar("GuestData=new"), || panic!("the store must not be read"));
+        assert_eq!(live[0].1.expose(), "GuestData=new");
+        // Before the app bridge is up the engine answers nothing.
+        let stored = live_or_stored(Vec::new(), || jar("GuestData=saved"));
+        assert_eq!(stored[0].1.expose(), "GuestData=saved");
     }
 
     #[test]
