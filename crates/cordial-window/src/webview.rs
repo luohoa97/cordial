@@ -345,9 +345,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     if let Some(ua) = &request.user_agent {
         settings.set_user_agent(Some(ua));
     }
-    if console_log_enabled() {
-        settings.set_enable_write_console_messages_to_stdout(true);
-    }
+    install_console_log(&user_content);
 
     let view = webkit6::WebView::builder()
         .network_session(&network_session)
@@ -966,11 +964,53 @@ fn bridge_shim() -> String {
     )
 }
 
-/// `CORDIAL_WEBVIEW_CONSOLE_LOG=1`: write the page's console to stdout, for a
-/// button handler that throws (#40). Off by default because it can carry whatever
-/// the user was doing.
-fn console_log_enabled() -> bool {
-    std::env::var_os("CORDIAL_WEBVIEW_CONSOLE_LOG").is_some()
+/// `CORDIAL_WEBVIEW_CONSOLE_LOG=1`: log what every frame of the page writes to its
+/// console, the errors nothing caught, and what its own content policy refused
+/// (#40). Off by default because it can carry whatever the user was doing.
+///
+/// WebKit has a setting for this, and it prints nothing for a session kept in
+/// memory, which every window here has. So a script passes it on, which means
+/// the page's `console` functions are not WebKit's own while this is on: do not
+/// judge a security check by a run with it.
+fn install_console_log(user_content: &webkit6::UserContentManager) {
+    const HANDLER: &str = "cordialConsole";
+    const SCRIPT: &str = r#"(() => {
+  const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cordialConsole;
+  if (!handler) { return; }
+  const words = (value) => {
+    if (typeof value === "string") { return value; }
+    if (value instanceof Error) { return `${value} ${value.stack}`; }
+    return JSON.stringify(value) || String(value);
+  };
+  const tell = (kind, values) => {
+    try { handler.postMessage(`${kind} at ${location.host || location.protocol}: ${values.map(words).join(" ").slice(0, 4096)}`); }
+    catch (_) { /* never the reason the page breaks */ }
+  };
+  for (const kind of ["debug", "log", "info", "warn", "error"]) {
+    const original = console[kind];
+    console[kind] = function (...values) { tell(kind, values); return original.apply(this, values); };
+  }
+  addEventListener("error", (e) => tell("uncaught", [e.error || e.message]));
+  addEventListener("unhandledrejection", (e) => tell("unhandled rejection", [e.reason]));
+  document.addEventListener("securitypolicyviolation", (e) => tell("refused by the page's policy", [e.violatedDirective, e.blockedURI]));
+})()"#;
+    if std::env::var_os("CORDIAL_WEBVIEW_CONSOLE_LOG").is_none() {
+        return;
+    }
+    // Quoted, so that a page cannot write a line of its own into the log.
+    user_content.connect_script_message_received(Some(HANDLER), |_manager, value| {
+        tracing::info!(target: "webview", "page console (CORDIAL_WEBVIEW_CONSOLE_LOG=1): {:?}", value.to_str());
+    });
+    if !user_content.register_script_message_handler(HANDLER, None) {
+        tracing::warn!(target: "webview", "could not register the {HANDLER} diagnostic handler");
+    }
+    user_content.add_script(&webkit6::UserScript::new(
+        SCRIPT,
+        webkit6::UserContentInjectedFrames::AllFrames,
+        webkit6::UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    ));
 }
 
 /// `CORDIAL_WEBVIEW_PRESS_PROBE=1`: count the press events reaching the page, for
@@ -1724,10 +1764,8 @@ fn create_popup_view(
         if let Some(ua) = &user_agent {
             settings.set_user_agent(Some(ua));
         }
-        if console_log_enabled() {
-            settings.set_enable_write_console_messages_to_stdout(true);
-        }
     }
+    install_console_log(&user_content);
 
     wire_bridge_messages(&user_content, &view);
     install_navigation_policy(&view);

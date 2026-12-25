@@ -765,3 +765,10 @@ nothing is added to the page.
 Measured on WebKitGTK 2.54.6 against a local stand-in for the page, with a frame
 from another host: requests from the frame and `navigator.sendBeacon` are both
 seen. Not tried against a real check.
+
+`CORDIAL_WEBVIEW_CONSOLE_LOG=1` adds what the page itself complains about, as
+`page console` lines: its console in every frame, errors nothing caught, and what
+its content policy refused. Until 2026-12-25 the switch printed nothing: WebKit's
+setting for it is silent for a session kept in memory. It is the exception to
+"nothing is added to the page", since a script has to wrap the page's `console`,
+so use it to find an error and not to judge whether a check passes.
