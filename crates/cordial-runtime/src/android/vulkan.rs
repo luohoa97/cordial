@@ -721,6 +721,29 @@ fn report_present_result(rc: i32) {
     }
 }
 
+/// Log a `vkCreate*` call the driver refused, which the engine may not mention
+/// before it exits. The code is forwarded untouched.
+fn report_create_failure(function: &'static str, rc: i32) {
+    if let Some(n) = create_failure_due(function, rc) {
+        tracing::warn!(target: "vulkan", "{function} failed with VkResult {rc}, {n} so far");
+    }
+}
+
+/// How often this call has failed with this code, when that is worth a line: an
+/// engine retrying a swapchain can fail every frame. Counted per code so that a
+/// device loss is not hidden behind an earlier, different failure.
+fn create_failure_due(function: &'static str, rc: i32) -> Option<u64> {
+    static SEEN: std::sync::Mutex<std::collections::BTreeMap<(&str, i32), u64>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    if rc == VK_SUCCESS {
+        return None;
+    }
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let n = seen.entry((function, rc)).or_default();
+    *n += 1;
+    is_first_or_power_of_ten(*n).then_some(*n)
+}
+
 /// Whether a count is the first or a power of ten, the reporting cadence this
 /// file and `input::report_unregistered` share.
 fn is_first_or_power_of_ten(n: u64) -> bool {
@@ -792,6 +815,7 @@ extern "C" fn vk_create_device(
     let rc = f(physical_device, info, allocator, device_out);
     // Puts back anything cleared in the caller's own structures for the call.
     drop(stripped);
+    report_create_failure("vkCreateDevice", rc);
     if rc == VK_SUCCESS && !device_out.is_null() {
         // SAFETY: the driver just wrote the handle there.
         let device = unsafe { *device_out };
@@ -1114,6 +1138,7 @@ extern "C" fn vk_create_swapchain_khr(
         }
     }
     let rc = vk_create_swapchain_inner(device, create_info, allocator, swapchain_out);
+    report_create_failure("vkCreateSwapchainKHR", rc);
     #[cfg(feature = "vr")]
     if rc == VK_SUCCESS && replaced_mirror != 0 {
         vk_destroy_swapchain_khr(device, replaced_mirror, std::ptr::null());
@@ -2094,6 +2119,16 @@ mod tests {
         assert_eq!(normalize_acquire_result(VK_SUCCESS), VK_SUCCESS);
         assert_eq!(normalize_acquire_result(VK_ERROR_OUT_OF_DATE_KHR), VK_ERROR_OUT_OF_DATE_KHR);
         assert_eq!(normalize_acquire_result(VK_ERROR_INITIALIZATION_FAILED), VK_ERROR_INITIALIZATION_FAILED);
+    }
+
+    #[test]
+    fn a_create_failure_is_reported_at_powers_of_ten_for_each_code() {
+        // A name of its own, because the counts are the process's.
+        let due = |rc| create_failure_due("vkCreateTest", rc);
+        assert_eq!(due(VK_SUCCESS), None);
+        let said: Vec<u64> = (0..20).filter_map(|_| due(VK_ERROR_INITIALIZATION_FAILED)).collect();
+        assert_eq!(said, [1, 10]);
+        assert_eq!(due(-4), Some(1), "a new code is not hidden by the old one's count");
     }
 
     /// MAILBOX by default, for latency: FIFO made the cursor lag (ADR-044). The

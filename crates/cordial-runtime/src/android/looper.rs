@@ -774,6 +774,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     now,
                     super::frame_pacing::summary().as_deref(),
                     super::frame_pacing::take_hitches().as_deref(),
+                    memory_summary().as_deref(),
                 )
             );
             heartbeat_at = std::time::Instant::now();
@@ -1553,14 +1554,39 @@ fn xr_frames() -> u64 {
 /// pairs. The suffix is left out, not zeroed, until there are enough frames. The
 /// distribution covers the last 1024 frames; `hitches` covers all since the
 /// previous line.
-fn health_line(drawn: u64, secs: f64, total: u64, pacing: Option<&str>, hitches: Option<&str>) -> String {
+fn health_line(
+    drawn: u64,
+    secs: f64,
+    total: u64,
+    pacing: Option<&str>,
+    hitches: Option<&str>,
+    memory: Option<&str>,
+) -> String {
     format!(
-        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}{}",
+        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}{}{}",
         drawn as f64 / secs,
         if drawn == 0 { " -- nothing was drawn" } else { "" },
         pacing.map(|p| format!("; {p}")).unwrap_or_default(),
         hitches.map(|h| format!("; {h}")).unwrap_or_default(),
+        memory.map(|m| format!("; {m}")).unwrap_or_default(),
     )
+}
+
+/// This process's resident memory and what the machine has left. The kernel's
+/// out-of-memory killer sends SIGKILL, which no crash handler sees, so the last
+/// of these is the only hint a log can carry.
+fn memory_summary() -> Option<String> {
+    let mib = |path: &str, key| proc_mib(&std::fs::read_to_string(path).ok()?, key);
+    let rss = mib("/proc/self/status", "VmRSS:")?;
+    let avail = mib("/proc/meminfo", "MemAvailable:")?;
+    Some(format!("mem rss={rss}MiB avail={avail}MiB"))
+}
+
+/// One `Key:  123 kB` field, the shape `/proc/self/status` and `/proc/meminfo`
+/// share. Both are already in kB, so the page size does not come into it.
+fn proc_mib(text: &str, key: &str) -> Option<u64> {
+    let value = text.lines().find_map(|l| l.strip_prefix(key))?;
+    Some(value.trim().strip_suffix(" kB")?.parse::<u64>().ok()? / 1024)
 }
 
 /// Says when the engine's idle throttle engages and releases (#240). Scored on
@@ -1643,14 +1669,29 @@ mod tests {
     fn health_line_carries_the_frame_interval_distribution() {
         let pacing = "frames n=1024 p50=13.3ms p95=14.1ms p99=29.8ms max=51.2ms median_fps=75";
         let hitches = "hitches over50ms=3 over100ms=1 worst=212.0ms idle_gaps=0";
-        let line = health_line(1061, 31.0, 1061, Some(pacing), Some(hitches));
-        assert_eq!(line, format!("[cordial] health: 1061 presents in 31s (34.2/s), 1061 total; {pacing}; {hitches}"));
+        let mem = "mem rss=2140MiB avail=9120MiB";
+        let line = health_line(1061, 31.0, 1061, Some(pacing), Some(hitches), Some(mem));
+        assert_eq!(
+            line,
+            format!("[cordial] health: 1061 presents in 31s (34.2/s), 1061 total; {pacing}; {hitches}; {mem}")
+        );
         // Before 32 frames there is nothing to add, and the line stays as existing
         // readers know it.
         assert_eq!(
-            health_line(0, 30.0, 0, None, None),
+            health_line(0, 30.0, 0, None, None, None),
             "[cordial] health: 0 presents in 30s (0.0/s), 0 total -- nothing was drawn"
         );
+    }
+
+    #[test]
+    fn a_proc_field_is_read_in_mib_or_not_at_all() {
+        let status = "Name:\tMain\nVmHWM:\t 3000000 kB\nVmRSS:\t 2191360 kB\nThreads:\t90\n";
+        assert_eq!(proc_mib(status, "VmRSS:"), Some(2140));
+        assert_eq!(proc_mib("MemFree:  10 kB\nMemAvailable:    9338880 kB\n", "MemAvailable:"), Some(9120));
+        // Absent or misshapen is no figure, never a zero.
+        assert_eq!(proc_mib(status, "MemAvailable:"), None);
+        assert_eq!(proc_mib("VmRSS:\tlots kB\n", "VmRSS:"), None);
+        assert!(memory_summary().is_some_and(|m| !m.contains("=0MiB")));
     }
 
     #[test]
