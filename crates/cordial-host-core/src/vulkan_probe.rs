@@ -97,13 +97,15 @@ impl Device {
         }
     }
 
-    /// The driver version in the way its vendor writes it. NVIDIA packs
-    /// 10.8.8.6 bits (the number the driver's own installer prints); every
-    /// other vendor here uses Vulkan's own 7.10.12 encoding, which is what
-    /// Mesa reports.
+    /// The driver version in the way its driver writes it. NVIDIA's own packs
+    /// 10.8.8.6 bits (the number its installer prints). Every other one here
+    /// uses Vulkan's 7.10.12 encoding, Mesa included, so Mesa's drivers for an
+    /// NVIDIA card (NVK, or Venus in a virtual machine) are told apart by
+    /// name. A driver that gave no name is taken to be NVIDIA's.
     pub fn driver_version_text(&self) -> String {
         let v = self.driver_version;
-        if self.vendor_id == 0x10de {
+        let nvidias_own = self.driver_name.as_deref().is_none_or(|name| name == "NVIDIA");
+        if self.vendor_id == 0x10de && nvidias_own {
             crate::nvidia::DriverVersion::from_packed(v).text()
         } else {
             format!("{}.{}.{}", v >> 22, (v >> 12) & 0x3ff, v & 0xfff)
@@ -592,6 +594,9 @@ mod tests {
         assert_eq!(no_patch.driver_version_text(), "550.120");
         let mesa = Device { vendor_id: 0x1002, driver_version: (25 << 22) | (1 << 12) | 3, ..nvidia() };
         assert_eq!(mesa.driver_version_text(), "25.1.3");
+        let nvk = Device { driver_name: Some("NVK".into()), driver_version: mesa.driver_version, ..nvidia() };
+        assert_eq!(nvk.driver_version_text(), "25.1.3");
+        assert_eq!(Device { driver_name: None, ..nvidia() }.driver_version_text(), "555.58.02");
         assert_eq!(nvidia().api_version_text(), "1.3.277");
     }
 
