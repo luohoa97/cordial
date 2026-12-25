@@ -62,6 +62,7 @@ You cannot withdraw or update a notification. Cordial picks the portal id (`cord
 | `small_text` | string | no | Hover text. Left out under 2 characters. |
 | `place_id` | integer | no | The experience being played. Cordial turns it into buttons. |
 | `job_id` | string | no | The server instance, a UUID. Needed for a "Join server" button. |
+| `cordial_button` | boolean | no | `false` leaves out Cordial's own button. Default `true`. |
 | `cordial` | any | no | Accepted and ignored, so the [`game.presence`](events.md#core-events) payload can be passed straight back |
 
 Returns `null`. Cordial assembles Discord's `timestamps` and `assets` sub-objects itself from the flat fields. A key that nothing has resolved renders as no picture. A plugin cannot set a button link: Cordial builds `roblox://experiences/start?placeId=…&gameInstanceId=…` itself, offers the join button only when a `job_id` is present, and falls back to the game page.

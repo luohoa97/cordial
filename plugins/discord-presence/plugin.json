@@ -44,7 +44,14 @@
     {
       "key": "game_button",
       "title": "Button for the game",
-      "description": "\"Join server\" or \"See game page\" under your status. \"Cordial on GitHub\" is always there. Applies from the next launch.",
+      "description": "\"Join server\" or \"See game page\" under your status. Applies from the next launch.",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "cordial_button",
+      "title": "Cordial on GitHub button",
+      "description": "A link to Cordial's page under your status. Applies from the next launch.",
       "type": "bool",
       "default": true
     }

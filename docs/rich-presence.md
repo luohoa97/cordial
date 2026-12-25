@@ -33,7 +33,8 @@ Open the gear on **Discord Presence** in **Settings → Plugins**. A change appl
 | **First line** | The line Cordial writes first: the experience name | Blank: Cordial's |
 | **Second line** | The line under it: `by <creator>` | Blank: Cordial's |
 | **Small picture tooltip** | The hover text `Roblox`, on a small picture a game sets without its own | Blank: Cordial's |
-| **Button for the game** | Off removes **Join server** / **See game page**. **Cordial on GitHub** stays | On |
+| **Button for the game** | Off removes **Join server** / **See game page** | On |
+| **Cordial on GitHub button** | Off removes **Cordial on GitHub** | On |
 
 In the two lines and the tooltip, `{experience}` is the experience name and `{creator}` is who made it. For example, **First line** `Playing {experience}` and **Second line** `made by {creator}`.
 

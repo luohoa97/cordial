@@ -342,7 +342,7 @@ fn templates_replace_cordials_own_lines_and_nothing_a_game_said() {
 }
 
 #[test]
-fn switching_the_game_button_off_withholds_what_the_broker_builds_it_from() {
+fn each_button_switch_removes_its_own_button_only() {
     if std::process::Command::new("deno").arg("--version").output().is_err() {
         eprintln!("skipping: deno is not installed");
         return;
@@ -351,4 +351,9 @@ fn switching_the_game_button_off_withholds_what_the_broker_builds_it_from() {
     let sent = presences("button", serde_json::json!({"game_button": false}), &games);
     assert!(sent[0].get("place_id").is_none() && sent[0].get("job_id").is_none(), "got: {}", sent[0]);
     assert_eq!(sent[0]["details"], "Obby");
+    assert!(sent[0].get("cordial_button").is_none(), "one switch must not move the other: {}", sent[0]);
+
+    let sent = presences("cordial-button", serde_json::json!({"cordial_button": false}), &games);
+    assert_eq!(sent[0]["cordial_button"], false);
+    assert_eq!(sent[0]["place_id"], 7);
 }
