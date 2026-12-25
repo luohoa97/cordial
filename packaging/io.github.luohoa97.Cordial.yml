@@ -226,7 +226,9 @@ finish-args:
   - --talk-name=org.freedesktop.secrets
   # Feral GameMode. Absent, it was ServiceUnknown and the runtime carried on
   # without it, which is the honest behaviour and also a silently missing
-  # feature. `ClientCount` answers with the grant.
+  # feature. `ClientCount` answers with the grant. The client registers through
+  # the desktop portal, which needs no grant; this one serves the launcher's
+  # check and Cordial (rosemary)'s direct fallback.
   - --talk-name=com.feralinteractive.GameMode
   # **Nothing for accessibility, on purpose.** Flatpak gives every application
   # a filtered accessibility bus and its address in `AT_SPI_BUS_ADDRESS`, which
