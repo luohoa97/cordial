@@ -747,9 +747,9 @@ pub fn apk_asset_names() -> Result<BTreeSet<String>, String> {
     let zip = manager.archive().ok_or_else(|| format!("cannot read {}", manager.apk.display()))?;
     Ok(zip
         .file_names()
-        .filter_map(|n| n.strip_prefix("assets/"))
+        .flatten()
+        .filter_map(|n| n.strip_prefix("assets/").map(str::to_string))
         .filter(|n| !n.is_empty() && !n.ends_with('/'))
-        .map(str::to_string)
         .collect())
 }
 
@@ -1041,13 +1041,16 @@ impl AssetDir {
 /// `AssetDir` is. Subdirectories are skipped, as `AAssetDir_getNextFileName`
 /// does. `dir` may have surrounding slashes, and "" is the root. Overlays are not
 /// consulted: they replace files and are not known to add any.
-fn list_dir<'a>(entries: impl Iterator<Item = &'a str>, dir: &str) -> Vec<String> {
+fn list_dir<'a>(
+    entries: impl Iterator<Item = zip::result::ZipResult<std::borrow::Cow<'a, str>>>,
+    dir: &str,
+) -> Vec<String> {
     let dir = dir.trim_matches('/');
     let prefix = if dir.is_empty() { "assets/".to_string() } else { format!("assets/{dir}/") };
     let mut names: Vec<String> = entries
-        .filter_map(|e| e.strip_prefix(&prefix))
+        .flatten()
+        .filter_map(|e| e.strip_prefix(&prefix).map(str::to_string))
         .filter(|rest| !rest.is_empty() && !rest.contains('/'))
-        .map(str::to_string)
         .collect();
     names.sort();
     names.dedup();
@@ -1184,8 +1187,8 @@ mod overlay_tests {
         use std::io::Write;
         let mut out = std::io::Cursor::new(Vec::new());
         let mut w = zip::ZipWriter::new(&mut out);
-        let opts: zip::write::FileOptions<'_, ()> =
-            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let opts: zip::write::SimpleFileOptions =
+            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         for (name, bytes) in entries {
             w.start_file(*name, opts).unwrap();
             w.write_all(bytes).unwrap();

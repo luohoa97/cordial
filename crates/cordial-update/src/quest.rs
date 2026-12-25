@@ -190,10 +190,14 @@ fn libraries_in(apk_path: &Path) -> Result<Vec<String>, Refused> {
     let archive = zip::ZipArchive::new(std::io::BufReader::new(file))
         .map_err(|e| apk::Refusal::NotAZip { path: apk_path.display().to_string(), why: e.to_string() })?;
     let prefix = format!("lib/{ABI}/");
-    Ok(archive
+    let names = archive
         .file_names()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| apk::Refusal::NotAZip { path: apk_path.display().to_string(), why: e.to_string() })?;
+    Ok(names
+        .into_iter()
         .filter(|n| n.strip_prefix(&prefix).is_some_and(|leaf| leaf.ends_with(".so") && !leaf.contains('/')))
-        .map(str::to_string)
+        .map(|n| n.into_owned())
         .collect())
 }
 
