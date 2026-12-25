@@ -21,7 +21,11 @@ use std::path::{Path, PathBuf};
 /// loudly rather than be followed.
 const EXECUTABLE: &str = "Contents/MacOS/RobloxPlayer";
 const APP_NAME: &str = "RobloxPlayer.app";
+/// Roblox's own updater, relative to the bundle.
+const UPDATER: &str = "Contents/MacOS/RobloxPlayerInstaller.app";
 const MARKER: &str = "verified";
+/// Beside [`MARKER`] in a build an automatic update downloaded.
+const AUTOMATIC: &str = "automatic";
 const CPU_X86_64: u32 = 0x0100_0007;
 const CPU_ARM64: u32 = 0x0100_000c;
 
@@ -108,6 +112,37 @@ pub fn remove(root: &Path, upload: &str) -> std::io::Result<()> {
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a kept macOS build"))?;
     let _unused = claim_unused(&dir)?;
     std::fs::remove_dir_all(dir)
+}
+
+/// Takes Roblox's own updater out of the kept bundle `app`, so that Cordial is
+/// the only thing that updates it. With it there, an old client downloads the
+/// new build into the profile, and the next start hands over to the updater and
+/// exits. Without it the client logs "Updater not found. Skipping update" and
+/// plays. Not part of what [`verify_app`] checks.
+pub fn remove_updater(app: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(app.join(UPDATER)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Files `upload` as downloaded by an automatic update, then removes older
+/// builds that were too, at about 300 MB each. Keeps the newest, the pinned, any
+/// a client is running and one spare, as [`crate::store`] does for Android. A
+/// build somebody downloaded by hand is never removed: Roblox no longer serves
+/// it, so this may be the only copy.
+pub fn filed_automatically(root: &Path, upload: &str, pinned: Option<&str>) {
+    if let Err(e) = std::fs::write(root.join(upload).join(AUTOMATIC), "") {
+        tracing::warn!(target: "update", "could not mark {upload} as an automatic download: {e}");
+    }
+    let kept = kept(root);
+    let old = &kept[..kept.len().saturating_sub(2)];
+    for upload in old.iter().filter(|k| Some(k.as_str()) != pinned && root.join(k).join(AUTOMATIC).is_file()) {
+        match remove(root, upload) {
+            Ok(()) => tracing::info!(target: "update", "removed the old macOS build {upload}"),
+            Err(e) => tracing::info!(target: "update", "the old macOS build {upload} stays: {e}"),
+        }
+    }
 }
 
 /// Every upload key kept under `root`, newest filed last. Lists only builds with

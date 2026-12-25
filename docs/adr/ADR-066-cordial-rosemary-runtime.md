@@ -59,6 +59,26 @@ uses even when `$USER` differs; any other leaves two homes. A client seeded this
 way into an existing prefix, on a real account, reached Home signed in and
 joined two games.
 
+**Amended 2026-12-24: Cordial updates the macOS client, and Roblox's own updater
+is taken out.** The bundle carries `RobloxPlayerInstaller.app`. An old client uses it
+to download the new build into the prefix while you play, and the next start hands
+over to it and exits 0. The installer then puts `Roblox.app` beside the kept build
+and starts that as a new process. `cordial-rosemary` took the exit for the end of
+the game and `sweep` killed the installer half way, so the update stayed pending and
+every later start quit within two seconds, with a newer build as well.
+
+- Not sweeping is no fix: the client left running is one Cordial has neither
+  verified nor started, in the build store every profile shares.
+- So the launcher removes the updater from the kept bundle, and the client logs
+  "Updater not found. Skipping update". `cordial-rosemary` clears an update already
+  waiting in the prefix, which alone still makes the client quit.
+- Nothing else would then fetch a new build, so the launcher checks at launch under
+  the Auto update settings. Builds it downloaded are pruned as Android's are (newest,
+  pinned, running and one spare stay). One downloaded by hand never is, since Roblox
+  no longer serves it.
+- **INFERRED:** what the client does without its updater when Roblox forces an
+  update (`forceInstall`). None was being forced when this was measured.
+
 ## Licences and what was read
 
 - Rosemary is GPL-3.0-only, and Cordial is GPL-3.0-or-later. A separate

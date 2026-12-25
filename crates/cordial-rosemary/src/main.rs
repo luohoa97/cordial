@@ -4,8 +4,9 @@
 
 use cordial_rosemary::history::History;
 use cordial_rosemary::{
-    acceptable_join_url, appimage_environment, find_rosemary, flatpak_library_path, launch_target, managed_appimage,
-    managed_root, run_arguments, run_environment, sweep, Rosemary, FLATPAK_LD_CONF, ROSEMARY_ENV,
+    acceptable_join_url, appimage_environment, find_rosemary, flatpak_library_path, forget_staged_update,
+    launch_target, managed_appimage, managed_root, run_arguments, run_environment, sweep, Rosemary, FLATPAK_LD_CONF,
+    ROSEMARY_ENV,
 };
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -75,6 +76,7 @@ fn main() {
         Err(e) => fail(4, &format!("could not listen in {}: {e}", dir.display())),
     };
 
+    forget_staged_update(&prefix);
     let mut command = Command::new(launch_target(&rosemary, &|p| p.exists()));
     command.args(run_arguments(&app, join_url.as_deref()));
     pipe_output(&mut command);

@@ -201,3 +201,37 @@ fn a_build_started_during_its_repair_download_stays_listed() {
     drop(held);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn robloxs_own_updater_goes_and_the_client_stays() {
+    let root = scratch("updater");
+    fake_kept(&root, UPLOAD);
+    let app = installed_app(&root, UPLOAD).unwrap();
+    std::fs::create_dir_all(app.join(UPDATER).join("Contents")).unwrap();
+    remove_updater(&app).unwrap();
+    assert!(!app.join(UPDATER).exists());
+    assert_eq!(installed_app(&root, UPLOAD), Some(app.clone()));
+    remove_updater(&app).expect("already gone is not an error");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn automatic_builds_are_pruned_but_never_the_pin_a_running_one_or_one_fetched_by_hand() {
+    let root = scratch("prune");
+    let file = |upload: &str, pinned| {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        fake_kept(&root, upload);
+        filed_automatically(&root, upload, pinned);
+    };
+    fake_kept(&root, "version-f0");
+    file("version-e1", None);
+    let running = hold_in_use(&installed_app(&root, "version-e1").unwrap()).unwrap();
+    file("version-d2", None);
+    file("version-c3", None);
+    file("version-b4", Some("version-d2"));
+    assert_eq!(kept(&root), ["version-f0", "version-e1", "version-d2", "version-c3", "version-b4"]);
+    release(running);
+    file("version-a5", None);
+    assert_eq!(kept(&root), ["version-f0", "version-b4", "version-a5"]);
+    let _ = std::fs::remove_dir_all(root);
+}

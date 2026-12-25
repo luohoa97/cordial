@@ -604,6 +604,9 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     // Before staging, which reads the build too.
     let in_use = cordial_update::mac::install::hold_in_use(app)
         .map_err(|e| format!("Could not use the macOS build at {}: {e}", app.display()))?;
+    if let Err(e) = cordial_update::mac::install::remove_updater(app) {
+        tracing::warn!(target: "launch", "Roblox's own updater stays in {}: {e}", app.display());
+    }
     let staged = stage_client_files(app, &profile_dir);
     let app = staged.as_path();
 
