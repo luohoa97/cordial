@@ -196,8 +196,9 @@ asked not to do.
 
 **Resolved on Wayland (PR #144).** The canvas is rendered at the output's scale,
 fractional ones included, and the engine is told the matching density, with no
-environment variables. X11 has no output scale to follow and still starts at
-720p and density 1.0. See `docs/analysis/log-platform.md`, "Superseded 2026-11-08".
+environment variables. See `docs/analysis/log-platform.md`, "Superseded 2026-11-08".
+This used to add that X11 has no scale to follow. It has one per desktop, `Xft.dpi`,
+and the X11 window and density follow it since 2026-12-24.
 
 ## Summary for the maintainer
 
