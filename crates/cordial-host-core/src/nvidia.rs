@@ -100,6 +100,57 @@ pub fn driver_advisory(major: u32) -> Option<&'static str> {
     }
 }
 
+/// Whether this driver crashes compiling shaders that use `RelaxedPrecision`.
+///
+/// The Tegra X1 driver of the Nintendo Switch, 32.7.x, dereferences null on a
+/// GLSL `Pow` whose base is an arithmetic result with that decoration: 29 of
+/// the 1837 shaders in Roblox 2.749 (issue #485). Measured with NVIDIA's own
+/// compiler under qemu; `INFERRED` that it lets a Switch play. The whole 32
+/// series is gated, though only 32.7.4 and 32.7.6 were tested.
+pub fn relaxed_precision_crashes(g: &Gate) -> bool {
+    g.nvidia() && g.driver.major == 32
+}
+
+/// `code` without its `RelaxedPrecision` decorations, and how many there were.
+/// The decoration only permits lower precision, so removing it is always valid.
+///
+/// `None` when there is nothing to remove, or when this is not SPIR-V this can
+/// walk to its end: the driver then gets the engine's own bytes.
+pub fn strip_relaxed_precision(code: &[u32]) -> Option<(Vec<u32>, usize)> {
+    const MAGIC: u32 = 0x0723_0203;
+    const HEADER_WORDS: usize = 5;
+    const OP_DECORATE: u32 = 71;
+    const OP_MEMBER_DECORATE: u32 = 72;
+    const RELAXED_PRECISION: u32 = 0;
+
+    if code.len() < HEADER_WORDS || code[0] != MAGIC {
+        return None;
+    }
+    let (header, mut rest) = code.split_at(HEADER_WORDS);
+    let mut out = Vec::with_capacity(code.len());
+    out.extend_from_slice(header);
+    let mut removed = 0;
+    while let Some(&first) = rest.first() {
+        let words = (first >> 16) as usize;
+        if words == 0 || words > rest.len() {
+            return None;
+        }
+        let (op, tail) = rest.split_at(words);
+        rest = tail;
+        let decoration = match first & 0xffff {
+            OP_DECORATE => op.get(2),
+            OP_MEMBER_DECORATE => op.get(3),
+            _ => None,
+        };
+        if decoration == Some(&RELAXED_PRECISION) {
+            removed += 1;
+        } else {
+            out.extend_from_slice(op);
+        }
+    }
+    (removed > 0).then_some((out, removed))
+}
+
 // ----------------------------------------------------------------- the gate
 
 /// What the override asked for: a vendor id to gate as, and optionally a driver
@@ -515,6 +566,37 @@ mod tests {
         for major in [470, 525, 545, 555, 560, 565, 570, 575, 580, 590, 595, 610] {
             assert!(driver_advisory(major).is_none(), "{major} has no reports behind it");
         }
+    }
+
+    #[test]
+    fn only_nvidias_32_series_has_relaxed_precision_removed() {
+        let at = |vendor, major| relaxed_precision_crashes(&gate(vendor, pack(major, 7, 4), None));
+        assert!(at(VENDOR_ID, 32));
+        assert!(!at(VENDOR_ID, 580));
+        assert!(!at(0x1002, 32), "the same number from another vendor means nothing");
+    }
+
+    #[test]
+    fn relaxed_precision_is_removed_and_nothing_else_is() {
+        const HEADER: [u32; 5] = [0x0723_0203, 0x0001_0000, 0, 9, 0];
+        let module = |ops: &[&[u32]]| [&HEADER[..], &ops.concat()].concat();
+        let relaxed: &[u32] = &[3 << 16 | 71, 4, 0];
+        let member_relaxed: &[u32] = &[4 << 16 | 72, 4, 1, 0];
+        // `Location 0` and `Offset 0`: a zero operand that is not the decoration.
+        let location: &[u32] = &[4 << 16 | 71, 4, 30, 0];
+        let offset: &[u32] = &[5 << 16 | 72, 4, 0, 35, 0];
+        // Another instruction whose third word is 0, like the decoration's.
+        let constant: &[u32] = &[4 << 16 | 43, 2, 0, 0];
+
+        assert_eq!(
+            strip_relaxed_precision(&module(&[relaxed, location, member_relaxed, offset, relaxed, constant])),
+            Some((module(&[location, offset, constant]), 3))
+        );
+        assert_eq!(strip_relaxed_precision(&module(&[location, constant])), None, "nothing to remove");
+        assert_eq!(strip_relaxed_precision(&module(&[relaxed, &[0]])), None, "a zero length never advances");
+        assert_eq!(strip_relaxed_precision(&module(&[relaxed, &[9 << 16 | 71, 4]])), None, "runs past the end");
+        assert_eq!(strip_relaxed_precision(&[3 << 16 | 71, 4, 0, 0, 0, 0]), None, "not SPIR-V");
+        assert_eq!(strip_relaxed_precision(&HEADER[..3]), None);
     }
 
     #[test]
