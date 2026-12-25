@@ -567,6 +567,7 @@ def record(args):
         lines = read_recording(args.label)
         if any(line["kind"] == "signed in" for line in lines):
             os.unlink(out)
+            keep = False  # The client saved that session in the box.
             sys.exit("a signed-in session turned up, so the run was stopped and the recording deleted")
         requests = sum(line["kind"] == "request" for line in lines)
         if status or not requests or proxy.poll() is not None:
