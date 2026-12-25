@@ -1,5 +1,5 @@
-//! The sleigh over Frostbite's logo, with the player's character in it.
-//! Rendered beforehand by `tools/sleigh/render.sh` in two layers, so the front
+//! The snow on Frostbite's logo, and the sleigh over it with the player's character.
+//! Rendered beforehand by `tools/sleigh/render.sh`, the sleigh in two layers, so the front
 //! one hides the character's legs; the character is a [`character::View`] in
 //! 3D, or Roblox's picture of the player. The art is Cordial's own: nothing of
 //! Roblox's is shipped.
@@ -25,8 +25,14 @@ const SLOT: [f32; 4] = [0.5692, 0.0437, 0.4319, 0.8908];
 /// reindeer are ahead of the logo, and the rider is on its lower right.
 const ON_LOGO: [f32; 3] = [-0.09, 0.515, 0.93];
 
+/// The snow lying on the logo with its shadow, and where that is on it: the canvas in
+/// `tools/sleigh/snow.py`.
+const SNOW: &[u8] = include_bytes!("sleigh/snow.png");
+const SNOW_ON_LOGO: [f32; 4] = [30.0 / 1080.0, -56.0 / 1080.0, 1040.0 / 1080.0, 860.0 / 1080.0];
+
 pub struct Sleigh {
     layers: [gdk::Texture; 3],
+    snow: gdk::Texture,
     /// Roblox's picture of the player. The sleigh is empty until there is one.
     pub rider: Option<gdk::Texture>,
 }
@@ -34,7 +40,13 @@ pub struct Sleigh {
 impl Sleigh {
     pub fn new() -> Result<Sleigh, glib::Error> {
         let [back, shade, front] = LAYERS.map(|png| gdk::Texture::from_bytes(&glib::Bytes::from_static(png)));
-        Ok(Sleigh { layers: [back?, shade?, front?], rider: None })
+        let snow = gdk::Texture::from_bytes(&glib::Bytes::from_static(SNOW))?;
+        Ok(Sleigh { layers: [back?, shade?, front?], snow, rider: None })
+    }
+
+    /// On the logo, under the sleigh.
+    pub fn draw_snow(&self, snapshot: &gtk::Snapshot, logo: &graphene::Rect) {
+        snapshot.append_scaled_texture(&self.snow, gsk::ScalingFilter::Trilinear, &within(logo, SNOW_ON_LOGO));
     }
 
     /// What is behind the character, and the flat one unless it is there in 3D.
@@ -76,9 +88,12 @@ mod tests {
 
     #[test]
     fn the_layers_are_pictures_of_one_shape() {
-        for layer in Sleigh::new().unwrap().layers {
+        let Sleigh { layers, snow, .. } = Sleigh::new().unwrap();
+        for layer in layers {
             assert_eq!(layer.height() as f32 / layer.width() as f32, SHAPE);
         }
+        let [_, _, across, down] = SNOW_ON_LOGO;
+        assert!((snow.height() as f32 / snow.width() as f32 - down / across).abs() < 1e-6);
         // The one the character in 3D is drawn for.
         let [_, _, width, height] = character::SLEIGH;
         assert_eq!((height / width) as f32, SHAPE);
