@@ -1391,3 +1391,42 @@ fn the_waiting_message_does_not_send_anyone_to_restart() {
     assert!(!lines[0].contains("then restart"), "{}", lines[0]);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The handshake was written on the caller's thread, and the caller is client
+/// start-up: a settings document bigger than the pipe's buffer froze it until
+/// the plugin read its stdin, which this one never does.
+#[test]
+fn a_plugin_that_does_not_read_stdin_does_not_hold_up_its_own_start() {
+    if std::process::Command::new("deno").arg("--version").output().is_err() {
+        eprintln!("skipping: deno is not installed");
+        return;
+    }
+    fake();
+    let (root, _, user, profile) = reconcile_fixture("deaf-start", &["deaf"]);
+    std::fs::write(user.join("deaf/main.ts"), "setInterval(() => {}, 1000);\n").unwrap();
+    let store = Store::new(&profile);
+    store.write("deaf", &serde_json::json!({ "big": "x".repeat(200_000) })).unwrap();
+    let plugin = manifest::discover(&user).remove(0);
+    let shared = Shared::new();
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (_killed, until_killed) = std::sync::mpsc::channel::<()>();
+    let (in_thread, granted) = (shared.clone(), caps(&["log", "settings.read"]));
+    let (grants_path, health_path) = (grants::path_in(&profile), cordial_plugins::health::path_in(&profile));
+    std::thread::spawn(move || {
+        spawn_one(&plugin, granted.clone(), granted, false, &grants_path, &health_path, &store, &in_thread);
+        let _ = tx.send(());
+        // `--die-with-parent` means the thread that spawned: ending here killed the outer `bwrap`
+        // too early and left the plugin running. Cordial's own spawning threads do not end.
+        let _ = until_killed.recv();
+    });
+    let returned = rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+
+    // Killing it is also what frees a start still blocked on the pipe.
+    let pid = shared.running.lock().unwrap().get("deaf").map(|r| r.pid);
+    if let Some(pid) = pid {
+        kill_process_group(pid);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(returned, "spawn_one was still writing the handshake after 5s");
+}
