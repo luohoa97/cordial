@@ -261,6 +261,28 @@ member, and not when it is called.
 `native/quote_interface_test.cpp` runs during the build and fails it if the
 message stops arriving.
 
+## 0010, libjnivm: keep each thread's JNIEnv and its function table
+
+Against `third_party/libjnivm`, applied after 0009 by the same call. A crash
+fix.
+
+On Android the JNI function table is one static object, and a new thread never
+inherits an old `JNIEnv`. libjnivm puts a table inside each `ENV`, keys the
+`ENV`s by `pthread_t`, which glibc recycles, and freed them on
+`DetachCurrentThread`. The engine saves `env->functions`, points it at a
+thread-local table of its own and calls through the saved pointer. Its
+`GetEnv` is never answered `JNI_EDETACHED` here, so it does not detach, and a
+new thread with a dead thread's `pthread_t` found that `ENV` still pointing
+into the dead thread's table.
+
+The patch keeps every `ENV` (detach releases its local references only) and, on
+a thread's first attach, points `env->functions` back at the `ENV`'s own table.
+
+`native/jnivm_env_test.cpp` runs during the build and fails it on either route.
+`INFERRED`: that this is the cause of the aarch64 `RtcWorkerThread` crash in
+`RegisterNatives` after a teleport with voice chat, which has not been
+reproduced.
+
 ## 0003, for timing
 
 `CORDIAL_TIME_CTORS=1` on the native path splits `dlopen`'s time into linking and

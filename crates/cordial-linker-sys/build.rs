@@ -27,14 +27,15 @@ fn main() {
     );
 
     // 0009 lets libjnivm say which Java member it did not have without its
-    // trace, which is too slow for a build anybody plays.
+    // trace, which is too slow for a build anybody plays. 0010 keeps each
+    // thread's JNIEnv table usable as long as the engine holds a pointer to it.
     let jnivm = linker.with_file_name("libjnivm");
     patched_overlay(
         &root.join("third_party/libjnivm"),
         "",
         &jnivm,
         &root.join("patches"),
-        &["0009-libjnivm-say-what-was-not-found"],
+        &["0009-libjnivm-say-what-was-not-found", "0010-libjnivm-keep-envs"],
     );
 
     // Fedora 44's aarch64 kernel headers use `__u128` and bionic's `linux/types.h`

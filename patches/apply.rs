@@ -1,7 +1,7 @@
 // Builds a patched view of a submodule for the compiler, leaving the
 // submodule itself untouched. `include!`d by crates/cordial-linker-sys/build.rs
-// (0005 and 0006, on mcpelauncher-linker's nested bionic, and 0009, on
-// libjnivm) and
+// (0005 and 0006, on mcpelauncher-linker's nested bionic, and 0009 and 0010,
+// on libjnivm) and
 // crates/cordial-guest/build.rs (0007 and 0008, on dynarmic), so every route
 // that runs `cargo build` -- a checkout, `just`, CI, the Flatpak, the
 // AppImage, the AUR, rpm, deb and Nix builds -- compiles the same loader and

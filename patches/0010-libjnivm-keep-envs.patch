@@ -1,0 +1,65 @@
+diff --git a/include/jnivm/env.h b/include/jnivm/env.h
+index 5505207..869fff3 100644
+--- a/include/jnivm/env.h
++++ b/include/jnivm/env.h
+@@ -37,6 +37,8 @@ namespace jnivm {
+ 
+         VM* GetVM();
+         JNIEnv* GetJNIEnv();
++        // Points env->functions back at this ENV's own table.
++        void ResetFunctions() { env.functions = &ninterface; }
+         static ENV* FromJNIEnv(JNIEnv * env);
+     };
+ }
+diff --git a/src/jnivm/vm.cpp b/src/jnivm/vm.cpp
+index b27b9d2..004ec5e 100644
+--- a/src/jnivm/vm.cpp
++++ b/src/jnivm/vm.cpp
+@@ -15,6 +15,11 @@
+ 
+ using namespace jnivm;
+ 
++#ifdef EnableJNIVMGC
++// The ENV this OS thread has attached to; null on a new thread.
++static thread_local ENV *attached_env;
++#endif
++
+ jint GetVersion(JNIEnv *) {
+ 	return JNI_VERSION_1_6;
+ };
+@@ -473,6 +478,14 @@ jnivm::VM::VM(bool skipInit, bool ReturnNull) : ninterface(ReturnNull ? GetNativ
+ 				if(!nenv) {
+ 					nenv = nvm.CreateEnv();
+ 				}
++				// pthread_t values are recycled, so a new thread can find a dead
++				// thread's ENV, with env->functions still pointing at a table that
++				// thread installed. Only on the first attach: a table this thread
++				// installed has to stay.
++				if(attached_env != nenv.get()) {
++					nenv->ResetFunctions();
++					attached_env = nenv.get();
++				}
+ 				if(penv) {
+ 					*penv = nenv->GetJNIEnv();
+ 				}
+@@ -488,11 +501,17 @@ jnivm::VM::VM(bool skipInit, bool ReturnNull) : ninterface(ReturnNull ? GetNativ
+ #ifdef EnableJNIVMGC
+ 				auto&& nvm = *VM::FromJavaVM(vm);
+ 				std::lock_guard<std::mutex> lock(nvm.mtx);
+-				auto fe = nvm.jnienvs.end();
+ 				auto f = nvm.jnienvs.find(pthread_self());
+-				if(f != fe) {
+-					nvm.jnienvs.erase(f);
++				// Release the references but keep the ENV: a caller may have saved
++				// env->functions, which points into it, and ART's table is never
++				// freed. The entry is null if only VM::GetEnv ever touched it.
++				if(f != nvm.jnienvs.end() && f->second) {
++					f->second->localframe.clear();
++					f->second->localframe.emplace_front();
++					f->second->freeframes.clear();
++					f->second->current_exception = nullptr;
+ 				}
++				attached_env = nullptr;
+ #endif
+ 				return JNI_OK;
+ 			},
