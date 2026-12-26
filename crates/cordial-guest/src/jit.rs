@@ -824,24 +824,23 @@ extern "C" fn on_fallback(user: *mut c_void, jit: *mut CgJit, pc: u64, count: u6
     // SAFETY: as in on_svc.
     let jb = unsafe { &*(user as *const JitBox) };
     let _out = InCallback::new(jb);
-    if count == 1 {
-        // SAFETY: the guest's instruction at pc, which the translator just
-        // fetched.
-        let insn = unsafe { (pc as *const u32).read() };
-        // mrs xT, cntvct_el0
-        if insn & 0xffff_ffe0 == 0xd53b_e040 {
-            let rt = insn & 31;
-            // SAFETY: inside this Jit's own callback; the fallback ends the
-            // block, so the dispatcher resumes from the PC set here.
-            unsafe {
-                if rt != 31 {
-                    cg_jit_set_x(jit, rt, cntvct());
-                }
-                cg_jit_set_pc(jit, pc + 4);
+    // Only the first of `count`: the ones after it come back as their own fallback.
+    // SAFETY: the guest's instruction at pc, which the translator just
+    // fetched.
+    let insn = unsafe { (pc as *const u32).read() };
+    // mrs xT, cntvct_el0
+    if insn & 0xffff_ffe0 == 0xd53b_e040 {
+        let rt = insn & 31;
+        // SAFETY: inside this Jit's own callback; the fallback ends the
+        // block, so the dispatcher resumes from the PC set here.
+        unsafe {
+            if rt != 31 {
+                cg_jit_set_x(jit, rt, cntvct());
             }
-            jb.rt.stats.emulated.fetch_add(1, Ordering::Relaxed);
-            return;
+            cg_jit_set_pc(jit, pc + 4);
         }
+        jb.rt.stats.emulated.fetch_add(1, Ordering::Relaxed);
+        return;
     }
     jb.fault(Fault::InterpreterFallback { pc, count });
 }

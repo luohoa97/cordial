@@ -13,7 +13,8 @@
 //! an acquire semaphore would put the presentation engine's wait on the XR queue
 //! and a slow compositor would stall the headset. Instead the next window image
 //! is acquired a frame ahead with a fence, and a frame is skipped unless that
-//! fence has signalled and the image's last blit is done.
+//! fence has signalled and the image's last blit is done. The one wait is in
+//! [`forget_swapchain`], before a swapchain is destroyed.
 //!
 //! `CORDIAL_NO_XR_MIRROR=1` turns it off, along with the two usage bits it adds
 //! to the swapchains (`guest_xr` and `vulkan.rs`).
@@ -21,6 +22,7 @@
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::ffi_util::fn_from_address;
 
@@ -184,6 +186,7 @@ struct Fns {
     create_semaphore: extern "C" fn(u64, *const SimpleCreateInfo, *const c_void, *mut u64) -> i32,
     get_fence_status: extern "C" fn(u64, u64) -> i32,
     reset_fences: extern "C" fn(u64, u32, *const u64) -> i32,
+    wait_for_fences: extern "C" fn(u64, u32, *const u64, u32, u64) -> i32,
     create_command_pool: extern "C" fn(u64, *const PoolCreateInfo, *const c_void, *mut u64) -> i32,
     allocate_command_buffers: extern "C" fn(u64, *const CmdAllocInfo, *mut u64) -> i32,
     reset_command_buffer: extern "C" fn(u64, u32) -> i32,
@@ -221,6 +224,7 @@ impl Fns {
                 create_semaphore: load(gdpa, d, c"vkCreateSemaphore")?,
                 get_fence_status: load(gdpa, d, c"vkGetFenceStatus")?,
                 reset_fences: load(gdpa, d, c"vkResetFences")?,
+                wait_for_fences: load(gdpa, d, c"vkWaitForFences")?,
                 create_command_pool: load(gdpa, d, c"vkCreateCommandPool")?,
                 allocate_command_buffers: load(gdpa, d, c"vkAllocateCommandBuffers")?,
                 reset_command_buffer: load(gdpa, d, c"vkResetCommandBuffer")?,
@@ -263,6 +267,7 @@ struct Slot {
 
 struct Live {
     fns: Fns,
+    device: u64,
     swapchain: u64,
     queue: u64,
     images: Vec<u64>,
@@ -273,13 +278,17 @@ struct Live {
     filter: u32,
 }
 
+type Size = (u32, u32);
+
 #[derive(Default)]
 struct State {
     window: Option<Window>,
-    /// The swapchain size the canvas no longer has, and since when; see
-    /// [`resize_due`].
-    stale: Option<((u32, u32), std::time::Instant)>,
+    /// The swapchain's size, the other size the canvas has, and since when; see
+    /// [`settled`].
+    stale: Option<(Size, Size, Instant)>,
     live: Option<Live>,
+    /// Replaced, but its swapchain is not destroyed yet and may still be blitted to.
+    retired: Vec<Live>,
     /// Why the mirror stopped, said once. A window swapchain that cannot be
     /// written is a setup fact, not a per-frame event.
     dead: Option<String>,
@@ -326,21 +335,33 @@ pub fn note_window_swapchain(
     // The old slots' semaphores and command buffers are leaked, a handful per
     // resize, because nothing says the old swapchain's last present has finished
     // waiting on them.
-    s.live = None;
+    s.retired.extend(s.live.take());
     s.dead = None;
 }
 
 /// From `vkDestroySwapchainKHR`, before it is forwarded: taking the lock is
 /// what stops a mirror frame on the XR thread using a swapchain another thread
-/// is destroying.
+/// is destroying. The GPU has to be done with it too, and only the mirror knows
+/// of its blits, so they are waited for here.
 pub fn forget_swapchain(swapchain: u64) {
+    const LONGEST: Duration = Duration::from_secs(1);
     let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(s) = g.as_mut() {
-        if s.window.is_some_and(|w| w.swapchain == swapchain) {
-            s.window = None;
-            s.live = None;
-        }
+    let Some(s) = g.as_mut() else { return };
+    if s.window.is_some_and(|w| w.swapchain == swapchain) {
+        s.window = None;
+        s.retired.extend(s.live.take());
     }
+    s.retired.retain(|l| {
+        if l.swapchain != swapchain {
+            return true;
+        }
+        let blits: Vec<u64> = l.slots.iter().map(|slot| slot.submitted).collect();
+        let rc = (l.fns.wait_for_fences)(l.device, blits.len() as u32, blits.as_ptr(), 1, LONGEST.as_nanos() as u64);
+        if rc != VK_SUCCESS {
+            tracing::warn!(target: "xr", "xr mirror: waiting for the last blits returned {rc}");
+        }
+        false
+    });
 }
 
 /// The left eye, as `guest_xr::release` found it.
@@ -416,7 +437,7 @@ pub fn frame(eye: &Eye) {
         // Going fullscreen can leave the swapchain out of date at a size the
         // canvas keeps, so no resize follows: rebuild it at the size it has.
         Err(e) if e == OUT_OF_DATE => {
-            s.live = None;
+            s.retired.extend(s.live.take());
             drop(g);
             let size = super::wayland::current()
                 .map(|c| c.geometry())
@@ -432,7 +453,7 @@ pub fn frame(eye: &Eye) {
         }
         Err(e) => {
             tracing::warn!(target: "xr", "xr mirror: stopped: {e}");
-            s.live = None;
+            s.retired.extend(s.live.take());
             s.dead = Some(e);
         }
     }
@@ -442,25 +463,31 @@ const OUT_OF_DATE: &str = "the window swapchain is out of date";
 
 /// The canvas size to recreate the window swapchain at, when due. A fallback:
 /// the engine rebuilds its own swapchain on most resizes, so this acts only
-/// after one has been the wrong size for `LAG`, to avoid racing the engine.
-fn resize_due(s: &mut State, w: &Window) -> Option<(u32, u32)> {
-    const LAG: std::time::Duration = std::time::Duration::from_millis(500);
+/// once the canvas has kept another size for a while, to avoid racing it.
+fn resize_due(s: &mut State, w: &Window) -> Option<Size> {
     let canvas = super::wayland::current().map(|c| c.geometry())?;
     let size = (canvas.0.max(1) as u32, canvas.1.max(1) as u32);
-    let made = (w.width, w.height);
+    settled(&mut s.stale, (w.width, w.height), size, Instant::now()).then_some(size)
+}
+
+/// Whether the canvas has kept `size`, which is not the size `made`, for `LAG`.
+/// Timed from the last change: each rebuild leaks a few objects, so a window
+/// being dragged is not worth one every `LAG`.
+fn settled(stale: &mut Option<(Size, Size, Instant)>, made: Size, size: Size, now: Instant) -> bool {
+    const LAG: Duration = Duration::from_millis(500);
     if size == made {
-        s.stale = None;
-        return None;
+        *stale = None;
+        return false;
     }
-    let since = match s.stale {
-        Some((at, t)) if at == made => t,
-        _ => s.stale.insert((made, std::time::Instant::now())).1,
+    let since = match *stale {
+        Some((m, c, t)) if (m, c) == (made, size) => t,
+        _ => stale.insert((made, size, now)).2,
     };
-    if since.elapsed() < LAG {
-        return None;
+    let due = now.duration_since(since) >= LAG;
+    if due {
+        *stale = None;
     }
-    s.stale = None;
-    Some(size)
+    due
 }
 
 fn setup(w: &Window, eye: &Eye) -> Result<Live, String> {
@@ -538,7 +565,17 @@ fn setup(w: &Window, eye: &Eye) -> Result<Live, String> {
     if (f.create_fence)(w.device, &unsignalled, std::ptr::null(), &mut acquire_fence) != VK_SUCCESS {
         return Err("vkCreateFence failed".into());
     }
-    Ok(Live { fns: f, swapchain: w.swapchain, queue, images, slots, acquire_fence, ahead: None, filter })
+    Ok(Live {
+        fns: f,
+        device: w.device,
+        swapchain: w.swapchain,
+        queue,
+        images,
+        slots,
+        acquire_fence,
+        ahead: None,
+        filter,
+    })
 }
 
 /// Ask for the next window image without waiting; the fence says when it is
@@ -750,7 +787,7 @@ fn compose(eye: View, dw: u32, dh: u32) -> Vec<(u32, Quad, Quad)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{compose, View};
+    use super::*;
 
     // Roughly a Quest 3's left eye: wider outwards than inwards.
     const L: [f32; 4] = [-0.90, 0.75, 0.85, -0.90];
@@ -781,5 +818,78 @@ mod tests {
         assert_eq!(b.len(), 1);
         // 896x1007 fitted into 1280x720: full height, centred.
         assert_eq!(b[0].2, (320, 0, 960, 720));
+    }
+
+    #[test]
+    fn a_window_being_dragged_is_not_rebuilt_until_it_rests() {
+        let (made, start) = ((1280, 720), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut stale = None;
+        for step in 0..20 {
+            let size = (1280 + step as u32 + 1, 720);
+            assert!(!settled(&mut stale, made, size, at(step * 100)), "step {step}");
+        }
+        assert!(!settled(&mut stale, made, (1300, 720), at(2_399)));
+        assert!(settled(&mut stale, made, (1300, 720), at(2_400)));
+        assert!(!settled(&mut stale, made, made, at(5_000)));
+        assert!(!settled(&mut stale, made, (1300, 720), at(5_001)), "timed from the new change");
+    }
+
+    static WAITED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+    extern "C" fn wait(_: u64, n: u32, fences: *const u64, all: u32, _: u64) -> i32 {
+        assert_eq!(all, 1);
+        // SAFETY: `n` fences, from the caller's slice.
+        WAITED.lock().unwrap().extend(unsafe { std::slice::from_raw_parts(fences, n as usize) });
+        VK_SUCCESS
+    }
+
+    extern "C" fn uncalled() {
+        std::process::abort();
+    }
+
+    extern "C" fn driver(_: u64, name: *const c_char) -> *mut c_void {
+        // SAFETY: `Fns::load` passes C string literals.
+        match unsafe { CStr::from_ptr(name) }.to_bytes() {
+            b"vkWaitForFences" => wait as *const () as *mut c_void,
+            _ => uncalled as *const () as *mut c_void,
+        }
+    }
+
+    fn mirrored(swapchain: u64) {
+        let slots = [1, 2].map(|n| Slot { cb: 0, done: 0, submitted: swapchain * 10 + n }).into();
+        let fns = Fns::load(driver, 1).unwrap();
+        let live = Live {
+            fns,
+            device: 1,
+            swapchain,
+            queue: 0,
+            images: vec![0, 0],
+            slots,
+            acquire_fence: 0,
+            ahead: None,
+            filter: 0,
+        };
+        note_window_swapchain(1, 1, swapchain, 1280, 720, 0, 0);
+        STATE.lock().unwrap().as_mut().unwrap().live = Some(live);
+    }
+
+    #[test]
+    fn a_swapchain_is_not_destroyed_under_its_last_blits() {
+        let waited = || std::mem::take(&mut *WAITED.lock().unwrap());
+        // Replaced by the mirror, twice, before the first is destroyed.
+        mirrored(7);
+        mirrored(8);
+        mirrored(9);
+        assert!(waited().is_empty(), "replacing one never waits");
+        forget_swapchain(8);
+        assert_eq!(waited(), [81, 82]);
+        forget_swapchain(7);
+        assert_eq!(waited(), [71, 72]);
+        // The engine destroying the one in use.
+        forget_swapchain(9);
+        assert_eq!(waited(), [91, 92]);
+        forget_swapchain(9);
+        assert!(waited().is_empty(), "each is waited for once");
     }
 }

@@ -1597,9 +1597,16 @@ fn an_unpacked_plugin_is_left_to_deno() {
     live.tick(1);
     let left_alone =
         live.shared.stopping.lock().unwrap().is_empty() && live.shared.writers.lock().unwrap().contains_key("mine");
-    // Its writer is all there is to end it by: the test has no pid.
-    live.shared.writers.lock().unwrap().clear();
-    live.shared.listeners.lock().unwrap().clear();
+    // Nothing else ends it: `deno --watch` outlives its stdin, and without a bwrap to
+    // die with the test it held the test's output open, which hung CI.
+    let dir = elsewhere.join("mine").display().to_string();
+    let runs_it = |pid: &u32| {
+        std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains(&dir))
+    };
+    let pids = std::fs::read_dir("/proc").unwrap().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok());
+    let started: Vec<u32> = pids.filter(runs_it).collect();
+    started.iter().for_each(|pid| kill_process_group(*pid));
+    assert!(!started.is_empty(), "no process runs {dir}");
     assert!(left_alone, "said {:?}", live.said.borrow());
 }
 
