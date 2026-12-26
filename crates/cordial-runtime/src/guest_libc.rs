@@ -281,7 +281,8 @@ pub fn guest_keys() -> bool {
 }
 
 /// Whether `memcpy`, `memmove`, `memset` and `memcmp` run as guest code up
-/// to 128 bytes (`cordial_guest::string`), or always through their stubs.
+/// to 128 bytes, and `strlen` at any length
+/// (`cordial_guest::string`), or all of them through their stubs.
 /// `CORDIAL_GUEST_STRING=host` is the control.
 pub fn guest_string() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

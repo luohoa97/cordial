@@ -1,4 +1,5 @@
-//! `memcpy`, `memmove`, `memset` and `memcmp` for small sizes, as guest code.
+//! `memcpy`, `memmove`, `memset` and `memcmp` for small sizes, and `strlen`,
+//! as guest code.
 //!
 //! In game these are about 0.9 M of the engine's 1.85 M stub calls a second,
 //! nearly all short, and the translator exit costs far more than the work
@@ -10,8 +11,13 @@
 //! every byte before storing any, so copies are overlap-safe and `memmove` is
 //! the same code. `memcmp` promises only the sign, which is all C asks.
 //!
+//! `strlen` never leaves guest code: there is no length to branch on. It may
+//! not fault where bionic's would not, so its wide loads are ones that cannot
+//! cross into the next page. `strncmp` was tried the same way and left on the
+//! host, not being worth it (`docs/vr/dynarmic-design.md` §9.13).
+//!
 //! The arm64 was written for this and assembled with clang
-//! (`--target=aarch64-linux-android26`). It clobbers only x3--x8, x16 and
+//! (`--target=aarch64-linux-android26`). It clobbers only x0--x8, x16 and
 //! v0--v7, all caller-saved in AAPCS64.
 
 use crate::jit::Runtime;
@@ -193,23 +199,60 @@ const CMP: [u32; 40] = [
 ];
 const CMP_LITERAL: usize = 38;
 
+/// `strlen`: x0 s. Reads aligned 16-byte blocks, which cannot cross a page,
+/// so the first one may start before `s` and the last may end past the NUL.
+///
+/// ```text
+///     and  x1, x0, #~15
+///     ldr  q0, [x1]
+///     cmeq v0.16b, v0.16b, #0
+///     shrn v0.8b, v0.8h, #4       // four bits a byte
+///     fmov x2, d0
+///     lsl  x3, x0, #2             // `lsr` takes it mod 64: 4 * (s & 15)
+///     lsr  x2, x2, x3             // drops the bytes before s
+///     cbz  x2, 1f
+///     rbit x2, x2
+///     clz  x0, x2
+///     lsr  x0, x0, #2
+///     ret
+/// 1:  ldr  q0, [x1, #16]!
+///     cmeq v0.16b, v0.16b, #0
+///     shrn v0.8b, v0.8h, #4
+///     fmov x2, d0
+///     cbz  x2, 1b
+///     rbit x2, x2
+///     clz  x2, x2
+///     sub  x0, x1, x0
+///     add  x0, x0, x2, lsr #2
+///     ret
+/// ```
+const LEN: [u32; 22] = [
+    0x927cec01, 0x3dc00020, 0x4e209800, 0x0f0c8400, 0x9e660002, 0xd37ef403, 0x9ac32442, 0xb40000a2, 0xdac00042,
+    0xdac01040, 0xd342fc00, 0xd65f03c0, 0x3cc10c20, 0x4e209800, 0x0f0c8400, 0x9e660002, 0xb4ffff82, 0xdac00042,
+    0xdac01042, 0xcb000020, 0x8b420800, 0xd65f03c0,
+];
+
 /// The names `string_function` answers.
-pub const STRING_FUNCTIONS: [&str; 4] = ["memcpy", "memmove", "memset", "memcmp"];
+pub const STRING_FUNCTIONS: [&str; 5] = ["memcpy", "memmove", "memset", "memcmp", "strlen"];
 
 impl Runtime {
-    /// Writes the guest `name` into the stub page, falling back above 128
-    /// bytes to `host_stub`, the address of the host function's ordinary
-    /// stub, and returns its address. None for a name it does not implement.
+    /// Writes the guest `name` into the stub page and returns its address.
+    /// The `mem` functions fall back above 128 bytes to `host_stub`, the
+    /// address of the host function's ordinary stub; `strlen` never does.
+    /// None for a name it does not implement.
     pub fn string_function(&self, name: &str, host_stub: u64) -> Option<u64> {
-        let (code, at): (&[u32], usize) = match name {
-            "memcpy" | "memmove" => (&COPY, COPY_LITERAL),
-            "memset" => (&SET, SET_LITERAL),
-            "memcmp" => (&CMP, CMP_LITERAL),
+        let (code, at): (&[u32], Option<usize>) = match name {
+            "memcpy" | "memmove" => (&COPY, Some(COPY_LITERAL)),
+            "memset" => (&SET, Some(SET_LITERAL)),
+            "memcmp" => (&CMP, Some(CMP_LITERAL)),
+            "strlen" => (&LEN, None),
             _ => return None,
         };
         let mut words = code.to_vec();
-        words[at] = host_stub as u32;
-        words[at + 1] = (host_stub >> 32) as u32;
+        if let Some(at) = at {
+            words[at] = host_stub as u32;
+            words[at + 1] = (host_stub >> 32) as u32;
+        }
         Some(self.register_code(name, &words))
     }
 }
