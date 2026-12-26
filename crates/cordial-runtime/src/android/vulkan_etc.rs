@@ -1332,8 +1332,56 @@ fn copy_source_bytes(
     let map = mapped.read().unwrap_or_else(|e| e.into_inner());
     let src = source_bytes(&map, memory, mem_offset, len)?;
     out.clear();
+    out.reserve(len);
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("sse4.1") {
+        // SAFETY: SSE4.1 was just detected, `src` is `len` readable bytes and
+        // `out` is a heap buffer with that much capacity, all of it written.
+        unsafe {
+            streaming_copy(src.as_ptr(), out.as_mut_ptr(), len);
+            out.set_len(len);
+        }
+        return Ok(());
+    }
     out.extend_from_slice(src);
     Ok(())
+}
+
+/// The engine uploads from uncached (write-combined) memory on RADV, where each
+/// ordinary load goes out to memory on its own: 223 MB/s on its own uploads,
+/// against 3,083 MB/s with `MOVNTDQA`, which fetches a whole line for four
+/// loads (ADR-049). On cached memory it is an ordinary load. The technique is
+/// Mesa's `util_streaming_load_memcpy`.
+///
+/// # Safety
+/// SSE4.1, `len` readable at `src` and writable at `dst`, not overlapping.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse4.1")]
+unsafe fn streaming_copy(src: *const u8, dst: *mut u8, len: usize) {
+    use std::arch::x86_64::{__m128i, _mm_mfence, _mm_storeu_si128, _mm_stream_load_si128};
+    // SAFETY: every offset stays below `len`, the loads start at a 16-byte
+    // boundary of `src` and the stores need no alignment.
+    unsafe {
+        // The load needs an aligned source; the store takes any destination.
+        let mut at = src.align_offset(16).min(len);
+        std::ptr::copy_nonoverlapping(src, dst, at);
+        // So that no load is served from a line fetched before the engine's writes.
+        _mm_mfence();
+        while at + 64 <= len {
+            let from = src.add(at) as *const __m128i;
+            let to = dst.add(at) as *mut __m128i;
+            let a = _mm_stream_load_si128(from);
+            let b = _mm_stream_load_si128(from.add(1));
+            let c = _mm_stream_load_si128(from.add(2));
+            let d = _mm_stream_load_si128(from.add(3));
+            _mm_storeu_si128(to, a);
+            _mm_storeu_si128(to.add(1), b);
+            _mm_storeu_si128(to.add(2), c);
+            _mm_storeu_si128(to.add(3), d);
+            at += 64;
+        }
+        std::ptr::copy_nonoverlapping(src.add(at), dst.add(at), len - at);
+    }
 }
 
 fn select_staging_memory_type(memory_types: &[u32], type_bits: u32) -> Option<u32> {
@@ -2395,6 +2443,19 @@ mod tests {
         }
         assert!(hook(b"vkNotAnEtcCall", host, emulating_device).is_none());
         emulating().retain(|&d| d != emulating_device as usize);
+    }
+
+    #[test]
+    fn a_mapped_copy_matches_the_source_at_every_alignment() {
+        let data: Vec<u8> = (0..4096u32).map(|i| (i * 31 % 251) as u8).collect();
+        let mapped = RwLock::new(HashMap::from([(1u64, (data.as_ptr() as usize, 0u64, WHOLE_SIZE))]));
+        let mut out = Vec::new();
+        for offset in 0..32 {
+            for len in [0, 1, 15, 16, 63, 64, 65, 127, 1000, 4000] {
+                copy_source_bytes(&mapped, 1, offset as u64, len, &mut out).unwrap();
+                assert_eq!(out, data[offset..offset + len], "offset {offset} len {len}");
+            }
+        }
     }
 
     #[test]

@@ -53,6 +53,17 @@ as though it were true and serves the engine's ETC2 and EAC images itself:
 
 The decoder is `etc_decode.rs` and the shim is `vulkan_etc.rs`.
 
+**The source is read with streaming loads (#534).** The engine uploads from
+`HOST_VISIBLE | HOST_COHERENT` memory without `HOST_CACHED`, so an ordinary
+copy out of it goes to memory load by load. On x86-64 with SSE4.1 the copy uses
+`MOVNTDQA`, the technique of Mesa's `util_streaming_load_memcpy`; arm64 and
+older CPUs keep the ordinary copy. Measured on an RX 6800 XT (RADV) with
+`CORDIAL_NO_GPU_ETC2=1`: the 312 copies of a signed-out login screen, 10.5 MB,
+took 47.1 ms ordinary and 3.4 ms streaming, each done both ways in alternating
+order with identical bytes. Each region is copied twice, at record and again at
+submit. A standalone Vulkan program on the same card read 357 MB/s against
+6,150 to 7,000 from that memory type, and saw no difference on cached types.
+
 **The gate is the driver lacking the feature, and not the vendor id.** ADR-046
 gates the other NVIDIA behaviour on `vendorID == 0x10DE` because those
 workarounds are about one vendor's driver. This one is about a capability bit.
@@ -197,6 +208,8 @@ check available without NVIDIA.
 
 ## Not yet established
 
+- Which memory type the engine uploads from on NVIDIA, and the copy time of a
+  game join there. `INFERRED` to be uncached as on RADV.
 - That real NVIDIA output looks right: a before and after of the plastic
   detail texture on the RTX 5070, and `CORDIAL_COUNT_GL=1` after joining a
   game with `ETC_UNHANDLED` in it, are the author's to supply.
