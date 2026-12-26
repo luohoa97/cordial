@@ -7,12 +7,6 @@ The image runs Cordial on a hidden display inside the container. It downloads Ro
 
 It is for x86-64 and ARM64, and contains no Roblox code: the first start downloads Roblox's Android build into your volume and checks that Roblox signed it, as the launcher does.
 
-<Note>
-
-The first image comes with the release after 0.37.3. Until then, [build it yourself](#build-it-yourself).
-
-</Note>
-
 ## Set it up
 
 <Steps>
@@ -122,7 +116,7 @@ A named volume, as above, just works. A folder of your own has to belong to user
 
 ## Build it yourself
 
-Put the `.deb` for your machine from the [releases page](https://github.com/luohoa97/cordial/releases) (newer than 0.37.3) in `packaging/container/`, then:
+Put the `.deb` for your machine from the [releases page](https://github.com/luohoa97/cordial/releases) (0.37.4 or newer) in `packaging/container/`, then:
 
 ```bash
 docker build -t cordial packaging/container

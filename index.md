@@ -32,7 +32,7 @@ can change once it runs, and how to build on it.
   <Card title="Writing a plugin" href="/plugin-development">
     From an empty folder to a working plugin, and the full API reference.
   </Card>
-  <Card title="Releases" href="/releases/v0.37.3">
+  <Card title="Releases" href="/releases/v0.37.4">
     What each version changed, and what is still broken in it.
   </Card>
 </Columns>
