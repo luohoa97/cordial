@@ -37,6 +37,8 @@ copy in `~/.local/share/cordial/builds/` (in the Flatpak,
 [ADR-025](/adr/ADR-025-fetching-from-a-third-party-mirror),
 [ADR-054](/adr/ADR-054-cordial-owns-its-roblox-builds).
 
+- **Without a window:** `cordial --update-roblox` does the same from a terminal or a
+  script, for a machine nobody sits at (newer than 0.37.3).
 - **Sober is installed:** the first-run screen also offers **Copy Sober's
   build**, and **Settings → Version** has an **Import from Sober** row while Sober
   holds a build Cordial does not. Either copies the files into Cordial's own
