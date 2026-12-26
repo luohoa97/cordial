@@ -52,6 +52,7 @@ flatpak install cordial io.github.luohoa97.Cordial
 | Debian, Ubuntu | `.deb` from the [releases page](https://github.com/luohoa97/cordial/releases/latest), or the apt repository |
 | Fedora 44 and 45 | `.rpm` from the [releases page](https://github.com/luohoa97/cordial/releases/latest), or the dnf repository |
 | Any distribution | AppImage from the [releases page](https://github.com/luohoa97/cordial/releases/latest) |
+| Docker, Podman | [Headless image](docs/container.md), for running a game with no screen |
 | NixOS, or from source | [Nix flake](docs/install.md#nix), [build steps](docs/install.md#from-source) |
 
 The [install guide](docs/install.md) covers each one, nightly builds and checking

@@ -78,6 +78,7 @@ on:
       - 'packaging/appimage/**'
       - 'tools/appimage-web-check.py'
       - 'packaging/deb/**'
+      - 'packaging/container/**'
       - 'packaging/rpm/**'
       - 'packaging/aur/cordial/**'
       - 'packaging/version.sh'
@@ -95,6 +96,7 @@ on:
       - 'packaging/appimage/**'
       - 'tools/appimage-web-check.py'
       - 'packaging/deb/**'
+      - 'packaging/container/**'
       - 'packaging/rpm/**'
       - 'packaging/aur/cordial/**'
       - 'packaging/version.sh'
@@ -604,6 +606,77 @@ jobs:
             dist/arch/*.pkg.tar.zst
             packaging/aur/cordial/PKGBUILD
           if-no-files-found: error
+
+  # The headless image (docs/container.md, ADR-090), around the .deb above. On the
+  # runner, which has Docker, and natively per architecture: under QEMU the
+  # smoke test would be testing QEMU.
+  container:
+    name: Container image (${{ matrix.arch }})
+    needs: [scope, deb]
+    if: needs.scope.outputs.full == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-latest}
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/luohoa97/cordial
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cordial-deb-${{ matrix.arch }}
+          path: packaging/container
+      - name: Build the image
+        run: docker build -t cordial:test packaging/container
+      - name: Start it with no network and no Roblox build
+        # Exit 4 is Cordial's own "there is no Roblox build to run", so it proves
+        # that cage, GTK and the launcher all started. CI never downloads Roblox.
+        # Both ways of starting, since VNC once kept the container from exiting.
+        run: |
+          for vnc in 0 1; do
+            status=0
+            timeout 120 docker run --rm --network none -e CORDIAL_VNC=$vnc cordial:test >run.log 2>&1 || status=$?
+            cat run.log
+            [ "$status" = 4 ] || { echo "CORDIAL_VNC=$vnc: exit $status, wanted 4" >&2; exit 1; }
+            grep -q 'for the newest Roblox build' run.log # --update-roblox ran
+            grep -q 'there is no Roblox build to run' run.log
+          done
+      - name: Push this architecture
+        if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'luohoa97/cordial'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          docker tag cordial:test "$IMAGE:${GITHUB_REF_NAME#v}-${{ matrix.arch }}"
+          docker push "$IMAGE:${GITHUB_REF_NAME#v}-${{ matrix.arch }}"
+
+  # One name for both architectures, and only once the release itself is out, so
+  # `latest` never names a version nobody can download.
+  container-publish:
+    name: Publish the container image
+    needs: [container, publish]
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'luohoa97/cordial'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    env:
+      IMAGE: ghcr.io/luohoa97/cordial
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:latest" \
+            "$IMAGE:$version-x86_64" "$IMAGE:$version-aarch64"
 
   publish:
     name: Attach to the release
