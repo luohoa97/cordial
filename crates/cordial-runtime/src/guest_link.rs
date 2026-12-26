@@ -560,10 +560,15 @@ pub fn build(
             row.answer = answer;
             row.note = note;
             let stub = rt.register(name, handler);
-            // Short copies and CLOCK_MONOTONIC run as guest code that falls back
-            // to the stub just registered (cordial-guest string.rs, clock.rs).
+            // Short copies, `strlen` and CLOCK_MONOTONIC run as guest code,
+            // all but `strlen` falling back to the stub just registered
+            // (cordial-guest string.rs, clock.rs).
             if crate::guest_libc::guest_string() && cordial_guest::STRING_FUNCTIONS.contains(&name.as_str()) {
-                row.note = format!("guest code up to 128 bytes, then {}", row.note);
+                row.note = if name == "strlen" {
+                    "guest code in the stub page (cordial-guest string.rs)".into()
+                } else {
+                    format!("guest code up to 128 bytes, then {}", row.note)
+                };
                 rt.string_function(name, stub).map(|a| a as *mut c_void)
             } else if crate::guest_libc::guest_clock() && name == "clock_gettime" {
                 row.note = format!("guest code for CLOCK_MONOTONIC, then {}", row.note);

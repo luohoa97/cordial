@@ -10,6 +10,9 @@
 //! ones, and the trampoline sets SysV's `%al` to 8. A variadic thunk only adds
 //! the type list, from the format string.
 
+use std::ffi::CStr;
+use std::mem::MaybeUninit;
+
 use crate::ffi::{cg_host_call_guarded, HostRet};
 use crate::jit::{Call, Fault};
 
@@ -109,12 +112,14 @@ pub unsafe fn invoke(name: &str, f: *const std::ffi::c_void, args: &[Ty], vals: 
     let mut xmm = [[0u64; 2]; 8];
     // At most as many stack words as arguments; on the stack below 32,
     // since this runs on every stub call and malloc was measurable in it.
-    let mut small = [0u64; 32];
+    // Neither this nor `err` below is zeroed: only what was written is read,
+    // and clearing the two was a fifth of a short call (§9.13).
+    let mut small = [MaybeUninit::<u64>::uninit(); 32];
     let mut big = Vec::new();
-    let buf: &mut [u64] = if args.len() <= small.len() {
+    let buf: &mut [MaybeUninit<u64>] = if args.len() <= small.len() {
         &mut small
     } else {
-        big.resize(args.len(), 0);
+        big.resize(args.len(), MaybeUninit::uninit());
         &mut big
     };
     let mut nstack = 0usize;
@@ -126,7 +131,7 @@ pub unsafe fn invoke(name: &str, f: *const std::ffi::c_void, args: &[Ty], vals: 
                 xmm[nxmm] = [bits, 0];
                 nxmm += 1;
             } else {
-                buf[nstack] = bits;
+                buf[nstack].write(bits);
                 nstack += 1;
             }
         } else {
@@ -135,25 +140,25 @@ pub unsafe fn invoke(name: &str, f: *const std::ffi::c_void, args: &[Ty], vals: 
                 gpr[ngpr] = v;
                 ngpr += 1;
             } else {
-                buf[nstack] = v;
+                buf[nstack].write(v);
                 nstack += 1;
             }
         }
     }
     let mut out = HostRet::default();
-    let mut err = [0u8; 256];
+    let mut err = MaybeUninit::<[u8; 256]>::uninit();
     // SAFETY: the caller describes `f` by `args`, and the image above is that
-    // signature's register and stack assignment. The M1 tests check it against
-    // native calls.
+    // signature's register and stack assignment, of which the first `nstack`
+    // words are read. The M1 tests check it against native calls.
     let rc = unsafe {
-        cg_host_call_guarded(f, &gpr, &xmm, buf.as_ptr(), nstack as u64, &mut out, err.as_mut_ptr().cast(), err.len())
+        let stack = buf.as_ptr().cast();
+        cg_host_call_guarded(f, &gpr, &xmm, stack, nstack as u64, &mut out, err.as_mut_ptr().cast(), 256)
     };
     if rc != 0 {
-        let end = err.iter().position(|&b| b == 0).unwrap_or(err.len());
-        return Err(Fault::HostException {
-            function: name.to_owned(),
-            what: String::from_utf8_lossy(&err[..end]).into_owned(),
-        });
+        // SAFETY: a non-zero return means the shim's `snprintf` wrote a
+        // NUL-terminated string here.
+        let what = unsafe { CStr::from_ptr(err.as_ptr().cast()) };
+        return Err(Fault::HostException { function: name.to_owned(), what: what.to_string_lossy().into_owned() });
     }
     Ok(out)
 }
@@ -336,6 +341,21 @@ pub fn printf_types(fmt: &[u8]) -> Result<Vec<Ty>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The message is read out of a buffer nothing zeroes, so it is checked.
+    #[test]
+    fn a_host_exception_is_caught_and_quoted() {
+        extern "C-unwind" {
+            // libstdc++'s `std::__throw_runtime_error(const char*)`.
+            #[link_name = "_ZSt21__throw_runtime_errorPKc"]
+            fn throw_runtime_error(what: *const std::ffi::c_char) -> !;
+        }
+        let f = throw_runtime_error as *const std::ffi::c_void;
+        // SAFETY: one pointer argument, a C string, and `invoke` catches the throw.
+        let r = unsafe { invoke("thrower", f, &[Ty::Ptr], &[c"boom".as_ptr() as u64]) };
+        let want = Fault::HostException { function: "thrower".into(), what: "boom".into() };
+        assert_eq!(r.err(), Some(want));
+    }
 
     #[test]
     fn printf_types_classifies_star_and_length() {

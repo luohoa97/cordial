@@ -247,3 +247,62 @@ fn m7_clock_gettime_monotonic_from_the_counter() {
     assert_eq!((r as i32, rt.svc_calls() - svcs), (0, 1));
     assert!(t[0] > 1_700_000_000, "CLOCK_REALTIME is the epoch clock: {t:?}");
 }
+
+#[repr(align(16))]
+struct Aligned([u8; 256]);
+
+/// `strlen` as guest code (`string.rs`), at every length from 0 to 160 and
+/// every alignment mod 16, against glibc's, through the translator and without
+/// an SVC. Then at the end of a page followed by an inaccessible one, where
+/// reading one byte too far is a fault.
+#[test]
+#[allow(unsafe_code)]
+fn m7_strlen_matches_libc() {
+    use cordial_guest::{Mapping, Ret, Ty};
+    use std::ffi::c_char;
+    extern "C" {
+        fn strlen(s: *const c_char) -> usize;
+        fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
+    }
+    let rt = Runtime::new(Options::default());
+    let stub = rt.register_host("strlen", strlen as *const c_void, &[Ty::Ptr], Ret::Int(Ty::U64));
+    let f = rt.string_function("strlen", stub).unwrap();
+    let check = |s: u64, n: usize| {
+        let got = guest_call(&rt, f, &[s], &[]).expect("returned").x0;
+        // SAFETY: the string the guest code was just given.
+        let want = unsafe { strlen(s as *const c_char) };
+        assert_eq!((got, want), (n as u64, n), "strlen at {s:#x}, n={n}");
+    };
+    // Never zero, and half of them 0x80 and above.
+    let pattern = |i: usize| ((i * 37 + 11) % 255 + 1) as u8;
+
+    for n in 0..=160usize {
+        for off in 0..16usize {
+            // NULs before the string, which the first aligned block reads.
+            let mut b = Aligned([0x55; 256]);
+            b.0[..16 + off].fill(0);
+            for i in 0..n {
+                b.0[16 + off + i] = pattern(i);
+            }
+            b.0[16 + off + n] = 0;
+            check(b.0[16 + off..].as_ptr() as u64, n);
+        }
+    }
+
+    // Two pages, the second inaccessible, and a string whose NUL is the last
+    // byte of the first.
+    let m = Mapping::new(0x2000);
+    // SAFETY: the mapping's own second page.
+    assert_eq!(unsafe { mprotect((m.addr() + 0x1000) as *mut c_void, 0x1000, 0) }, 0);
+    for n in 0..=160usize {
+        let s = m.addr() + 0x1000 - 1 - n as u64;
+        for i in 0..n {
+            // SAFETY: inside the first page.
+            unsafe { ((s + i as u64) as *mut u8).write(pattern(i)) };
+        }
+        // SAFETY: the first page's last byte.
+        unsafe { ((s + n as u64) as *mut u8).write(0) };
+        check(s, n);
+    }
+    assert_eq!(rt.svc_calls(), 0, "strlen took an SVC");
+}

@@ -1492,6 +1492,69 @@ are answered by the bridge (`guest_xr.rs`, `apply_haptic`). The engine's UI tick
 is 1000 ns long, so that rule never fires on it;
 `CORDIAL_XR_HAPTIC_HOLD_MS=<n>` is the diagnostic for that.
 
+## 9.13 `strlen`, and what one crossing costs
+
+For issue 499 (90 frames/s in VR falling to 50--70). Its log at about 60 frames/s
+has 1.1--1.4 M stub calls a second, among them `strlen` 116--153 k/s,
+`strncmp` about 80 k/s and `atan2f` 40--260 k/s. **No headset or Quest build
+was available, so the frame rate in game was not measured**, and nothing here
+is large enough to account for that drop.
+
+Measured on a Ryzen 5 7600 with a release build for generic x86-64: a guest
+loop under dynarmic calling one function 10 M times, ns per turn, median of 5
+interleaved runs on a shared machine. The loop calling an empty guest
+function costs 3.0 ns.
+
+| String length | 0 | 4 | 12 | 24 | 64 | 200 |
+|---|---|---|---|---|---|---|
+| `strlen`, stub | 29.5 | 28.6 | 29.2 | 29.2 | 29.5 | 30.5 |
+| `strlen`, guest code | 8.7 | 8.5 | 8.6 | 8.9 | 11.6 | 17.4 |
+| `strncmp` of equal strings, stub | 31.9 | 31.9 | 32.3 | 33.1 | 33.7 | 35.3 |
+| `strncmp` of equal strings, guest code | 11.0 | 11.1 | 14.3 | 21.8 | 40.6 | 105.3 |
+
+In user-mode cycles per turn at length 12: `strlen` 182 through the stub and
+73 as guest code, `strncmp` 199 and 103, the empty loop 42.
+
+- **`strlen` is now guest code** (`string.rs`), at every length. About 20 ns
+  saved at about 127 k/s is 0.26 % of one core. `tests/m7.rs` checks every
+  length 0--160 at every alignment against glibc, strings ending against an
+  inaccessible page, and that no SVC is taken. Control
+  `CORDIAL_GUEST_STRING=host`.
+- **`strncmp` stays on the host.** About 21 ns at 80 k/s is 0.17 %, it loses
+  above about 40 bytes, and the lengths the engine passes are not known.
+- **`atan2f` stays on the host**, so that its results stay bit for bit what
+  the engine gets now. It takes 44.5 ns a turn through the stub and 7.4 ns
+  called natively: roughly five sixths of the cost is the crossing, 0.4 % of a
+  core at 115 k/s (`INFERRED` split: the native call is not under the
+  translator).
+- **The crossing zeroed 512 bytes it did not need to** (`abi.rs`: the stack
+  argument and exception message buffers). Without that, `strlen` through the
+  stub went from 31.8 to 27.9 ns, `strncmp` from 35.2 to 31.6 and `atan2f`
+  from 46.1 to 44.9, 31 host instructions fewer per call, the same in a
+  second set of 7 runs. Over about a million calls a second that is some
+  0.4 % of a core (`INFERRED`: the Vulkan calls were not timed).
+
+The rest of the crossing is `invoke` and `call_host` building the SysV image
+from a type list on every call. Removing that means a thunk per signature,
+which was not tried.
+
+**What was looked at beside it**, with the arm64 *phone* build 2.750.2046,
+signed out, on its landing page in a hidden window: a light, vsync-capped load,
+and neither VR nor a game.
+
+- **The profile is translated code.** User-cycle samples of one 20 s run on a
+  busy machine: 97.2 % of the busiest worker's and 82.8 % of `Main`'s, with the
+  stub boundary at 1.5 % and 5.4 %. So calls out of the translator are not
+  where the missing frames are; the code it emits is the next place to look, as
+  §9.9 found.
+- **Huge pages for the code caches bought nothing.** The engine turns them off
+  for the whole process (`prctl(PR_SET_THP_DISABLE)`), so an `madvise` alone
+  has no effect. With that overridden and the caches aligned, the worker's page
+  walks fell from 0.114 to 0.003 per 1,000 instructions, and it still ran 2.40
+  instructions a cycle and 3.65 against 3.77 ms of CPU a frame (one pair on a
+  quiet machine; two busier pairs did not separate either). It also cost about
+  50 MiB at 40 Jits. A VR game has some 130 Jits and was not measured.
+
 ## Top risks
 
 1. **CPU throughput** (§6). This could end the project at M3/M7.
