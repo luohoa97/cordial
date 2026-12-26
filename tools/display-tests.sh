@@ -7,34 +7,76 @@
 #     tools/display-tests.sh --workspace --features cordial-shell/webview,...
 #
 # The arguments are cargo's, so that what an earlier `cargo test` built is what
-# runs. Needs `weston` and `dbus-run-session`. Everything happens inside a
-# headless compositor on its own session bus with its own HOME, so no window,
-# profile or keyring of yours is involved.
+# runs. Needs `weston` and `dbus-run-session`. Each test gets a headless
+# compositor, a session bus and a HOME of its own, so no window, profile or
+# keyring of yours is involved, and up to four run at once without taking the
+# focus from each other.
 set -euo pipefail
 
 if [ -z "${CORDIAL_DISPLAY_TESTS_INNER:-}" ]; then
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     cargo test "$@" --no-run 2>&1 | tee "$work/build"
-    # Set out here, not inside: what the bus starts on demand (an accessibility
-    # bus, a keyring, portals) gets the bus's environment, and with the real
-    # runtime directory it replaced the desktop's own accessibility socket.
-    # And into a file, because such a helper can outlive the run holding a pipe.
-    mkdir -m 700 "$work/run" "$work/home"
+    # $1: the package. $2: what cargo calls the target. $3: which of its ignored
+    # tests want a display.
+    pick() {
+        local bin
+        bin=$(sed -nE "s#.*Executable .*$2 \((.*/$1/.*)\)#\1#p" "$work/build")
+        # Weston draws no title bars for its clients; the last two want KWin and Hyprland.
+        "$bin" --ignored --list 2>/dev/null | sed -n 's/: test$//p' | grep -E "$3" |
+            grep -vE '^(the_compositor_draws_|hyprland_)' | sed "s#\$# $bin#" >>"$work/tests" || true
+    }
+    pick cordial-shell src/lib.rs 'every_field_shape_actually_builds_a_widget|shown_as_written'
+    pick cordial-shell src/main.rs '^(window::browser_|window::warning_dialog_|settings::tests::|landing::tests::|played::tests::|instructions::tests::)|shown_as_written|^quest_wizard::tests::'
+    pick cordial-window tests/title_bar_window.rs .
+    pick cordial-window tests/webview_window.rs .
+    pick cordial-window tests/editor_window.rs .
+
     # A CI container is root, and root gets a warning dialog before every launch.
     # 65534 is `nobody` everywhere this runs.
     user=()
     if [ "$(id -u)" = 0 ]; then
-        chown -R 65534:65534 "$work"
+        chown 65534:65534 "$work"
         user=(setpriv --reuid=65534 --regid=65534 --clear-groups)
     fi
-    status=0
-    env -u DISPLAY CORDIAL_DISPLAY_TESTS_INNER="$work" XDG_RUNTIME_DIR="$work/run" HOME="$work/home" \
-        XDG_DATA_HOME="$work/home/data" XDG_CONFIG_HOME="$work/home/config" \
-        XDG_CACHE_HOME="$work/home/cache" XDG_STATE_HOME="$work/home/state" \
-        "${user[@]}" dbus-run-session -- "$0" >"$work/log" 2>&1 </dev/null || status=$?
-    cat "$work/log"
-    exit "$status"
+    # Set out here, not inside: what the bus starts on demand (an accessibility
+    # bus, a keyring, portals) gets the bus's environment, and with the real
+    # runtime directory it replaced the desktop's own accessibility socket.
+    # And into a file, because such a helper can outlive the run holding a pipe.
+    one() {
+        local dir=$work/$1
+        "${user[@]}" mkdir -m 700 "$dir" "$dir/run" "$dir/home"
+        env -u DISPLAY CORDIAL_DISPLAY_TESTS_INNER="$dir" XDG_RUNTIME_DIR="$dir/run" HOME="$dir/home" \
+            XDG_DATA_HOME="$dir/home/data" XDG_CONFIG_HOME="$dir/home/config" \
+            XDG_CACHE_HOME="$dir/home/cache" XDG_STATE_HOME="$dir/home/state" \
+            "${user[@]}" dbus-run-session -- "$0" "$2" "$3" >"$dir/log" 2>&1 </dev/null || true
+    }
+    jobs=$(nproc)
+    [ "$jobs" -le 4 ] || jobs=4
+    ran=0
+    while read -r name bin; do
+        while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n || true; done
+        ran=$((ran + 1))
+        one "$ran" "$name" "$bin" &
+    done <"$work/tests"
+    wait
+    ok=0
+    n=0
+    while read -r name _; do
+        n=$((n + 1))
+        # By what a pass leaves behind, so that one whose compositor never started has failed.
+        if [ -e "$work/$n/ok" ]; then
+            ok=$((ok + 1))
+            echo "ok      $name"
+        else
+            echo "FAILED  $name"
+            cat "$work/$n/log"
+        fi
+    done <"$work/tests"
+    echo "$ran run, $((ran - ok)) failed"
+    # None at all means a rename broke the selection above, not that all is well.
+    [ "$ran" -ge 20 ] && [ "$ok" -eq "$ran" ]
+    exit
 fi
 
 work=$CORDIAL_DISPLAY_TESTS_INNER
@@ -68,45 +110,19 @@ backtrace() {
     cat "$work/gdb"
 }
 
-# $1: the package. $2: what cargo calls the target. $3: which of its ignored
-# tests want a display.
-ran=0 failed=0
-run() {
-    local bin name home extra status
-    bin=$(sed -nE "s#.*Executable .*$2 \((.*/$1/.*)\)#\1#p" "$work/build")
-    for name in $("$bin" --ignored --list 2>/dev/null | sed -n 's/: test$//p' | grep -E "$3"); do
-        extra=()
-        case $name in
-            # Weston draws no title bars for its clients; these want KWin and Hyprland.
-            the_compositor_draws_*|hyprland_*) continue ;;
-            *disabled_routing*) extra=(CORDIAL_BROWSER_ACCOUNT_ROUTING=0) ;;
-            hidden_title_bar*) extra=(CORDIAL_TITLE_BAR=hidden) ;;
-            # WebKit's sandbox does not start in the CI container.
-            a_closed_web_window*|web_*) extra=(WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1) ;;
-        esac
-        home=$(mktemp -d "$work/home/XXXX")
-        ran=$((ran + 1))
-        extra+=(HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config"
-            XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state")
-        status=0
-        env "${extra[@]}" timeout 60 "$bin" --ignored --exact "$name" >"$home/out" 2>&1 || status=$?
-        if [ "$status" = 0 ]; then
-            echo "ok      $name"
-        else
-            failed=$((failed + 1))
-            echo "FAILED  $name (exit $status)"
-            cat "$home/out"
-            # 128 and up is a signal; a failed assertion is 101.
-            [ "$status" -lt 128 ] || (export "${extra[@]}"; backtrace "$bin" --ignored --exact "$name")
-        fi
-    done
-}
-run cordial-shell src/lib.rs 'every_field_shape_actually_builds_a_widget|shown_as_written'
-run cordial-shell src/main.rs '^(window::browser_|window::warning_dialog_|settings::tests::|landing::tests::|played::tests::|instructions::tests::)|shown_as_written|^quest_wizard::tests::'
-run cordial-window tests/title_bar_window.rs .
-run cordial-window tests/webview_window.rs .
-run cordial-window tests/editor_window.rs .
-
-echo "$ran run, $failed failed"
-# None at all means a rename broke the selection above, not that all is well.
-[ "$ran" -ge 20 ] && [ "$failed" -eq 0 ]
+name=$1 bin=$2
+case $name in
+    *disabled_routing*) export CORDIAL_BROWSER_ACCOUNT_ROUTING=0 ;;
+    hidden_title_bar*) export CORDIAL_TITLE_BAR=hidden ;;
+    # WebKit's sandbox does not start in the CI container.
+    a_closed_web_window*|web_*) export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 ;;
+esac
+status=0
+timeout 60 "$bin" --ignored --exact "$name" || status=$?
+if [ "$status" = 0 ]; then
+    touch "$work/ok"
+else
+    echo "exit $status"
+    # 128 and up is a signal; a failed assertion is 101.
+    [ "$status" -lt 128 ] || backtrace "$bin" --ignored --exact "$name"
+fi

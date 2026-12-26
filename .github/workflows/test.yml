@@ -77,6 +77,9 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    # About 7 minutes, or 11 with an empty compiler cache. Without a limit a test
+    # that hung held this job for 95 minutes, and GitHub's own limit is six hours.
+    timeout-minutes: 30
     container: registry.fedoraproject.org/fedora:44
     env:
       # sccache refuses incremental compilations, and a fresh runner has
@@ -187,6 +190,7 @@ jobs:
   # Rust toolchain, and there is no reason for it to queue behind a build.
   issue-forms:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
@@ -218,6 +222,7 @@ jobs:
   # and the next release.
   scripts:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Here rather than in `test`: it needs no build and no submodules, the
