@@ -170,14 +170,19 @@ pub(super) fn reconcile_tick_with(
                 // `diff` says `Start` for every wanted plugin not running, one that
                 // just failed included, so retry only when what the record
                 // holds has changed.
-                let retry = shared
-                    .blocked
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&id)
-                    .is_none_or(|e| e.blocked.allows_retry(want, &mut runtime_present, (hooks.now)()));
+                let (retry, files_changed) =
+                    shared.blocked.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map_or((true, false), |e| {
+                        let retry = e.blocked.allows_retry(want, &mut runtime_present, (hooks.now)());
+                        (retry, e.blocked.files_changed(want))
+                    });
                 if !retry {
                     continue;
+                }
+                // Updated after it had ended, so no tick saw the `Restart`. Without
+                // this a plugin could exit just before its update and keep the raw
+                // grant.
+                if files_changed {
+                    shared.updating.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
                 }
                 // An updated plugin that is being brought back up gets what
                 // a restart would have given it, not the raw entry -- see

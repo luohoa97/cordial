@@ -96,13 +96,15 @@ struct Shared {
     /// [`note_ended`], and pruned for ids the profile no longer wants. A running
     /// plugin's record of earlier crashes stays, to count the next one with.
     blocked: Arc<Mutex<BTreeMap<String, BlockedEntry>>>,
-    /// Plugins whose files changed while running and have not come back up.
-    /// However many ticks it takes, one may only be started with the grant
-    /// narrowed to what its new manifest requests: after the old process stops
-    /// the next tick sees a plain `Start`, which would hand it the raw grant.
-    /// Inserted before the old process is stopped and pruned for ids the profile
-    /// no longer wants. Not removed when a spawn succeeds, because a plugin that
-    /// crashes later is started again by the same plain `Start`.
+    /// Plugins whose files changed during this run, whether they were running or
+    /// had already ended. However many ticks it takes, one may only be started
+    /// with the grant narrowed to what its new manifest requests: after the old
+    /// process stops the next tick sees a plain `Start`, which would hand it the
+    /// raw grant. Inserted before the old process is stopped, or when
+    /// [`Shared::blocked`] shows an ended one was recorded with other files, and
+    /// pruned for ids the profile no longer wants. Not removed when a spawn
+    /// succeeds, because a plugin that crashes later is started again by the same
+    /// plain `Start`.
     updating: Arc<Mutex<BTreeSet<String>>>,
 }
 
