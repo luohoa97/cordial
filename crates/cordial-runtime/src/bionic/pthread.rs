@@ -754,11 +754,11 @@ const BIONIC_STACK_MIN: usize = 16 * 1024;
 /// The stack size to hand glibc for one bionic was asked for, or `None` where
 /// bionic would refuse it too.
 ///
-/// glibc on aarch64 refuses anything under 128 KiB. The engine's FMOD asks for
-/// 96 KiB for its file thread and answers `FMOD_ERR_INTERNAL` (28) when refused,
-/// which fails the sound being opened (#117), so a refusal is raised to the
-/// host's minimum instead. `pthread_attr_getstacksize` then reports the raised
-/// size.
+/// glibc on aarch64 refuses anything under 128 KiB. The engine's FMOD answers
+/// `FMOD_ERR_INTERNAL` (28) when refused, and by its default sizes asks for
+/// 96 KiB for its file thread, so a refusal is raised to the host's minimum
+/// instead. `pthread_attr_getstacksize` then reports the raised size. INFERRED:
+/// not seen in a running game that this is what failed the sounds in #117.
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 fn host_stack_size(requested: usize, host_min: usize) -> Option<usize> {
     (requested >= BIONIC_STACK_MIN).then(|| requested.max(host_min))
