@@ -982,9 +982,9 @@ public:
     static void onMotionEventListening(ENV*, Object*, std::shared_ptr<String> s) {
         cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "motion event listening: %s", s ? s->c_str() : "");
     }
-    static void onExperienceStop(ENV*, Object*, jdouble seconds) {
+    static void onExperienceStop(ENV*, Object*, jdouble milliseconds) {
         cordial_logf(CORDIAL_LOG_INFO, "roblox", "experience stop (%.3f s)",
-                static_cast<double>(seconds));
+                static_cast<double>(milliseconds) / 1000.0);
     }
     static void setAppUpgradeStatus(ENV*, Object*, jint status, jint flags,
                                     std::shared_ptr<String> a, std::shared_ptr<String> b) {
@@ -1640,6 +1640,11 @@ void register_init_params_classes(ENV* env) {
 }
 
 } // namespace cordial
+
+/// Test seam: the engine's experience-stop callback, as jnivm would call it.
+extern "C" void cordial_test_experience_stop(double milliseconds) {
+    cordial::NativeHelper::onExperienceStop(nullptr, nullptr, milliseconds);
+}
 
 extern "C" {
 
