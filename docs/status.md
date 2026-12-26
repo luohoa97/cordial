@@ -5,7 +5,7 @@
 
 Experimental, but playable: sign in, load a game, move around. Install it
 expecting rough edges. This page is current as of
-[0.37.3](releases/v0.37.3.md) (2026-12-25); what each version changed is on the
+[0.37.4](releases/v0.37.4.md) (2026-12-26); what each version changed is on the
 [releases page](https://github.com/luohoa97/cordial/releases).
 
 This page is about Cordial (android), the default backend. Cordial (rosemary),
@@ -66,7 +66,7 @@ rate** picks another target, from 30 to 240
 ## What is broken
 
 The bugs you are most likely to meet. The
-[0.37.3 notes](releases/v0.37.3.md#what-is-still-broken) start the full list, which
+[0.37.4 notes](releases/v0.37.4.md#what-is-still-broken) start the full list, which
 continues in the older notes they link.
 
 - **Roblox can crash while starting or when joining a game.** 0.37.1 removed one
@@ -99,6 +99,7 @@ continues in the older notes they link.
   ([#117](https://github.com/luohoa97/cordial/issues/117)). One report, from an Apple M2. The reporter got it back with
   two [FastFlags](fastflags.md): `DFIntMinSoundStreamSizeBytes` and
   `DFIntMinSoundCompressedStreamSizeBytes`, both set to `2147483647`.
+  0.37.4 should fix it on ARM (`INFERRED`); if it does, you can remove them.
 - **Some games show no thumbstick when you play with your fingers** on a computer
   that also has a keyboard and mouse. Set **Settings → General → Report
   touchscreen** to **Always**. The opposite, a phone layout while you use a mouse,

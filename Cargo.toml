@@ -23,7 +23,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.37.3"
+version = "0.37.4"
 edition = "2021"
 license = "GPL-3.0-or-later"  # see LICENSE; third-party notices in THIRD-PARTY-NOTICES.md
 # What gtk4-rs 0.11 asks for, the most of any dependency. Our own code needs less.

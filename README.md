@@ -81,7 +81,7 @@ Some of these do not work on Cordial (rosemary) yet.
 
 ## Status
 
-Cordial is experimental but playable. Known problems in 0.37.3:
+Cordial is experimental but playable. Known problems in 0.37.4:
 
 - Roblox can still crash while starting. Please report it with your logs.
 - VR has only been played by a few users, and not on every headset ([Playing in VR](docs/vr.md)).
