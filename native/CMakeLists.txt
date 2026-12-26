@@ -405,4 +405,12 @@ add_custom_command(TARGET cordial_quote_interface_test POST_BUILD
   COMMENT "Running NativeQuoteInterface reply checks")
 add_dependencies(cordial_jni_shim cordial_quote_interface_test)
 
+add_executable(cordial_jnivm_env_test EXCLUDE_FROM_ALL jnivm_env_test.cpp)
+target_compile_options(cordial_jnivm_env_test PRIVATE -UNDEBUG)
+target_link_libraries(cordial_jnivm_env_test PRIVATE jnivm)
+add_custom_command(TARGET cordial_jnivm_env_test POST_BUILD
+  COMMAND cordial_jnivm_env_test
+  COMMENT "Running JNIEnv lifetime checks")
+add_dependencies(cordial_jni_shim cordial_jnivm_env_test)
+
 install(TARGETS cordial_jni_shim jnivm logger ARCHIVE DESTINATION lib)
