@@ -44,6 +44,15 @@ and the .rpm and Arch ones compiled and ran the test suite again.
   without Deno and count as passed; they had never run in CI. Deno is now
   installed, and the run lists every test that skipped itself. The launcher's
   display tests, `#[ignore]`d, run through `tools/display-tests.sh`.
+- **Every job a pull request starts has a time limit** (2026-12-25). A test in
+  #528 left a process running that held `test` open for 95 minutes, and then for
+  66 on main, because it was merged with that job still going. The limits are
+  at least twice the longest good run seen. They end a hang; they do not stop
+  the merge. That needs `test` to be a required check, which is a repository
+  setting and is off.
+- **The display tests run four at a time** (2026-12-25), each with a compositor,
+  a session bus and a home of its own. In one compositor they would take the
+  focus from each other.
 
 ## What this gives up
 
