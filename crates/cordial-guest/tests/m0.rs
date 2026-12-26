@@ -62,6 +62,20 @@ fn m0_lse_atomic_stops_at_the_instruction() {
     assert_eq!(word, 0);
 }
 
+/// dynarmic hands back a run of instructions it does not know as one fallback.
+#[test]
+fn m0_counter_reads_side_by_side() {
+    let rt = Runtime::new(Options::default());
+    let (first, second) = (0xd53b_e040, 0xd53b_e041); // mrs x0, cntvct_el0; mrs x1, cntvct_el0
+    let code = words(&[first, second, 0xcb00_0020, RET]); // sub x0, x1, x0; ret
+    let r = guest_call(&rt, code.addr(), &[], &[]).expect("both reads are emulated");
+    assert!(r.x0 < 600_000_000, "within a second of each other: {}", r.x0);
+    // What cannot be emulated still stops, at its own address.
+    let code = words(&[first, 0x0000_0000, RET]);
+    let r = guest_call(&rt, code.addr(), &[], &[]);
+    assert_eq!(r.unwrap_err(), Fault::InterpreterFallback { pc: code.addr() + 4, count: 1 });
+}
+
 #[test]
 fn m0_unregistered_stub_slot_stops() {
     // A jump into a stub slot nobody registered must stop by name, not run.
