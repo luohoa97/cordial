@@ -22,7 +22,7 @@ can change once it runs, and how to build on it.
 - [Plugins](plugins-overview.md): Small programs that add features to Cordial, such as Discord status or FastFlag presets.
 - [Asset overrides](asset-overrides.md): Replace the app's own textures, fonts and interface images, without modifying any files.
 - [Writing a plugin](plugin-development.md): From an empty folder to a working plugin, and the full API reference.
-- [Releases](releases/v0.37.3.md): What each version changed, and what is still broken in it.
+- [Releases](releases/v0.37.4.md): What each version changed, and what is still broken in it.
 <!-- /cards -->
 
 Questions, bug reports in progress, or plugins to share: join the
