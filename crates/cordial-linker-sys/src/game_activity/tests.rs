@@ -89,3 +89,15 @@ fn textbox_info_arrives_slot_for_slot() {
     // SAFETY: no arguments.
     unsafe { cordial_textbox_blurred() };
 }
+
+/// The engine passes `onExperienceStop` milliseconds. Six sessions' logged
+/// values each matched the time from start to stop times a thousand.
+#[test]
+fn experience_stop_is_logged_in_seconds() {
+    extern "C" {
+        fn cordial_test_experience_stop(milliseconds: f64);
+    }
+    // SAFETY: the seam takes a plain number.
+    unsafe { cordial_test_experience_stop(49000.811) };
+    crate::log_stubs::LAST.with_borrow(|line| assert_eq!(line, "experience stop (49.001 s)"));
+}

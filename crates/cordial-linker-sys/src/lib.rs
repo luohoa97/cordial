@@ -285,7 +285,7 @@ pub mod accessibility;
 /// `native/cordial_log.h`'s two functions, for this crate's own test binary.
 /// The real ones are in `cordial-runtime`'s `log_ffi.rs`, which this crate
 /// does not link, and the textbox tests reach `android_classes.cpp`, which
-/// logs through them. Tracing is off here, so nothing reaches `cordial_log`.
+/// logs through them. They keep the last line, so a test can read it.
 #[cfg(test)]
 mod log_stubs;
 
