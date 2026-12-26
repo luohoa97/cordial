@@ -131,8 +131,9 @@ pub struct Established {
 
 #[derive(Debug)]
 pub enum OpenError {
-    /// There is no socket, or nothing is listening on it: the runtime is still
-    /// loading, or is gone. Worth retrying for a while.
+    /// There is no socket, nothing is listening on it, or what was listening
+    /// went away before answering: the runtime is still loading, or is gone.
+    /// Worth retrying for a while.
     Unreachable(std::io::Error),
     /// Something answered and the exchange failed: a refused handshake, another
     /// major, another runtime, no reply. Retrying will not change it.
@@ -216,6 +217,16 @@ impl Link {
     /// As [`open`](Self::open), on a stream already connected.
     pub fn open_stream(stream: UnixStream, opts: OpenOptions) -> Result<Link, OpenError> {
         let failed = |why: String| OpenError::Failed(why);
+        // A refusal is a reply. A peer that goes away without sending one was
+        // exiting or crashing, which is the same as not being there.
+        let lost = |e: std::io::Error| match e.kind() {
+            std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::UnexpectedEof => {
+                OpenError::Unreachable(std::io::Error::new(e.kind(), format!("hello: {e}")))
+            }
+            _ => failed(format!("hello: {e}")),
+        };
         stream.set_read_timeout(Some(REPLY_WITHIN)).map_err(|e| failed(e.to_string()))?;
         stream.set_write_timeout(Some(REPLY_WITHIN)).map_err(|e| failed(e.to_string()))?;
         let peer = peer_pid(&stream);
@@ -230,7 +241,7 @@ impl Link {
             reattach: opts.reattach,
         };
         let request = Frame::Request(msg::request(1, names::HELLO, &hello));
-        write_half.write_all(encode_line(&request).as_bytes()).map_err(|e| failed(format!("hello: {e}")))?;
+        write_half.write_all(encode_line(&request).as_bytes()).map_err(&lost)?;
 
         // The handshake is read here, before the reader thread exists, so a
         // refusal can end the connection without anything else running. Nothing
@@ -243,14 +254,15 @@ impl Link {
                     Err(e) => return Err(failed(format!("the runtime's first line was not a frame: {e}"))),
                 },
                 Ok(Next::Eof | Next::Truncated) => {
-                    return Err(failed("the runtime closed without answering hello".into()))
+                    let why = "the runtime closed without answering";
+                    return Err(lost(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, why)));
                 }
                 Ok(Next::TooLong) => return Err(failed("the runtime sent a line over 64 KiB".into())),
                 Ok(Next::NotUtf8) => return Err(failed("the runtime sent a line that is not UTF-8".into())),
                 Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => {
                     return Err(failed("no reply to hello within two seconds".into()))
                 }
-                Err(e) => return Err(failed(format!("hello: {e}"))),
+                Err(e) => return Err(lost(e)),
             }
         };
         let answer: HelloReply = match answer.result {
@@ -652,6 +664,30 @@ mod tests {
         assert!(err.to_string().contains("major 2"), "{err}");
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A client that is crashing or exiting can still accept a connection: the
+    /// launcher reconnects the moment its link drops and meets the dying process.
+    #[test]
+    fn a_runtime_that_goes_away_before_answering_is_unreachable_and_not_a_refusal() {
+        // One byte read leaves the hello unread, which arrives as a reset; the
+        // whole line read arrives as an end of file.
+        for read_all in [false, true] {
+            let dir = scratch(if read_all { "gone-eof" } else { "gone-reset" });
+            let listener = socket::bind(&dir).unwrap();
+            let server = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                if read_all {
+                    BufReader::new(stream).read_line(&mut String::new()).unwrap();
+                } else {
+                    std::io::Read::read_exact(&mut &stream, &mut [0]).unwrap();
+                }
+            });
+            let err = Link::open(&dir, OpenOptions::new("abcd1234")).err().expect("no reply");
+            assert!(matches!(err, OpenError::Unreachable(_)), "read_all {read_all}: {err:?}");
+            server.join().unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
