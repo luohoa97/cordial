@@ -1579,6 +1579,26 @@ fn an_update_that_crashes_does_not_get_the_old_grant_back() {
     assert_eq!(live.given.borrow().as_slice(), given);
 }
 
+/// The same from the other side: the old version is gone before the update is
+/// noticed, so the tick sees a plugin to start and not one to restart. The test
+/// above met this now and then on a slow machine.
+#[test]
+fn an_update_to_a_plugin_that_has_ended_does_not_get_the_old_grant() {
+    if deno_missing() {
+        return;
+    }
+    for (tag, ending) in [("ended-finished", "Deno.exit(0);\n"), ("ended-crashed", "throw new Error('no');\n")] {
+        let live = Live::new(tag, "sly", ending);
+        grant(&live.profile, "sly", &["log", "flags.write"]);
+        assert_eq!(live.tick(0), 1);
+        live.wait_until_gone("sly");
+        rewrite_manifest(&live.user, "sly", "2.0.0", &["log"]);
+        assert_eq!(live.tick(0), 1);
+        live.wait_until_gone("sly");
+        assert_eq!(live.given.borrow().as_slice(), [caps(&["log", "flags.write"]), caps(&["log"])], "{tag}");
+    }
+}
+
 const WAITS: &str = "for await (const _ of Deno.stdin.readable) { /* until it is killed */ }\n";
 
 #[test]

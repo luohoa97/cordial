@@ -278,6 +278,11 @@ impl Blocked {
         Self::backoff(self.failures)
     }
 
+    /// Whether the plugin's files are no longer the ones this was recorded against.
+    pub fn files_changed(&self, want: &Desired) -> bool {
+        self.fingerprint != want.fingerprint
+    }
+
     /// Whether `want` deserves another attempt now. A changed fingerprint or grant always does.
     /// `runtime_present` is a closure, asked only for [`BlockKind::RuntimeMissing`].
     pub fn allows_retry(
@@ -286,7 +291,7 @@ impl Blocked {
         runtime_present: impl FnOnce() -> bool,
         now: std::time::Instant,
     ) -> bool {
-        if self.fingerprint != want.fingerprint || self.granted != want.granted {
+        if self.files_changed(want) || self.granted != want.granted {
             return true;
         }
         match self.kind {

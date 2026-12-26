@@ -167,13 +167,16 @@ not run, the old version is not run in its place, and no later tick starts it.
   the plugin's fingerprint and grant. It is not retried by time or by Deno
   appearing; it lifts only when the plugin's files change again or the
   profile's grant for it changes, which is the user approving in Settings.
-- `Shared::updating` remembers that a plugin's files changed while it ran, and
-  every later start of it goes through `intersect_for_restart`, including the
-  retry after a spawn failure or a crash. It used to be forgotten at the first
-  start that succeeded, so an update could crash on purpose and come back with
-  the old grant. A grant that changes but
-  still intersects to nothing (the user switched on something the new
-  manifest does not ask for) is recorded again rather than started.
+- `Shared::updating` remembers that a plugin's files changed during this run,
+  and every later start of it goes through `intersect_for_restart`, including
+  the retry after a spawn failure or a crash. It used to be forgotten at the
+  first start that succeeded, so an update could crash on purpose and come back
+  with the old grant. Until 2026-12-25 it also missed an update to a plugin
+  that had already ended, which could exit just before its update to the same
+  end; the files recorded in `Shared::blocked` when it ended now give that
+  away. A grant that changes but still intersects to nothing (the user switched
+  on something the new manifest does not ask for) is recorded again rather than
+  started.
 - The plugin's health entry reads `Update needs approval: <permissions>`,
   naming what the manifest requests that the profile has not granted. Settings
   shows it as a warning icon on the plugin's row, not as a failure, and the
