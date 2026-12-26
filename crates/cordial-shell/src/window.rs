@@ -1083,8 +1083,8 @@ fn launch_now_tracked(
             if crate::cli::playing() {
                 return give_up(
                     window,
-                    "there is no Roblox build to run; start Cordial once without --play to \
-                     download one, or set CORDIAL_APK",
+                    "there is no Roblox build to run; download one with cordial --update-roblox, \
+                     or set CORDIAL_APK",
                     4,
                 );
             }

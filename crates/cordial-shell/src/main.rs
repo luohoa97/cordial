@@ -155,6 +155,12 @@ fn answer_and_exit(flags: &[String]) -> Option<libadwaita::glib::ExitCode> {
     if flags.iter().any(|a| a == "--import-quest-apk") {
         return Some(libadwaita::glib::ExitCode::from(import_quest_apk(flags)));
     }
+    // The launcher's own Download Roblox with no window, for a container or a
+    // server, where nobody can press it and `--play` exits 4 without a build
+    // (ADR-090).
+    if flags.iter().any(|a| a == "--update-roblox") {
+        return Some(libadwaita::glib::ExitCode::from(update_roblox()));
+    }
     // What `--doctor` runs, in a child of this binary, to ask Vulkan for its
     // devices without loading a driver into the launcher. Not in `--help`: it
     // prints a private line format for the doctor to read.
@@ -204,6 +210,10 @@ fn print_help() {
              \x20 --import-quest-apk FILE\n\
              \x20                File the Quest build of Roblox, pulled from your own\n\
              \x20                headset, for Play in VR. Checks Roblox's signature.\n\
+             \x20 --update-roblox\n\
+             \x20                Download the newest Roblox build if it is not here already,\n\
+             \x20                with no window. Checks Roblox's signature. Exits 1 if it\n\
+             \x20                could not, and leaves the build you have alone.\n\
              \x20 -h, --help     This.\n\
              \n\
              `cordial-run` is the loader this launches and is not meant to be run\n\
@@ -479,6 +489,35 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
     // shown to anybody and no window raised.
     if let Some(link) = cli::active().and_then(|c| c.place_link()) {
         queue(shell, &link);
+    }
+}
+
+/// `cordial --update-roblox`. Exit 0 when the newest build is kept, 1 when it could not be had.
+fn update_roblox() -> u8 {
+    use cordial_update::provider::{self, Cancel, Progress};
+    let store = cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions);
+    // One line per stage, not per chunk: this is read in a log.
+    let mut last = String::new();
+    let outcome = provider::update_store(&store, &Cancel::new(), &mut |step| {
+        let line = match step {
+            Progress::Asking { provider } => format!("asking {provider} for the newest Roblox build"),
+            Progress::Fetching { file, .. } => format!("downloading {file}"),
+            Progress::Verifying { file } => format!("checking {file}"),
+        };
+        if line != last {
+            println!("{line}");
+            last = line;
+        }
+    });
+    match outcome {
+        Ok(version) => {
+            println!("Roblox {version} is ready.");
+            0
+        }
+        Err(e) => {
+            eprintln!("cordial: {e}");
+            1
+        }
     }
 }
 
