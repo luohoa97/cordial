@@ -23,7 +23,7 @@ docker run --rm -it --name cordial-signin -e CORDIAL_VNC=1 -p 127.0.0.1:5900:590
     -v cordial:/data ghcr.io/luohoa97/cordial
 ```
 
-Open `127.0.0.1:5900` in a VNC viewer, sign in, then stop it with `docker stop cordial-signin`. On a server, reach the port through SSH first: `ssh -L 5900:127.0.0.1:5900 your-server`.
+Open `127.0.0.1:5900` in a VNC viewer and sign in. **Quick Sign-in** is the easiest: it shows a code to enter in the Roblox app on your phone. Then stop it with `docker stop cordial-signin`. On a server, reach the port through SSH first: `ssh -L 5900:127.0.0.1:5900 your-server`.
 
 ### Run a game
 
@@ -73,7 +73,7 @@ It exits with the same status as `cordial --play`. The ones to know: `1` the gam
 
 ## What it needs
 
-At Roblox's sign-in screen it used about 0.6 GB of memory and a quarter of a CPU core with a GPU, and 0.8 GB and more than two cores without one. A game needs more. The image is about 1 GB, and Roblox adds about 460 MB to the volume.
+At Roblox's sign-in screen it used about 0.6 GB of memory and a quarter of a CPU core with a GPU, and 0.8 GB and more than two cores without one. A small game (Crossroads) took 1.3 GB; most need more. The image is about 1 GB, and Roblox adds about 460 MB to the volume.
 
 <details>
 <summary>The GPU is not used</summary>
@@ -100,7 +100,6 @@ A named volume, as above, just works. A folder of your own has to belong to user
 - **A disconnect is not a crash.** If Roblox kicks you, for example for being idle, or the server closes, Roblox stays open on its error message and the container keeps running. Restart it on a timer if that matters.
 - **No sound and no plugins.** Nothing in the container plays sound, and the sandbox plugins run in is not available there (`INFERRED`).
 - **No first-person mouse over VNC.** The hidden display cannot capture the pointer.
-- **Joining a game has not been tested yet.** Signed-out runs, the sign-in page and stopping have.
 
 ## Build it yourself
 
