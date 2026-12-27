@@ -1,6 +1,8 @@
-//! The FastFlags page: the profile's flags.json edited as text, with highlighting and import.
+//! The FastFlags page: the profile's flags.json edited as text, with highlighting, import,
+//! a switch per flag and presets.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -11,7 +13,8 @@ use libadwaita::prelude::*;
 
 use crate::shell_config::ShellConfig;
 
-use super::{notice, plain_toast};
+use super::flag_presets::{self, Presets};
+use super::{flag_list, notice, plain_toast};
 
 /// The colour tags the FastFlags editor paints with, in scanner order. A list
 /// because every user walks the whole set.
@@ -72,8 +75,16 @@ fn apply_highlight(buffer: &gtk::TextBuffer, tags: &HighlightTags) {
 }
 
 /// Everything in the box.
-fn buffer_text(buffer: &gtk::TextBuffer) -> String {
+pub(super) fn buffer_text(buffer: &gtk::TextBuffer) -> String {
     buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+}
+
+/// Put what was just saved in the box, pretty-printed, so the editor and the file agree.
+pub(super) fn show_saved(buffer: &gtk::TextBuffer, values: &BTreeMap<String, String>) {
+    if let Ok(pretty) = serde_json::to_string_pretty(values) {
+        buffer.set_text(shown(&format!("{pretty}\n")));
+    }
+    buffer.set_modified(false);
 }
 
 /// The box, filled from the file and filled again each time the page is shown.
@@ -251,7 +262,7 @@ fn wire_import(
                     dialog.add_toast(adw::Toast::new("That file has no path Cordial can read."));
                     return;
                 };
-                import_flags_file(&view, &dialog, &dir, &source);
+                import_flags_file(&view, &dialog, &dir, &source, None);
             },
         );
     });
@@ -271,15 +282,10 @@ fn apply_flags(view: &gtk::TextView, dialog: &adw::PreferencesDialog, profile_di
         Err(e) => dialog.add_toast(plain_toast(&format!("Not saved — {e}"))),
         Ok(values) => {
             let target = cordial_plugins::flag_document::path_in(dir);
-            match cordial_plugins::flag_document::write(&target, &values) {
+            match cordial_plugins::flag_document::save(&target, &values) {
                 Err(e) => dialog.add_toast(plain_toast(&format!("Could not save: {e}"))),
                 Ok(()) => {
-                    // Show what was written, pretty-printed, so the editor and
-                    // the file agree.
-                    if let Ok(pretty) = serde_json::to_string_pretty(&values) {
-                        buffer.set_text(shown(&format!("{pretty}\n")));
-                    }
-                    buffer.set_modified(false);
+                    show_saved(&buffer, &values);
                     dialog.add_toast(adw::Toast::new(&format!(
                         "Saved {} flag{}. DF flags apply now, others at the next launch.",
                         values.len(),
@@ -296,6 +302,7 @@ fn apply_flags(view: &gtk::TextView, dialog: &adw::PreferencesDialog, profile_di
 /// (`flags::read_layer`).
 pub(super) fn build_fastflags_page(
     config: Rc<RefCell<ShellConfig>>,
+    config_path: &Path,
     dialog: &adw::PreferencesDialog,
 ) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
@@ -320,6 +327,7 @@ pub(super) fn build_fastflags_page(
         .build();
 
     let import = gtk::Button::with_label("Import…");
+    let presets = gtk::Button::with_label("Presets…");
     let clear = gtk::Button::with_label("Clear all");
     let apply = gtk::Button::with_label("Apply");
     apply.add_css_class("suggested-action");
@@ -371,6 +379,7 @@ pub(super) fn build_fastflags_page(
     // close button included.
     let actions = gtk::Box::builder().spacing(6).halign(gtk::Align::End).build();
     actions.append(&import);
+    actions.append(&presets);
     actions.append(&clear);
     actions.append(&apply);
 
@@ -380,16 +389,28 @@ pub(super) fn build_fastflags_page(
     group.add(&footer);
     page.add(&group);
 
+    if let Some(path) = path {
+        page.add(&flag_list::build_group(path, &view, config.clone()));
+    }
+
     wire_live_check(&view, &status_label, &apply);
     wire_name_check(&view, &note_label, config);
 
     wire_import(&import, &view, dialog, profile_dir.clone());
+    presets.set_sensitive(profile_dir.is_some());
+    if let Some(profile_dir) = profile_dir.clone() {
+        let folder = flag_presets::folder(config_path);
+        let presets_dialog = Presets { folder, settings: dialog.clone(), editor: view.clone(), profile_dir };
+        presets.connect_clicked(move |_| flag_presets::open(presets_dialog.clone()));
+    }
     {
         let view = view.clone();
         clear.connect_clicked(move |_| {
-            // Only the box. Nothing is written until Apply, so a mis-click is
-            // one undo away rather than a file that is already gone.
-            view.buffer().set_text("");
+            // Only the box, so switched-off flags stay. Nothing is written until
+            // Apply, and `delete` rather than `set_text` keeps undo.
+            let buffer = view.buffer();
+            let (mut start, mut end) = buffer.bounds();
+            buffer.delete(&mut start, &mut end);
         });
     }
     {
@@ -401,9 +422,16 @@ pub(super) fn build_fastflags_page(
     page
 }
 
-/// The Import button's body: read `source`, merge it into the editor's
-/// document, save and report. The decisions are `flag_document`'s.
-fn import_flags_file(view: &gtk::TextView, dialog: &adw::PreferencesDialog, profile_dir: &Path, source: &Path) {
+/// Import and a preset's Apply: read `source`, merge it into the editor's
+/// document, save and report. The decisions are `flag_document`'s. `preset` is
+/// its name, and whether it replaces what the box holds.
+pub(super) fn import_flags_file(
+    view: &gtk::TextView,
+    dialog: &adw::PreferencesDialog,
+    profile_dir: &Path,
+    source: &Path,
+    preset: Option<(&str, bool)>,
+) {
     use cordial_plugins::flag_document as fd;
 
     let text = match std::fs::read_to_string(source) {
@@ -431,18 +459,31 @@ fn import_flags_file(view: &gtk::TextView, dialog: &adw::PreferencesDialog, prof
             return;
         }
     };
+    if preset.is_some_and(|(_, replace)| replace) {
+        // Or a damaged preset would clear the list and put nothing in its place.
+        if imported.flags.is_empty() {
+            dialog.add_toast(adw::Toast::new("That preset has no flags Cordial can use."));
+            return;
+        }
+        flags.clear();
+    }
     let (added, changed) = fd::merge(&mut flags, &imported.flags);
-    if let Err(e) = fd::write(&fd::path_in(profile_dir), &flags) {
+    if let Err(e) = fd::save(&fd::path_in(profile_dir), &flags) {
         dialog.add_toast(plain_toast(&format!("Could not save: {e}")));
         return;
     }
-    if let Ok(pretty) = serde_json::to_string_pretty(&flags) {
-        buffer.set_text(shown(&format!("{pretty}\n")));
+    show_saved(&buffer, &flags);
+    let mut said = match preset {
+        Some((name, true)) => format!("Replaced your flags with “{name}”."),
+        Some((name, false)) => format!("Merged “{name}”: {added} new, {changed} changed."),
+        None => fd::summary(&imported, added, changed),
+    };
+    if preset.is_some() && !imported.skipped.is_empty() {
+        said.push_str(&format!(" Skipped {}.", imported.skipped.len()));
     }
-    buffer.set_modified(false);
-    let summary = format!("{} DF flags apply now, others at the next launch.", fd::summary(&imported, added, changed));
+    let summary = format!("{said} DF flags apply now, others at the next launch.");
     if imported.skipped.is_empty() && imported.unrecognised.is_empty() {
-        dialog.add_toast(adw::Toast::new(&summary));
+        dialog.add_toast(plain_toast(&summary));
         return;
     }
     // Skipped entries are named, in a dialog rather than a toast: a toast is
@@ -487,7 +528,7 @@ mod tests {
         let dialog = adw::PreferencesDialog::new();
         dialog.present(Some(&window));
         let nowhere = Path::new("/nonexistent");
-        import_flags_file(&gtk::TextView::new(), &dialog, nowhere, &nowhere.join("R&D.json"));
+        import_flags_file(&gtk::TextView::new(), &dialog, nowhere, &nowhere.join("R&D.json"), None);
         let said = "Could not read /nonexistent/R&D.json: No such file or directory (os error 2)";
         assert!(crate::shows(&dialog, said));
     }

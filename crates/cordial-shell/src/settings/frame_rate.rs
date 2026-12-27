@@ -11,7 +11,7 @@ use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
 
-const FLAG: &str = "DFIntTaskSchedulerTargetFps";
+pub(super) const FLAG: &str = "DFIntTaskSchedulerTargetFps";
 
 /// The row's widget name. It is not a `shell.json` key, so `settings_table` has
 /// no entry for it and the reason below is looked up by this name instead.
@@ -25,28 +25,20 @@ const RATES: [&str; 8] = ["30", "60", "90", "120", "144", "165", "180", "240"];
 /// Short, or the row squeezes the chosen value into "Autom...".
 const SUBTITLE: &str = "Automatic matches your display.";
 
-fn load(path: &Path) -> Result<std::collections::BTreeMap<String, String>, String> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => fd::parse(&text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
 /// The rate the user's file asks for, `None` when it leaves it to Cordial.
 fn read(path: &Path) -> Result<Option<String>, String> {
-    Ok(load(path)?.remove(FLAG).map(|raw| fd::check(FLAG, &raw).unwrap_or(raw)))
+    Ok(fd::read(path)?.remove(FLAG).map(|raw| fd::check(FLAG, &raw).unwrap_or(raw)))
 }
 
 /// Set or remove the one flag, keeping every other. A file that does not parse is
 /// refused rather than replaced: it is somebody's flag list with a typo in it.
 fn save(path: &Path, rate: Option<&str>) -> Result<(), String> {
-    let mut values = load(path)?;
+    let mut values = fd::read(path)?;
     match rate {
         Some(rate) => values.insert(FLAG.to_string(), rate.to_string()),
         None => values.remove(FLAG),
     };
-    fd::write(path, &values)
+    fd::save(path, &values)
 }
 
 /// The rates to offer. A number typed on the FastFlags page joins the list, so the
@@ -134,7 +126,7 @@ mod tests {
         assert_eq!(read(&path), Ok(Some("240".into())));
         save(&path, None).unwrap();
         assert_eq!(read(&path), Ok(None));
-        assert_eq!(load(&path).unwrap()["FFlagMine"], "True");
+        assert_eq!(fd::read(&path).unwrap()["FFlagMine"], "True");
     }
 
     #[test]
