@@ -9,6 +9,8 @@ use cordial_linker_sys::game_activity::host_locale;
 use std::ffi::{c_char, c_void};
 use std::sync::Mutex;
 
+use crate::ffi_util::{drop_handle, handle_mut, handle_ref, into_handle, store_out};
+
 /// `ACONFIGURATION_SCREENSIZE_*` from `android/configuration.h`.
 const SCREENSIZE_XLARGE: i32 = 0x04;
 /// `ACONFIGURATION_NAVHIDDEN_*`. A desktop has no hidden nav bar to expose.
@@ -59,77 +61,60 @@ fn current() -> Config {
     CURRENT.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default()
 }
 
-/// An `AConfiguration*`. The engine allocates one, fills it from the asset
-/// manager, reads it, and frees it — so unlike the window there really are
-/// several, and each needs its own allocation.
-struct Handle {
-    config: Config,
+/// Borrow the configuration behind an `AConfiguration*`. The engine allocates one, fills it from
+/// the asset manager, reads it and frees it, so there are several and each is its own allocation.
+fn config_ref<'a>(config: *mut c_void) -> Option<&'a Config> {
+    // SAFETY: the engine only has the handles `config_new` gave it, and per the
+    // API does not read one after deleting it or while refreshing it.
+    unsafe { handle_ref(config) }
 }
 
 extern "C" fn config_new() -> *mut c_void {
     super::trace(format_args!("AConfiguration_new"));
-    Box::into_raw(Box::new(Handle { config: current() })) as *mut c_void
+    into_handle(current())
 }
 
 extern "C" fn config_delete(config: *mut c_void) {
-    if config.is_null() {
-        return;
-    }
     // SAFETY: `config` came from config_new and is deleted once, per the API.
-    drop(unsafe { Box::from_raw(config as *mut Handle) });
+    unsafe { drop_handle::<Config>(config) };
 }
 
 /// Android reads the configuration out of the APK's resource table, which
-/// encodes what the app supports. Cordial's answer does not depend on the APK —
-/// the screen is the screen — so this refreshes from the live values instead.
+/// encodes what the app supports. Cordial's answer does not depend on the APK,
+/// the screen is the screen, so this refreshes from the live values instead.
 extern "C" fn config_from_asset_manager(config: *mut c_void, _assets: *mut c_void) {
     super::trace(format_args!("AConfiguration_fromAssetManager"));
-    if config.is_null() {
-        return;
+    // SAFETY: `config` came from config_new, and only the calling thread is using it.
+    if let Some(c) = unsafe { handle_mut::<Config>(config) } {
+        *c = current();
     }
-    // SAFETY: `config` came from config_new.
-    let h = unsafe { &mut *(config as *mut Handle) };
-    h.config = current();
 }
 
 /// `AConfiguration_getLanguage` and `getCountry` write two characters into a
-/// caller-supplied buffer. They are *not* NUL-terminated — the API specifies
+/// caller-supplied buffer. They are *not* NUL-terminated: the API specifies
 /// exactly two bytes, and writing a third would overrun a `char[2]`.
+fn write_code(name: &str, code: [u8; 2], out: *mut c_char) {
+    super::trace(format_args!("{name} -> {}", code.escape_ascii()));
+    // SAFETY: `out` is null or the two-byte buffer the API requires, and `[u8; 2]` needs no alignment.
+    unsafe { store_out(out.cast::<[u8; 2]>(), code) };
+}
+
 extern "C" fn config_get_language(config: *mut c_void, out: *mut c_char) {
-    if config.is_null() || out.is_null() {
-        return;
-    }
-    // SAFETY: `config` came from config_new; `out` is the two-byte buffer the
-    // API requires.
-    unsafe {
-        let h = &*(config as *const Handle);
-        super::trace(format_args!("AConfiguration_getLanguage -> {}", h.config.language.escape_ascii()));
-        *out = h.config.language[0] as c_char;
-        *out.add(1) = h.config.language[1] as c_char;
+    if let Some(c) = config_ref(config) {
+        write_code("AConfiguration_getLanguage", c.language, out);
     }
 }
 
 extern "C" fn config_get_country(config: *mut c_void, out: *mut c_char) {
-    if config.is_null() || out.is_null() {
-        return;
-    }
-    // SAFETY: as above.
-    unsafe {
-        let h = &*(config as *const Handle);
-        super::trace(format_args!("AConfiguration_getCountry -> {}", h.config.country.escape_ascii()));
-        *out = h.config.country[0] as c_char;
-        *out.add(1) = h.config.country[1] as c_char;
+    if let Some(c) = config_ref(config) {
+        write_code("AConfiguration_getCountry", c.country, out);
     }
 }
 
 macro_rules! getter {
     ($name:ident, $field:ident) => {
         extern "C" fn $name(config: *mut c_void) -> i32 {
-            if config.is_null() {
-                return 0;
-            }
-            // SAFETY: `config` came from config_new and has not been deleted.
-            unsafe { (*(config as *const Handle)).config.$field }
+            config_ref(config).map_or(0, |c| c.$field)
         }
     };
 }
@@ -203,6 +188,21 @@ mod tests {
         assert_eq!(config_get_screen_width_dp(config), 1280);
         assert_eq!(config_get_screen_height_dp(config), 720);
         assert_eq!(config_get_screen_size(config), SCREENSIZE_XLARGE, "a desktop window must not lay out as a phone");
+        config_delete(config);
+    }
+
+    #[test]
+    fn a_null_pointer_is_answered_and_never_followed() {
+        let null = std::ptr::null_mut();
+        config_delete(null);
+        config_from_asset_manager(null, null);
+        assert_eq!(config_get_screen_width_dp(null), 0);
+        let mut buf = [0x7F as c_char; 2];
+        config_get_language(null, buf.as_mut_ptr());
+        config_get_country(null, buf.as_mut_ptr());
+        assert_eq!(buf, [0x7F; 2], "nothing to report, so nothing is written");
+        let config = config_new();
+        config_get_language(config, std::ptr::null_mut());
         config_delete(config);
     }
 }
