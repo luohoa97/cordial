@@ -13,8 +13,10 @@ to mirror it: change a file here first, then copy it over.
 one of the three can be installed.
 
 `taxin-404` maintains the AUR packages and `LimesKey` co-maintains them. On
-2026-12-18 all three were updated to match this directory at 0.35.3. No workflow
-pushes to the AUR: one of the two does it by hand, with their own SSH key.
+2026-12-18 all three were updated to match this directory at 0.35.3.
+
+`aur-push.yml` pushes a changed recipe once it is on `main`. **Until it has a key
+it only previews**, and one of the two pushes by hand: see [Push it](#push-it).
 
 ## At each release
 
@@ -77,21 +79,36 @@ audio header does not fail the build: it leaves that backend out.
 
 ## Push it
 
-The AUR wants the package files at the root of a repository, so this is a
-separate checkout:
-
 ```bash
-git clone ssh://aur@aur.archlinux.org/cordial.git
-cp packaging/aur/cordial/{PKGBUILD,.SRCINFO,cordial.install} cordial/
-cd cordial                          # leave its LICENSE alone
-grep "^sha256sums=('SKIP'" PKGBUILD # must print nothing
-git add PKGBUILD .SRCINFO cordial.install
-git commit -m "Update to 0.36.0" && git push
+packaging/aur/push.sh          # what would change; needs no key
+packaging/aur/push.sh --push   # push it, with your own AUR key
 ```
 
-The same goes for `cordial-git` and `cordial-bin`, with their own `.install`
-names. Skip the `grep` for `cordial-git`: it follows `main`, so `SKIP` is right
-there.
+It copies each package's `PKGBUILD`, `.SRCINFO` and `.install` file and leaves the
+AUR's `LICENSE` alone. It waits while a checksum is still `SKIP`, and refuses a
+version older than the AUR's or a `.SRCINFO` whose version differs from its
+`PKGBUILD`. `push-test.sh` tests all of that without a network.
+
+## Let CI push it
+
+`aur-push.yml` runs the same script. To give it a key that belongs to no person:
+
+1. Register an AUR account used for nothing else, with a new key:
+   `ssh-keygen -t ed25519 -N '' -C cordial-aur -f cordial-aur`. Its public half
+   goes in the account's settings.
+2. The maintainer adds that account as a co-maintainer of all three packages.
+3. A repository admin creates the environment `aur` (Settings → Environments),
+   limits it to the `main` branch, and adds the private half there as the secret
+   `AUR_SSH_KEY`. A required reviewer there makes every push wait for a click.
+4. Delete the private half from the computer that made it. If it ever leaks,
+   remove the public half from the account and start again.
+5. Run "AUR push" by hand once: it should say all three are up to date.
+
+Use an environment secret and not a repository secret: any workflow can read the
+second, from any branch of this repository.
+
+That the push itself works from CI is `INFERRED` until step 5 has been done and
+a release has gone through it.
 
 The AUR asks for a `LICENSE` in each repository, covering the packaging files
 and not Cordial. It is 0BSD and is not kept here. All three have had one since

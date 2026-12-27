@@ -1,0 +1,71 @@
+# Pushes changed recipes in packaging/aur/ to the AUR once they are on main, so
+# that a release does not wait for one of two people's own SSH keys.
+#
+# aur-checksums.yml proposes the checksums after a release; merging that pull
+# request is what starts this. A release commit itself is skipped by push.sh,
+# because its checksum is still SKIP.
+#
+# **It only previews until AUR_SSH_KEY is set**, in the `aur` environment.
+# packaging/aur/PUBLISHING.md says how, and whose key it has to be.
+name: AUR push
+
+on:
+  push:
+    branches: [main]
+    paths: ['packaging/aur/**']
+  # Tests the script, and never sees the key.
+  pull_request:
+    paths: ['packaging/aur/**', '.github/workflows/aur-push.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and never stopped half way through three pushes.
+concurrency:
+  group: aur-push-${{ github.ref }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: packaging/aur/push-test.sh
+      - name: What would change on the AUR?
+        if: github.event_name == 'pull_request'
+        run: packaging/aur/push.sh
+
+  push:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.repository == 'luohoa97/cordial'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: aur
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Push what changed
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          GIT_AUTHOR_NAME: Cordial releases
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: Cordial releases
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          # The AUR's key, as its front page gives it (SHA256:RFzBCUItH9LZS0cK...).
+          # Pinned, or the first server to answer would be believed.
+          HOST_KEY: aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
+        run: |
+          if [ -z "$AUR_SSH_KEY" ]; then
+            echo "::notice title=Nothing was pushed::AUR_SSH_KEY is not set, see packaging/aur/PUBLISHING.md."
+            exec packaging/aur/push.sh
+          fi
+          umask 077
+          printf '%s\n' "$AUR_SSH_KEY" >"$RUNNER_TEMP/key"
+          printf '%s\n' "$HOST_KEY" >"$RUNNER_TEMP/hosts"
+          unset AUR_SSH_KEY
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts"
+          packaging/aur/push.sh --push

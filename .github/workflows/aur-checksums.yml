@@ -5,8 +5,8 @@
 # commit, and cordial-bin sat on 0.35.3 after 0.35.4 shipped because nobody did
 # it. cordial-bin cannot be written before the release (its checksum is of a
 # file the release builds), so this runs after "Native packages" finishes on a
-# tag and proposes the bump. It does not push to the AUR: that needs a
-# maintainer's SSH key, and stays manual.
+# tag and proposes the bump. It does not push to the AUR: aur-push.yml does,
+# once the pull request is merged and if it has a key.
 #
 # First worked on v0.36.2 (#312), after fixes in #267, #285 and #311. The PR
 # step needs "Allow GitHub Actions to create pull requests".
@@ -108,4 +108,4 @@ jobs:
           git push origin "$branch"
           gh pr create --base main --head "$branch" \
             --title "AUR: checksums for $VERSION" \
-            --body "Fills in the cordial and cordial-bin checksums for $TAG once its packages exist. Pushing to the AUR is still manual: packaging/aur/PUBLISHING.md."
+            --body "Fills in the cordial and cordial-bin checksums for $TAG once its packages exist. What merging this does on the AUR: packaging/aur/PUBLISHING.md."

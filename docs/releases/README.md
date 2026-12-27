@@ -62,7 +62,7 @@ it needs a `v*` policy added there first.
    tag points `stable` at that build, and any other run carries the published
    `stable` forward unchanged.
 
-   Pushing to the AUR is not part of any workflow. See
+   The AUR is pushed by `aur-push.yml` if it has a key, and by hand if not. See
    [PUBLISHING.md](../../packaging/aur/PUBLISHING.md).
 5. Avoid pushing again to `main` while those are in flight — each push
    supersedes the previous run through its concurrency group, and a runs list
