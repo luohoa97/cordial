@@ -53,6 +53,7 @@ let fromGame: {
 const templates = { details: "", state: "", small_text: "" };
 let gameButton = true;
 let cordialButton = true;
+const labels = { join_label: "", page_label: "", cordial_label: "" };
 
 // A template naming a value that is not there is not used at all, which is what
 // keeps "by {creator}" from publishing "by ". Cut by code points, as
@@ -71,6 +72,17 @@ function fill(template: string): string | undefined {
   const chars = [...text.trim()];
   if (missing || chars.length < 2) return undefined;
   return chars.slice(0, 128).join("");
+}
+
+// The user's button texts, blank for Cordial's. Discord takes 32 characters, which
+// `length` counts as the broker does, and an emoji is not split to get there.
+function buttonLabels() {
+  const filled = Object.entries(labels).map(([key, template]) => {
+    const chars = [...(fill(template) ?? "")];
+    while (chars.join("").length > 32) chars.pop();
+    return [key, chars.join("").trim()];
+  });
+  return Object.fromEntries(filled.filter(([, text]) => text));
 }
 
 // One line of the activity. A line the game set or cleared is the game's.
@@ -112,6 +124,9 @@ function adoptPreferences(preferences: Record<string, unknown> | null) {
   if (preferences === null || preferences === undefined) return;
   for (const key of ["details", "state", "small_text"] as const) {
     templates[key] = String(preferences[`${key}_template`] ?? "");
+  }
+  for (const key of ["join_label", "page_label", "cordial_label"] as const) {
+    labels[key] = String(preferences[key] ?? "");
   }
   gameButton = preferences["game_button"] !== false;
   cordialButton = preferences["cordial_button"] !== false;
@@ -291,6 +306,7 @@ async function pushPresence(reason: string) {
       ? { job_id: fromGame.job_id }
       : {}),
     ...(cordialButton ? {} : { cordial_button: false }),
+    ...buttonLabels(),
     // **The game's picture instead of Cordial's icon, when it set one.** With
     // no assets on the activity Discord falls back to the application's own
     // icon, so a game that asked for cover art got Cordial's logo -- which is

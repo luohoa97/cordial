@@ -56,9 +56,17 @@ pub struct PresencePayload {
     #[serde(default)]
     pub job_id: Option<String>,
     /// Whether to add Cordial's own button. A switch and not a button, so a plugin still cannot
-    /// set a label or a link.
+    /// set a link.
     #[serde(default = "shown")]
     pub cordial_button: bool,
+    /// Text for each button in place of Cordial's: joining the server, the game page, and
+    /// Cordial's own. Only the text, the link under it stays Cordial's.
+    #[serde(default)]
+    pub join_label: Option<String>,
+    #[serde(default)]
+    pub page_label: Option<String>,
+    #[serde(default)]
+    pub cordial_label: Option<String>,
     /// What `cordial/game.presence` says about its own lines. Accepted so that a plugin handing
     /// the event straight back is not refused; nothing reads it and it never reaches Discord.
     #[serde(default)]
@@ -74,6 +82,10 @@ fn shown() -> bool {
 /// of from Discord silently truncating or refusing the whole activity.
 const TEXT_FIELD_LIMIT: usize = 128;
 
+/// Discord's limit on a button's label. Counted in UTF-16 units, the strictest reading of its
+/// "32 characters", because it refuses the whole activity over a longer one (INFERRED).
+const LABEL_LIMIT: usize = 32;
+
 impl PresencePayload {
     pub fn parse(value: &Value) -> Result<Self, String> {
         let payload: PresencePayload =
@@ -86,6 +98,15 @@ impl PresencePayload {
                 if t.chars().count() > TEXT_FIELD_LIMIT {
                     return Err(format!("{name} must be at most {TEXT_FIELD_LIMIT} characters, Discord's own limit"));
                 }
+            }
+        }
+        for (name, label) in [
+            ("join_label", &payload.join_label),
+            ("page_label", &payload.page_label),
+            ("cordial_label", &payload.cordial_label),
+        ] {
+            if label.as_ref().is_some_and(|l| l.trim().is_empty() || l.encode_utf16().count() > LABEL_LIMIT) {
+                return Err(format!("{name} must be 1 to {LABEL_LIMIT} characters, Discord's own limit"));
             }
         }
         // A job id becomes part of a `roblox://` URL handed to another
@@ -154,7 +175,14 @@ impl PresencePayload {
         // Built here by the broker, for game-driven presences too, and not a field a payload may set
         // (`deny_unknown_fields` refuses `buttons`): that would publish an arbitrary link under
         // Cordial's name and icon, which nothing has been granted.
-        let buttons = buttons_for(self.place_id, self.job_id.as_deref(), self.cordial_button);
+        let mut buttons = buttons_for(self.place_id, self.job_id.as_deref(), self.cordial_button);
+        let game = if self.job_id.is_some() { &self.join_label } else { &self.page_label };
+        if let (Some(_), Some(label)) = (self.place_id, game) {
+            buttons[0]["label"] = json!(label);
+        }
+        if let (true, Some(label)) = (self.cordial_button, &self.cordial_label) {
+            buttons.last_mut().expect("Cordial's own")["label"] = json!(label);
+        }
         // Left out when empty: Discord documents one or two buttons, and refuses a whole activity
         // over one field it dislikes (INFERRED for an empty list, not watched).
         if !buttons.is_empty() {
@@ -434,6 +462,38 @@ mod tests {
         );
         assert_eq!(buttons(json!({"client_id": snowflake(), "cordial_button": false})), None);
         assert_eq!(buttons(json!({"client_id": snowflake()})), Some(json!([super::cordial_button()])));
+    }
+
+    /// The user's text goes on the button it was written for, and never moves the link.
+    #[test]
+    fn a_label_changes_the_text_and_not_the_link() {
+        let buttons = |extra: Value| {
+            let mut payload = json!({"client_id": snowflake(), "join_label": "Come along", "page_label": "The game",
+                "cordial_label": "My launcher"});
+            payload.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let activity = PresencePayload::parse(&payload).unwrap().to_activity();
+            let buttons = activity.get("buttons").and_then(Value::as_array).cloned().unwrap_or_default();
+            buttons.iter().map(|b| (b["label"].clone(), b["url"].clone())).collect::<Vec<_>>()
+        };
+        let job = "3182c122-8e1c-4f50-b0ac-6fb67ba0082f";
+        let join = format!("roblox://experiences/start?placeId=7&gameInstanceId={job}");
+        let own = (json!("My launcher"), json!("https://github.com/luohoa97/cordial"));
+        assert_eq!(buttons(json!({"place_id": 7, "job_id": job})), [(json!("Come along"), json!(join)), own.clone()]);
+        let page = (json!("The game"), json!("https://www.roblox.com/games/7"));
+        assert_eq!(buttons(json!({"place_id": 7})), [page.clone(), own.clone()]);
+        assert_eq!(buttons(json!({"place_id": 7, "cordial_button": false})), [page]);
+        // A job id without a place makes no button, so its label must not land on Cordial's.
+        assert_eq!(buttons(json!({"job_id": job})), [own]);
+        assert_eq!(buttons(json!({"cordial_button": false})), []);
+    }
+
+    #[test]
+    fn a_label_discord_would_refuse_is_refused_here() {
+        let parse = |label: &str| PresencePayload::parse(&json!({"client_id": snowflake(), "join_label": label}));
+        assert!(parse(&"x".repeat(32)).is_ok() && parse(&"\u{1F3AE}".repeat(16)).is_ok());
+        for bad in ["", "  ", &"x".repeat(33), &"\u{1F3AE}".repeat(17)] {
+            assert!(parse(bad).unwrap_err().contains("join_label"), "{bad:?}");
+        }
     }
 
     /// A `placeId` on its own starts a new server, so the game page is offered instead.

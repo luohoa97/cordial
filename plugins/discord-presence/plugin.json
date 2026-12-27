@@ -1,7 +1,7 @@
 {
   "id": "discord-presence",
   "name": "Discord Presence",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "entry": "main.ts",
   "capabilities": [
     "lifecycle.read",
@@ -54,6 +54,30 @@
       "description": "A link to Cordial's page under your status. Applies from the next launch.",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "join_label",
+      "title": "Join server",
+      "description": "Your own text for this button, blank for Cordial's. {experience} and {creator} work here too. Cut at 32 characters. Applies from the next launch.",
+      "group": "Button text",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "page_label",
+      "title": "See game page",
+      "description": "As above. This button is shown when the server is not known.",
+      "group": "Button text",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "cordial_label",
+      "title": "Cordial on GitHub",
+      "description": "As above. The link stays Cordial's page.",
+      "group": "Button text",
+      "type": "text",
+      "default": ""
     }
   ]
 }
