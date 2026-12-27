@@ -242,7 +242,8 @@ reconnect. It took a server that was gone for about five seconds, socket and all
 of 2). With the socket held open meanwhile, as systemd does, the reopen waited for the
 new server and sound came back (6 of 6). So from the loss until a stream runs on the new server, the backend
 calls the engine at the usual pace and drops what it gets (`Discard`). That is
-AAudio output only. OpenSL ES and the microphone still pause.
+AAudio output only. OpenSL ES and the microphone still pause. With it, the same
+game kept its stream and its sound through nine outages of 5 to 30 seconds.
 
 **Reporting `AAUDIO_ERROR_DISCONNECTED` for output was rejected**, although it is
 what Android does. It needs the engine to reopen the stream, and what FMOD does
