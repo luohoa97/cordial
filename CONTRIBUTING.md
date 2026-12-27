@@ -380,6 +380,7 @@ it from the repository without a checkout is in
 - if you touched the launcher, `tools/display-tests.sh --workspace` passes (needs `weston`)
 - `cargo build --release` is warning-clean for code you touched
 - the client still launches — repeatedly, not once
+  (`tools/signed-out-client.py` checks the signed-out start without a window; CI runs it once)
 - your commit message says what you **measured**, not just what you changed
 
 Licensed GPL-3.0-or-later. By contributing you agree your work ships under it,

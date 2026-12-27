@@ -637,7 +637,7 @@ jobs:
         run: docker build -t cordial:test packaging/container
       - name: Start it with no network and no Roblox build
         # Exit 4 is Cordial's own "there is no Roblox build to run", so it proves
-        # that cage, GTK and the launcher all started. CI never downloads Roblox.
+        # that cage, GTK and the launcher all started. client.yml runs Roblox itself.
         # Both ways of starting, since VNC once kept the container from exiting.
         run: |
           for vnc in 0 1; do
