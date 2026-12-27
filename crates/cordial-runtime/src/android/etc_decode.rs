@@ -80,13 +80,6 @@ fn signed3(v: u8) -> i32 {
     }
 }
 
-fn pixel_index(lo: u32, x: usize, y: usize) -> usize {
-    let i = x * 4 + y;
-    let msb = (lo >> (16 + i)) & 1;
-    let lsb = (lo >> i) & 1;
-    ((msb << 1) | lsb) as usize
-}
-
 pub fn decode_etc2_rgb(block: &[u8], punchthrough: bool, out: &mut [[u8; 4]; 16]) {
     let b0 = block[0];
     let b1 = block[1];
@@ -141,13 +134,7 @@ pub fn decode_etc2_rgb(block: &[u8], punchthrough: bool, out: &mut [[u8; 4]; 16]
         let rv = ext6(((lo >> 13) & 0x3F) as u8);
         let gv = ext7(((lo >> 6) & 0x7F) as u8);
         let bv = ext6((lo & 0x3F) as u8);
-        for y in 0..4 {
-            for x in 0..4 {
-                let (xi, yi) = (x as i32, y as i32);
-                let f = |o: i32, h: i32, v: i32| clamp8((xi * (h - o) + yi * (v - o) + 4 * o + 2) >> 2);
-                out[y * 4 + x] = [f(ro, rh, rv), f(go, gh, gv), f(bo, bh, bv), 255];
-            }
-        }
+        planar([ro, go, bo], [rh, gh, bh], [rv, gv, bv], out);
     } else {
         let c1 = [ext5(r), ext5(g), ext5(b)];
         let c2 = [ext5(r2), ext5(g2), ext5(b2c)];
@@ -159,42 +146,68 @@ fn add(c: [i32; 3], d: i32) -> [i32; 3] {
     [c[0] + d, c[1] + d, c[2] + d]
 }
 
-fn paint_block(paint: &[[i32; 3]; 4], lo: u32, opaque: bool, out: &mut [[u8; 4]; 16]) {
-    for y in 0..4 {
-        for x in 0..4 {
-            let idx = pixel_index(lo, x, y);
-            out[y * 4 + x] = if !opaque && idx == 2 {
-                [0, 0, 0, 0]
-            } else {
-                let p = paint[idx];
-                [clamp8(p[0]), clamp8(p[1]), clamp8(p[2]), 255]
-            };
+/// `(x * (h - o) + y * (v - o) + 4 * o + 2) >> 2` per channel, stepped rather
+/// than multiplied out, on four `i16` lanes (the fourth is alpha, always 255) so
+/// that the compiler can do a texel in one vector register.
+fn planar(o: [i32; 3], h: [i32; 3], v: [i32; 3], out: &mut [[u8; 4]; 16]) {
+    let dx: [i16; 4] = std::array::from_fn(|c| if c < 3 { (h[c] - o[c]) as i16 } else { 0 });
+    let dy: [i16; 4] = std::array::from_fn(|c| if c < 3 { (v[c] - o[c]) as i16 } else { 0 });
+    let mut row: [i16; 4] = std::array::from_fn(|c| if c < 3 { (4 * o[c] + 2) as i16 } else { 4 * 255 });
+    for line in out.as_chunks_mut::<4>().0 {
+        let mut at = row;
+        for texel in line {
+            *texel = at.map(|c| (c >> 2).clamp(0, 255) as u8);
+            at = std::array::from_fn(|c| at[c] + dx[c]);
         }
+        row = std::array::from_fn(|c| row[c] + dy[c]);
     }
 }
 
+fn rgb(c: [i32; 3]) -> [u8; 4] {
+    [clamp8(c[0]), clamp8(c[1]), clamp8(c[2]), 255]
+}
+
+/// Paint each texel with `palette[its index]`, taking the second four entries
+/// for the texels set in `second`. A block holds eight colours at most, so they
+/// are clamped once rather than per texel, an idea taken from mocktail's pull
+/// request 255 (Apache-2.0). Bit `x * 4 + y` is texel `(x, y)`.
+fn paint_texels(palette: &[[u8; 4]; 8], lo: u32, second: u32, out: &mut [[u8; 4]; 16]) {
+    for i in 0..16 {
+        let index = ((lo >> (i + 15)) & 2) | ((lo >> i) & 1);
+        let half = ((second >> i) & 1) << 2;
+        out[(i & 3) * 4 + (i >> 2)] = palette[(half | index) as usize];
+    }
+}
+
+fn paint_block(paint: &[[i32; 3]; 4], lo: u32, opaque: bool, out: &mut [[u8; 4]; 16]) {
+    let mut palette = [[0u8; 4]; 8];
+    for (slot, &c) in palette.iter_mut().zip(paint) {
+        *slot = rgb(c);
+    }
+    if !opaque {
+        palette[2] = [0; 4];
+    }
+    paint_texels(&palette, lo, 0, out);
+}
+
 fn subblocks(c1: [i32; 3], c2: [i32; 3], b3: u8, lo: u32, opaque: bool, out: &mut [[u8; 4]; 16]) {
-    let cw = [usize::from(b3 >> 5), usize::from((b3 >> 2) & 7)];
-    let flip = b3 & 1 != 0;
-    for y in 0..4 {
-        for x in 0..4 {
-            let second = if flip { y >= 2 } else { x >= 2 };
-            let (base, table) = if second { (c2, INTENSITY[cw[1]]) } else { (c1, INTENSITY[cw[0]]) };
-            let idx = pixel_index(lo, x, y);
-            if !opaque && idx == 2 {
-                out[y * 4 + x] = [0, 0, 0, 0];
-                continue;
-            }
-            let m = match idx {
-                0 if !opaque => 0,
-                0 => table[0],
-                1 => table[1],
-                2 => -table[0],
-                _ => -table[1],
-            };
-            out[y * 4 + x] = [clamp8(base[0] + m), clamp8(base[1] + m), clamp8(base[2] + m), 255];
+    let mut palette = [[0u8; 4]; 8];
+    for (half, (base, table)) in [(c1, b3 >> 5), (c2, (b3 >> 2) & 7)].into_iter().enumerate() {
+        let [small, large] = INTENSITY[usize::from(table)];
+        // A punch-through block that is not opaque gives up the small modifier:
+        // index 0 is the base colour and index 2 is transparent black.
+        let modifiers = if opaque { [small, large, -small, -large] } else { [0, large, 0, -large] };
+        let colours = &mut palette[half * 4..half * 4 + 4];
+        for (slot, m) in colours.iter_mut().zip(modifiers) {
+            *slot = rgb(add(base, m));
+        }
+        if !opaque {
+            colours[2] = [0; 4];
         }
     }
+    // Flipped, the second sub-block is the bottom two rows; else the right two columns.
+    let second = if b3 & 1 != 0 { 0xCCCC } else { 0xFF00 };
+    paint_texels(&palette, lo, second, out);
 }
 
 fn eac_parts(block: &[u8]) -> (u8, i32, &'static [i32; 8], u64) {
@@ -651,6 +664,97 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// The painting one texel at a time, which the palette and stepped versions
+    /// replaced for speed. Slow and obvious, and the answer they must give.
+    mod reference {
+        use super::super::{add, clamp8, INTENSITY};
+
+        type Texels = [[u8; 4]; 16];
+
+        fn index(lo: u32, x: usize, y: usize) -> usize {
+            let i = x * 4 + y;
+            (((lo >> (16 + i)) & 1) << 1 | ((lo >> i) & 1)) as usize
+        }
+
+        fn colour(c: [i32; 3]) -> [u8; 4] {
+            [clamp8(c[0]), clamp8(c[1]), clamp8(c[2]), 255]
+        }
+
+        pub fn paint(paint: &[[i32; 3]; 4], lo: u32, opaque: bool) -> Texels {
+            std::array::from_fn(|at| {
+                let idx = index(lo, at % 4, at / 4);
+                if !opaque && idx == 2 {
+                    [0; 4]
+                } else {
+                    colour(paint[idx])
+                }
+            })
+        }
+
+        pub fn subblocks(c1: [i32; 3], c2: [i32; 3], b3: u8, lo: u32, opaque: bool) -> Texels {
+            std::array::from_fn(|at| {
+                let (x, y) = (at % 4, at / 4);
+                let second = if b3 & 1 != 0 { y >= 2 } else { x >= 2 };
+                let (base, table) = if second { (c2, (b3 >> 2) & 7) } else { (c1, b3 >> 5) };
+                let [small, large] = INTENSITY[usize::from(table)];
+                let m = match index(lo, x, y) {
+                    2 if !opaque => return [0; 4],
+                    0 if !opaque => 0,
+                    0 => small,
+                    1 => large,
+                    2 => -small,
+                    _ => -large,
+                };
+                colour(add(base, m))
+            })
+        }
+
+        pub fn planar(o: [i32; 3], h: [i32; 3], v: [i32; 3]) -> Texels {
+            std::array::from_fn(|at| {
+                let (x, y) = ((at % 4) as i32, (at / 4) as i32);
+                colour(std::array::from_fn(|c| (x * (h[c] - o[c]) + y * (v[c] - o[c]) + 4 * o[c] + 2) >> 2))
+            })
+        }
+    }
+
+    #[test]
+    fn painting_matches_the_texel_by_texel_reference() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        const EDGES: [i32; 6] = [0, 1, 127, 128, 254, 255];
+        for round in 0..100_000 {
+            let r = next();
+            // Half the rounds draw every channel from the edges.
+            let mut channel = || {
+                let v = next();
+                if round % 2 == 0 {
+                    EDGES[(v % 6) as usize]
+                } else {
+                    (v & 255) as i32
+                }
+            };
+            let [a, b, c, d]: [[i32; 3]; 4] = std::array::from_fn(|_| std::array::from_fn(|_| channel()));
+            let (lo, b3, opaque) = (r as u32, (r >> 32) as u8, r >> 40 & 1 != 0);
+            let mut out = [[0u8; 4]; 16];
+
+            subblocks(a, b, b3, lo, opaque, &mut out);
+            assert_eq!(out, reference::subblocks(a, b, b3, lo, opaque), "{a:?} {b:?} {b3:#x} {lo:#x} {opaque}");
+
+            // T and H reach a distance of 64 past either end.
+            let paint = [add(a, -64), add(b, 64), c, d];
+            paint_block(&paint, lo, opaque, &mut out);
+            assert_eq!(out, reference::paint(&paint, lo, opaque), "{paint:?} {lo:#x} {opaque}");
+
+            planar(a, b, c, &mut out);
+            assert_eq!(out, reference::planar(a, b, c), "{a:?} {b:?} {c:?}");
         }
     }
 

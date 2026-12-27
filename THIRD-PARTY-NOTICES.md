@@ -123,7 +123,10 @@ is derived from mocktail's `webview_helper_policy.cc`;
 `crates/cordial-shell/src/shell_config.rs` are adapted from its own. `native/quote_interface.cpp` adapts the "no keystore" reply to
 `NativeQuoteInterface.requestResponse` from Nightcap (a Mocktail fork,
 Apache-2.0), without its code, and `crates/cordial-runtime/src/device_integrity.rs`
-does the same with its "unsupported" reply to the device-integrity requests. Those are
+does the same with its "unsupported" reply to the device-integrity requests.
+`crates/cordial-runtime/src/android/etc_decode.rs` takes from mocktail's pull
+request 255 the idea of clamping a block's colours once into a small palette,
+without its code. Those are
 adaptations of Apache-2.0 work and are named as such in each file.
 
 **Read, and the reason several things here are right rather than guessed.**
