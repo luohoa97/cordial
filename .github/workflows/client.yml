@@ -1,0 +1,106 @@
+# Starts the real Roblox client, signed out, on a runner with no graphics card.
+# test.yml never loads Roblox, so a change that broke loading, startup or
+# drawing used to show only when somebody ran it. Why, and what this does not
+# cover: ADR-094.
+#
+# **Not a required check.** Every run downloads Roblox from a mirror, and the
+# mirror being down is no fault of the pull request: that ends green, with a
+# warning that nothing was tested.
+#
+# **The APK stays on the runner.** Never in a cache, an artifact or the
+# repository: it is not ours to pass on (ADR-015).
+name: client
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'crates/**'
+      - 'native/**'
+      - 'third_party/**'
+      - 'cmake/**'
+      - 'Cargo.*'
+      - 'tools/signed-out-client.py'
+      - '.github/workflows/client.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+# As in test.yml. Why: ADR-069.
+concurrency:
+  group: client-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  signed-out:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: registry.fedoraproject.org/fedora:44
+    env:
+      # All five as in test.yml, whose compiler cache this reads.
+      CARGO_INCREMENTAL: 0
+      RUSTC_WRAPPER: sccache
+      RUSTFLAGS: -C link-arg=-fuse-ld=lld
+      SCCACHE_IGNORE_SERVER_IO_ERROR: 1
+      SCCACHE_CACHE_SIZE: 1G
+    steps:
+      - name: Install the toolchain, Weston and a software OpenGL
+        # Tried twice, as in test.yml.
+        run: |
+          set -- git rust cargo clang cmake gcc-c++ binutils lld \
+            pkgconf-pkg-config openssl-devel \
+            gtk4-devel libadwaita-devel \
+            pipewire-devel pulseaudio-libs-devel alsa-lib-devel \
+            wayland-devel vulkan-loader-devel libxkbcommon-devel \
+            sccache dbus-daemon python3 \
+            weston /usr/bin/weston-screenshooter mesa-dri-drivers mesa-libEGL libglvnd-gles
+          for limit in 4m 4m; do
+            timeout "$limit" dnf install -y --downloadonly --setopt=install_weak_deps=False "$@" && break
+            dnf clean metadata
+          done
+          dnf install -y --setopt=install_weak_deps=False "$@"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Restore test.yml's compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sccache
+          key: test-sccache-x86_64-${{ github.sha }}
+          restore-keys: test-sccache-x86_64-
+      - name: cargo build
+        # The same command as test.yml's last build, so that its cache fits.
+        run: cargo build --workspace
+      - name: Download Roblox
+        id: roblox
+        # As `nobody` from here on: a player is not root either.
+        run: |
+          install -d -o nobody -g nobody /var/tmp/client
+          setpriv --reuid=nobody --regid=nobody --clear-groups env HOME=/var/tmp/client \
+            target/debug/cordial-shell --update-roblox | tee download.log || true
+          version=$(sed -n 's/^Roblox \(.*\) is ready\.$/\1/p' download.log)
+          if [ -n "$version" ]; then
+            echo "version=$version" >>"$GITHUB_OUTPUT"
+            echo "Roblox $version" >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=Roblox was not tested::It could not be downloaded, so this run says nothing about the change."
+          fi
+      - name: Start it, signed out
+        if: steps.roblox.outputs.version != ''
+        env:
+          VERSION: ${{ steps.roblox.outputs.version }}
+        run: |
+          setpriv --reuid=nobody --regid=nobody --clear-groups env HOME=/var/tmp/client \
+            tools/signed-out-client.py --client target/debug/cordial-run \
+            --build "/var/tmp/client/.local/share/cordial/builds/$VERSION" --out /var/tmp/client/result
+      - name: Keep the log and the pictures
+        if: failure() && steps.roblox.outputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-out-client
+          path: /var/tmp/client/result
+          retention-days: 7
