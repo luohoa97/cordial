@@ -29,8 +29,9 @@ architectures; not tried).
 
 Roblox's x86-64 build expects SSE4.2 and POPCNT. Intel's 45 nm Core 2
 processors (the Q8400, for example) have SSE4.1 and neither of those, so Cordial
-emulates the two missing instructions. `cordial-run` says so as it starts, on the
-line that begins `cpu:`. Nothing needs turning on.
+emulates the two missing instructions. `cordial --doctor` says whether yours is one,
+and so does Roblox's log, on the line with `no SSE4.2 or POPCNT here`. Nothing
+needs turning on.
 
 Expect it to be slower: each emulated instruction costs about two microseconds
 instead of a fraction of a nanosecond. **It has only been run under emulation
