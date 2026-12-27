@@ -130,7 +130,60 @@ pub fn plan<'a>(
 
 /// Resolve `wanted` against `index` without consulting grants, so a UI can show
 /// the user what an install would contain before asking them to approve it.
+///
+/// [`newest`] refuses some sets that can be installed, so its refusal stands
+/// only when [`search`] finds nothing either.
 pub fn resolve<'a>(index: &'a Index, wanted: &[Dependency]) -> Result<Plan<'a>, Refusal> {
+    newest(index, wanted).or_else(|refusal| {
+        let roots: BTreeSet<String> = wanted.iter().map(|d| d.id.clone()).collect();
+        let mut tries = MAX_TRIES;
+        search(index, &roots, &mut wanted.iter().collect(), &mut BTreeMap::new(), &mut tries)
+            .map(|steps| Plan { steps, roots })
+            .ok_or(refusal)
+    })
+}
+
+/// How many versions [`search`] tries before it gives up. The worst case is
+/// exponential, and the index is somebody else's file.
+const MAX_TRIES: usize = 10_000;
+
+/// A set of versions that fit together, newest first, going back to an older
+/// version of an earlier choice when a later one does not fit. `reqs` is what
+/// `chosen` and the user ask for, and every version in `chosen` satisfies it.
+fn search<'a: 'r, 'r>(
+    index: &'a Index,
+    roots: &BTreeSet<String>,
+    reqs: &mut Vec<&'r Dependency>,
+    chosen: &mut BTreeMap<String, &'a Entry>,
+    tries: &mut usize,
+) -> Option<Vec<&'a Entry>> {
+    let Some(id) = reqs.iter().map(|d| &d.id).find(|id| !chosen.contains_key(*id)) else {
+        return order(chosen, roots).ok();
+    };
+    let mut offers: Vec<&Entry> =
+        index.offers(id).filter(|e| reqs.iter().all(|d| d.id != e.id || d.req.matches(&e.version))).collect();
+    offers.sort_by(|a, b| b.version.cmp(&a.version));
+    for entry in offers {
+        *tries = tries.checked_sub(1)?;
+        if entry.dependencies.iter().any(|d| chosen.get(&d.id).is_some_and(|e| !d.req.matches(&e.version))) {
+            continue;
+        }
+        let before = reqs.len();
+        reqs.extend(&entry.dependencies);
+        chosen.insert(entry.id.clone(), entry);
+        if let Some(steps) = search(index, roots, reqs, chosen, tries) {
+            return Some(steps);
+        }
+        chosen.remove(&entry.id);
+        reqs.truncate(before);
+    }
+    None
+}
+
+/// The newest version of everything, lowered as requirements come in. A
+/// requirement stays when the version that made it is lowered, so this can
+/// refuse a set that fits.
+fn newest<'a>(index: &'a Index, wanted: &[Dependency]) -> Result<Plan<'a>, Refusal> {
     let mut reqs: BTreeMap<String, Vec<(Option<String>, Requirement)>> = BTreeMap::new();
     for d in wanted {
         reqs.entry(d.id.clone()).or_default().push((None, d.req.clone()));
@@ -415,6 +468,55 @@ mod tests {
         ]);
         let p = resolve(&i, &want("app", "^1.0.0")).unwrap();
         assert_eq!(ids(&p), ["a", "c", "app"]);
+    }
+
+    #[test]
+    fn a_requirement_of_a_rejected_version_does_not_refuse_the_install() {
+        // As above, but nothing published satisfies what `a` 1.1.0 asks of `b`.
+        let i = index(&[
+            ("app", "1.0.0", &[], &[("a", "^1.0.0"), ("c", "^1.0.0")]),
+            ("a", "1.0.0", &[], &[]),
+            ("a", "1.1.0", &[], &[("b", "^2.0.0")]),
+            ("b", "1.0.0", &[], &[]),
+            ("c", "1.0.0", &[], &[("a", "=1.0.0")]),
+        ]);
+        let p = resolve(&i, &want("app", "^1.0.0")).unwrap();
+        assert_eq!(ids(&p), ["a", "c", "app"]);
+        assert_eq!(p.steps[0].version, Version::new(1, 0, 0));
+    }
+
+    #[test]
+    fn a_later_conflict_goes_back_to_an_older_version_of_an_earlier_choice() {
+        // `lib` 2.0.0 is out because of `two`, so `one` has to be the version
+        // that can use 1.0.0.
+        let i = index(&[
+            ("app", "1.0.0", &[], &[("one", "^1.0.0"), ("two", "^1.0.0")]),
+            ("one", "1.0.0", &[], &[("lib", "^1.0.0")]),
+            ("one", "1.1.0", &[], &[("lib", "^2.0.0")]),
+            ("two", "1.0.0", &[], &[("lib", "^1.0.0")]),
+            ("lib", "1.0.0", &[], &[]),
+            ("lib", "2.0.0", &[], &[]),
+        ]);
+        let p = resolve(&i, &want("app", "^1.0.0")).unwrap();
+        let steps: Vec<String> = p.steps.iter().map(|e| format!("{} {}", e.id, e.version)).collect();
+        assert_eq!(steps, ["lib 1.0.0", "one 1.0.0", "two 1.0.0", "app 1.0.0"]);
+    }
+
+    #[test]
+    fn an_index_built_to_be_slow_is_refused_rather_than_searched_for_ever() {
+        // Twenty plugins of ten versions each, and then one that cannot be had:
+        // every combination would be 10^20 tries.
+        let names: Vec<String> = (0..20).map(|n| format!("p{n:02}")).collect();
+        let versions: Vec<String> = (0..10).map(|n| format!("1.{n}.0")).collect();
+        let mut deps: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "^1.0.0")).collect();
+        deps.push(("zz", "^2.0.0"));
+        let mut entries: Vec<Published<'_>> = vec![("app", "1.0.0", &[], &deps), ("zz", "1.0.0", &[], &[])];
+        for name in &names {
+            entries.extend(versions.iter().map(|v| (name.as_str(), v.as_str(), &[][..], &[][..])));
+        }
+        let i = index(&entries);
+        let e = resolve(&i, &want("app", "^1.0.0")).unwrap_err();
+        assert!(matches!(e, Refusal::Unsatisfiable { ref id, .. } if id == "zz"), "{e}");
     }
 
     #[test]
