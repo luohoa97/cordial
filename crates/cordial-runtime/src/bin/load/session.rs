@@ -117,6 +117,8 @@ fn arm_message_bus(up: &Bringup, apk_path: &str) {
     cordial_runtime::linking::arm(|name| lib.symbol(name));
     // Unanswered, Roblox can never ask for the microphone.
     cordial_runtime::permissions::arm(|name| lib.symbol(name));
+    // Unanswered, a sign-in challenge is INFERRED to wait out the engine's timeout.
+    cordial_runtime::device_integrity::arm(|name| lib.symbol(name));
     // Play. On Android the Java app answers the app shell's `Game.launch`; under AGDK the
     // engine answers it itself.
     if up.opt.app_bridge {

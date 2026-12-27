@@ -25,6 +25,7 @@ pub mod cookies;
 pub mod crash_handler;
 pub mod deeplink;
 pub mod devctl;
+pub mod device_integrity;
 pub mod elf;
 pub mod game_launch;
 pub mod game_log;
