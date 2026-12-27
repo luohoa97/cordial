@@ -217,7 +217,8 @@
           "adr/ADR-086-early-frames-can-be-held-for-an-even-beat",
           "adr/ADR-087-dbus-login-from-a-flatpak",
           "adr/ADR-089-sign-in-with-your-browser",
-          "adr/ADR-090-a-headless-container"
+          "adr/ADR-090-a-headless-container",
+          "adr/ADR-091-the-screen-is-held-by-the-wayland-idle-inhibitor"
         ]
       }
     ]

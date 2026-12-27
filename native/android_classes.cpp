@@ -291,8 +291,22 @@ extern "C" unsigned cordial_app_loads(void) {
 /// controls are (#29).
 static std::atomic<unsigned> g_experience_starts{0};
 
+/// Whether the last experience announcement was a start and not a stop, which is
+/// what holds the screen on (`wayland/idle.rs`). A flag and not a pair of
+/// counts, so an unmatched announcement cannot leave it stuck.
+static std::atomic<bool> g_in_experience{false};
+
 extern "C" void cordial_note_experience_start(void) {
     g_experience_starts.fetch_add(1, std::memory_order_release);
+    g_in_experience.store(true, std::memory_order_release);
+}
+
+extern "C" void cordial_note_experience_stop(void) {
+    g_in_experience.store(false, std::memory_order_release);
+}
+
+extern "C" bool cordial_in_experience(void) {
+    return g_in_experience.load(std::memory_order_acquire);
 }
 
 extern "C" unsigned cordial_experience_starts(void) {

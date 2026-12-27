@@ -482,6 +482,7 @@ extern "C" {
     pub(super) fn cordial_games_loaded() -> u32;
     pub(super) fn cordial_app_loads() -> u32;
     pub(super) fn cordial_experience_starts() -> u32;
+    pub(super) fn cordial_in_experience() -> bool;
     pub(super) fn cordial_home_ready() -> u32;
     pub(super) fn cordial_home_interactive() -> u32;
     pub(super) fn cordial_flags_failed() -> u32;
