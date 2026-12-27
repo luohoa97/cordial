@@ -8,19 +8,20 @@ trap 'rm -rf "$work"' EXIT
 export AUR_READ=$work/aur AUR_WRITE=$work/aur
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
+mkdir "$work/ours"
+cp -r "$here/push.sh" "$here/cordial" "$here/cordial-bin" "$here/cordial-git" "$work/ours/"
+# A release commit leaves SKIP here, and this has to pass on one.
+sed -i "s/^sha256sums=('SKIP'/sha256sums=('0'/" "$work/ours/"cordial{,-bin}/PKGBUILD
+
 # The AUR as it is when it matches this directory, with the LICENSE only it has.
 for package in cordial cordial-bin cordial-git; do
     git init -q -b master "$work/seed/$package"
-    cp "$here/$package/"{PKGBUILD,.SRCINFO,"$package.install"} "$work/seed/$package/"
+    cp "$work/ours/$package/"{PKGBUILD,.SRCINFO,"$package.install"} "$work/seed/$package/"
     echo 0BSD >"$work/seed/$package/LICENSE"
     git -C "$work/seed/$package" add -A
     git -C "$work/seed/$package" commit -qm seed
     git clone -q --bare "$work/seed/$package" "$work/aur/$package.git"
 done
-mkdir "$work/ours"
-cp -r "$here/push.sh" "$here/cordial" "$here/cordial-bin" "$here/cordial-git" "$work/ours/"
-# A release commit leaves SKIP here, and this has to pass on one.
-sed -i "s/^sha256sums=('SKIP'/sha256sums=('0'/" "$work/ours/"cordial{,-bin}/PKGBUILD
 
 run() { status=0; out=$("$work/ours/push.sh" "$@" 2>&1) || status=$?; }
 expect() { # $1: exit status. $2: a line the output has to have.
