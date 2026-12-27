@@ -23,6 +23,13 @@ pub fn experience_starts() -> u32 {
     unsafe { cordial_experience_starts() }
 }
 
+/// Whether an experience has started and not yet stopped. Teleports within one
+/// announce neither, so this stays true across them.
+pub fn in_experience() -> bool {
+    // SAFETY: a plain atomic load on the C++ side.
+    unsafe { cordial_in_experience() }
+}
+
 /// How many times the engine has reported its flag load failed, which is
 /// what a launch with no usable flag cache gets.
 pub fn flags_failed() -> u32 {

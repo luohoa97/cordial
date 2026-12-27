@@ -43,6 +43,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Audio | Works | Sound in an experience, from real play |
 | Voice chat | Works | In a real game, on 0.15.0 |
 | Feral GameMode | Works | Registered while the client runs |
+| Screen stays on in a game | Wayland only | Released on the home page and when minimised. Not yet tried in a joined game ([ADR-091](adr/ADR-091-the-screen-is-held-by-the-wayland-idle-inhibitor.md)) |
 | Asset overlays | Works | Custom textures, sounds and fonts; non-destructive, remove the file and the original returns ([asset-overrides](asset-overrides.md)) |
 | Launching from the shell | Works | Finds a build, or explains how to get one |
 

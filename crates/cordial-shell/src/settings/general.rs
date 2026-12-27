@@ -410,7 +410,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
         .name("gamemode")
         .title("Feral GameMode")
         // Say it needs gamemoded: without it the switch silently does nothing.
-        .subtitle("Performance governor and no screensaver while you play. Needs gamemoded installed.")
+        .subtitle("Performance governor and no screensaver while Roblox is running. Needs gamemoded installed.")
         .active(config.borrow().gamemode)
         .build();
     save_switch(&gamemode, &config, &config_path, |c, on| c.gamemode = on);

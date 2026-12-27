@@ -974,6 +974,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             if super::input::keepalive_wanted(policy, observed, visible) {
                 super::input::idle_keepalive();
             }
+            super::wayland::hold_screen(cordial_linker_sys::game_activity::in_experience(), observed, visible);
             // Gamepads, from the host's joydev nodes, on unless
             // `CORDIAL_GAMEPAD=0`. Outside the keepalive gate: backgrounding
             // should not drop a button press.
