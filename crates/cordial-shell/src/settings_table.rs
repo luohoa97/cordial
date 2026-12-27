@@ -191,7 +191,7 @@ pub const SETTINGS: &[Setting] = &[
         why: "a Vulkan layer, loaded at instance creation",
         // The layer's own two variables, and only when it is installed.
         env: None,
-        rosemary_cannot: Some("MangoHUD does not show on Cordial (rosemary) yet."),
+        rosemary_cannot: None,
     },
     Setting {
         key: "vkbasalt",

@@ -33,6 +33,7 @@
 extern "C" void cordial_note_game_loaded(long long place_id);
 extern "C" void cordial_note_app_loaded(void);
 extern "C" void cordial_note_experience_start(void);
+extern "C" void cordial_note_experience_stop(void);
 extern "C" void cordial_note_home_ready(void);
 extern "C" void cordial_note_flags_failed(void);
 
@@ -985,6 +986,7 @@ public:
     static void onExperienceStop(ENV*, Object*, jdouble milliseconds) {
         cordial_logf(CORDIAL_LOG_INFO, "roblox", "experience stop (%.3f s)",
                 static_cast<double>(milliseconds) / 1000.0);
+        cordial_note_experience_stop();
     }
     static void setAppUpgradeStatus(ENV*, Object*, jint status, jint flags,
                                     std::shared_ptr<String> a, std::shared_ptr<String> b) {

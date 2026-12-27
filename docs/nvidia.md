@@ -42,8 +42,10 @@ loaded, so a laptop that renders on its Intel or AMD chip is left alone
 - **Keeps Roblox's textures compressed on cards under 7 GB.** NVIDIA cannot
   read ETC2, so Cordial converts each texture as it loads. On a card with less
   than 7 GiB of video memory it converts to BC1 or BC3, which takes 4 to 8 times
-  less video memory than uncompressed RGBA8 but about twice the CPU time; on a
-  bigger card it uses RGBA8. The log says which, starting `ETC2 textures are`.
+  less video memory than uncompressed RGBA8 but about twice the CPU time and a
+  little quality; on a bigger card it uses RGBA8, until that card has [run out of
+  video memory](#out-of-graphics-memory) once. The log says which, starting
+  `ETC2 textures are`.
   `CORDIAL_FORCE_ETC_BC=1` uses BC on any card, `CORDIAL_NO_ETC_BC=1` never
   does. Measured on AMD with the same code path, not yet on NVIDIA. Why: [ADR-049](adr/ADR-049-etc2-is-emulated-where-the-driver-lacks-it.md).
 
@@ -123,6 +125,19 @@ compares the two. There is nothing to do on the AppImage or a native package; th
 use your machine's driver directly.
 
 ## Out of graphics memory
+
+When the card runs out, Cordial logs `video memory ran out` and, if it was
+converting textures to RGBA8, keeps them compressed on that card from the next
+start. It does not try the refused allocation again, so this does nothing for
+the session it happens in.
+
+To go back to RGBA8, delete the file the log names,
+`~/.local/share/cordial/video-memory-ran-out` (in the Flatpak,
+`~/.var/app/io.github.luohoa97.Cordial/data/cordial/video-memory-ran-out`), or set
+`CORDIAL_NO_ETC_BC=1`. This applies only where Cordial converts the textures
+itself, so not where the driver does (AMD, Intel). With a refusal made on
+purpose, Roblox stopped with `RBXCRASH: OutOfMemoryGraphics`. No real card has
+run out under it.
 
 `RBXCRASH: OutOfMemoryGraphics`, some minutes into a big place. It is reported for
 NVIDIA's proprietary driver on every version up to the newest checked. The Sober

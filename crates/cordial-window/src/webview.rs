@@ -539,6 +539,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     dialog.set_title(&title);
 
     empty_once_closed(&dialog, || ());
+    offer_reload(&view, &toolbar, &dialog);
 
     if policy.privileged_bridge_allowed && webview_captcha::is_check_path(&webview_policy::loggable_path(&request.url))
     {
@@ -622,6 +623,69 @@ fn explain_a_missing_check(view: &webkit6::WebView, toolbar: &adw::ToolbarView, 
                 toolbar.set_content(Some(&page));
             }
         });
+    });
+}
+
+/// Say in its window that a page's process ended, and offer the page again.
+///
+/// Never reloaded unasked: a sign-in link may work once, and a page that always
+/// crashes would reload for ever. The view is out of the window meanwhile, so it
+/// gets no focus and no input.
+fn offer_reload(view: &webkit6::WebView, toolbar: &adw::ToolbarView, dialog: &adw::Dialog) {
+    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+    dialog.connect_closed({
+        let closed = closed.clone();
+        move |_| closed.set(true)
+    });
+    let (toolbar, dialog) = (toolbar.downgrade(), dialog.downgrade());
+    view.connect_web_process_terminated(move |view, _| {
+        // Only over the page: not in a closing window, nor over another message.
+        let Some(toolbar) =
+            toolbar.upgrade().filter(|t| !closed.get() && t.content().as_ref() == Some(view.upcast_ref()))
+        else {
+            return;
+        };
+        // The last page that arrived. `load_uri` asks for it with a GET, where
+        // `reload` might send a form again.
+        let address = view.back_forward_list().and_then(|list| list.current_item()).and_then(|item| item.uri());
+        let address = address.or_else(|| view.uri());
+
+        let reload = gtk4::Button::with_label("Reload");
+        reload.add_css_class("suggested-action");
+        reload.add_css_class("pill");
+        let close = gtk4::Button::with_label("Close");
+        close.add_css_class("pill");
+        let buttons = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        buttons.set_halign(gtk4::Align::Center);
+        buttons.append(&close);
+        buttons.append(&reload);
+        let page = adw::StatusPage::builder()
+            .icon_name("dialog-error-symbolic")
+            .title("This page stopped working")
+            .child(&buttons)
+            .build();
+
+        reload.connect_clicked({
+            let (view, toolbar) = (view.clone(), toolbar.downgrade());
+            move |_| {
+                let Some(toolbar) = toolbar.upgrade() else { return };
+                toolbar.set_content(Some(&view));
+                if let Some(address) = &address {
+                    view.load_uri(address);
+                }
+                view.grab_focus();
+            }
+        });
+        close.connect_clicked({
+            let dialog = dialog.clone();
+            move |_| {
+                if let Some(dialog) = dialog.upgrade() {
+                    dialog.close();
+                }
+            }
+        });
+        toolbar.set_content(Some(&page));
+        reload.grab_focus();
     });
 }
 
@@ -1596,23 +1660,48 @@ fn finish_window_report() {
     );
 }
 
+/// Refuse `decision` and say so. The path too, which tells `about:srcdoc` from
+/// `about:blank#...`; `loggable_path` drops query and fragment. Of a `data:`
+/// address only the scheme, the rest being the document.
+fn refuse(decision: &webkit6::PolicyDecision, what: &str, uri: &str) {
+    let verdict = webview_policy::evaluate(uri);
+    let path = if verdict.scheme == "data" { "(its content)".into() } else { webview_policy::loggable_path(uri) };
+    report(|r| r.blocked += 1);
+    tracing::warn!(
+        target: "webview",
+        "blocked {what} to scheme {} host {} path {path}",
+        verdict.scheme,
+        verdict.host,
+    );
+    decision.ignore();
+}
+
 /// Approve or refuse a navigation or new-window request against
 /// [`webview_policy::evaluate`], on every view, popups included.
 /// `NewWindowAction` is checked here too so that a refused popup logs. `INFERRED`,
 /// from WebKit's documentation: an unanswered decision defaults to `use`.
+///
+/// A navigation does not say which frame it is for, and its response does. So the
+/// addresses only a frame may have pass the first and are refused at the second
+/// when they turn out to be the page itself. Nothing has been fetched by then:
+/// they hold their own content.
 fn install_navigation_policy(view: &webkit6::WebView) {
     view.connect_decide_policy(|_, decision, kind| {
-        // `Response` decisions are logged only under the nav probe: a join
-        // that reads a launcher URL's response would otherwise leave no trace.
-        if nav_probe_enabled() && kind == webkit6::PolicyDecisionType::Response {
-            if let Some(resp) = decision.downcast_ref::<webkit6::ResponsePolicyDecision>() {
-                let uri = resp.response().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+        if let Some(resp) = decision.downcast_ref::<webkit6::ResponsePolicyDecision>() {
+            let uri = resp.response().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+            // Logged only under the nav probe: a join that reads a launcher
+            // URL's response would otherwise leave no trace.
+            if nav_probe_enabled() {
                 let status = resp.response().map(|r| r.status_code());
                 tracing::info!(
                     target: "webview",
                     "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy Response \
                      uri={uri} status={status:?}"
                 );
+            }
+            if resp.is_main_frame_main_resource() && webview_policy::allowed_in_a_frame(&uri) {
+                refuse(decision, "showing as the page itself", &uri);
+                return true;
             }
             return false;
         }
@@ -1629,8 +1718,8 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             .and_then(|r| r.uri())
             .map(|u| u.to_string())
             .unwrap_or_default();
-        let verdict = webview_policy::evaluate(&uri);
-        if verdict.allowed {
+        let new_window = kind == webkit6::PolicyDecisionType::NewWindowAction;
+        if webview_policy::evaluate(&uri).allowed || (!new_window && webview_policy::allowed_in_a_frame(&uri)) {
             // Allowed navigations are logged only under the nav probe, being
             // mostly noise; refusals below are always logged.
             if nav_probe_enabled() {
@@ -1642,22 +1731,7 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             }
             decision.use_();
         } else {
-            let what = if kind == webkit6::PolicyDecisionType::NewWindowAction {
-                "opening a new window"
-            } else {
-                "navigation"
-            };
-            // The path too, which tells `about:srcdoc` from `about:blank#...`.
-            // `loggable_path` drops query and fragment.
-            report(|r| r.blocked += 1);
-            tracing::warn!(
-                target: "webview",
-                "blocked {what} to scheme {} host {} path {}",
-                verdict.scheme,
-                verdict.host,
-                webview_policy::loggable_path(&uri)
-            );
-            decision.ignore();
+            refuse(decision, if new_window { "opening a new window" } else { "navigation" }, &uri);
         }
         true
     });
@@ -1845,6 +1919,8 @@ fn create_popup_view(
     dialog.set_child(Some(&toolbar));
     dialog.set_content_width(900);
     dialog.set_content_height(700);
+
+    offer_reload(&view, &toolbar, &dialog);
 
     // WebKit never drops the reference its `create` signal returns
     // (`webkitWebViewCreateNewPage`, 2.54), so the view would outlive the

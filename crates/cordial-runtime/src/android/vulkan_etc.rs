@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, c_void, CStr};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{
     AtomicI64, AtomicPtr, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release,
 };
@@ -9,6 +10,7 @@ use super::etc_decode::{self, EtcFormat, Surface};
 use super::glcount;
 
 const VK_SUCCESS: i32 = 0;
+const VK_ERROR_OUT_OF_DEVICE_MEMORY: i32 = -2;
 const VK_ERROR_INITIALIZATION_FAILED: i32 = -3;
 const VK_ERROR_FORMAT_NOT_SUPPORTED: i32 = -11;
 
@@ -128,28 +130,62 @@ fn env_on(name: &str) -> bool {
 const BC_BELOW_VRAM: u64 = 7 << 30;
 
 /// Whether to re-encode as BC on a device that emulates ETC2 and has BC.
-/// `CORDIAL_NO_ETC_BC` wins over `CORDIAL_FORCE_ETC_BC`; with neither, it
-/// follows video memory, and an unknown size counts as small, because running
-/// out is the worse failure.
-fn bc_wanted(vram: Option<u64>, force: bool, off: bool) -> bool {
-    !off && (force || vram.is_none_or(|v| v < BC_BELOW_VRAM))
+/// `CORDIAL_NO_ETC_BC` wins; otherwise `CORDIAL_FORCE_ETC_BC`, a card that has
+/// run out of video memory before, or a small one turns it on. An unknown size
+/// counts as small, because running out is the worse failure.
+fn bc_wanted(vram: Option<u64>, force: bool, off: bool, ran_out: bool) -> bool {
+    !off && (force || ran_out || vram.is_none_or(|v| v < BC_BELOW_VRAM))
 }
 
-/// The largest device-local heap, which is the card's own memory on a
-/// discrete GPU and the carve-out on an integrated one.
-fn device_local_bytes(pd: *mut c_void) -> Option<u64> {
+/// Holds the `vendor:device` of the card that last ran out of video memory, so
+/// that another card does not inherit it. Deleting it forgets.
+fn ran_out_marker() -> PathBuf {
+    cordial_update::store::data_root().join("video-memory-ran-out")
+}
+
+fn ran_out_before(marker: &Path, card: &str) -> bool {
+    std::fs::read_to_string(marker).is_ok_and(|s| s.trim() == card)
+}
+
+fn remember_ran_out(marker: &Path, card: &str) -> std::io::Result<()> {
+    if let Some(dir) = marker.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(marker, format!("{card}\n"))
+}
+
+/// `VkPhysicalDeviceMemoryProperties`: the type count, 32 eight-byte memory
+/// types (flags, heap index), the heap count at 260 and sixteen 16-byte heaps
+/// (size, flags) from 264.
+type MemoryProperties = [u8; 520];
+
+fn memory_properties(pd: *mut c_void) -> Option<MemoryProperties> {
     let f: extern "C" fn(*mut c_void, *mut c_void) =
         as_fn(super::vulkan::host_instance_proc(c"vkGetPhysicalDeviceMemoryProperties") as usize)?;
-    // VkPhysicalDeviceMemoryProperties: 32 eight-byte memory types after the
-    // count, then the heap count at 260 and sixteen 16-byte heaps from 264.
     let mut raw = [0u8; 520];
     f(pd, raw.as_mut_ptr() as *mut c_void);
-    let heaps = (rd::<u32>(raw.as_ptr() as *const c_void, 260) as usize).min(16);
+    Some(raw)
+}
+
+/// The index and size of the largest device-local heap, which is the card's own
+/// memory on a discrete GPU and the carve-out on an integrated one.
+fn largest_device_local_heap(raw: &MemoryProperties) -> Option<(u32, u64)> {
     let base = raw.as_ptr() as *const c_void;
+    let heaps = rd::<u32>(base, 260).min(16);
     (0..heaps)
-        .filter(|i| rd::<u32>(base, 264 + i * 16 + 8) & 1 != 0) // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
-        .map(|i| rd::<u64>(base, 264 + i * 16))
-        .max()
+        .filter(|&i| rd::<u32>(base, 264 + i as usize * 16 + 8) & 1 != 0) // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
+        .map(|i| (i, rd::<u64>(base, 264 + i as usize * 16)))
+        .max_by_key(|&(_, size)| size)
+}
+
+/// A bit for each memory type that lives in the card's own memory. The 256 MiB
+/// window of a card without resizable BAR is a heap of its own, and filling it
+/// is not running out of video memory.
+fn video_memory_types(raw: &MemoryProperties) -> u32 {
+    let Some((heap, _)) = largest_device_local_heap(raw) else { return 0 };
+    let base = raw.as_ptr() as *const c_void;
+    let types = rd::<u32>(base, 0).min(32) as usize;
+    (0..types).filter(|i| rd::<u32>(base, 4 + i * 8 + 4) == heap).fold(0, |bits, i| bits | 1 << i)
 }
 
 fn rd<T: Copy>(base: *const c_void, offset: usize) -> T {
@@ -212,6 +248,7 @@ slots!(
     H_MAP_MEMORY,
     H_MAP_MEMORY2,
     H_UNMAP_MEMORY,
+    H_ALLOCATE_MEMORY,
     H_FREE_MEMORY,
     H_QUEUE_SUBMIT,
     H_QUEUE_SUBMIT2,
@@ -289,6 +326,7 @@ pub fn hook(name: &[u8], host: *mut c_void, device: *mut c_void) -> Option<*mut 
         b"vkMapMemory" => (&H_MAP_MEMORY, map_memory as *const ()),
         b"vkMapMemory2" | b"vkMapMemory2KHR" => (&H_MAP_MEMORY2, map_memory2 as *const ()),
         b"vkUnmapMemory" => (&H_UNMAP_MEMORY, unmap_memory as *const ()),
+        b"vkAllocateMemory" => (&H_ALLOCATE_MEMORY, allocate_memory as *const ()),
         b"vkFreeMemory" => (&H_FREE_MEMORY, free_memory as *const ()),
         b"vkQueueSubmit" => (&H_QUEUE_SUBMIT, queue_submit as *const ()),
         b"vkQueueSubmit2" | b"vkQueueSubmit2KHR" => (&H_QUEUE_SUBMIT2, queue_submit2 as *const ()),
@@ -335,9 +373,12 @@ fn decide(pd: *mut c_void) -> (bool, bool) {
     let decision = match host_features(pd) {
         Some(f) => {
             let e = should_emulate(f[FEATURE_ETC2] != 0, forced());
-            let vram = if e { device_local_bytes(pd) } else { None };
+            let vram = if e { memory_properties(pd).and_then(|m| largest_device_local_heap(&m)) } else { None };
+            let vram = vram.map(|(_, size)| size);
             let (force_bc, no_bc) = (env_on("CORDIAL_FORCE_ETC_BC"), env_on("CORDIAL_NO_ETC_BC"));
-            let bc = e && f[FEATURE_BC] != 0 && bc_wanted(vram, force_bc, no_bc);
+            let marker = ran_out_marker();
+            let ran_out = e && super::vulkan::card_id(pd).is_some_and(|card| ran_out_before(&marker, &card));
+            let bc = e && f[FEATURE_BC] != 0 && bc_wanted(vram, force_bc, no_bc, ran_out);
             trace(format_args!(
                 "physical device {pd:p}: host textureCompressionETC2={} ASTC_LDR={} BC={}; {}",
                 f[FEATURE_ETC2],
@@ -358,6 +399,8 @@ fn decide(pd: *mut c_void) -> (bool, bool) {
                     "CORDIAL_NO_ETC_BC is set".to_string()
                 } else if force_bc {
                     "CORDIAL_FORCE_ETC_BC is set".to_string()
+                } else if ran_out {
+                    format!("this card ran out of video memory before; delete {} to undo", marker.display())
                 } else {
                     format!("{mib} of video memory, BC below {} MiB", BC_BELOW_VRAM >> 20)
                 };
@@ -687,6 +730,15 @@ struct Dev {
     chunk_pool: Mutex<Vec<Chunk>>,
     /// ETC2 images on this device are BC, see [`bc_for`].
     bc: bool,
+    /// See [`video_memory_types`].
+    video_memory_types: u32,
+    /// Whether remembering would change the next start: the driver has BC and
+    /// this device is not using it.
+    bc_would_help: bool,
+    /// The `vendor:device` to write to the marker, see [`ran_out_marker`].
+    card: Option<String>,
+    marker: PathBuf,
+    said_ran_out: std::sync::Once,
 }
 
 static DEV: AtomicPtr<Dev> = AtomicPtr::new(std::ptr::null_mut());
@@ -704,12 +756,9 @@ pub fn device_created(pd: *mut c_void, device: *mut c_void) {
         return;
     };
     let get = |n: &CStr| gdpa(device, n.as_ptr()) as usize;
-    let memprops = super::vulkan::host_instance_proc(c"vkGetPhysicalDeviceMemoryProperties") as usize;
     let dev = (|| {
         let mut memory_types = Vec::new();
-        let mp: extern "C" fn(*mut c_void, *mut c_void) = as_fn(memprops)?;
-        let mut raw = [0u8; 520];
-        mp(pd, raw.as_mut_ptr() as *mut c_void);
+        let raw = memory_properties(pd)?;
         let count = u32::from_ne_bytes(raw[0..4].try_into().ok()?);
         for i in 0..count.min(32) as usize {
             let o = 4 + i * 8;
@@ -728,6 +777,11 @@ pub fn device_created(pd: *mut c_void, device: *mut c_void) {
             memory_types,
             chunk_pool: Mutex::new(Vec::new()),
             bc: bc_for(pd),
+            video_memory_types: video_memory_types(&raw),
+            bc_would_help: !bc_for(pd) && host_features(pd).is_some_and(|f| f[FEATURE_BC] != 0),
+            card: super::vulkan::card_id(pd),
+            marker: ran_out_marker(),
+            said_ran_out: std::sync::Once::new(),
         })
     })();
     match dev {
@@ -1468,6 +1522,32 @@ fn destroy_chunk(dev: &Dev, c: Chunk) {
     (dev.free_memory)(dev.device, c.memory, std::ptr::null());
 }
 
+/// Log once, and remember the card, when the engine is refused video memory.
+/// Nothing is freed and retried: staging is system memory on a discrete card, so
+/// destroying the spare chunks returns no video memory (ADR-049).
+fn note_allocation(dev: &Dev, type_index: u32, rc: i32) {
+    let video = dev.video_memory_types.checked_shr(type_index).unwrap_or(0) & 1 != 0;
+    if rc != VK_ERROR_OUT_OF_DEVICE_MEMORY || !video {
+        return;
+    }
+    dev.said_ran_out.call_once(|| {
+        if !dev.bc_would_help {
+            tracing::warn!(target: "vulkan", "vulkan-etc: video memory ran out");
+            return;
+        }
+        let next = match dev.card.as_deref().map(|card| remember_ran_out(&dev.marker, card)) {
+            Some(Ok(())) => format!(
+                "From the next start textures are kept compressed unless CORDIAL_NO_ETC_BC=1 is set; \
+                 deleting {} forgets this",
+                dev.marker.display()
+            ),
+            Some(Err(e)) => format!("This could not be remembered in {}: {e}", dev.marker.display()),
+            None => "This could not be remembered, the card could not be identified".to_string(),
+        };
+        tracing::warn!(target: "vulkan", "vulkan-etc: video memory ran out. {next}");
+    });
+}
+
 fn destroy_cmd_chunks(dev: &Dev, cmd: CmdState) {
     for c in cmd.chunks {
         destroy_chunk(dev, c);
@@ -1927,6 +2007,20 @@ extern "C" fn unmap_memory(device: *mut c_void, memory: u64) {
     }
 }
 
+extern "C" fn allocate_memory(device: *mut c_void, info: *const c_void, alloc: *const c_void, out: *mut u64) -> i32 {
+    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32>(
+        H_ALLOCATE_MEMORY.load(Relaxed),
+    ) else {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    };
+    let rc = f(device, info, alloc, out);
+    if let Some(dev) = active_device(device as usize).filter(|_| !info.is_null()) {
+        // `memoryTypeIndex` of the `VkMemoryAllocateInfo`.
+        note_allocation(dev, rd(info, 24), rc);
+    }
+    rc
+}
+
 extern "C" fn free_memory(device: *mut c_void, memory: u64, alloc: *const c_void) {
     if active_device(device as usize).is_some() {
         state().mapped.write().unwrap_or_else(|e| e.into_inner()).remove(&memory);
@@ -2316,14 +2410,132 @@ mod tests {
     #[test]
     fn bc_is_automatic_below_seven_gib_and_both_switches_override() {
         let gib = |g: u64| Some(g << 30);
-        assert!(bc_wanted(gib(2), false, false));
-        assert!(bc_wanted(gib(6), false, false));
-        assert!(!bc_wanted(Some((8 << 30) - (16 << 20)), false, false), "an 8 GB card's heap is under 8 GiB");
-        assert!(!bc_wanted(gib(16), false, false));
-        assert!(bc_wanted(None, false, false), "unknown size counts as small");
-        assert!(bc_wanted(gib(16), true, false));
-        assert!(!bc_wanted(gib(2), false, true));
-        assert!(!bc_wanted(gib(2), true, true), "NO wins over FORCE");
+        assert!(bc_wanted(gib(2), false, false, false));
+        assert!(bc_wanted(gib(6), false, false, false));
+        assert!(!bc_wanted(Some((8 << 30) - (16 << 20)), false, false, false), "an 8 GB card's heap is under 8 GiB");
+        assert!(!bc_wanted(gib(16), false, false, false));
+        assert!(bc_wanted(None, false, false, false), "unknown size counts as small");
+        assert!(bc_wanted(gib(16), true, false, false));
+        assert!(!bc_wanted(gib(2), false, true, false));
+        assert!(!bc_wanted(gib(2), true, true, false), "NO wins over FORCE");
+        assert!(bc_wanted(gib(16), false, false, true), "a card that ran out before");
+        assert!(!bc_wanted(gib(16), false, true, true), "NO wins over the memory of it");
+    }
+
+    static FAKE_ALLOCATE_RC: AtomicI64 = AtomicI64::new(0);
+
+    extern "C" fn fake_allocate_memory(_: *mut c_void, _: *const c_void, _: *const c_void, _: *mut u64) -> i32 {
+        FAKE_ALLOCATE_RC.load(Relaxed) as i32
+    }
+
+    extern "C" fn no_create_buffer(_: usize, _: *const c_void, _: *const c_void, _: *mut u64) -> i32 {
+        VK_ERROR_INITIALIZATION_FAILED
+    }
+    extern "C" fn no_destroy_buffer(_: usize, _: u64, _: *const c_void) {}
+    extern "C" fn no_requirements(_: usize, _: u64, _: *mut [u64; 3]) {}
+    extern "C" fn no_allocate(_: usize, _: *const c_void, _: *const c_void, _: *mut u64) -> i32 {
+        VK_ERROR_INITIALIZATION_FAILED
+    }
+    extern "C" fn no_free(_: usize, _: u64, _: *const c_void) {}
+    extern "C" fn no_bind(_: usize, _: u64, _: u64, _: u64) -> i32 {
+        VK_ERROR_INITIALIZATION_FAILED
+    }
+    extern "C" fn no_map(_: usize, _: u64, _: u64, _: u64, _: u32, _: *mut *mut c_void) -> i32 {
+        VK_ERROR_INITIALIZATION_FAILED
+    }
+    extern "C" fn no_copy(_: *mut c_void, _: u64, _: u64, _: i32, _: u32, _: *const c_void) {}
+
+    /// A device with memory type 0 in video memory, type 1 in system memory and
+    /// nothing remembered.
+    fn dev_remembering_at(name: &str) -> Dev {
+        let marker = std::env::temp_dir().join(format!("cordial-vram-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        Dev {
+            device: 0,
+            create_buffer: no_create_buffer,
+            destroy_buffer: no_destroy_buffer,
+            buffer_requirements: no_requirements,
+            allocate_memory: no_allocate,
+            free_memory: no_free,
+            bind_buffer_memory: no_bind,
+            map_memory: no_map,
+            copy_buffer_to_image: no_copy,
+            memory_types: vec![MEMORY_DEVICE_LOCAL, MEMORY_HOST_VISIBLE],
+            chunk_pool: Mutex::new(Vec::new()),
+            bc: false,
+            video_memory_types: 0b01,
+            bc_would_help: true,
+            card: Some("10de:2484".into()),
+            marker,
+            said_ran_out: std::sync::Once::new(),
+        }
+    }
+
+    #[test]
+    fn only_a_refusal_of_video_memory_is_remembered() {
+        let dev = dev_remembering_at("remembered");
+        for (type_index, rc) in [
+            (0, VK_SUCCESS),
+            (0, -1), // out of host memory
+            (0, VK_ERROR_INITIALIZATION_FAILED),
+            (1, VK_ERROR_OUT_OF_DEVICE_MEMORY),
+            (40, VK_ERROR_OUT_OF_DEVICE_MEMORY),
+        ] {
+            note_allocation(&dev, type_index, rc);
+            assert!(!dev.marker.exists(), "type {type_index} rc={rc}");
+        }
+        note_allocation(&dev, 0, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+        assert!(ran_out_before(&dev.marker, "10de:2484"));
+        assert!(!ran_out_before(&dev.marker, "1002:73bf"), "another card does not inherit it");
+        std::fs::remove_file(&dev.marker).unwrap();
+        assert!(!ran_out_before(&dev.marker, "10de:2484"), "deleting the file forgets");
+
+        // Already on BC, or a driver without it: nothing to remember.
+        let dev = Dev { bc_would_help: false, ..dev_remembering_at("no-help") };
+        note_allocation(&dev, 0, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+        assert!(!dev.marker.exists());
+    }
+
+    #[test]
+    fn a_garbage_or_unreadable_marker_is_ignored() {
+        let marker = std::env::temp_dir().join(format!("cordial-vram-{}-garbage", std::process::id()));
+        std::fs::write(&marker, [0xff, 0x00, 0xfe]).unwrap();
+        assert!(!ran_out_before(&marker, "10de:2484"));
+        std::fs::write(&marker, "10de:2484 and more").unwrap();
+        assert!(!ran_out_before(&marker, "10de:2484"));
+        std::fs::remove_file(&marker).unwrap();
+        std::fs::create_dir(&marker).unwrap();
+        assert!(!ran_out_before(&marker, "10de:2484"));
+        std::fs::remove_dir(&marker).unwrap();
+    }
+
+    #[test]
+    fn the_engines_refused_allocation_comes_back_unchanged() {
+        let _turn = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        H_ALLOCATE_MEMORY.store(fake_allocate_memory as *const () as usize, Relaxed);
+        for rc in [VK_SUCCESS, VK_ERROR_OUT_OF_DEVICE_MEMORY] {
+            FAKE_ALLOCATE_RC.store(i64::from(rc), Relaxed);
+            let got = allocate_memory(std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null_mut());
+            assert_eq!(got, rc);
+        }
+    }
+
+    #[test]
+    fn video_memory_is_the_largest_device_local_heap_and_not_the_bar_window() {
+        // NVIDIA without resizable BAR: VRAM, system memory, the 256 MiB window.
+        let mut raw: MemoryProperties = [0; 520];
+        let base = raw.as_mut_ptr() as *mut c_void;
+        wr::<u32>(base, 0, 4);
+        for (i, heap) in [0u32, 1, 2, 0].into_iter().enumerate() {
+            wr::<u32>(base, 4 + i * 8 + 4, heap);
+        }
+        wr::<u32>(base, 260, 3);
+        for (i, (size, flags)) in [(8u64 << 30, 1u32), (32 << 30, 0), (256 << 20, 1)].into_iter().enumerate() {
+            wr::<u64>(base, 264 + i * 16, size);
+            wr::<u32>(base, 264 + i * 16 + 8, flags);
+        }
+        assert_eq!(largest_device_local_heap(&raw), Some((0, 8 << 30)));
+        assert_eq!(video_memory_types(&raw), 0b1001);
     }
 
     #[test]
@@ -2436,6 +2648,7 @@ mod tests {
             b"vkGetDeviceImageMemoryRequirementsKHR",
             b"vkGetDeviceImageSparseMemoryRequirements",
             b"vkResetCommandPool",
+            b"vkAllocateMemory",
         ] {
             assert!(hook(name, host, native_device).is_none(), "{}", String::from_utf8_lossy(name));
             assert!(hook(name, host, emulating_device).is_some(), "{}", String::from_utf8_lossy(name));
