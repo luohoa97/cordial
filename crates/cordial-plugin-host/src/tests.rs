@@ -726,6 +726,14 @@ fn resolve_within_refuses_a_path_that_would_escape_the_base() {
     }
     assert_eq!(resolve_within(&base, "overlay").unwrap(), base.join("overlay"));
     assert_eq!(resolve_within(&base, "a/b").unwrap(), base.join("a/b"));
+
+    let dir = scratch_profile("resolve-within-links");
+    let base = dir.join("plugin");
+    std::fs::create_dir_all(base.join("textures")).unwrap();
+    std::os::unix::fs::symlink(&dir, base.join("overlay")).unwrap();
+    std::os::unix::fs::symlink(base.join("textures"), base.join("inside")).unwrap();
+    assert!(resolve_within(&base, "overlay").is_err(), "a link out of the plugin");
+    assert!(resolve_within(&base, "inside").is_ok());
 }
 
 // `start_all` must honour Settings' plugin switch. These test

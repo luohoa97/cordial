@@ -42,6 +42,17 @@ pub const TEARDOWN_TIMEOUT_EXIT: i32 = 124;
 /// before it calls the exit harmless, since `timeout` itself also exits 124.
 pub const TEARDOWN_TIMEOUT_MARKER: &str = "shutdown sequence has not returned";
 
+/// Whether `path` is a file that `execvp` would start.
+pub fn is_program(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// The first program called `name` in `path`, which is what `PATH` holds.
+pub fn find_program(name: &str, path: Option<&std::ffi::OsStr>) -> Option<std::path::PathBuf> {
+    std::env::split_paths(path?).map(|dir| dir.join(name)).find(|file| is_program(file))
+}
+
 /// Whether this build was made with `cordial-runtime/vr`.
 pub const VR_COMPILED_IN: bool = cfg!(feature = "vr");
 

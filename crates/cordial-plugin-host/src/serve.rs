@@ -60,11 +60,10 @@ pub(super) fn serve(
     // An overlay it registered stops being consulted (ADR-010). The one it ships
     // needs only that the plugin is switched on, so it stays or comes back. Before
     // `running`, or a replacement's own registration could be undone here.
-    let shipped = plugin_dir.join("overlay");
-    if !shipped.is_dir() || !enabled_in_profile(store.profile_dir(), &id) {
+    if !plugin_dir.join("overlay").is_dir() || !enabled_in_profile(store.profile_dir(), &id) {
         env().unregister_overlay(&id);
     } else if changed_overlay {
-        if let Err(e) = env().register_overlay(&id, shipped) {
+        if let Err(e) = resolve_within(&plugin_dir, "overlay").and_then(|dir| env().register_overlay(&id, dir)) {
             tracing::warn!(target: "plugins", "plugin {id}: overlay/ not applied again: {e}");
         }
     }

@@ -29,8 +29,8 @@ pub struct SystemAdb {
 
 impl SystemAdb {
     pub fn find() -> Option<Self> {
-        let paths = std::env::var_os("PATH")?;
-        std::env::split_paths(&paths).map(|d| d.join("adb")).find(|p| p.is_file()).map(|path| SystemAdb { path })
+        let path = cordial_host_core::find_program("adb", std::env::var_os("PATH").as_deref())?;
+        Some(SystemAdb { path })
     }
 }
 

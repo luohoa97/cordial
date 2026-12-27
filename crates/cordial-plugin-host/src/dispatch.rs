@@ -230,13 +230,21 @@ pub(super) fn append_plugin_log_capped(profile_dir: &Path, id: &str, message: &s
 
 /// A subdirectory of `base`. `rel` is attacker-controlled (it comes from a
 /// plugin's `assets.override`), so anything naming somewhere else is refused,
-/// not rewritten, as in `manifest::Plugin::entry_path`.
+/// not rewritten, as in `manifest::Plugin::entry_path`. So is a link to somewhere
+/// else, which would make a folder outside the plugin the overlay's root.
 pub(super) fn resolve_within(base: &Path, rel: &str) -> Result<PathBuf, String> {
     let rel_path = Path::new(rel);
     if rel_path.is_absolute() || rel_path.components().any(|c| c.as_os_str() == "..") {
         return Err(format!("{rel:?} must be a path inside the plugin's own directory"));
     }
-    Ok(base.join(rel_path))
+    let path = base.join(rel_path);
+    // One that is not there names nothing to serve, and whoever registers it says so.
+    if let (Ok(real), Ok(base)) = (path.canonicalize(), base.canonicalize()) {
+        if !real.starts_with(base) {
+            return Err(format!("{rel:?} is a link out of the plugin's own directory"));
+        }
+    }
+    Ok(path)
 }
 
 /// A broker effect's `Result` as the wire `Response`.

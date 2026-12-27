@@ -262,10 +262,6 @@ pub(super) fn spawn_one(
             // pid rather than a handle on `proc` itself.
             let pid = proc.pid();
 
-            // Registered before the process goes to its thread, so another
-            // plugin's `events.publish` cannot race it.
-            shared.writers.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), proc.writer());
-
             // The handshake, so the plugin's first read of its configuration
             // costs no round trip. Best effort. It goes through the `Pump` and
             // goes first: this is client start-up, and a direct write of a
@@ -273,6 +269,11 @@ pub(super) fn spawn_one(
             // not read its stdin.
             let pump = Pump::start(proc.writer());
             pump.offer(settings::init_push(Some(store), &plugin.manifest.preferences, &id, &effective_granted));
+
+            // Registered before the process goes to its thread, so another
+            // plugin's `events.publish` cannot race it, and after the settings are
+            // on their way, since a publish does not go through the `Pump`.
+            shared.writers.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), proc.writer());
 
             // The core bus's end, registered now so a `client.launch` published
             // as soon as `start_all` returns finds it. A `Pump`, so the
@@ -303,14 +304,22 @@ pub(super) fn spawn_one(
             let mut broker = Broker::new();
             broker.grant(&id, effective_granted);
             let store = store.clone();
-            let shared = shared.clone();
+            let served = shared.clone();
             let plugin_dir = plugin.dir.clone();
             let declared = plugin.manifest.preferences.clone();
             let grants_path = grants_path.to_path_buf();
-            std::thread::Builder::new()
+            let serving = std::thread::Builder::new()
                 .name(format!("plugin:{id}"))
-                .spawn(move || serve(proc, broker, store, shared, plugin_dir, declared, grants_path, ceiling))
-                .ok();
+                .spawn(move || serve(proc, broker, store, served, plugin_dir, declared, grants_path, ceiling));
+            if let Err(e) = serving {
+                // The process ended with the closure that held it.
+                shared.writers.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                shared.listeners.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                shared.running.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                let detail = format!("could not start: {e}");
+                let _ = cordial_plugins::health::record(health_path, &id, &detail);
+                return Spawn::Failed { kind: BlockKind::Transient, detail };
+            }
             tracing::debug!(target: "plugins", "plugin {id}: started");
             // Clear the old warning, or people learn to ignore warnings.
             let _ = cordial_plugins::health::clear(health_path, &id);
@@ -365,11 +374,10 @@ pub fn register_static_overlays() -> usize {
             if !enabled_in_profile(&profile, &id) {
                 continue;
             }
-            let overlay = plugin.dir.join("overlay");
-            if !overlay.is_dir() {
+            if !plugin.dir.join("overlay").is_dir() {
                 continue;
             }
-            match env().register_overlay(&id, overlay) {
+            match resolve_within(&plugin.dir, "overlay").and_then(|dir| env().register_overlay(&id, dir)) {
                 Ok(()) => registered += 1,
                 Err(e) => tracing::warn!(target: "plugin", "{id}: overlay/ not applied: {e}"),
             }
