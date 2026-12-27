@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -2250,6 +2251,10 @@ int cordial_init_client_settings_cached_compressed(void* fn, const void* data, s
     auto* env = cordial::process_env();
     if (!fn || !env) {
         snprintf(err, err_len, "no JavaVM, or nativeInitClientSettingsCachedCompressed is not exported");
+        return -1;
+    }
+    if (len > INT32_MAX) {
+        snprintf(err, err_len, "the cached settings are longer than a Java array can be");
         return -1;
     }
     try {

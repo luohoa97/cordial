@@ -941,7 +941,8 @@ void discard_tick(void* data, uint64_t) {
     for (LiveStream* live : streams) live->discard(live);
 }
 
-/// Finds the `default` metadata object's id. Needs the loop locked.
+/// Finds the `default` metadata object's id. Needs the loop locked, and lets go
+/// of it while it waits for the server.
 uint32_t find_default_metadata(Session* session, pw_registry* registry, spa_hook* listener) {
     struct Found { uint32_t id = SPA_ID_INVALID; } found;
     pw_registry_events events{};
@@ -1014,16 +1015,6 @@ OutputSwitch retarget_streams_impl(const std::string& requested, bool capture) {
 
     g_lib.thread_loop_lock(session->loop);
 
-    // Copied with the loop held. A stream cannot be destroyed while it is, so
-    // every pointer in the copy stays valid until the unlock below.
-    std::vector<pw_stream*> streams;
-    {
-        std::lock_guard<std::mutex> lock(g_live_mutex);
-        for (const LiveStream* live : capture ? g_live_capture_streams : g_live_streams) {
-            streams.push_back(live->stream);
-        }
-    }
-
     pw_registry* registry = pw_core_get_registry(session->core, PW_VERSION_REGISTRY, 0);
     if (!registry) {
         g_lib.thread_loop_unlock(session->loop);
@@ -1032,6 +1023,17 @@ OutputSwitch retarget_streams_impl(const std::string& requested, bool capture) {
     }
     spa_hook registry_listener{};
     const uint32_t metadata_id = find_default_metadata(session, registry, &registry_listener);
+
+    // Copied only now: finding the metadata waits, which lets go of the loop, and
+    // a stream can be closed then. From here to the last use of the copy the loop
+    // stays held, and no stream can be destroyed while it is.
+    std::vector<pw_stream*> streams;
+    {
+        std::lock_guard<std::mutex> lock(g_live_mutex);
+        for (const LiveStream* live : capture ? g_live_capture_streams : g_live_streams) {
+            streams.push_back(live->stream);
+        }
+    }
 
     pw_proxy* metadata = nullptr;
     if (metadata_id != SPA_ID_INVALID) {
@@ -1665,6 +1667,8 @@ PlaybackStream::~PlaybackStream() {
 bool PlaybackStream::open(uint32_t rate_hz, uint32_t channels, uint32_t bits_per_sample,
                            uint32_t container_bits, bool big_endian, uint32_t max_pending_buffers,
                            const std::string& target_node_name) {
+    // A second open replaces the first stream, which nothing could reach any more.
+    close();
     Session* session = get_session();
     if (!session) return false; // slCreateEngine already refused if this is reachable; defensive only
 
@@ -1781,6 +1785,7 @@ bool PlaybackStream::enqueue(const void* data, uint32_t size, void* buffer_conte
 void PlaybackStream::clear() {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     impl_->pending.clear();
+    impl_->enqueued_index = 0;
 }
 
 void PlaybackStream::set_drain_callback(DrainCallback cb, void* user) {

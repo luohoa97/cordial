@@ -15,6 +15,7 @@
 #include <jnivm.h>
 
 #include "insets.h"
+#include "local_frame.h"
 #include "cordial_log.h"
 
 #include <atomic>
@@ -656,10 +657,7 @@ int deliver_motion(long handle, Build&& build, int* consumed, char* err, size_t 
             return -2;
         }
 
-        // Runs once per input event, and `cordial::to_jni` parks every object in
-        // the current local frame, so without the push and pop the frame grows
-        // without bound.
-        jni->PushLocalFrame(8);
+        cordial::LocalFrame frame(jni, 8);
 
         auto jactivity = cordial::to_jni(env, cordial::shared_activity(env));
         auto event = build(env);
@@ -678,7 +676,6 @@ int deliver_motion(long handle, Build&& build, int* consumed, char* err, size_t 
             /*buttonState=*/event->buttonState, /*classification=*/0, /*edgeFlags=*/0,
             /*precisionX=*/1.0f, /*precisionY=*/1.0f);
 
-        jni->PopLocalFrame(nullptr);
         if (consumed) {
             *consumed = r ? 1 : 0;
         }
@@ -1656,7 +1653,7 @@ int cordial_game_activity_key(long handle, int down, int key_code, int scan_code
             return -2;
         }
 
-        jni->PushLocalFrame(8);
+        cordial::LocalFrame frame(jni, 8);
 
         auto jactivity = cordial::to_jni(env, cordial::shared_activity(env));
         auto event = cordial::KeyEvent::Create(env, down ? JNI_TRUE : JNI_FALSE, (jint)key_code,
@@ -1668,7 +1665,6 @@ int cordial_game_activity_key(long handle, int down, int key_code, int scan_code
         using KeyFn = jboolean (*)(JNIEnv*, jobject, jlong, jobject);
         jboolean r = reinterpret_cast<KeyFn>(fn)(jni, jactivity, (jlong)handle, jevent);
 
-        jni->PopLocalFrame(nullptr);
         if (consumed) {
             *consumed = r ? 1 : 0;
         }
@@ -1700,7 +1696,7 @@ extern "C" int cordial_registered_natives(const char* class_name, char* out, siz
     auto cls = env->GetClass(class_name);
     if (!cls) {
         snprintf(out, out_len, "class not registered");
-        return 0;
+        return -1;
     }
     // The class's own lock, held only while copying names out -- the same
     // discipline the AGDK lookups above use, and for the same reason: the

@@ -19,13 +19,14 @@ struct HostLocale {
     std::string tag() const { return country.empty() ? language : language + "_" + country; }
 };
 
-/// Split a POSIX locale name, `en_CA.UTF-8@variant`. Nothing usable, and the C
+/// Split a POSIX locale name, `en_CA.UTF-8@variant`. A script between the two,
+/// as in `zh_Hans_CN`, is passed over. Nothing usable, and the C
 /// locale, is `en_US`: what Cordial has always answered there.
 inline HostLocale parse_locale(const char* raw) {
     std::string name(raw ? raw : "");
     name.resize(std::min(name.find_first_of(".@"), name.size()));
     const size_t cut = std::min(name.find_first_of("_-"), name.size());
-    HostLocale l{name.substr(0, cut), name.substr(std::min(cut + 1, name.size()))};
+    HostLocale l{name.substr(0, cut), ""};
 
     const auto letters = [](const std::string& s) {
         return std::all_of(s.begin(), s.end(), [](unsigned char c) { return isascii(c) && isalpha(c); });
@@ -35,8 +36,11 @@ inline HostLocale parse_locale(const char* raw) {
     if (l.language.size() < 2 || l.language.size() > 3 || !letters(l.language)) {
         return {"en", "US"};
     }
-    if (l.country.size() != 2 || !letters(l.country)) {
-        l.country.clear();
+    for (size_t at = cut; at < name.size() && l.country.empty();) {
+        const size_t end = std::min(name.find_first_of("_-", at + 1), name.size());
+        const std::string part = name.substr(at + 1, end - at - 1);
+        if (part.size() == 2 && letters(part)) l.country = part;
+        at = end;
     }
     for (auto& c : l.language) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
     for (auto& c : l.country) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));

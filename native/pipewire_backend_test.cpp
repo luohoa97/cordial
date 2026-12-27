@@ -115,6 +115,16 @@ void multiple_buffers_are_drained_in_order_within_one_fill() {
     std::printf("ok: multiple_buffers_are_drained_in_order_within_one_fill\n");
 }
 
+void clearing_the_queue_starts_the_index_again() {
+    cordial::audio::PlaybackStream stream;
+    uint8_t bytes[4] = {};
+    assert(stream.enqueue(bytes, sizeof(bytes), nullptr));
+    assert(stream.state().count == 1 && stream.state().index == 1);
+    stream.clear();
+    assert(stream.state().count == 0 && stream.state().index == 0);
+    std::printf("ok: clearing_the_queue_starts_the_index_again\n");
+}
+
 // The privacy rule without a session: a `CaptureStream` never opened holds no
 // PipeWire resource and leaves the open count at zero. It fails if `open()`
 // moves into the constructor; the live case needs `pw-top`.
@@ -421,6 +431,7 @@ int main() {
     a_short_queue_fills_what_it_has_and_pads_the_rest_with_silence();
     a_partially_consumed_buffer_is_not_dropped_early();
     multiple_buffers_are_drained_in_order_within_one_fill();
+    clearing_the_queue_starts_the_index_again();
     a_capture_stream_holds_nothing_until_it_is_opened();
     a_chosen_sink_that_is_present_is_the_target();
     a_chosen_source_is_the_target_a_missing_one_falls_back_and_none_is_not_a_fallback();

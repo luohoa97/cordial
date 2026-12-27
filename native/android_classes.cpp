@@ -9,6 +9,7 @@
 #include <jnivm.h>
 #include "quote_interface.h"
 #include "host_locale.h"
+#include "local_frame.h"
 #include "cordial_log.h"
 
 #include <cerrno>
@@ -174,9 +175,11 @@ extern "C" void cordial_textbox_focused(long long handle, const char* text,
                 cordial_logf(CORDIAL_LOG_TRACE, "input::text", "textbox spec unavailable");
             }
         }
+        // Under the lock, or text the engine sends for this box just now is
+        // tagged with the last box's generation and dropped.
+        g_textbox_handle.store(handle, std::memory_order_release);
+        g_textbox_generation.fetch_add(1, std::memory_order_acq_rel);
     }
-    g_textbox_handle.store(handle, std::memory_order_release);
-    g_textbox_generation.fetch_add(1, std::memory_order_acq_rel);
 }
 
 extern "C" void cordial_textbox_blurred() {
@@ -186,9 +189,9 @@ extern "C" void cordial_textbox_blurred() {
         // from the last known geometry would leave one over an unfocused box.
         std::lock_guard<std::mutex> lock(g_textbox_mutex);
         g_textbox_info_known = false;
+        g_textbox_handle.store(0, std::memory_order_release);
+        g_textbox_generation.fetch_add(1, std::memory_order_acq_rel);
     }
-    g_textbox_handle.store(0, std::memory_order_release);
-    g_textbox_generation.fetch_add(1, std::memory_order_acq_rel);
 }
 
 /// The focused box's handle, or 0 when nothing is focused. A 0 here is why
@@ -1784,23 +1787,11 @@ extern "C" int cordial_textbox_info_now(void* fn, CordialTextBoxInfo* out,
         snprintf(err, err_len, "no JavaVM, or nativeGetTextBoxInfo is not exported");
         return -1;
     }
-    // **The pop has to happen on every path out, including the throwing one.**
-    // This is polled ten times a second on the pump thread, so a frame leaked
-    // per failure grows for as long as the box has focus. Hence a guard rather
-    // than a pop before each `return`.
-    struct LocalFrame {
-        JNIEnv* jni;
-        ~LocalFrame() {
-            if (jni) jni->PopLocalFrame(nullptr);
-        }
-    };
     try {
         auto* jni = env->GetJNIEnv();
         auto cls = env->GetClass("com/roblox/engine/jni/NativeGLInterface");
-        // `to_jni` parks every object it touches in the current local frame --
-        // the same unbounded growth `cordial_game_activity_touch` documents.
-        jni->PushLocalFrame(16);
-        LocalFrame frame{jni};
+        // Polled ten times a second on the pump thread.
+        cordial::LocalFrame frame(jni, 16);
         jobject r = reinterpret_cast<Call>(fn)(
             jni,
             (jobject)jnivm::JNITypes<std::shared_ptr<jnivm::Class>>::ToJNIType(env, cls));

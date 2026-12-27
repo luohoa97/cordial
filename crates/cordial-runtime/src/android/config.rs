@@ -160,6 +160,8 @@ mod tests {
             (c"eo.UTF-8", b"eo", b"\0\0"),
             (c"fil_PH", b"\0\0", b"PH"),
             (c"en_", b"en", b"\0\0"),
+            (c"zh_Hans_CN.UTF-8", b"zh", b"CN"),
+            (c"zh_Hans", b"zh", b"\0\0"),
             (c"C.UTF-8", b"en", b"US"),
             (c"POSIX", b"en", b"US"),
             (c"", b"en", b"US"),

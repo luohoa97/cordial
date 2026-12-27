@@ -1076,6 +1076,7 @@ SLresult rec_absq_Clear(SLAndroidSimpleBufferQueueItf self) {
     auto* r = recorder_from_absq(self);
     std::lock_guard<std::mutex> lock(r->mutex);
     r->pending.clear();
+    r->enqueuedIndex = 0;
     return SL_RESULT_SUCCESS;
 }
 SLresult rec_absq_GetState(SLAndroidSimpleBufferQueueItf self,
@@ -1230,6 +1231,7 @@ SLresult engine_CreateAudioPlayer(SLEngineItf, SLObjectItf* pPlayer, SLDataSourc
     auto* snkLocator = static_cast<const SLDataLocator_OutputMix*>(pAudioSnk->pLocator);
     if (!snkLocator->outputMix) return SL_RESULT_PARAMETER_INVALID;
 
+    if (numInterfaces != 0 && !pInterfaceIds) return SL_RESULT_PARAMETER_INVALID;
     for (SLuint32 i = 0; i < numInterfaces; ++i) {
         SLInterfaceID id = pInterfaceIds[i];
         bool required = pInterfaceRequired ? pInterfaceRequired[i] != SL_BOOLEAN_FALSE : true;
@@ -1302,6 +1304,7 @@ SLresult engine_CreateAudioRecorder(SLEngineItf, SLObjectItf* pRecorder, SLDataS
     }
     if (fmt->numChannels == 0 || fmt->samplesPerSec == 0) return SL_RESULT_PARAMETER_INVALID;
 
+    if (numInterfaces != 0 && !pInterfaceIds) return SL_RESULT_PARAMETER_INVALID;
     for (SLuint32 i = 0; i < numInterfaces; ++i) {
         SLInterfaceID id = pInterfaceIds[i];
         bool required = pInterfaceRequired ? pInterfaceRequired[i] != SL_BOOLEAN_FALSE : true;
@@ -1353,6 +1356,7 @@ SLresult engine_CreateOutputMix(SLEngineItf, SLObjectItf* pMix, SLuint32 numInte
                                  const SLboolean* pInterfaceRequired) {
     if (!pMix) return SL_RESULT_PARAMETER_INVALID;
     *pMix = nullptr;
+    if (numInterfaces != 0 && !pInterfaceIds) return SL_RESULT_PARAMETER_INVALID;
     for (SLuint32 i = 0; i < numInterfaces; ++i) {
         bool required = pInterfaceRequired ? pInterfaceRequired[i] != SL_BOOLEAN_FALSE : true;
         if (required && pInterfaceIds[i] != &g_output_mix) return SL_RESULT_FEATURE_UNSUPPORTED;
@@ -1426,6 +1430,7 @@ uint32_t slCreateEngine(void** engine, uint32_t numOptions, const void* pEngineO
 
     if (engine) *engine = nullptr;
 
+    if (numInterfaces != 0 && !pInterfaceIds) return SL_RESULT_PARAMETER_INVALID;
     for (uint32_t i = 0; i < numInterfaces; ++i) {
         SLInterfaceID id = static_cast<const SLInterfaceID*>(pInterfaceIds)[i];
         bool required = pInterfaceRequired ? static_cast<const SLboolean*>(pInterfaceRequired)[i] !=

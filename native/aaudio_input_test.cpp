@@ -156,6 +156,16 @@ struct Api {
     Read read = symbol<Read>("AAudioStream_read");
 };
 
+void a_direction_that_does_not_exist_is_refused() {
+    Api api;
+    AAudioStreamBuilder* builder = nullptr;
+    AAudioStream* stream = nullptr;
+    assert(api.create(&builder) == 0);
+    api.set_direction(builder, 7);
+    assert(api.open(builder, &stream) == -898 && !stream); // AAUDIO_ERROR_ILLEGAL_ARGUMENT
+    api.delete_builder(builder);
+}
+
 struct CallbackState {
     std::mutex mutex;
     std::condition_variable changed;
@@ -527,6 +537,7 @@ void blocking_reads_remain_supported() {
 
 int main() {
     ::setenv("CORDIAL_AUDIO", "aaudio", 1);
+    a_direction_that_does_not_exist_is_refused();
     callback_input_delivers_s16_frames_and_callback_stop_releases_capture();
     stop_from_inside_callback_does_not_self_join_or_leak_capture();
     callback_stop_closes_capture_before_a_blocked_callback_returns();

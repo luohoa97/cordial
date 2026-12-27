@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -163,11 +164,18 @@ void AlsaStream::writer() {
             std::memset(buffer_.data(), 0, buffer_.size() * sizeof(float));
             silence_.fetch_add(1, std::memory_order_relaxed);
         }
-        snd_pcm_sframes_t wrote = a->writei(pcm_, buffer_.data(), frames);
-        if (wrote < 0) {
+        // A signal can end a write early, so what is left goes in another.
+        for (uint32_t done = 0; done < frames;) {
+            snd_pcm_sframes_t wrote =
+                a->writei(pcm_, buffer_.data() + static_cast<size_t>(done) * channels_, frames - done);
+            if (wrote > 0) {
+                done += static_cast<uint32_t>(wrote);
+                continue;
+            }
+            if (wrote == 0) break;
             // **Recover rather than give up**: an underrun is ordinary.
             // `snd_pcm_recover` handles EPIPE and ESTRPIPE and returns anything
-            // else untouched.
+            // else untouched. The rest of this period is late, so it is dropped.
             int err = a->recover(pcm_, static_cast<int>(wrote), 1 /* silent */);
             if (err < 0) {
                 cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -175,6 +183,7 @@ void AlsaStream::writer() {
                     "stream is stopping.", a->strerror(err));
                 return;
             }
+            break;
         }
     }
 }
@@ -245,7 +254,13 @@ bool AlsaStream::open(uint32_t, bool, const char*, const char* target_node_name,
     // Sized once, here, because the writer may not allocate.
     buffer_.assign(static_cast<size_t>(period_) * channels_, 0.0f);
     quit_.store(false, std::memory_order_relaxed);
-    thread_ = std::thread([this] { writer(); });
+    try {
+        thread_ = std::thread([this] { writer(); });
+    } catch (const std::system_error& e) {
+        cordial_logf(CORDIAL_LOG_ERROR, "audio", "could not start the ALSA writer: %s", e.what());
+        close();
+        return false;
+    }
 
     cordial_logf(CORDIAL_LOG_INFO, "audio",
         "opened %u Hz, %u channel(s), PCM_FLOAT, %u frames per "
