@@ -208,6 +208,31 @@ public:
     virtual uint64_t silence_cycles() const = 0;
 };
 
+/// Stands in for a sound server that has gone: takes audio from the engine at
+/// the pace it was taken before and drops it. FMOD closes a stream that asks for
+/// nothing for a second, and one failed reopen leaves the game silent for good
+/// (ADR-023).
+class Discard {
+public:
+    static constexpr uint32_t kTickMs = 10;
+
+    /// Once every `kTickMs`, on the thread that otherwise runs `fill`. Whole
+    /// bursts only, the size the engine knows. False if the engine asked to stop.
+    bool tick(uint32_t rate, uint32_t burst, uint32_t frame_bytes,
+              OutputStream::FillCallback fill, void* user) {
+        if (burst == 0) return true;
+        buffer_.resize(static_cast<size_t>(burst) * frame_bytes);
+        for (owed_ += rate * kTickMs / 1000; owed_ >= burst; owed_ -= burst) {
+            if (!fill(buffer_.data(), burst, user)) return false;
+        }
+        return true;
+    }
+
+private:
+    std::vector<uint8_t> buffer_;
+    uint32_t owed_ = 0;
+};
+
 /// The host backend asked for, as `CORDIAL_AUDIO_HOST` spells it. Read once and
 /// announced at startup.
 ///

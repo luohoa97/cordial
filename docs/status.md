@@ -43,7 +43,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Audio | Works | Sound in an experience, from real play |
 | Voice chat | Works | In a real game, on 0.15.0 |
 | Feral GameMode | Works | Registered while the client runs |
-| Screen stays on in a game | Wayland only | Released on the home page and when minimised. Not yet tried in a joined game ([ADR-091](adr/ADR-091-the-screen-is-held-by-the-wayland-idle-inhibitor.md)) |
+| Screen stays on in a game | Wayland only | Released on the home page and when minimised. Seen to hold in a joined game on KWin, without waiting for the screen to turn off ([ADR-091](adr/ADR-091-the-screen-is-held-by-the-wayland-idle-inhibitor.md)) |
 | Asset overlays | Works | Custom textures, sounds and fonts; non-destructive, remove the file and the original returns ([asset-overrides](asset-overrides.md)) |
 | Launching from the shell | Works | Finds a build, or explains how to get one |
 
@@ -134,7 +134,7 @@ continues in the older notes they link.
 - **Full-resolution drawing on GNOME**, and third-person camera speed on a scaled
   display.
 - **A keyboard or mouse plugged in after the start, on GNOME.**
-- **Sound coming back after PipeWire or PulseAudio restarts**, in a real game.
+- **Sound coming back after PulseAudio itself restarts**, in a real game. With PipeWire it does.
 - **The Saved sign-in setting with KWallet or KeePassXC.**
 
 <!-- cards -->

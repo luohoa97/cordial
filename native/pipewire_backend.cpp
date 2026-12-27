@@ -168,6 +168,8 @@ struct Session {
     bool lost = false;
     bool connecting = false;
     spa_source* retry = nullptr;
+    /// Armed while any stream is `away`.
+    spa_source* discard = nullptr;
 };
 
 /// What it takes to connect a stream a second time. The `pw_stream` itself
@@ -178,6 +180,10 @@ struct LiveStream {
     spa_direction direction = SPA_DIRECTION_OUTPUT;
     spa_audio_info_raw format{};
     bool active = true;
+    /// From the server going away until this stream runs on the next one. Loop
+    /// thread only. Set only where there is a `discard` to call meanwhile.
+    bool away = false;
+    void (*discard)(LiveStream*) = nullptr;
 };
 
 int connect_stream(LiveStream* live) {
@@ -193,10 +199,11 @@ int connect_stream(LiveStream* live) {
 
 /// Defined beside the registry of live streams. Called on the loop thread.
 void reconnect_live_streams();
+void mark_live_streams_away();
 
-/// `value` null disarms.
-void set_retry(Session* s, timespec* value) {
-    pw_loop_update_timer(g_lib.thread_loop_get_loop(s->loop), s->retry, value, value, false);
+/// `interval` null disarms.
+void set_timer(Session* s, spa_source* timer, timespec* interval) {
+    pw_loop_update_timer(g_lib.thread_loop_get_loop(s->loop), timer, interval, interval, false);
 }
 
 const pw_core_events& core_events() {
@@ -210,7 +217,7 @@ const pw_core_events& core_events() {
             if (s->lost) {
                 s->lost = false;
                 s->connecting = false;
-                set_retry(s, nullptr);
+                set_timer(s, s->retry, nullptr);
                 reconnect_live_streams();
             }
             g_lib.thread_loop_signal(s->loop, false);
@@ -226,7 +233,10 @@ const pw_core_events& core_events() {
                 if (!s->lost) {
                     s->lost = true;
                     timespec second{1, 0};
-                    set_retry(s, &second);
+                    set_timer(s, s->retry, &second);
+                    mark_live_streams_away();
+                    timespec tick{0, Discard::kTickMs * 1'000'000};
+                    set_timer(s, s->discard, &tick);
                     cordial_logf(CORDIAL_LOG_WARN, "audio",
                         "lost the connection to PipeWire; no sound until it is back. "
                         "Asking for it once a second.");
@@ -242,6 +252,9 @@ const pw_core_events& core_events() {
     }();
     return events;
 }
+
+/// Defined beside the registry of live streams. On the loop thread.
+void discard_tick(void* data, uint64_t);
 
 /// On the loop thread, once a second while the server is away. Nothing here
 /// waits: `done` above finishes the job when the new core answers, which with
@@ -343,6 +356,8 @@ Session* connect_session(bool first_attempt) {
 
     session->retry =
         pw_loop_add_timer(g_lib.thread_loop_get_loop(loop), &retry_session, session);
+    session->discard =
+        pw_loop_add_timer(g_lib.thread_loop_get_loop(loop), &discard_tick, session);
     pw_core_add_listener(core, &session->core_listener, &core_events(), session);
 
     bool reachable = round_trip(session);
@@ -359,6 +374,7 @@ Session* connect_session(bool first_attempt) {
         g_lib.thread_loop_lock(loop);
         spa_hook_remove(&session->core_listener);
         pw_loop_destroy_source(g_lib.thread_loop_get_loop(loop), session->retry);
+        pw_loop_destroy_source(g_lib.thread_loop_get_loop(loop), session->discard);
         g_lib.core_disconnect(session->core);
         g_lib.context_destroy(context);
         g_lib.thread_loop_unlock(loop);
@@ -904,6 +920,27 @@ void reconnect_live_streams() {
         "PipeWire is back; reconnected %zu of %zu stream(s).", connected, streams.size());
 }
 
+void mark_live_streams_away() {
+    std::lock_guard<std::mutex> lock(g_live_mutex);
+    for (LiveStream* live : g_live_streams) live->away = live->discard != nullptr;
+}
+
+/// Goes on after the reconnect until each stream has run a cycle: the devices
+/// come back later than the server does.
+void discard_tick(void* data, uint64_t) {
+    std::vector<LiveStream*> streams;
+    {
+        // Copied, so that the engine is not called with the registry locked.
+        std::lock_guard<std::mutex> lock(g_live_mutex);
+        for (LiveStream* live : g_live_streams) {
+            if (live->away) streams.push_back(live);
+        }
+    }
+    auto* s = static_cast<Session*>(data);
+    if (streams.empty() && !s->lost) set_timer(s, s->discard, nullptr);
+    for (LiveStream* live : streams) live->discard(live);
+}
+
 /// Finds the `default` metadata object's id. Needs the loop locked.
 uint32_t find_default_metadata(Session* session, pw_registry* registry, spa_hook* listener) {
     struct Found { uint32_t id = SPA_ID_INVALID; } found;
@@ -1070,6 +1107,16 @@ struct CallbackStream::Impl : LiveStream {
     std::atomic<bool> running{false};
     std::atomic<uint32_t> burst{0};
     std::atomic<uint64_t> silence{0};
+    Discard nowhere;
+
+    static void on_discard(LiveStream* live) {
+        auto* self = static_cast<Impl*>(live);
+        if (!self->running.load(std::memory_order_relaxed)) return;
+        if (!self->nowhere.tick(self->rate, self->burst.load(std::memory_order_relaxed),
+                                self->channels * self->sample_bytes, self->fill, self->user)) {
+            self->running.store(false, std::memory_order_relaxed);
+        }
+    }
 
     static void on_process(void* data) { static_cast<Impl*>(data)->process(); }
 
@@ -1079,6 +1126,8 @@ struct CallbackStream::Impl : LiveStream {
     void process() {
         pw_buffer* b = g_lib.stream_dequeue_buffer(stream);
         if (!b) return; // no buffer this cycle; PipeWire will ask again
+        // Not for a cycle of the old server's that was still queued.
+        if (!session->lost) away = false;
         spa_buffer* buf = b->buffer;
         auto* dst = static_cast<uint8_t*>(buf->datas[0].data);
         const uint32_t bpf = channels * sample_bytes;
@@ -1210,6 +1259,7 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
     impl_->session = session;
     impl_->fill = cb;
     impl_->user = user;
+    impl_->discard = &Impl::on_discard;
     impl_->negotiated.store(false, std::memory_order_relaxed);
     impl_->burst.store(0, std::memory_order_relaxed);
 

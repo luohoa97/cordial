@@ -232,12 +232,23 @@ answered, every live `pw_stream`, playback and microphone, is connected again in
 the format it had. A
 PulseAudio stream owns its context, so it does the same for itself on its
 mainloop. The engine's stream objects, callbacks, rate and channel count stay as
-they were. It sees callbacks stop and later resume.
+they were.
+
+**The engine must not see its callbacks stop.** This section first said that it
+does and that they later resume. In a game on 2026-12-27 that left it silent: FMOD
+closed its stream one second after the server went, asked for another once, was
+refused because the server was still down, and there was no stream left to
+reconnect. It took a server that was gone for about five seconds, socket and all (2
+of 2). With the socket held open meanwhile, as systemd does, the reopen waited for the
+new server and sound came back (6 of 6). So from the loss until a stream runs on the new server, the backend
+calls the engine at the usual pace and drops what it gets (`Discard`). That is
+AAudio output only. OpenSL ES and the microphone still pause. With it, the same
+game kept its stream and its sound through nine outages of 5 to 30 seconds.
 
 **Reporting `AAUDIO_ERROR_DISCONNECTED` for output was rejected**, although it is
 what Android does. It needs the engine to reopen the stream, and what FMOD does
-on that error here is unmeasured: a signed-out client opens no audio stream. A
-reopen that fails is also the one-way door above, so the error could not be
+on that error here is unmeasured. A
+reopen that fails is a one-way door, as the game above showed, so the error could not be
 sent before the server was back, and that is most of the work of reconnecting.
 
 `tools/audio-restart-e2e.py` is the check, against a private PipeWire and
