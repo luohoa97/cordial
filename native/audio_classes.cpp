@@ -827,6 +827,9 @@ public:
             return false;
         }
         if (r->recording.load()) return true;
+        // A pump that gave up by itself closes the stream it had, and has to be
+        // joined before another takes its place.
+        if (r->pump.joinable()) r->pump.join();
         void* data_fn = find_registered_native(
             env, "org/webrtc/voiceengine/WebRtcAudioRecord", "nativeDataIsRecorded");
         if (!data_fn) {
@@ -1073,6 +1076,8 @@ public:
             return false;
         }
         if (t->playing.load()) return true;
+        // As in `WebRtcAudioRecord::startRecording`.
+        if (t->pump.joinable()) t->pump.join();
         void* pull_fn = find_registered_native(
             env, "org/webrtc/voiceengine/WebRtcAudioTrack", "nativeGetPlayoutData");
         if (!pull_fn) {
@@ -1384,7 +1389,7 @@ public:
     /// `init(channels, sampleRate, bufferFrames, numBuffers)`, the order in
     /// Roblox's call `init(2, 48000, 512, 4)`. The magnitude check refuses a
     /// build that passes another order rather than opening a stream at 2 Hz.
-    jboolean init(jnivm::ENV*, jint channels, jint rate, jint buffer_frames, jint buffer_count) {
+    jboolean init(jnivm::ENV* env, jint channels, jint rate, jint buffer_frames, jint buffer_count) {
         cordial_logf(CORDIAL_LOG_DEBUG, "audio",
             "AudioDevice.init(channels=%d, rate=%d, frames=%d, "
             "buffers=%d)", channels, rate, buffer_frames, buffer_count);
@@ -1402,8 +1407,11 @@ public:
         // drops what it wrote and a deeper one adds latency.
         //
         // A local first, because the `stream_` calls below must not run under
-        // `lock_` (see `close`), a re-`init` over a live stream included.
+        // `lock_` (see `close`).
         const uint32_t depth = buffer_count > 0 ? static_cast<uint32_t>(buffer_count) : 4;
+
+        // An `init` over a live stream drops that one and what was queued on it.
+        close(env);
 
         // S16 interleaved, what `write([BI)V` hands over.
         //

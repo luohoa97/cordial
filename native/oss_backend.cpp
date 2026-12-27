@@ -159,6 +159,11 @@ bool OssStream::open(uint32_t, bool, const char*, const char*, FillCallback cb, 
 
     // **What came back, not what was asked for**: OSS negotiates by writing
     // through its argument.
+    if (ch <= 0 || rate <= 0) {
+        cordial_logf(CORDIAL_LOG_WARN, "audio", "%s offered %d channels at %d Hz.", path, ch, rate);
+        close();
+        return false;
+    }
     channels_ = static_cast<uint32_t>(ch);
     rate_ = static_cast<uint32_t>(rate);
     period_ = kPeriod;

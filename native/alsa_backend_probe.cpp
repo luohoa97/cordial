@@ -23,6 +23,8 @@
 
 static std::atomic<uint64_t> g_frames{0};
 static double g_phase = 0.0;
+// What the device granted, which need not be the two asked for.
+static uint32_t g_channels = 0;
 
 static bool fill(void* dst, uint32_t frames, void*) {
     float* out = static_cast<float*>(dst);
@@ -31,8 +33,7 @@ static bool fill(void* dst, uint32_t frames, void*) {
         // by counter. -30 dBFS: audible, not startling.
         float s = static_cast<float>(std::sin(g_phase) * 0.03);
         g_phase += 2.0 * 3.14159265358979 * 440.0 / 48000.0;
-        out[i * 2] = s;
-        out[i * 2 + 1] = s;
+        for (uint32_t c = 0; c < g_channels; ++c) out[i * g_channels + c] = s;
     }
     g_frames.fetch_add(frames);
     return true;
@@ -47,6 +48,8 @@ int main() {
         std::printf("open failed\n");
         return 1;
     }
+    // `fill` is not called before `set_running`.
+    g_channels = stream->channels();
     stream->set_running(true);
     std::printf("open ok: %u Hz, %u ch, %u bits, float=%d, burst %u\n",
                 stream->rate_hz(), stream->channels(), stream->sample_bits(),

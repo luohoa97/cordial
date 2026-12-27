@@ -675,6 +675,11 @@ static aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder* build
         return AAUDIO_ERROR_UNAVAILABLE;
     }
 
+    if (b->direction != AAUDIO_DIRECTION_INPUT && b->direction != AAUDIO_DIRECTION_OUTPUT) {
+        cordial_logf(CORDIAL_LOG_ERROR, "audio", "no aaudio_direction_t is %d; refusing.", b->direction);
+        return AAUDIO_ERROR_ILLEGAL_ARGUMENT;
+    }
+
     uint32_t bits = 0;
     bool is_float = false;
     if (!format_to_bits(b->format, bits, is_float)) {

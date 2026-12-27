@@ -38,7 +38,7 @@ int main() {
     jnivm::VM vm;
     JavaVM* jvm = vm.GetJavaVM();
 
-    // A thread installs its own table and exits without detaching, and the next
+    // A thread installs its own table and exits without detaching, and a later
     // one gets the same pthread_t.
     JNINativeInterface wrapper;
     pthread_t first;
@@ -52,12 +52,19 @@ int main() {
     // The dead thread's table was thread-local; its memory is somebody else's now.
     memset(&wrapper, 0, sizeof wrapper);
 
-    std::thread([&] {
-        require(pthread_equal(first, pthread_self()), "pthread_t was recycled");
-        JNIEnv* env = get_env(jvm);
-        require(env->functions != &wrapper, "a new thread does not inherit a dead thread's table");
-        require(env->functions->GetVersion(env) == JNI_VERSION_1_6, "its table is callable");
-    }).join();
+    // glibc hands a finished thread's stack, and so its pthread_t, to a later one,
+    // but does not promise to, so several get the chance.
+    bool recycled = false;
+    for (int i = 0; i < 100 && !recycled; ++i) {
+        std::thread([&] {
+            if (!pthread_equal(first, pthread_self())) return;
+            recycled = true;
+            JNIEnv* env = get_env(jvm);
+            require(env->functions != &wrapper, "a new thread does not inherit a dead thread's table");
+            require(env->functions->GetVersion(env) == JNI_VERSION_1_6, "its table is callable");
+        }).join();
+    }
+    if (!recycled) puts("jnivm_env_test: no pthread_t was recycled, so that case was not checked");
 
     // A table pointer saved before DetachCurrentThread outlives it.
     std::thread([&] {
