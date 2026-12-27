@@ -235,11 +235,13 @@ fn apply_overrides(doc: String) -> String {
 fn roblox_overrides(
     resolved: &std::collections::BTreeMap<String, crate::flags::Resolved>,
 ) -> serde_json::Map<String, serde_json::Value> {
-    resolved
+    let mut flags = resolved
         .iter()
         .filter(|(k, _)| is_roblox_flag(k))
         .map(|(k, r)| (k.clone(), serde_json::Value::String(r.value.clone())))
-        .collect()
+        .collect();
+    crate::frame_cap::lift(&mut flags);
+    flags
 }
 
 /// A settings document built to be handed to the engine a second time, and what

@@ -27,6 +27,7 @@ pub mod deeplink;
 pub mod devctl;
 pub mod device_integrity;
 pub mod elf;
+pub mod frame_cap;
 pub mod game_launch;
 pub mod game_log;
 pub mod gamemode;

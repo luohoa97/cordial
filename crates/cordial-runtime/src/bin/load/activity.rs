@@ -159,6 +159,8 @@ fn start_activity(
         Err(e) => tracing::warn!(target: "startup", "could not set Mode to System for new accounts: {e}"),
     }
 
+    cordial_runtime::frame_cap::prepare(&data.join("files/appData/GlobalBasicSettings_13.xml"));
+
     bootstrap::deliver_settings_early(opt, lib);
     configure::set_directories_early(lib, &dirs);
     let bootstrap_installed = bootstrap::install(opt, lib, &dirs);

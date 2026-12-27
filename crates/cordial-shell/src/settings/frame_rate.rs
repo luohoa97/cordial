@@ -19,8 +19,8 @@ pub(super) const NAME: &str = "frame_rate";
 /// Why Cordial (rosemary) cannot honour it (ADR-071).
 pub(super) const ROSEMARY_CANNOT: &str = "Roblox's macOS client ignores it.";
 
-/// Stops at 240 because the engine is reported to (#101).
-const RATES: [&str; 8] = ["30", "60", "90", "120", "144", "165", "180", "240"];
+/// Above 240 the client goes through Roblox's own setting instead of the flag (ADR-095).
+const RATES: [&str; 10] = ["30", "60", "90", "120", "144", "165", "180", "240", "360", "480"];
 
 /// Short, or the row squeezes the chosen value into "Autom...".
 const SUBTITLE: &str = "Automatic matches your display.";
@@ -57,9 +57,9 @@ pub(super) fn build_row(profile_dir: Option<PathBuf>, greyed: impl Fn() -> bool 
         return row;
     };
     row.add_suffix(&super::detail(
-        "The most frames a second Roblox draws. A running game follows a change within seconds. Above your display's refresh rate you see no extra \
-         frames; the mouse may feel slightly quicker, for more heat and power.\n\nOn Automatic, a plugin such as FPS Flex can set a cap instead. Roblox is reported \
-         to stop at 240. Saved for this profile as the FastFlag DFIntTaskSchedulerTargetFps.",
+        "The most frames a second Roblox draws. A running game follows a change within seconds. A limit above 240 applies at the \
+         next launch.\n\nAbove your display's refresh rate you see no extra frames; the mouse may feel slightly quicker, for more heat and power.\n\nOn Automatic, \
+         a plugin such as FPS Flex can set a cap instead. Saved for this profile as the FastFlag DFIntTaskSchedulerTargetFps.",
     ));
 
     let rates = Rc::new(RefCell::new(Vec::new()));

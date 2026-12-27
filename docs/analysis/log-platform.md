@@ -210,7 +210,8 @@ is Roblox's own, in
 across five profiles on this host, host and Flatpak roots alike. Close Cordial
 so the lock releases, set them back to 1 or delete the file.
 
-**Cordial does not write it.** Grepped `crates/` for `GlobalBasicSettings`,
+**Cordial did not write it then** (since ADR-095 it sets `FramerateCap`, and only
+that). Grepped `crates/` for `GlobalBasicSettings`,
 `MouseSensitivity` and `UserGameSettings`: one hit, in `load.rs:2505-2521`,
 handing the engine a directory path. The engine writes the file itself. So the
 persistence in symptom 2 is fully explained by symptom 1 -- something drove
