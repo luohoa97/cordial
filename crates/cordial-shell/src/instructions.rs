@@ -171,12 +171,26 @@ fn wire_fetch(
     });
 }
 
+/// What a press of Copy runs.
+fn copy_job(found: cordial_update::provider::import::Found) -> DownloadJob {
+    Box::new(move |report, cancel| {
+        cordial_update::provider::import_and_tidy(
+            &found,
+            cordial_update::store::Source::Sober,
+            &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
+            cancel,
+            &mut |p| report(p),
+        )
+        .map_err(|e| e.to_string())
+    })
+}
+
 /// Copy Sober's build into the store, behind the same bar as a download.
 fn wire_copy(
     button: &gtk::Button,
     line: gtk::Label,
-    found: cordial_update::provider::import::Found,
     fetch: gtk::Button,
+    job: impl Fn() -> DownloadJob + 'static,
     screen: Screen,
 ) {
     let Screen { window: to_close, meter, running: running_for_copy, retry } = screen;
@@ -194,21 +208,17 @@ fn wire_copy(
         let running = running_for_copy.clone();
         let (b, fetch, line) = (b.clone(), fetch.clone(), line.clone());
         let (meter_step, meter_done) = (meter.clone(), meter.clone());
-        let (to_close, retry, found) = (to_close.clone(), retry.clone(), found.clone());
+        let (to_close, retry) = (to_close.clone(), retry.clone());
+        let job = job();
         updater::on_worker_reporting(
-            move |report: &dyn Fn(cordial_update::provider::Progress)| {
-                cordial_update::provider::import_and_tidy(
-                    &found,
-                    cordial_update::store::Source::Sober,
-                    &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
-                    &cancel,
-                    &mut |p| report(p),
-                )
-                .map_err(|e| e.to_string())
-            },
+            move |report: &dyn Fn(cordial_update::provider::Progress)| job(report, &cancel),
             move |step| meter_step.step(&step),
             move |outcome| {
                 running.borrow_mut().take();
+                // Whatever happened: the window stays if the game does not start.
+                b.set_sensitive(true);
+                b.set_label("Copy Sober's build");
+                fetch.set_sensitive(true);
                 match outcome {
                     Ok(version) => {
                         meter_done.finish(&version);
@@ -218,9 +228,6 @@ fn wire_copy(
                     }
                     Err(why) => {
                         meter_done.failed(&why);
-                        b.set_sensitive(true);
-                        b.set_label("Copy Sober's build");
-                        fetch.set_sensitive(true);
                         line.set_visible(true);
                     }
                 }
@@ -317,7 +324,7 @@ fn present_for(
     });
     wire_fetch(&fetch, checked, copy_button, job, screen.clone());
     if let (Some((line, button)), Some(found)) = (copy, sober) {
-        wire_copy(&button, line, found, fetch, screen);
+        wire_copy(&button, line, fetch, move || copy_job(found.clone()), screen);
     }
 
     crate::window::close_on_escape(&window);
@@ -430,6 +437,38 @@ mod tests {
             assert_eq!(started.get(), !close, "closed: {close}");
             assert!(!window.is_visible());
         }
+    }
+
+    /// A copy that works and a game that then does not start leave the window
+    /// open, so both buttons have to work again.
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn a_copy_whose_launch_fails_gives_both_buttons_back() {
+        adw::init().unwrap();
+        let window = adw::Window::new();
+        let (copy, fetch) = (gtk::Button::new(), gtk::Button::with_label(FETCH));
+        let tried = std::rc::Rc::new(std::cell::Cell::new(false));
+        let retry = {
+            let tried = tried.clone();
+            std::rc::Rc::new(move || {
+                tried.set(true);
+                false
+            })
+        };
+        let screen = Screen { window: window.clone(), meter: Meter::new(), running: Default::default(), retry };
+        wire_copy(&copy, gtk::Label::new(None), fetch.clone(), || Box::new(|_, _| Ok("2.749.0.1427".into())), screen);
+        window.present();
+        copy.emit_clicked();
+        assert!(!copy.is_sensitive() && !fetch.is_sensitive(), "nothing else starts during the copy");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !tried.get() && std::time::Instant::now() < until {
+            gtk::glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(tried.get() && window.is_visible());
+        assert!(copy.is_sensitive() && fetch.is_sensitive());
+        assert_eq!(copy.label().as_deref(), Some("Copy Sober's build"));
+        window.close();
     }
 
     /// Cancel stops the download and starts no other, even after an earlier

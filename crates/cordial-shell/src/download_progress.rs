@@ -21,10 +21,11 @@ pub struct Meter {
     root: gtk::Box,
     bar: gtk::ProgressBar,
     status: gtk::Label,
-    /// When the first byte arrived, so a slow provider lookup beforehand does
-    /// not drag the average down and produce an estimate that is wrong in the
-    /// pessimistic direction for the whole transfer.
-    transfer_began: RefCell<Option<Instant>>,
+    /// The file arriving and when its first byte did, so a slow provider lookup
+    /// or the file before it does not drag the average down and produce an
+    /// estimate that is wrong in the pessimistic direction for the whole
+    /// transfer.
+    transfer: RefCell<Option<(String, Instant)>>,
     pulse: RefCell<Option<glib::SourceId>>,
 }
 
@@ -70,7 +71,7 @@ impl Meter {
         status.set_justify(gtk::Justification::Center);
         root.append(&status);
 
-        Rc::new(Meter { root, bar, status, transfer_began: RefCell::new(None), pulse: RefCell::new(None) })
+        Rc::new(Meter { root, bar, status, transfer: RefCell::new(None), pulse: RefCell::new(None) })
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -83,6 +84,7 @@ impl Meter {
         self.root.set_visible(true);
         self.status.set_label("Starting…");
         self.status.remove_css_class("error");
+        self.transfer.take();
         if self.pulse.borrow().is_none() {
             let id = glib::timeout_add_local(std::time::Duration::from_millis(80), {
                 let bar = self.bar.clone();
@@ -109,11 +111,13 @@ impl Meter {
                 // somebody who wants their game.
                 self.status.set_label("Looking for the latest build…");
             }
-            Step::Fetching { done, total, .. } => {
-                if self.transfer_began.borrow().is_none() {
-                    *self.transfer_began.borrow_mut() = Some(Instant::now());
+            Step::Fetching { file, done, total } => {
+                // `done` counts one file, and one job can fetch several.
+                let mut transfer = self.transfer.borrow_mut();
+                if transfer.as_ref().is_none_or(|(name, _)| name != file) {
+                    *transfer = Some((file.clone(), Instant::now()));
                 }
-                let elapsed = self.transfer_began.borrow().map(|t| t.elapsed().as_secs_f64()).unwrap_or_default();
+                let elapsed = transfer.as_ref().map(|(_, began)| began.elapsed().as_secs_f64()).unwrap_or_default();
 
                 match total {
                     Some(total) if *total > 0 => {
@@ -317,6 +321,35 @@ pub fn download_button(tooltip: &str, running: Option<Arc<provider::Cancel>>, ot
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The speed is this transfer's own: neither an earlier download in the same
+    /// meter nor an earlier file of the same job counts towards it.
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn each_transfer_is_timed_from_its_own_first_byte() {
+        gtk::init().unwrap();
+        let meter = Meter::new();
+        let fetch = |file: &str| {
+            meter.step(&Step::Fetching { file: file.into(), done: 50_000_000, total: Some(100_000_000) });
+            meter.status.label().contains("MB/s")
+        };
+        let a_minute_passes = || {
+            let mut transfer = meter.transfer.borrow_mut();
+            let (_, began) = transfer.as_mut().unwrap();
+            *began -= std::time::Duration::from_secs(60);
+        };
+
+        meter.start();
+        assert!(!fetch("a.apk"), "no estimate from the first moment");
+        a_minute_passes();
+        assert!(fetch("a.apk"));
+        assert!(!fetch("b.apk"), "the next file of the same job");
+        a_minute_passes();
+        meter.finish("1");
+        meter.start();
+        assert!(!fetch("b.apk"), "the same file downloaded again");
+        meter.stop_pulsing();
+    }
 
     #[test]
     fn the_button_gives_a_percentage_only_against_a_declared_length() {

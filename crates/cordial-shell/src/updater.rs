@@ -907,13 +907,16 @@ fn updates_banner() -> adw::Banner {
     let banner = adw::Banner::new("");
     banner.set_revealed(false);
     // Goes to the setting rather than flipping it: the Updates page is the one
-    // writer and this window has no config path.
-    {
-        let banner_for_click = banner.clone();
-        banner.connect_button_clicked(move |_| {
-            let _ = banner_for_click.activate_action("win.settings", Some(&"updates".to_variant()));
-        });
-    }
+    // writer and this window has no config path. The action is the main window's,
+    // where Settings opens, so this modal window has to get out of its way.
+    banner.connect_button_clicked(|banner| {
+        let Some(window) = banner.root().and_downcast::<gtk::Window>() else { return };
+        let Some(main) = window.transient_for() else { return };
+        window.close();
+        if let Err(e) = WidgetExt::activate_action(&main, "win.settings", Some(&"updates".to_variant())) {
+            tracing::warn!(target: "update", "could not open Settings: {e}");
+        }
+    });
     banner
 }
 
@@ -1357,6 +1360,38 @@ mod tests {
         FINISH.store(true, Ordering::SeqCst);
         pump(400);
         assert!(!installing.get() && shown().is_none());
+    }
+
+    /// The banner's button opens Settings in the main window, and the update
+    /// window, which is modal over it, makes way.
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn the_banners_settings_button_opens_settings_in_the_main_window() {
+        adw::init().unwrap();
+        let parent = gtk::Window::new();
+        let asked = Rc::new(RefCell::new(None));
+        let settings = gtk::gio::SimpleAction::new("settings", Some(glib::VariantTy::STRING));
+        settings.connect_activate({
+            let asked = asked.clone();
+            move |_, page| *asked.borrow_mut() = page.and_then(|p| p.str()).map(str::to_string)
+        });
+        let actions = gtk::gio::SimpleActionGroup::new();
+        actions.add_action(&settings);
+        parent.insert_action_group("win", Some(&actions));
+        parent.present();
+
+        let config = ShellConfig { automatic_updates: Automatic::Manual, ..Default::default() };
+        let last = Rc::new(RefCell::new(Some(checked(Some("2.700.0.1"), Some(700)))));
+        present(&parent, Rc::new(RefCell::new(config)), last, gtk::Button::new(), Rc::default());
+        let window = OPEN.with(|open| open.borrow().as_ref().and_then(glib::WeakRef::upgrade)).unwrap();
+        let banner = crate::find(window.upcast_ref::<gtk::Widget>(), &|w| w.is::<adw::Banner>()).unwrap();
+        let banner = banner.downcast::<adw::Banner>().unwrap();
+        assert_eq!(banner.button_label().as_deref(), Some("Settings"));
+
+        banner.emit_by_name::<()>("button-clicked", &[]);
+        assert_eq!(asked.borrow().as_deref(), Some("updates"));
+        assert!(!window.is_visible());
+        parent.close();
     }
 
     #[test]
