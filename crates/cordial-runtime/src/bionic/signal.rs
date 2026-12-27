@@ -79,9 +79,14 @@ fn from_glibc(set: &[u8; GLIBC_SIGSET_BYTES]) -> BionicSigset {
 
 // ---------------------------------------------------------------- set builders
 
+fn invalid() -> c_int {
+    super::set_errno(libc::EINVAL);
+    -1
+}
+
 extern "C" fn b_sigemptyset(set: *mut BionicSigset) -> c_int {
     if set.is_null() {
-        return -1;
+        return invalid();
     }
     // SAFETY: bionic's contract is a pointer to its own 8-byte sigset_t. Writing
     // 8 bytes rather than glibc's 128 is the entire point of this wrapper.
@@ -91,7 +96,7 @@ extern "C" fn b_sigemptyset(set: *mut BionicSigset) -> c_int {
 
 extern "C" fn b_sigfillset(set: *mut BionicSigset) -> c_int {
     if set.is_null() {
-        return -1;
+        return invalid();
     }
     // SAFETY: as above.
     unsafe { *set = !0 };
@@ -100,7 +105,7 @@ extern "C" fn b_sigfillset(set: *mut BionicSigset) -> c_int {
 
 extern "C" fn b_sigaddset(set: *mut BionicSigset, sig: c_int) -> c_int {
     if set.is_null() || !(1..=MAX_SIGNAL).contains(&sig) {
-        return -1;
+        return invalid();
     }
     // SAFETY: as above.
     unsafe { *set |= 1u64 << (sig - 1) };
@@ -109,7 +114,7 @@ extern "C" fn b_sigaddset(set: *mut BionicSigset, sig: c_int) -> c_int {
 
 extern "C" fn b_sigdelset(set: *mut BionicSigset, sig: c_int) -> c_int {
     if set.is_null() || !(1..=MAX_SIGNAL).contains(&sig) {
-        return -1;
+        return invalid();
     }
     // SAFETY: as above.
     unsafe { *set &= !(1u64 << (sig - 1)) };
@@ -118,7 +123,7 @@ extern "C" fn b_sigdelset(set: *mut BionicSigset, sig: c_int) -> c_int {
 
 extern "C" fn b_sigismember(set: *const BionicSigset, sig: c_int) -> c_int {
     if set.is_null() || !(1..=MAX_SIGNAL).contains(&sig) {
-        return -1;
+        return invalid();
     }
     // SAFETY: as above.
     let mask = unsafe { *set };
@@ -322,6 +327,9 @@ mod tests {
         assert_eq!(b_sigaddset(&mut g.set, 9 /* SIGKILL */), 0);
         assert_eq!(b_sigismember(&g.set, 9), 1);
         assert_eq!(b_sigismember(&g.set, 10), 0);
+        crate::bionic::set_errno(0);
+        assert_eq!(b_sigaddset(&mut g.set, 0), -1);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EINVAL));
         assert_eq!(g.guard, 0xDEAD_BEEF_DEAD_BEEF, "sigaddset wrote past the set");
     }
 

@@ -60,7 +60,10 @@ fn main() {
         // `CORDIAL_JNI_TRACE=1 cargo build` makes libjnivm log every JNI call it
         // answers, for taking an inventory. It is far too slow to play with. Missing
         // Java members are reported in every build by patches/0009.
-        .define("CORDIAL_JNI_TRACE", if std::env::var_os("CORDIAL_JNI_TRACE").is_some() { "ON" } else { "OFF" })
+        .define(
+            "CORDIAL_JNI_TRACE",
+            if std::env::var_os("CORDIAL_JNI_TRACE").is_some_and(|v| v != "0") { "ON" } else { "OFF" },
+        )
         .build();
 
     println!("cargo:rustc-link-search=native={}/lib", dst.display());

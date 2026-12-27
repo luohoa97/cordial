@@ -10,6 +10,7 @@
 //! directory, and no plugin can reach it (ADR-007).
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::str::SplitWhitespace;
@@ -152,8 +153,11 @@ pub fn start() {
     }
     // A stale socket from a killed instance would otherwise make every later
     // run fail to bind. Safe because the profile lock has already established
-    // that no other instance owns this directory.
-    let _ = std::fs::remove_file(&path);
+    // that no other instance owns this directory. Only a socket, since the path can
+    // come from `CORDIAL_DEV_CONTROL_SOCKET`.
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_socket()) {
+        let _ = std::fs::remove_file(&path);
+    }
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
         Err(e) => {
@@ -462,14 +466,14 @@ fn typing_verb(verb: &str, it: &mut SplitWhitespace, line: &str) -> Option<Strin
         // other caller in the tree. Naming them would mean a second keymap to
         // keep correct, and the one that already exists is the compositor's.
         "key" => {
-            let down = matches!(it.next(), Some("down"));
-            match it.next().and_then(|v| v.parse::<i32>().ok()) {
-                Some(evdev) => {
+            let state = it.next();
+            match (state, it.next().and_then(|v| v.parse::<i32>().ok())) {
+                (Some("down" | "up"), Some(evdev)) => {
                     let modifiers = it.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
-                    push(Cmd::Key { down, evdev, modifiers });
+                    push(Cmd::Key { down: state == Some("down"), evdev, modifiers });
                     "ok".into()
                 }
-                None => "err key <down|up> <evdev-code> [modifiers]".into(),
+                _ => "err key <down|up> <evdev-code> [modifiers]".into(),
             }
         }
         "tap" => match it.next().and_then(|v| v.parse::<i32>().ok()) {
@@ -749,6 +753,8 @@ mod tests {
             assert!(reply.starts_with(&format!("err {verb} ")), "{reply}");
         }
         assert_eq!(handle("nope"), "err unknown verb \"nope\"");
+        // Not taken for a release.
+        assert!(handle("key dwn 30").starts_with("err key "));
     }
 
     // `QUEUE` is process-global, so this drains it first rather than assuming

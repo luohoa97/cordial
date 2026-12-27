@@ -218,7 +218,13 @@ fn resolve_game_in_background(universe_id: u64) {
             tracing::info!(target: "game", "{} by {}", d.name, d.creator);
             crate::play_session::named(universe_id, d);
         }
+        // Another game by now: this answer is not about it.
+        let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if state.universe_id != Some(universe_id) {
+            return;
+        }
         *DEFAULTS.lock().unwrap_or_else(|e| e.into_inner()) = details;
+        drop(state);
         // The join already published a presence without any of this; this is
         // the second one, with the name and the icon filled in.
         crate::plugin_host::publish_core(cordial_plugins::core_events::GAME_PRESENCE, presence_payload());

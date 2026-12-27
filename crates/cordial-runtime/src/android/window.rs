@@ -388,14 +388,17 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
             return p;
         }
     };
-    let m = list.get(want).unwrap_or_else(|| {
+    let want = if want < list.len() {
+        want
+    } else {
         tracing::warn!(
             target: "window",
             "CORDIAL_MONITOR={want} but only {} monitor(s); using the first", list.len()
         );
-        &list[0]
-    });
-    p.monitor = Some(want.min(list.len() - 1) as c_long);
+        0
+    };
+    let m = &list[want];
+    p.monitor = Some(want as c_long);
     if p.fullscreen {
         // Cover the monitor exactly, which pins fullscreen to it.
         p.x = m.x_org as c_int;

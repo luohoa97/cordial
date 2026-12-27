@@ -386,9 +386,9 @@ fn walk_root(root: &Path) -> Vec<(String, PathBuf)> {
             let Ok(rel) = real.strip_prefix(&root) else {
                 continue;
             };
-            let name = rel.components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>().join("/");
-            if !name.is_empty() {
-                out.push((name, real));
+            // The engine asks in UTF-8, so a name that is not cannot be asked for.
+            if let Some(name) = rel.to_str().filter(|name| !name.is_empty()) {
+                out.push((name.to_owned(), real));
             }
         }
     }
@@ -889,7 +889,8 @@ fn extract_archive_to<R: Read + Seek>(dir: &Path, apk: &Path, mut zip: zip::ZipA
         let Ok(rel) = name.strip_prefix("assets") else {
             continue;
         };
-        if entry.is_dir() {
+        // An empty `rel` is a file named just `assets`, which would be `dir` itself.
+        if entry.is_dir() || rel.as_os_str().is_empty() {
             continue;
         }
         let out = dir.join(rel);
@@ -1502,6 +1503,7 @@ mod overlay_tests {
             ("assets/ssl/cacert.pem", b"pem"),
             // Not under `assets/`, so not ours to extract.
             ("lib/x86_64/libroblox.so", b"elf"),
+            ("assets", b"a file with the folder's name"),
         ]);
         let out = dir.join("assets");
 

@@ -256,6 +256,7 @@ const EPOLLERR: u32 = 0x008;
 const EPOLLHUP: u32 = 0x010;
 const EPOLL_CTL_ADD: c_int = 1;
 const EPOLL_CTL_DEL: c_int = 2;
+const EPOLL_CTL_MOD: c_int = 3;
 
 /// glibc packs `struct epoll_event` on x86_64 only. Packing it everywhere
 /// compiles and links, but on aarch64 (16 bytes, `data` at offset 8) every
@@ -273,6 +274,7 @@ extern "C" {
     fn epoll_ctl(epfd: c_int, op: c_int, fd: c_int, event: *mut EpollEvent) -> c_int;
     fn epoll_wait(epfd: c_int, events: *mut EpollEvent, maxevents: c_int, timeout: c_int) -> c_int;
     fn eventfd(initval: u32, flags: c_int) -> c_int;
+    fn close(fd: c_int) -> c_int;
     fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
     fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
 }
@@ -366,6 +368,10 @@ impl Looper {
         // SAFETY: plain syscall wrappers with no pointer arguments.
         let (epoll, wake) = unsafe { (epoll_create1(0), eventfd(0, 0)) };
         if epoll < 0 || wake < 0 {
+            for fd in [epoll, wake].into_iter().filter(|&fd| fd >= 0) {
+                // SAFETY: opened just above and handed to nobody.
+                unsafe { close(fd) };
+            }
             return None;
         }
         // The owning thread, so a `loopers` reading joins onto a backtrace.
@@ -1353,13 +1359,17 @@ extern "C" fn looper_add_fd(
     }
 
     let mut ev = EpollEvent { events: epoll_events, data: fd as u64 };
+    // One that is there already is replaced, as on Android.
     // SAFETY: `l.epoll` is open, `fd` is the caller's, `ev` is live.
-    if unsafe { epoll_ctl(l.epoll, EPOLL_CTL_ADD, fd, &mut ev) } < 0 {
+    if unsafe {
+        epoll_ctl(l.epoll, EPOLL_CTL_MOD, fd, &mut ev) < 0 && epoll_ctl(l.epoll, EPOLL_CTL_ADD, fd, &mut ev) < 0
+    } {
         return -1;
     }
 
     {
         let mut regs = l.registrations.borrow_mut();
+        regs.retain(|r| r.fd != fd);
         regs.push(Registration {
             fd,
             // With a callback Android reports POLL_CALLBACK rather than the ident.
@@ -1709,11 +1719,6 @@ impl ThrottleWatch {
 
 #[cfg(test)]
 mod tests {
-    // Only the tests close a descriptor, so the binding lives here.
-    extern "C" {
-        fn close(fd: c_int) -> c_int;
-    }
-
     use super::*;
 
     #[test]
@@ -1937,6 +1942,14 @@ mod tests {
         assert!(detail().contains(&format!("{fd}:42:-")), "{}", detail());
         assert_eq!(looper_remove_fd(looper, fd), 1);
         assert!(!detail().contains(&format!("{fd}:42:-")), "a removed fd is still listed: {}", detail());
+
+        // Adding one again replaces it.
+        for ident in [43, 44] {
+            assert_eq!(looper_add_fd(looper, fd, ident, EVENT_INPUT, None, std::ptr::null_mut()), 1);
+        }
+        assert_eq!(looper_poll_once(500, &mut out_fd, &mut out_events, &mut out_data), 44);
+        assert!(!detail().contains(&format!("{fd}:43:-")), "{}", detail());
+        assert_eq!(looper_remove_fd(looper, fd), 1);
         // SAFETY: closing the descriptor this test opened.
         unsafe { close(fd) };
     }

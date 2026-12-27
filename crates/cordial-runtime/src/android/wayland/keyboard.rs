@@ -404,18 +404,19 @@ impl WaylandWindow {
             // itself**, because Wayland sends `key` then `modifiers`. So adjust
             // the bit belonging to the key in hand. Not with
             // `xkb_state_update_key`, which would apply a toggle twice.
-            let self_bit = match evdev_key {
-                Self::KEY_LEFTSHIFT | Self::KEY_RIGHTSHIFT => super::input::META_SHIFT_ON,
-                Self::KEY_LEFTCTRL | Self::KEY_RIGHTCTRL => super::input::META_CTRL_ON,
-                Self::KEY_LEFTALT | Self::KEY_RIGHTALT => super::input::META_ALT_ON,
-                _ => 0,
+            let (self_bit, twin) = match evdev_key {
+                Self::KEY_LEFTSHIFT => (super::input::META_SHIFT_ON, Self::KEY_RIGHTSHIFT),
+                Self::KEY_RIGHTSHIFT => (super::input::META_SHIFT_ON, Self::KEY_LEFTSHIFT),
+                Self::KEY_LEFTCTRL => (super::input::META_CTRL_ON, Self::KEY_RIGHTCTRL),
+                Self::KEY_RIGHTCTRL => (super::input::META_CTRL_ON, Self::KEY_LEFTCTRL),
+                Self::KEY_LEFTALT => (super::input::META_ALT_ON, Self::KEY_RIGHTALT),
+                Self::KEY_RIGHTALT => (super::input::META_ALT_ON, Self::KEY_LEFTALT),
+                _ => (0, 0),
             };
-            if self_bit != 0 {
-                if down {
-                    meta |= self_bit;
-                } else {
-                    meta &= !self_bit;
-                }
+            if down {
+                meta |= self_bit;
+            } else if !HELD_KEYS.lock().unwrap_or_else(|e| e.into_inner()).contains(&twin) {
+                meta &= !self_bit;
             }
             let unicode = if n > 0 { text_buf[0] as i32 } else { 0 };
             (keysym, unicode, n.max(0) as usize, text_buf, meta)

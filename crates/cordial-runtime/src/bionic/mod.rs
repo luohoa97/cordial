@@ -109,7 +109,7 @@ pub fn function_overrides() -> Vec<(&'static str, *mut c_void)> {
     }
     // A silent abort costs more debugging time than these wrappers cost anything.
     v.extend(trace::always_on());
-    if std::env::var_os("CORDIAL_TRACE").is_some() {
+    if std::env::var_os("CORDIAL_TRACE").is_some_and(|v| v != "0") {
         trace::enable();
         v.extend(trace::verbose());
     }
@@ -493,6 +493,7 @@ extern "C" fn bionic_sysconf(name: c_int) -> i64 {
         }
         Sysconf::Unknown => {
             tracing::warn!(target: "linker", "sysconf({name}) is not a selector bionic defines; returning -1");
+            set_errno(libc::EINVAL);
             -1
         }
     }
