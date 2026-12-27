@@ -15,7 +15,8 @@
 //! A v1-only archive is refused: v1 signs individual entries, not the file, so content can be
 //! added, lost or reordered and still verify. A block that merely parses proves nothing, because
 //! whoever supplied the archive supplied it: the signature over the signed data is verified with
-//! the signer's key **and** the content digest is recomputed and compared.
+//! the signer's key, that key must be the certificate's, **and** the content digest is recomputed
+//! and compared.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -40,12 +41,9 @@ const BLOCK_ID_V3: u32 = 0xf053_68c0;
 /// breaking the v2 signature.
 const ATTR_STRIPPING_PROTECTION: u32 = 0xbeef_f00d;
 
-/// Content digest algorithm ids from the specification. Only chunked SHA-256 is accepted:
-/// SHA-512 is permitted by the scheme, Android builds do not use it, and no real archive has
-/// tested it here.
-const CONTENT_DIGEST_CHUNKED_SHA256: u32 = 1;
-
-/// Signature algorithm ids, from the specification.
+/// Signature algorithm ids, from the specification, which also name the content digest each one
+/// signs. Only those with the chunked SHA-256 digest are accepted: SHA-512 is permitted by the
+/// scheme, Android builds do not use it, and no real archive has tested it here.
 const SIG_RSA_PSS_SHA256: u32 = 0x0101;
 const SIG_RSA_PKCS1_SHA256: u32 = 0x0103;
 const SIG_ECDSA_SHA256: u32 = 0x0201;
@@ -400,31 +398,30 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
     // v2 does not. Both are u32, and skipping them when present is what makes
     // one parser serve both.
     let mut after = s;
+    let mut sdk_range = None;
     if v3.is_some() {
-        after.u32().ok_or(Refusal::MalformedSigningBlock("no minSdk"))?;
-        after.u32().ok_or(Refusal::MalformedSigningBlock("no maxSdk"))?;
+        let min = after.u32().ok_or(Refusal::MalformedSigningBlock("no minSdk"))?;
+        let max = after.u32().ok_or(Refusal::MalformedSigningBlock("no maxSdk"))?;
+        sdk_range = Some((min, max));
     }
     let mut signatures = after.sized().ok_or(Refusal::MalformedSigningBlock("no signatures"))?;
     let public_key = after.sized().ok_or(Refusal::MalformedSigningBlock("no public key"))?.buf;
 
     // The first signature whose algorithm is one this verifies. The scheme
     // permits several; one that checks out is proof, and an algorithm this does
-    // not know is skipped rather than treated as a pass.
+    // not know is skipped rather than treated as a pass. Every algorithm is
+    // still listed, to be compared with the signed list below.
     let mut verified = false;
+    let mut signature_algorithms = Vec::new();
     let mut last = Refusal::SignatureInvalid("no signature used a supported algorithm");
     while signatures.remaining() > 0 {
-        let mut one = match signatures.sized() {
-            Some(s) => s,
-            None => break,
-        };
-        let alg = match one.u32() {
-            Some(a) => a,
-            None => break,
-        };
-        let sig = match one.sized() {
-            Some(s) => s.buf,
-            None => break,
-        };
+        let mut one = signatures.sized().ok_or(Refusal::MalformedSigningBlock("a truncated signature"))?;
+        let alg = one.u32().ok_or(Refusal::MalformedSigningBlock("a signature with no algorithm"))?;
+        let sig = one.sized().ok_or(Refusal::MalformedSigningBlock("a truncated signature"))?.buf;
+        signature_algorithms.push(alg);
+        if verified {
+            continue;
+        }
         if std::env::var_os("CORDIAL_APKSIG_DEBUG").is_some() {
             tracing::info!(
                 target: "update",
@@ -436,10 +433,7 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
             );
         }
         match verify_signature(alg, public_key, signed_bytes, sig) {
-            Ok(()) => {
-                verified = true;
-                break;
-            }
+            Ok(()) => verified = true,
             Err(e) => last = e,
         }
     }
@@ -452,27 +446,37 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
     let mut digests = sd.sized().ok_or(Refusal::MalformedSigningBlock("no digests"))?;
     let mut certificates = sd.sized().ok_or(Refusal::MalformedSigningBlock("no certificates"))?;
 
-    let mut expected: Option<Vec<u8>> = None;
+    // The signature above was checked with a key the block supplies beside it, so it says nothing
+    // about the certificate until the certificate is shown to hold that same key.
+    let certificate = certificates.sized().ok_or(Refusal::MalformedSigningBlock("no signing certificate"))?.buf;
+    let certified_key = crate::mac::chain::subject_public_key_info(certificate)
+        .map_err(|_| Refusal::MalformedSigningBlock("the signing certificate does not parse"))?;
+    if certified_key != public_key {
+        return Err(Refusal::SignatureInvalid("the signing certificate is for a different key"));
+    }
+
+    let mut expected: Option<&[u8]> = None;
+    let mut digest_algorithms = Vec::new();
     while digests.remaining() > 0 {
-        let mut d = match digests.sized() {
-            Some(d) => d,
-            None => break,
-        };
-        let alg = match d.u32() {
-            Some(a) => a,
-            None => break,
-        };
-        let value = match d.sized() {
-            Some(v) => v.buf,
-            None => break,
-        };
+        let mut d = digests.sized().ok_or(Refusal::MalformedSigningBlock("a truncated digest"))?;
+        let alg = d.u32().ok_or(Refusal::MalformedSigningBlock("a digest with no algorithm"))?;
+        let value = d.sized().ok_or(Refusal::MalformedSigningBlock("a truncated digest"))?.buf;
+        digest_algorithms.push(alg);
         // The signature algorithm implies its digest; the chunked SHA-256 form
         // is the one this computes.
-        if matches!(alg, SIG_RSA_PKCS1_SHA256 | SIG_RSA_PSS_SHA256 | SIG_ECDSA_SHA256)
-            || alg == CONTENT_DIGEST_CHUNKED_SHA256
-        {
-            expected = Some(value.to_vec());
-            break;
+        if expected.is_none() && matches!(alg, SIG_RSA_PKCS1_SHA256 | SIG_RSA_PSS_SHA256 | SIG_ECDSA_SHA256) {
+            expected = Some(value);
+        }
+    }
+    // As the platform requires: the unsigned list of signatures must be the one that was signed.
+    if digest_algorithms != signature_algorithms {
+        return Err(Refusal::SignatureInvalid("the signed algorithms are not the ones the archive is signed with"));
+    }
+    // v3 repeats its SDK range inside the signed data, and only that copy is protected.
+    if let Some(outside) = sdk_range {
+        let inside = sd.u32().zip(sd.u32()).ok_or(Refusal::MalformedSigningBlock("no signed SDK range"))?;
+        if inside != outside {
+            return Err(Refusal::SignatureInvalid("the SDK range is not the one that was signed"));
         }
     }
     let expected = expected.ok_or(Refusal::SignatureInvalid("the signed data carries no SHA-256 content digest"))?;
@@ -483,9 +487,8 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
         return Err(Refusal::SignatureInvalid("the archive's contents do not match the digest that was signed"));
     }
 
-    // The additional attributes come after the certificates, and in v3 after
-    // the two SDK bounds. This is read for one field and one reason: see
-    // [`ATTR_STRIPPING_PROTECTION`].
+    // The additional attributes come after the certificates. They are read for one field, for the
+    // reason at [`ATTR_STRIPPING_PROTECTION`].
     if v3.is_none() {
         if let Some(claimed) = stripping_protection(&mut sd) {
             if claimed > 2 {
@@ -494,7 +497,6 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
         }
     }
 
-    let certificate = certificates.sized().ok_or(Refusal::MalformedSigningBlock("no signing certificate"))?.buf;
     let fingerprint: [u8; 32] = Sha256::digest(certificate).into();
     Ok(Signer { certificate_sha256: hex(&fingerprint) })
 }
@@ -750,6 +752,161 @@ mod tests {
         // a browser arrives in either case, and refusing one of them would be a
         // refusal nobody could debug from the message.
         assert!(verify_signed_by(&apk, &pinned).is_ok());
+    }
+}
+
+/// Archives made here, so that each binding inside the signing block can be broken by itself. They
+/// run everywhere; that Roblox's own archives pass is what `tests` and `pin_tests` check.
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
+
+    fn new_key() -> EcdsaKeyPair {
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).expect("generate");
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng).expect("load")
+    }
+
+    fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+        let content = parts.concat();
+        assert!(content.len() < 0x80, "only the short length form is written here");
+        [&[tag, content.len() as u8], content.as_slice()].concat()
+    }
+
+    fn spki_of(key: &EcdsaKeyPair) -> Vec<u8> {
+        let ec_public_key = der(0x06, &[&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]]);
+        let p256 = der(0x06, &[&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]]);
+        der(0x30, &[&der(0x30, &[&ec_public_key, &p256]), &der(0x03, &[&[0], key.public_key().as_ref()])])
+    }
+
+    /// Only the shape of a certificate: empty names, no validity, no signature.
+    fn certificate_for(key: &EcdsaKeyPair) -> Vec<u8> {
+        let empty = der(0x30, &[]);
+        let (version, serial) = (der(0xa0, &[&[0x02, 1, 2]]), der(0x02, &[&[1]]));
+        let tbs = der(0x30, &[&version, &serial, &empty, &empty, &empty, &empty, &spki_of(key)]);
+        der(0x30, &[&tbs, &empty, &der(0x03, &[&[0]])])
+    }
+
+    fn sized(parts: &[&[u8]]) -> Vec<u8> {
+        let content = parts.concat();
+        [(content.len() as u32).to_le_bytes().as_slice(), &content].concat()
+    }
+
+    struct Recipe {
+        certificate: Vec<u8>,
+        digest_algorithms: Vec<u32>,
+        /// `Some((signed, unsigned))` makes a v3 block.
+        sdk_ranges: Option<([u32; 2], [u32; 2])>,
+    }
+
+    /// A small archive with a valid signature by `key`, laid out as `recipe` says.
+    fn verdict(name: &str, key: &EcdsaKeyPair, recipe: &Recipe) -> Result<Signer, Refusal> {
+        let path = crate::scratch("apksig-binding").join(name);
+        let (entries, directory) = (b"entries".as_slice(), b"directory".as_slice());
+        let block_at = entries.len() as u64;
+        let mut eocd = [0u8; 22];
+        eocd[..4].copy_from_slice(b"PK\x05\x06");
+
+        std::fs::write(&path, [entries, directory, &eocd].concat()).expect("write");
+        let layout = Layout {
+            signing_block: (block_at, block_at),
+            central_directory: block_at,
+            eocd: block_at + directory.len() as u64,
+        };
+        let len = layout.eocd + eocd.len() as u64;
+        let digest = content_digest(&mut File::open(&path).expect("open"), &layout, len).expect("digest");
+
+        let range = |r: [u32; 2]| r.map(u32::to_le_bytes).concat();
+        let digests: Vec<u8> =
+            recipe.digest_algorithms.iter().flat_map(|a| sized(&[&a.to_le_bytes(), &sized(&[&digest])])).collect();
+        let signed = [
+            sized(&[&digests]),
+            sized(&[&sized(&[&recipe.certificate])]),
+            recipe.sdk_ranges.map(|(inside, _)| range(inside)).unwrap_or_default(),
+            sized(&[]),
+        ]
+        .concat();
+        let signature = key.sign(&ring::rand::SystemRandom::new(), &signed).expect("sign");
+        let signer = [
+            sized(&[&signed]),
+            recipe.sdk_ranges.map(|(_, outside)| range(outside)).unwrap_or_default(),
+            sized(&[&sized(&[&SIG_ECDSA_SHA256.to_le_bytes(), &sized(&[signature.as_ref()])])]),
+            sized(&[&spki_of(key)]),
+        ]
+        .concat();
+        let value = sized(&[&sized(&[&signer])]);
+        let id = if recipe.sdk_ranges.is_some() { BLOCK_ID_V3 } else { BLOCK_ID_V2 };
+        let size = (8 + 4 + value.len() + 24) as u64;
+        let block = [
+            size.to_le_bytes().as_slice(),
+            &(4 + value.len() as u64).to_le_bytes(),
+            &id.to_le_bytes(),
+            &value,
+            &size.to_le_bytes(),
+            BLOCK_MAGIC,
+        ]
+        .concat();
+        eocd[16..20].copy_from_slice(&((entries.len() + block.len()) as u32).to_le_bytes());
+        std::fs::write(&path, [entries, &block, directory, &eocd].concat()).expect("write");
+        let verdict = verify(&path);
+        let _ = std::fs::remove_file(&path);
+        verdict
+    }
+
+    #[test]
+    fn the_certificate_must_hold_the_key_that_signed() {
+        let key = new_key();
+        let own =
+            Recipe { certificate: certificate_for(&key), digest_algorithms: vec![SIG_ECDSA_SHA256], sdk_ranges: None };
+        let signer = verdict("own.apk", &key, &own).expect("a certificate for the signing key is accepted");
+        assert_eq!(signer.certificate_sha256, hex(&<sha2::Sha256 as sha2::Digest>::digest(&own.certificate)));
+
+        let other = Recipe { certificate: certificate_for(&new_key()), ..own };
+        assert_eq!(
+            verdict("other.apk", &key, &other),
+            Err(Refusal::SignatureInvalid("the signing certificate is for a different key"))
+        );
+    }
+
+    #[test]
+    fn a_certificate_that_does_not_parse_is_refused() {
+        let key = new_key();
+        let recipe =
+            Recipe { certificate: vec![0x30, 0x7f], digest_algorithms: vec![SIG_ECDSA_SHA256], sdk_ranges: None };
+        assert_eq!(
+            verdict("unparsable.apk", &key, &recipe),
+            Err(Refusal::MalformedSigningBlock("the signing certificate does not parse"))
+        );
+    }
+
+    #[test]
+    fn the_signed_algorithms_must_be_the_ones_used() {
+        let key = new_key();
+        let recipe = Recipe {
+            certificate: certificate_for(&key),
+            digest_algorithms: vec![SIG_ECDSA_SHA256, SIG_RSA_PSS_SHA256],
+            sdk_ranges: None,
+        };
+        assert_eq!(
+            verdict("algorithms.apk", &key, &recipe),
+            Err(Refusal::SignatureInvalid("the signed algorithms are not the ones the archive is signed with"))
+        );
+    }
+
+    #[test]
+    fn the_v3_sdk_range_must_be_the_signed_one() {
+        let key = new_key();
+        let with = |outside| Recipe {
+            certificate: certificate_for(&key),
+            digest_algorithms: vec![SIG_ECDSA_SHA256],
+            sdk_ranges: Some(([28, 40], outside)),
+        };
+        assert!(verdict("range.apk", &key, &with([28, 40])).is_ok());
+        assert_eq!(
+            verdict("other-range.apk", &key, &with([24, 40])),
+            Err(Refusal::SignatureInvalid("the SDK range is not the one that was signed"))
+        );
     }
 }
 
