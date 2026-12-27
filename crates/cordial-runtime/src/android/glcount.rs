@@ -75,6 +75,9 @@ macro_rules! forward {
                 target = host($sym);
                 CACHED.store(target, Ordering::Relaxed);
             }
+            if target.is_null() {
+                return target;
+            }
             // SAFETY: resolved from the host for exactly this name, and called
             // with the arguments the caller passed through unchanged.
             let f: Fn_ = unsafe { std::mem::transmute(target) };

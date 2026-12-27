@@ -243,7 +243,10 @@ pub fn watch(dir: PathBuf, every: Duration, mut report: impl FnMut(Reading) + 's
         loop {
             glib::timeout_future(every).await;
             let dir = dir.clone();
-            let Ok(reading) = gio::spawn_blocking(move || scan(&dir)).await else { return };
+            let Ok(reading) = gio::spawn_blocking(move || scan(&dir)).await else {
+                tracing::warn!(target: "startup", "reading the battery failed; Roblox keeps the last level it was told");
+                return;
+            };
             report(reading);
         }
     });

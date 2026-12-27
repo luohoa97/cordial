@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 /// Whether GTK's built-in Inspector (`Ctrl+Shift+I` / `Ctrl+Shift+D`) should be
 /// suppressed for Cordial windows, overridable via `CORDIAL_GTK_INSPECTOR=1`.
 pub fn should_disable_gtk_inspector(allow_env: Option<&str>) -> bool {
-    !allow_env.is_some_and(|v| !v.trim().is_empty() && v.trim() != "0")
+    matches!(allow_env.map(str::trim), None | Some("" | "0" | "false" | "off" | "no"))
 }
 
 /// Disable GTK's built-in interactive Inspector (`Ctrl+Shift+I` / `Ctrl+Shift+D`)
@@ -2281,6 +2281,7 @@ mod tests {
         assert!(should_disable_gtk_inspector(None));
         assert!(should_disable_gtk_inspector(Some("")));
         assert!(should_disable_gtk_inspector(Some("0")));
+        assert!(should_disable_gtk_inspector(Some("false")));
         assert!(!should_disable_gtk_inspector(Some("1")));
     }
 

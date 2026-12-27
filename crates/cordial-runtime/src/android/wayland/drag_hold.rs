@@ -74,11 +74,11 @@ impl DragHold {
         out
     }
 
-    /// A press of a button already believed held. The player cannot press what
-    /// is down, so its release went by unseen.
+    /// A press of a button already believed held, or whose release is still set
+    /// aside. The player cannot press what is down, so it was let go.
     pub(super) fn press(&mut self, button: i32) -> i32 {
-        let stale = self.held & button;
-        self.held &= !button;
+        let stale = (self.held | self.deferred) & button;
+        self.forget(button);
         stale
     }
 
@@ -179,6 +179,10 @@ mod tests {
         hold.left_canvas(0);
         assert_eq!(hold.press(RIGHT), RIGHT, "a press means its release went by unseen");
         assert!(!hold.holding());
+
+        hold.release(RIGHT, true, true);
+        assert_eq!(hold.press(RIGHT), RIGHT, "the release set aside was the player's");
+        assert_eq!(hold.batch_end(0, false, 0), 0, "and must not end the new press");
 
         hold.release(RIGHT, true, true);
         hold.left_canvas(0);

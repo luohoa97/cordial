@@ -534,10 +534,10 @@ fn axis_overrides() -> &'static [(usize, Option<i32>)] {
 fn read_layout(id: i32) -> Layout {
     let dir = format!("/sys/class/input/js{id}/device/capabilities");
     let read = |name: &str| std::fs::read_to_string(format!("{dir}/{name}")).ok();
-    let (Some(key), Some(abs)) = (read("key"), read("abs")) else {
-        return Layout::standard();
+    let mut layout = match (read("key"), read("abs")) {
+        (Some(key), Some(abs)) => Layout::from_capabilities(&key, &abs),
+        _ => Layout::standard(),
     };
-    let mut layout = Layout::from_capabilities(&key, &abs);
     // Said once per pad when anything beyond its capability masks decided its
     // axes, because "my stick is on the wrong axis" is answered by knowing which
     // table was consulted.

@@ -164,12 +164,10 @@ pub fn brand(config: &ShellConfig) -> Option<String> {
 /// Whether `name` is something `execvp` would start: a path that is an
 /// executable file, or a name found in an executable file on `PATH`.
 fn on_path(name: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    let runnable = |p: &Path| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
     if name.contains('/') {
-        return runnable(Path::new(name));
+        return cordial_host_core::is_program(Path::new(name));
     }
-    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|d| runnable(&d.join(name))))
+    cordial_host_core::find_program(name, std::env::var_os("PATH").as_deref()).is_some()
 }
 
 /// Parse and check what Settings holds. An `Err` is a sentence for the user and

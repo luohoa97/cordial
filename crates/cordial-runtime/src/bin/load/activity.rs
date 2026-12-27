@@ -12,7 +12,7 @@ use crate::bootstrap::{self, call_globals, run_bootstrap, wait_for_settings_deli
 use crate::disk::{report_disk, DiskMoment};
 use crate::display::requested_resolution;
 use crate::host::asset_folder;
-use crate::shutdown::note_no_window;
+use crate::shutdown::{note_no_window, note_not_started};
 use crate::{app_bridge, configure, input_natives, late_post, session};
 
 /// The engine's own directories inside the profile.
@@ -54,28 +54,24 @@ pub(crate) struct Bringup<'a> {
 
 /// `--game-activity`: bring the client up and run it until it stops.
 pub(crate) fn bring_up(opt: &Options, lib: linker::Library, signed_in_at_start: bool) -> Result<(), ExitCode> {
-    let skip_agdk = std::env::var_os("CORDIAL_SKIP_AGDK").is_some();
-    let native = if skip_agdk {
+    if std::env::var_os("CORDIAL_SKIP_AGDK").is_some() {
         // ActivityNativeMain, the manifest's real launch target, does not extend
         // GameActivity. Driving both bring-ups at once creates AGDK's game thread,
         // which reads app-bridge state only this thread has touched.
         tracing::info!(target: "startup", "skipping AGDK; driving the app bridge alone");
-        None
-    } else {
-        lib.symbol("Java_com_google_androidgamesdk_GameActivity_initializeNativeCode")
-    };
-    if skip_agdk {
         drive_bridge_alone(opt, lib);
+        return Ok(());
     }
+    let native = lib.symbol("Java_com_google_androidgamesdk_GameActivity_initializeNativeCode");
 
     // `--app-bridge` goes on with no `initializeNativeCode`: the Quest build
     // exports none, because its launcher is ActivityNativeMain and there is no
     // GameActivity native in that libroblox.so to register.
     match (native, opt.app_bridge) {
-        (None, false) if !skip_agdk => {
-            tracing::error!(target: "startup", "initializeNativeCode is not exported")
+        (None, false) => {
+            tracing::error!(target: "startup", "initializeNativeCode is not exported");
+            note_not_started();
         }
-        (None, false) => {}
         (f, _) => start_activity(opt, lib, f, signed_in_at_start)?,
     }
     Ok(())
@@ -184,6 +180,7 @@ fn start_activity(
         Ok(handle) => handle,
         Err(e) => {
             tracing::error!(target: "startup", "initializeNativeCode failed: {e}");
+            note_not_started();
             return Ok(());
         }
     };
@@ -258,6 +255,7 @@ fn start_activity(
     report_disk(std::path::Path::new(&dirs.files), DiskMoment::BeforeLaunch);
     if let Err(e) = hand_over_surface(&up) {
         tracing::error!(target: "startup", "lifecycle failed: {e}");
+        note_not_started();
         return Ok(());
     }
     tracing::debug!(target: "startup", "surface handed to the engine");

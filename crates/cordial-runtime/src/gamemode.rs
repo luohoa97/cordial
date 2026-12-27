@@ -19,10 +19,14 @@ const LIVE_WAIT: Duration = Duration::from_millis(1500);
 
 /// Held for the process so that [`unregister`] need not open a bus connection
 /// during teardown.
-static CONNECTION: std::sync::OnceLock<Option<zbus::Connection>> = std::sync::OnceLock::new();
+static CONNECTION: std::sync::OnceLock<zbus::Connection> = std::sync::OnceLock::new();
 
+/// A failure is not kept, so turning the setting on again tries again.
 fn connection() -> Option<&'static zbus::Connection> {
-    CONNECTION.get_or_init(|| cordial_bus::session().ok()).as_ref()
+    if CONNECTION.get().is_none() {
+        let _ = CONNECTION.set(cordial_bus::session().ok()?);
+    }
+    CONNECTION.get()
 }
 
 /// Service, object and interface to ask. In a Flatpak our pid is the sandbox's,
@@ -38,8 +42,8 @@ fn destination(sandboxed: bool) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// gamemoded answers a successful method call with `-1` (pid refused) or `-2`
-/// (already registered), so read the reply.
+/// gamemoded answers a successful method call with `-1` (refused, or already
+/// registered) or `-2` (its config asks for a supervisor), so read the reply.
 fn call_daemon(method: &str) -> Result<i32, String> {
     let conn = connection().ok_or_else(|| "no session bus".to_string())?;
     let pid = std::process::id() as i32;
@@ -294,7 +298,7 @@ mod tests {
         assert_eq!(reconcile(&mut st, true, &|m| d.call(m), &all, &quiet), None);
         assert!(st.registered);
         // Already registered: asking again must not call the daemon, which
-        // answers -2 to a pid it already has.
+        // answers -1 to a pid it already has.
         assert_eq!(reconcile(&mut st, true, &|m| d.call(m), &all, &quiet), None);
         assert_eq!(reconcile(&mut st, false, &|m| d.call(m), &all, &quiet), None);
         assert!(!st.registered);

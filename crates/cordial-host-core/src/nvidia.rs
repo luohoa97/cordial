@@ -343,7 +343,7 @@ pub fn parse_kernel_module_version(text: &str) -> Option<String> {
         let (Some(a), Some(b)) = (parts.next(), parts.next()) else { continue };
         let rest: Vec<&str> = parts.collect();
         let numeric = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-        if numeric(a) && a.len() == 3 && numeric(b) && rest.len() <= 1 && rest.iter().all(|r| numeric(r)) {
+        if numeric(a) && a.len() >= 3 && numeric(b) && rest.len() <= 1 && rest.iter().all(|r| numeric(r)) {
             return Some(token.to_string());
         }
     }
@@ -403,7 +403,7 @@ pub fn sandbox_extension_versions(gl_dir: &Path) -> Vec<String> {
     let mut found = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        let Some(rest) = name.strip_prefix("nvidia-") else { continue };
+        let Some(rest) = name.strip_prefix("nvidia-").filter(|_| entry.path().is_dir()) else { continue };
         let parts: Vec<&str> = rest.split('-').collect();
         if (2..=3).contains(&parts.len())
             && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))

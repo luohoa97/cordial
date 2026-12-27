@@ -149,8 +149,8 @@ impl Drop for KeyringCleanup<'_> {
 
 /// The live tests take turns with the real service. All calls share one worker
 /// thread and the first also pays for connecting, so run side by side a probe
-/// could queue past its two-second timeout. That marks the service wedged for
-/// the whole process, and the other test fails as though a session were lost.
+/// could queue past its two-second timeout, and the other test fails as though a
+/// session were lost.
 fn live_service() -> std::sync::MutexGuard<'static, ()> {
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())

@@ -57,7 +57,7 @@ pub fn exec_nested() -> Result<std::convert::Infallible, String> {
     let argv: Vec<OsString> = std::env::args_os().collect();
     let nested = nested_argv(&argv).ok_or_else(|| "--headless was not requested".to_string())?;
 
-    if which(COMPOSITOR).is_none() {
+    if cordial_host_core::find_program(COMPOSITOR, std::env::var_os("PATH").as_deref()).is_none() {
         return Err(format!(
             "--headless needs `{COMPOSITOR}`, which is not on PATH.\n\
              It is a nested Wayland compositor; install it with your package manager, or in \
@@ -94,15 +94,6 @@ pub fn exec_nested() -> Result<std::convert::Infallible, String> {
         );
     }
     Err(format!("could not exec `{COMPOSITOR}`: {}", cmd.exec()))
-}
-
-/// First match for `name` on `PATH`.
-fn which(name: &str) -> Option<std::path::PathBuf> {
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .map(|d| d.join(name))
-            .find(|p| std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false))
-    })
 }
 
 #[cfg(test)]

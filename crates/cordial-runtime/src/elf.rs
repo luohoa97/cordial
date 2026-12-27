@@ -57,15 +57,13 @@ fn bad(msg: impl Into<String>) -> io::Error {
 /// Read exactly `len` bytes at `off`, naming the region if it runs off the end,
 /// as a truncated download does.
 fn read_at(f: &mut File, off: u64, len: usize, what: &str) -> io::Result<Vec<u8>> {
+    // Before the memory is set aside: a damaged file can ask for any length.
+    if off.checked_add(len as u64).is_none_or(|end| f.metadata().is_ok_and(|m| end > m.len())) {
+        return Err(bad(format!("truncated: {what} wants {len} bytes at offset {off}, past the end of the file")));
+    }
     f.seek(SeekFrom::Start(off))?;
     let mut buf = vec![0u8; len];
-    f.read_exact(&mut buf).map_err(|e| {
-        if e.kind() == io::ErrorKind::UnexpectedEof {
-            bad(format!("truncated: {what} wants {len} bytes at offset {off}, past the end of the file"))
-        } else {
-            e
-        }
-    })?;
+    f.read_exact(&mut buf)?;
     Ok(buf)
 }
 
@@ -404,6 +402,16 @@ mod tests {
         assert_eq!(got.get(wanted), Some(&Binding::Strong), "{got:?}");
         assert!(!got.contains_key("defined"), "a defined symbol is not an import: {got:?}");
         assert_eq!(got.len(), 2, "the null entry must not be counted: {got:?}");
+    }
+
+    #[test]
+    fn a_length_past_the_end_of_the_file_is_an_error_and_not_an_allocation() {
+        let (_d, path, _) = synthetic("huge", false);
+        let mut f = File::open(&path).unwrap();
+        for (off, len) in [(0, 1usize << 60), (u64::MAX, 8), (1 << 20, 1)] {
+            let err = read_at(&mut f, off, len, "the string table").unwrap_err().to_string();
+            assert!(err.starts_with("truncated: the string table"), "{err}");
+        }
     }
 
     #[test]

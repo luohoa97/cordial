@@ -68,9 +68,9 @@ pub fn read_vocabulary(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) -> V
             // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
             Some(f) => match unsafe { cordial_linker_sys::game_activity::call_static_ret_string(f, CLASS) } {
                 Ok(v) => entries.push((*label, v)),
-                // A getter that is exported and then fails is a different fact
-                // from one that is absent, and conflating them would hide it.
-                Err(e) => entries.push((*label, format!("<error: {e}>"))),
+                // Not an entry, or the text of the error would be used as a name.
+                // Said here because `missing` is for the ones not exported.
+                Err(e) => tracing::warn!(target: "webview", "{getter} failed: {e}"),
             },
             None => missing.push(*getter),
         }
@@ -434,8 +434,8 @@ fn synthetic_open_window_request(url: String) -> OpenWindowRequest {
     // `CORDIAL_WEBVIEW_TEST_NATIVE=1` forces it on, to compare one page both
     // ways (#83).
     let screen = cordial_linker_sys::game_activity::last_app_ready();
-    let native_bridge =
-        std::env::var_os("CORDIAL_WEBVIEW_TEST_NATIVE").is_some() || screen_needs_native_bridge(screen.as_deref());
+    let native_bridge = std::env::var_os("CORDIAL_WEBVIEW_TEST_NATIVE").is_some_and(|v| v != "0")
+        || screen_needs_native_bridge(screen.as_deref());
     tracing::info!(
         target: "webview",
         "synthetic openWindow: engine screen {}, native bridge {native_bridge}",
@@ -1010,8 +1010,8 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
         }
         Err(missing) => tracing::warn!(
             target: "webview",
-            "this build is missing {} of openWindow's key getters ({}); a message will \
-             arrive and cannot be parsed until they are",
+            "{} of openWindow's key getters gave no name ({}), so a message will \
+             arrive and cannot be parsed",
             missing.len(),
             missing.join(", ")
         ),
@@ -1157,10 +1157,8 @@ fn route_as_hybrid_launch(message: &str) -> bool {
 /// opens the game's detail page. **A successful call here is not evidence that
 /// Join worked.**
 ///
-/// Whether the native is static is unsettled:
-/// [`cordial_linker_sys::game_activity::call_static_strings`] passes the class
-/// where an instance method would want its object, and a native that dereferences
-/// it fails on the error path.
+/// The native is static in Roblox 2.749.0.1427's dex, which is how
+/// [`cordial_linker_sys::game_activity::call_static_strings`] calls it.
 ///
 /// **The message itself is never logged**, only its length, unless
 /// `CORDIAL_LOG=bridge=trace` is set: it can carry a one-time authentication

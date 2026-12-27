@@ -474,7 +474,14 @@ pub fn collect() -> Vec<Layer> {
             continue;
         }
         let shipped = root.join(&id).join("flags.json");
-        let path = if shipped.is_file() { shipped } else { plugin_dir().join(&id).join("flags.json") };
+        // [`write_plugin_layer`] puts a built-in plugin's flags in the user's folder.
+        // A folder there with a manifest is a plugin of its own, which is ignored.
+        let written = plugin_dir().join(&id);
+        let path = if shipped.is_file() || written.join("plugin.json").exists() {
+            shipped
+        } else {
+            written.join("flags.json")
+        };
         if let Some(layer) = read_layer(&path, Source::Plugin(id)) {
             layers.push(layer);
         }
@@ -929,6 +936,13 @@ pub(crate) mod tests {
         std::fs::write(sys.join("studio-links/flags.json"), r#"{"FFlagFirstParty":"true"}"#).unwrap();
         std::fs::write(usr.join("studio-links/flags.json"), r#"{"FFlagImposter":"true"}"#).unwrap();
         std::fs::write(usr.join("mine/flags.json"), r#"{"FFlagMine":"true"}"#).unwrap();
+        // Two that ship no flags: one that wrote some, and one somebody imitates.
+        for id in ["writer", "bare"] {
+            std::fs::create_dir_all(sys.join(id)).unwrap();
+            std::fs::create_dir_all(usr.join(id)).unwrap();
+            std::fs::write(usr.join(id).join("flags.json"), format!(r#"{{"FFlag_{id}":"true"}}"#)).unwrap();
+        }
+        std::fs::write(usr.join("bare/plugin.json"), "{}").unwrap();
         // SAFETY: `scratch` holds the lock these tests share for process env.
         unsafe {
             std::env::set_var("CORDIAL_SYSTEM_PLUGIN_DIR", &sys);
@@ -944,6 +958,8 @@ pub(crate) mod tests {
         assert!(resolved.contains_key("FFlagFirstParty"), "the system plugin should load");
         assert!(!resolved.contains_key("FFlagImposter"), "a user plugin must not take a first-party id");
         assert!(resolved.contains_key("FFlagMine"), "a user plugin with its own id still loads");
+        assert!(resolved.contains_key("FFlag_writer"), "what a built-in plugin wrote is read");
+        assert!(!resolved.contains_key("FFlag_bare"), "an ignored plugin's flags are ignored too");
     }
 }
 

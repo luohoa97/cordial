@@ -282,7 +282,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
         tracing::warn!(
             target: "webview",
             "refused to open {} (scheme {}, host {})",
-            if request.url.len() > 120 { "a very long address" } else { &request.url },
+            webview_policy::loggable_path(&request.url),
             policy.scheme,
             policy.host,
         );
@@ -1362,13 +1362,13 @@ impl WindowReport {
         if let Some(hold) = self.hold.as_mut().filter(|h| h.ended.is_none()) {
             hold.ended = Some(how);
             hold.length = hold.since.elapsed();
+            self.longest_hold = self.longest_hold.max(hold.length);
         }
     }
 
     fn release(&mut self) {
         self.releases += 1;
         self.end_press("released");
-        self.longest_hold = self.longest_hold.max(self.hold.as_ref().map(|h| h.length).unwrap_or_default());
     }
 
     /// Print the latest press, once the next one or the window's end says no
@@ -1692,7 +1692,7 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             // Logged only under the nav probe: a join that reads a launcher
             // URL's response would otherwise leave no trace.
             if nav_probe_enabled() {
-                let status = resp.response().map(|r| r.status_code());
+                let (uri, status) = (probed(&uri), resp.response().map(|r| r.status_code()));
                 tracing::info!(
                     target: "webview",
                     "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy Response \
@@ -1723,6 +1723,7 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             // Allowed navigations are logged only under the nav probe, being
             // mostly noise; refusals below are always logged.
             if nav_probe_enabled() {
+                let uri = probed(&uri);
                 tracing::info!(
                     target: "webview",
                     "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy {kind:?} \
@@ -1745,6 +1746,13 @@ fn install_navigation_policy(view: &webkit6::WebView) {
 /// Changes no behaviour.
 fn nav_probe_enabled() -> bool {
     std::env::var_os("CORDIAL_WEBVIEW_NAV_PROBE").is_some()
+}
+
+/// `uri` as the probe prints it. Its logs are made to be shared, and an address can
+/// hold a ticket.
+fn probed(uri: &str) -> String {
+    let policy = webview_policy::evaluate(uri);
+    format!("{}://{}{}", policy.scheme, policy.host, webview_policy::loggable_path(uri))
 }
 
 fn install_nav_probe(view: &webkit6::WebView) {
@@ -1774,7 +1782,7 @@ fn install_nav_probe(view: &webkit6::WebView) {
         ),
     }
     view.connect_load_changed(|v, event| {
-        let uri = v.uri().map(|u| u.to_string()).unwrap_or_default();
+        let uri = v.uri().map(|u| probed(&u)).unwrap_or_default();
         tracing::info!(
             target: "webview",
             "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): load-changed {event:?} uri={uri}"
@@ -1783,7 +1791,7 @@ fn install_nav_probe(view: &webkit6::WebView) {
     // Capture `uri` per request: WebKit reuses the `WebResource` across a
     // redirect and updates its `uri`, which would report only the final one.
     view.connect_resource_load_started(|_v, resource, request| {
-        let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
+        let uri = request.uri().map(|u| probed(&u)).unwrap_or_default();
         tracing::info!(
             target: "webview",
             "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource-load-started uri={uri}"
@@ -1831,7 +1839,7 @@ fn install_scheme_probe() {
         };
         for scheme in ["roblox", "roblox-player"] {
             ctx.register_uri_scheme(scheme, |request| {
-                let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
+                let uri = request.uri().map(|u| probed(&u)).unwrap_or_default();
                 tracing::info!(
                     target: "webview",
                     "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): scheme request uri={uri}"

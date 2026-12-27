@@ -169,27 +169,35 @@ fn run_check(argv: &[String], limit: Duration) -> Result<(), Refusal> {
     // left holding the pipes.
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
-    let child = command.spawn().map_err(|e| unavailable(e.to_string()))?;
-    let group = -(child.id() as libc::pid_t);
-    let (done, answer) = std::sync::mpsc::channel();
-    std::thread::spawn(move || done.send(child.wait_with_output()));
-    let output = match answer.recv_timeout(limit) {
-        Ok(output) => output.map_err(|e| unavailable(e.to_string()))?,
-        Err(_) => {
-            // SAFETY: only a signal is sent. No answer means the child or
-            // something in its group still holds the number.
-            unsafe { libc::kill(group, libc::SIGKILL) };
-            return Err(unavailable(format!("it gave no answer within {} seconds", limit.as_secs())));
+    let mut child = command.spawn().map_err(|e| unavailable(e.to_string()))?;
+    let started = Instant::now();
+    let left = || limit.saturating_sub(started.elapsed());
+    let stdout = child.stdout.take().map(read_aside);
+    let stderr = child.stderr.take().map(read_aside);
+    let streams = [stdout, stderr].map(|pipe| pipe.and_then(|pipe| pipe.recv_timeout(left()).ok()));
+    // Not waited for until its output has ended, so that until then its number, and
+    // its group's, is nobody else's.
+    let mut status = None;
+    while !streams.contains(&None) && status.is_none() && !left().is_zero() {
+        status = child.try_wait().map_err(|e| unavailable(e.to_string()))?;
+        if status.is_none() {
+            std::thread::sleep(Duration::from_millis(5));
         }
+    }
+    let Some(status) = status else {
+        // SAFETY: only a signal is sent, to a group whose leader has not been waited for.
+        unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+        let _ = child.wait();
+        return Err(unavailable(format!("it gave no answer within {} seconds", limit.as_secs())));
     };
-    if output.status.success() {
+    if status.success() {
         return Ok(());
     }
     // Both streams, trimmed: a check that explains itself is worth quoting, and
     // one that says nothing should not produce a blank line pretending to be
     // output. Bounded, because this ends up in a dialog.
     let mut detail = String::new();
-    for stream in [&output.stdout, &output.stderr] {
+    for stream in streams.iter().flatten() {
         let text = String::from_utf8_lossy(stream);
         for line in text.trim().chars().take(600).collect::<String>().lines() {
             detail.push('\n');
@@ -199,12 +207,24 @@ fn run_check(argv: &[String], limit: Duration) -> Result<(), Refusal> {
     }
     Err(Refusal::CheckFailed {
         command: shown,
-        code: match output.status.code() {
+        code: match status.code() {
             Some(c) => c.to_string(),
             None => "on a signal".to_string(),
         },
         detail,
     })
+}
+
+/// Read `pipe` to its end on a thread, so that neither pipe fills up while the other
+/// is read.
+fn read_aside(mut pipe: impl std::io::Read + Send + 'static) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (done, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        let _ = done.send(bytes);
+    });
+    answer
 }
 
 /// Whether the check passes within `limit`, for a caller that has somebody waiting.

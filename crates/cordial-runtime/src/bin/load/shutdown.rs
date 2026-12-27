@@ -5,12 +5,18 @@ use cordial_runtime::stubs;
 
 use crate::args::Options;
 
-/// Set when `open_window` failed. Read once, at exit, for the status above.
-static WINDOW_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What [`shut_down`] exits with.
+static STATUS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
-/// A launch that got no window goes on to its end and exits 5.
+/// A launch that got no window goes on to its end and exits 5 (ADR-058).
 pub(crate) fn note_no_window() {
-    WINDOW_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+    STATUS.store(5, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The engine could not be started: exit 1, or the launcher takes it for a window
+/// somebody closed.
+pub(crate) fn note_not_started() {
+    STATUS.store(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 extern "C" {
@@ -61,11 +67,9 @@ pub(crate) fn shut_down() -> ! {
     cordial_runtime::gamemode::unregister();
 
     // `_exit`: Roblox's atexit handlers expect a live Android process and crash,
-    // reporting a clean run as a failure. 5 when no window could be opened
-    // (ADR-058).
+    // reporting a clean run as a failure.
     //
     // SAFETY: _exit is async-signal-safe and runs no handler. Nothing here owns a resource
     // the kernel will not reclaim.
-    let status = if WINDOW_FAILED.load(std::sync::atomic::Ordering::Relaxed) { 5 } else { 0 };
-    unsafe { libc_exit(status) }
+    unsafe { libc_exit(STATUS.load(std::sync::atomic::Ordering::Relaxed)) }
 }

@@ -590,7 +590,9 @@ impl Readback {
             return Err("vkAllocateMemory failed".into());
         }
         rb.memory = memory;
-        (rb.f.bind_buffer_memory)(device, buffer, memory, 0);
+        if (rb.f.bind_buffer_memory)(device, buffer, memory, 0) != VK_SUCCESS {
+            return Err("vkBindBufferMemory failed".into());
+        }
 
         let pool_ci = CommandPoolCreateInfo {
             s_type: ST_COMMAND_POOL_CREATE_INFO,
@@ -643,7 +645,9 @@ impl Readback {
         let f = &self.f;
         // Transient pool and one-time-submit buffer, so reset before recording
         // again. A driver may tolerate the invalid reuse only the first time.
-        (f.reset_command_pool)(self.device, self.pool, 0);
+        if (f.reset_command_pool)(self.device, self.pool, 0) != VK_SUCCESS {
+            return Err("vkResetCommandPool failed".into());
+        }
 
         let begin = CommandBufferBeginInfo {
             s_type: ST_COMMAND_BUFFER_BEGIN_INFO,
@@ -653,7 +657,9 @@ impl Readback {
             _pad2: 0,
             inheritance_info: std::ptr::null(),
         };
-        (f.begin_command_buffer)(cb, &begin);
+        if (f.begin_command_buffer)(cb, &begin) != VK_SUCCESS {
+            return Err("vkBeginCommandBuffer failed".into());
+        }
 
         // The image arrives in PRESENT_SRC and must go back to it, because the
         // present this capture sits inside is about to use it.
@@ -726,7 +732,9 @@ impl Readback {
             1,
             &back,
         );
-        (f.end_command_buffer)(cb);
+        if (f.end_command_buffer)(cb) != VK_SUCCESS {
+            return Err("vkEndCommandBuffer failed".into());
+        }
 
         let submit = SubmitInfo {
             s_type: ST_SUBMIT_INFO,
@@ -746,7 +754,9 @@ impl Readback {
         if (f.queue_submit)(queue, 1, &submit, 0) != VK_SUCCESS {
             return Err("vkQueueSubmit failed".into());
         }
-        (f.queue_wait_idle)(queue);
+        if (f.queue_wait_idle)(queue) != VK_SUCCESS {
+            return Err("vkQueueWaitIdle failed, so the copy may not be there".into());
+        }
         // SAFETY: `mapped` is `size` bytes of host-coherent memory that this
         // value keeps mapped, and the copy above has completed because the
         // queue was waited on.

@@ -1367,7 +1367,7 @@ fn source_bytes(
     let &(ptr, map_offset, map_size) =
         mapped.get(&memory).ok_or_else(|| format!("memory 0x{memory:x} is not mapped"))?;
     if mem_offset < map_offset
-        || (map_size != WHOLE_SIZE && mem_offset + len as u64 > map_offset.saturating_add(map_size))
+        || (map_size != WHOLE_SIZE && mem_offset.saturating_add(len as u64) > map_offset.saturating_add(map_size))
     {
         return Err(format!(
             "source range {mem_offset}+{len} lies outside the mapping {map_offset}+{map_size} of memory 0x{memory:x}"
@@ -1644,7 +1644,7 @@ fn emulate_copy(
         .unwrap_or_else(|e| e.into_inner())
         .get(&src_buffer)
         .ok_or_else(|| format!("source buffer 0x{src_buffer:x} has no recorded binding"))?;
-    let mem_offset = bind_offset + region.buffer_offset;
+    let mem_offset = bind_offset.checked_add(region.buffer_offset).ok_or("the copy starts past the end of memory")?;
 
     std::thread_local! {
         static SRC_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };

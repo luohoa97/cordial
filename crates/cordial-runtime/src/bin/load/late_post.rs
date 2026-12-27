@@ -14,14 +14,14 @@ pub(crate) fn make(opt: &Options, lib: linker::Library, signed_in_at_start: bool
     // Delay after the surface was handed over; `CORDIAL_LATE_POST_MS=off` is the
     // control. At 0 the engine crashes; 250 is not tuned, and the gate below is
     // what orders the call.
-    let late_post = std::env::var("CORDIAL_LATE_POST_MS").ok().map_or(Some(250), |v| {
-        if v == "off" {
-            None
-        } else {
-            v.parse::<u64>().ok()
-        }
-    });
-    let Some(ms) = late_post else { return };
+    let ms = match std::env::var("CORDIAL_LATE_POST_MS") {
+        Ok(v) if v == "off" => return,
+        Ok(v) => v.parse().unwrap_or_else(|_| {
+            tracing::warn!(target: "startup", "CORDIAL_LATE_POST_MS={v} is neither a number nor off; using 250");
+            250
+        }),
+        Err(_) => 250,
+    };
     // Holds the post until the engine's first render step, or its home page, when
     // the engine is waiting for it: before that it freezes the client (ADR-065,
     // ADR-076). It needs the thread below, so it implies it.
@@ -52,7 +52,7 @@ fn post_from_own_thread(opt: &Options, lib: linker::Library, ms: u64, post_gate:
     );
     let wait_for_home = cordial_runtime::post_gate::waits_for_home(signed_in_at_start, opt.join_url.is_some());
     let logs_dir = cordial_runtime::profile::engine_data().join("files/appData/logs");
-    let _ = std::thread::Builder::new().name("cordial-late-post".into()).spawn(move || {
+    let started = std::thread::Builder::new().name("cordial-late-post".into()).spawn(move || {
         std::thread::sleep(Duration::from_millis(ms));
         if let Some(extra) = extra {
             hold_until_home(extra, Duration::from_micros(500));
@@ -73,6 +73,9 @@ fn post_from_own_thread(opt: &Options, lib: linker::Library, ms: u64, post_gate:
             retry(retry_f);
         }
     });
+    if let Err(e) = started {
+        tracing::warn!(target: "startup", "late post: not sent, no thread for it ({e})");
+    }
 }
 
 /// With `CORDIAL_POST_GATE=0`: wait and post here, holding the pump back meanwhile.

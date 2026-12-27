@@ -241,8 +241,8 @@ fn parse_envelope(body: &str) -> Result<Command, String> {
                 state: text_update(data.get("state"), "state", &mut clamped)?,
                 time_start: int_update(data.get("timeStart"), "timeStart")?,
                 time_end: int_update(data.get("timeEnd"), "timeEnd")?,
-                large_image: image_update(data.get("largeImage"), "largeImage")?,
-                small_image: image_update(data.get("smallImage"), "smallImage")?,
+                large_image: image_update(data.get("largeImage"), "largeImage", &mut clamped)?,
+                small_image: image_update(data.get("smallImage"), "smallImage", &mut clamped)?,
                 clamped,
             };
             Ok(Command::SetRichPresence(Box::new(rp)))
@@ -300,7 +300,11 @@ fn int_update(value: Option<&Value>, field: &'static str) -> Result<Update<i64>,
     }
 }
 
-fn image_update(value: Option<&Value>, field: &'static str) -> Result<Update<Image>, String> {
+fn image_update(
+    value: Option<&Value>,
+    field: &'static str,
+    clamped: &mut Vec<&'static str>,
+) -> Result<Update<Image>, String> {
     let object = match value {
         None | Some(Value::Null) => return Ok(Update::Keep),
         Some(v) => v.as_object().ok_or_else(|| format!("{field} is not an object"))?,
@@ -328,7 +332,13 @@ fn image_update(value: Option<&Value>, field: &'static str) -> Result<Update<Ima
     let hover_text = match object.get("hoverText") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if s.is_empty() => None,
-        Some(Value::String(s)) => Some(s.chars().take(TEXT_FIELD_LIMIT).collect()),
+        Some(Value::String(s)) => {
+            let short: String = s.chars().take(TEXT_FIELD_LIMIT).collect();
+            if short.len() < s.len() {
+                clamped.push(field);
+            }
+            Some(short)
+        }
         Some(other) => return Err(format!("{field}.hoverText is {}, expected a string", kind(other))),
     };
 
@@ -451,13 +461,15 @@ mod tests {
     #[test]
     fn an_over_long_field_is_clamped_on_a_character_boundary() {
         let long = "é".repeat(200);
-        let line = format!(r#"[BloxstrapRPC] {{"command":"SetRichPresence","data":{{"details":"{long}"}}}}"#);
+        let line = format!(
+            r#"[BloxstrapRPC] {{"command":"SetRichPresence","data":{{"details":"{long}","largeImage":{{"assetId":1,"hoverText":"{long}"}}}}}}"#
+        );
         let Some(Command::SetRichPresence(rp)) = parse_line(&line).unwrap() else {
             panic!("expected a rich presence command");
         };
         let Update::Set(details) = &rp.details else { panic!("expected a set") };
         assert_eq!(details.chars().count(), TEXT_FIELD_LIMIT);
-        assert_eq!(rp.clamped, vec!["details"]);
+        assert_eq!(rp.clamped, vec!["details", "largeImage"]);
     }
 
     #[test]

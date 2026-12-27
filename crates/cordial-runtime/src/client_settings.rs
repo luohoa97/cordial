@@ -78,8 +78,8 @@ pub enum Source {
     FreshCache,
     /// `CORDIAL_ENGINE_SETTINGS=0`, live fetch from [`URL`].
     Fetched,
-    /// The fetch failed and a stale cache answered in its place. Whichever
-    /// of the two endpoints was in use, not necessarily [`URL`]'s.
+    /// `CORDIAL_ENGINE_SETTINGS=0`: the fetch failed and a stale cache answered in
+    /// its place.
     StaleCache,
     /// Nothing did. The engine gets an empty document and resolves almost
     /// every flag to its own compiled default -- this is why.
@@ -89,6 +89,8 @@ pub enum Source {
     EngineDocumentCached,
     /// The default since 2026-09-24, live fetch.
     EngineDocumentFetched,
+    /// The same, when the fetch failed and its stale cache answered.
+    EngineDocumentStale,
 }
 
 impl std::fmt::Display for Source {
@@ -100,6 +102,7 @@ impl std::fmt::Display for Source {
             Source::EngineDocumentCached => write!(f, "engine document, cache"),
             Source::EngineDocumentFetched => write!(f, "engine document, fetched"),
             Source::StaleCache => write!(f, "stale cache, fetch failed"),
+            Source::EngineDocumentStale => write!(f, "engine document, stale cache, fetch failed"),
             Source::Nothing(why) => write!(f, "nothing: {why}"),
         }
     }
@@ -158,12 +161,12 @@ fn load_base(explicit: Option<&str>) -> (Option<String>, Source) {
             Ok(_) => {
                 let why = format!("{ENGINE_URL} answered with something that is not a settings document");
                 match std::fs::read_to_string(&cache) {
-                    Ok(body) => (Some(body), Source::StaleCache),
+                    Ok(body) => (Some(body), Source::EngineDocumentStale),
                     Err(_) => (None, Source::Nothing(why)),
                 }
             }
             Err(why) => match std::fs::read_to_string(&cache) {
-                Ok(body) => (Some(body), Source::StaleCache),
+                Ok(body) => (Some(body), Source::EngineDocumentStale),
                 Err(_) => (None, Source::Nothing(why)),
             },
         };
@@ -374,6 +377,7 @@ mod history {
                 Source::Nothing(_) => "cordial-androidapp-nothing",
                 Source::EngineDocumentCached => "cordial-enginedoc-cached",
                 Source::EngineDocumentFetched => "cordial-enginedoc-fetched",
+                Source::EngineDocumentStale => "cordial-enginedoc-stalecache",
             };
             save(dir, tag, body.as_bytes());
         }

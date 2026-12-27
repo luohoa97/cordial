@@ -698,11 +698,21 @@ pub fn migrate_quest_storage(profile_dir: &Path) -> std::io::Result<bool> {
         return Ok(false);
     }
     std::fs::create_dir_all(&quest)?;
+    let mut moved = Vec::new();
     for name in ["data", "run"] {
         let from = profile_dir.join(name);
-        if from.exists() {
-            std::fs::rename(&from, quest.join(name))?;
+        if !from.exists() {
+            continue;
         }
+        if let Err(e) = std::fs::rename(&from, quest.join(name)) {
+            // Put back, or half of it stays where the phone build finds it.
+            for name in moved {
+                let _ = std::fs::rename(quest.join(name), profile_dir.join(name));
+            }
+            let _ = std::fs::remove_dir(&quest);
+            return Err(e);
+        }
+        moved.push(name);
     }
     Ok(true)
 }
@@ -1772,6 +1782,23 @@ mod tests {
         settings_with(&profile, "true");
         assert!(!migrate_quest_storage(&profile).unwrap());
         assert!(profile.join("data").is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn quest_storage_that_cannot_all_move_stays_and_is_tried_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, _g) = scratch("quest-migrate-half");
+        let profile = root.join("vr");
+        settings_with(&profile, "true");
+        // A folder that may not be written cannot change its parent. Root may anyway.
+        let mode = |mode| std::fs::set_permissions(profile.join("run"), std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o555);
+        if migrate_quest_storage(&profile).is_err() {
+            assert!(profile.join("data").is_dir() && !engine_root(&profile, Build::Quest).exists());
+            mode(0o755);
+            assert!(migrate_quest_storage(&profile).unwrap());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

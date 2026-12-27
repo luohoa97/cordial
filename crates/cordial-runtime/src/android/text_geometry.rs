@@ -96,7 +96,7 @@ pub(crate) fn info_fits_canvas(info: &RawTextBoxInfo, (cw, ch): (i32, i32)) -> b
 /// as a rendering bug.
 pub(crate) fn fallback_info((cw, ch): (i32, i32)) -> RawTextBoxInfo {
     let (w, h) = if cw > 0 && ch > 0 { (cw as f32, ch as f32) } else { (1280.0, 720.0) };
-    let width = (w * 0.6).max(240.0);
+    let width = (w * 0.6).max(240.0).min(w);
     let height = 44.0;
     RawTextBoxInfo {
         x: (w - width) / 2.0,

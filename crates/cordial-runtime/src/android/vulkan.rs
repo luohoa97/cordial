@@ -185,6 +185,7 @@ const VK_ERROR_EXTENSION_NOT_PRESENT: i32 = -7;
 /// the driver's own way of saying "you are painting at the wrong size". See
 /// [`report_present_result`].
 const VK_SUBOPTIMAL_KHR: i32 = 1_000_001_003;
+const VK_ERROR_SURFACE_LOST_KHR: i32 = -1_000_000_000;
 const VK_ERROR_OUT_OF_DATE_KHR: i32 = -1_000_001_004;
 
 // -------------------------------------------------------------- host loading
@@ -323,10 +324,11 @@ extern "C" fn vk_get_instance_proc_addr(instance: *mut c_void, name: *const c_ch
             // `vkGetInstanceProcAddr`, `instance` is a live `VkInstance` (see
             // `vk_create_instance`) and `name` is the NUL-terminated name this
             // arm matched.
-            HOST_GET_FORMAT_PROPS.store(
-                unsafe { (h.get_instance_proc_addr)(instance, name) } as usize,
-                std::sync::atomic::Ordering::Relaxed,
-            );
+            let found = unsafe { (h.get_instance_proc_addr)(instance, name) };
+            if found.is_null() {
+                return found;
+            }
+            HOST_GET_FORMAT_PROPS.store(found as usize, std::sync::atomic::Ordering::Relaxed);
             vk_get_physical_device_format_properties as *const () as *mut c_void
         }
         // Counted, not altered. Device-level entry points come through
@@ -549,7 +551,7 @@ extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i
     crate::android::frame_pacing::record_present();
     let f = HOST_QUEUE_PRESENT.load(std::sync::atomic::Ordering::Relaxed);
     if f == 0 {
-        return 0;
+        return VK_ERROR_SURFACE_LOST_KHR; // nothing can be shown, so not a success
     }
     // A capture, if one was asked for, before the present: the image is complete
     // and in `PRESENT_SRC_KHR` only until the present hands it to the driver.
@@ -570,6 +572,7 @@ extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i
 /// Fields are read unaligned, since the caller's alignment is not guaranteed.
 fn take_capture(queue: *mut c_void, info: *const c_void) {
     if info.is_null() {
+        super::capture::abandon("the engine presented nothing");
         return;
     }
     // SAFETY: the caller passes a valid `VkPresentInfoKHR`, and a present that
@@ -584,19 +587,23 @@ fn take_capture(queue: *mut c_void, info: *const c_void) {
         let chains = std::ptr::read_unaligned(base.add(40) as *const *const u64);
         let indices = std::ptr::read_unaligned(base.add(48) as *const *const u32);
         if count == 0 || chains.is_null() || indices.is_null() {
+            super::capture::abandon("the engine presented no swapchain");
             return;
         }
         (std::ptr::read_unaligned(chains), std::ptr::read_unaligned(indices))
     };
-    let Some(h) = host() else { return };
+    let Some(h) = host() else {
+        super::capture::abandon("no host Vulkan");
+        return;
+    };
     let gdpa = HOST_GET_DEVICE_PROC_ADDR.load(std::sync::atomic::Ordering::Relaxed);
     if gdpa == 0 {
-        tracing::warn!(target: "vulkan", "capture needs vkGetDeviceProcAddr and it was never resolved");
+        super::capture::abandon("vkGetDeviceProcAddr was never resolved");
         return;
     }
     let phys = PHYSICAL_DEVICE.load(std::sync::atomic::Ordering::Relaxed) as *mut c_void;
     if phys.is_null() {
-        tracing::warn!(target: "vulkan", "capture needs the physical device and vkCreateDevice never ran");
+        super::capture::abandon("vkCreateDevice never ran, so there is no physical device");
         return;
     }
     let name = c"vkGetPhysicalDeviceMemoryProperties";
@@ -605,13 +612,6 @@ fn take_capture(queue: *mut c_void, info: *const c_void) {
     // instance, for a core instance-level command.
     let gpdmp = unsafe { (h.get_instance_proc_addr)(inst, name.as_ptr()) };
     if gpdmp.is_null() {
-        // Once. This runs inside a present, so a per-frame complaint would
-        // bury the run at sixty lines a second -- which is exactly what the
-        // first version of this did.
-        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            tracing::warn!(target: "vulkan", "no vkGetPhysicalDeviceMemoryProperties, so no capture");
-        }
         super::capture::abandon("vkGetPhysicalDeviceMemoryProperties is unavailable");
         return;
     }

@@ -10,16 +10,18 @@ use super::{
     CALL_TIMEOUT, CONTENT_TYPE, ENCODED_PREFIX, IFACE_COLLECTION, IFACE_ITEM, IFACE_SERVICE, SERVICE, SERVICE_PATH,
 };
 
-/// Set the first time a call times out, and never cleared. The worker is still
-/// inside that call, so later requests would queue behind it and each spend the
-/// whole timeout again.
+/// Set when a call times out, until the worker is out of it. Until then later
+/// requests would queue behind it and each spend the whole timeout again.
 static WEDGED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+static TIMED_OUT: AtomicBool = AtomicBool::new(false);
 
 /// Whether a call has timed out this session, for the live tests to tell a
 /// slow machine from a wrong answer.
 #[cfg(test)]
 pub(super) fn wedged() -> bool {
-    WEDGED.load(Ordering::Acquire)
+    TIMED_OUT.load(Ordering::Acquire)
 }
 
 /// The real service. A parameter wherever a test stands something else in, so
@@ -123,8 +125,8 @@ fn worker() -> &'static Worker {
 }
 
 pub(super) fn ask(request: Ask, timeout: Duration) -> Answer {
-    if WEDGED.load(Ordering::Acquire) {
-        return Err("the secret service stopped answering earlier this session".to_string());
+    if WEDGED.load(Ordering::SeqCst) {
+        return Err("the secret service has not answered an earlier request yet".to_string());
     }
     let (tx, rx) = sync_channel::<Answer>(1);
     let sent = worker()
@@ -132,13 +134,31 @@ pub(super) fn ask(request: Ask, timeout: Duration) -> Answer {
         .map_err(|_| "the secret service worker panicked".to_string())
         .and_then(|h| h.send((request, tx)).map_err(|_| "the secret service worker is gone".to_string()));
     sent?;
-    match rx.recv_timeout(timeout) {
-        Ok(answer) => answer,
-        Err(_) => {
-            WEDGED.store(true, Ordering::Release);
-            Err(format!("the secret service did not answer within {} seconds", timeout.as_secs()))
-        }
+    let answer = wait(&rx, timeout, &WEDGED);
+    #[cfg(test)]
+    TIMED_OUT.fetch_or(WEDGED.load(Ordering::SeqCst), Ordering::Release);
+    answer
+}
+
+fn wait(rx: &Receiver<Answer>, timeout: Duration, wedged: &AtomicBool) -> Answer {
+    if let Ok(answer) = rx.recv_timeout(timeout) {
+        return answer;
     }
+    wedged.store(true, Ordering::SeqCst);
+    // `finish` answers before it clears the mark. If it cleared it before the line
+    // above, the answer is here.
+    if let Ok(answer) = rx.try_recv() {
+        wedged.store(false, Ordering::SeqCst);
+        return answer;
+    }
+    Err(format!("the secret service did not answer within {} seconds", timeout.as_secs()))
+}
+
+/// The worker is done with a request.
+fn finish(reply: &SyncSender<Answer>, answer: Answer, wedged: &AtomicBool) {
+    // The caller may have timed out and gone; that is not an error here.
+    let _ = reply.send(answer);
+    wedged.store(false, Ordering::SeqCst);
 }
 
 fn serve(rx: Receiver<Request>) {
@@ -150,9 +170,19 @@ fn serve(rx: Receiver<Request>) {
             Err(why) => Err(why.clone()),
             Ok(keyring) => keyring.handle(request),
         };
-        // The caller may have timed out and gone; that is not an error here.
-        let _ = reply.send(answer);
+        finish(&reply, answer, &WEDGED);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_late_answer_makes_the_service_usable_again() {
+    let wedged = AtomicBool::new(false);
+    let (reply, rx) = sync_channel(1);
+    assert!(wait(&rx, Duration::ZERO, &wedged).is_err());
+    assert!(wedged.load(Ordering::SeqCst));
+    finish(&reply, Ok(None), &wedged);
+    assert!(!wedged.load(Ordering::SeqCst));
 }
 
 struct Keyring {

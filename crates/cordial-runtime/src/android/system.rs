@@ -115,18 +115,7 @@ pub fn install() -> PathBuf {
             linked += 1;
         }
     }
-    // Then the AOSP names the host does not have.
-    for (android, candidates) in ALIASES {
-        let dest = fonts_dir.join(android);
-        if dest.exists() {
-            continue;
-        }
-        if let Some(src) = resolve(candidates, &fonts) {
-            if link(src, &dest) {
-                linked += 1;
-            }
-        }
-    }
+    linked += link_aliases(&fonts, &fonts_dir);
 
     if std::env::var_os("CORDIAL_ANDROID_TRACE").is_some() {
         tracing::debug!(target: "fonts", "/system served from {} ({linked} fonts)", root.display());
@@ -138,6 +127,17 @@ pub fn install() -> PathBuf {
         unsafe { cordial_set_system_root(c.as_ptr()) };
     }
     root
+}
+
+/// Link the AOSP names the host does not have. Each is looked up again on every
+/// start, so a better stand-in installed since then takes over.
+fn link_aliases(fonts: &BTreeMap<String, PathBuf>, fonts_dir: &Path) -> usize {
+    ALIASES
+        .iter()
+        .filter(|(android, _)| !fonts.contains_key(*android))
+        .filter_map(|(android, candidates)| Some((android, resolve(candidates, fonts)?)))
+        .filter(|(android, src)| link(src, &fonts_dir.join(android)))
+        .count()
 }
 
 /// Symlink `src` to `dest`, replacing a stale link. Returns whether `dest` names
@@ -175,6 +175,25 @@ mod tests {
         // though DejaVu is also present.
         let got = resolve(&["NotoSans-Regular.ttf", "DejaVuSans.ttf"], &fonts);
         assert_eq!(got, Some(&PathBuf::from("/h/NotoSans-Regular.ttf")));
+    }
+
+    #[test]
+    fn a_better_stand_in_installed_later_takes_over() {
+        let dir = std::env::temp_dir().join(format!("cordial-font-aliases-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut fonts = BTreeMap::new();
+        for (name, linked) in [("DejaVuSans.ttf", 3), ("NotoSans-Regular.ttf", 3), ("Roboto-Regular.ttf", 2)] {
+            let file = dir.join(format!("host-{name}"));
+            std::fs::write(&file, "").unwrap();
+            fonts.insert(name.to_string(), file.clone());
+            assert_eq!(link_aliases(&fonts, &dir), linked);
+            // A font the host has under the name itself is `install`'s to link.
+            if name != "Roboto-Regular.ttf" {
+                assert_eq!(std::fs::read_link(dir.join("Roboto-Regular.ttf")).unwrap(), file);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
