@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Say in an issue that the newest Roblox build fails the signed-out test.
+
+    client_report.py VERSION RESULT_DIR RUN_URL
+
+client.yml runs this after a daily run whose client failed, never for a failed
+download. One issue stays open at a time and gets one comment per Roblox
+version, however many days that version keeps failing. RESULT_DIR is what
+tools/signed-out-client.py left: `steps.txt` and `client.log`.
+"""
+
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+TITLE = "The newest Roblox build fails the daily test"
+BOT = "app/github-actions"
+LOG_LINES = 60
+
+
+def gh(*args, stdin=None):
+    return subprocess.run(["gh", *args], input=stdin, check=True, capture_output=True, text=True).stdout
+
+
+def read(path):
+    return path.read_text(errors="replace") if path.exists() else ""
+
+
+def report(version, result, run_url):
+    log = read(result / "client.log")
+    missing = sorted(set(re.findall(r'cannot locate symbol "?([\w.@$]+)', log)))
+    # Four backticks, so that nothing in the log can end the block early.
+    parts = [
+        f"Roblox {version} failed the daily signed-out test: [run, with the full log and pictures]({run_url}).",
+        "````text\n" + read(result / "steps.txt").strip() + "\n````",
+    ]
+    if missing:
+        parts.append("**Missing symbols:** " + ", ".join(f"`{name}`" for name in missing))
+    tail = "\n".join(log.splitlines()[-LOG_LINES:])
+    parts.append(f"<details><summary>End of Cordial's log</summary>\n\n````text\n{tail[-20000:]}\n````\n\n</details>")
+    return "\n\n".join(parts)
+
+
+def main(version, result, run_url):
+    body = report(version, pathlib.Path(result), run_url)
+    # By title and author, so that nobody else's issue is ever commented on. Not
+    # with `--author`, which finds nothing for an app.
+    found = json.loads(gh("issue", "list", "--state", "open", "--limit", "1000",
+                          "--json", "number,title,author,body,comments"))
+    issue = next((i for i in found if i["title"] == TITLE and i["author"]["login"] == BOT), None)
+    if issue is None:
+        print(gh("issue", "create", "--title", TITLE, "--body-file", "-", stdin=body).strip())
+    elif any(f"Roblox {version} failed" in text for text in [issue["body"], *(c["body"] for c in issue["comments"])]):
+        print(f"#{issue['number']} already has Roblox {version}")
+    else:
+        print(gh("issue", "comment", str(issue["number"]), "--body-file", "-", stdin=body).strip())
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4:
+        sys.exit(__doc__)
+    main(*sys.argv[1:])

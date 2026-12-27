@@ -67,3 +67,5 @@ tools/discord-bridge/node_modules/
 
 # Written by flatpak.yml for build.rs; never committed.
 /.cordial-official-build
+
+__pycache__/
