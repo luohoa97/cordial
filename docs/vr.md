@@ -90,6 +90,12 @@ flatpak run --command=wivrn-server io.github.wivrn.wivrn --no-manage-active-runt
 
 A profile is shared between the normal game and VR: you sign in once, and the same profile lock stops both running at once. Each keeps its own game settings and caches, because the two Roblox versions store different things there.
 
+## Typing
+
+Select a text box with a controller, and a keyboard appears in front of you, below eye level. Point either controller at a key and pull the trigger. It has letters, digits and, under **#+=**, symbols. **Shift** is for one letter, **Enter** sends a chat message or search, and **Close** puts the keyboard away until you select a box again. The strip along the top shows what the box holds; a password shows as dots.
+
+The keyboard is US QWERTY only and has not been tried on a headset or in Roblox. `CORDIAL_NO_XR_KEYBOARD=1` turns it off. Why it is Cordial's own: [ADR-092](adr/ADR-092-the-vr-keyboard-is-a-layer-cordial-draws.md).
+
 ## When Roblox updates
 
 Roblox stops accepting old versions after an update, and the Quest build goes stale with every one.
@@ -132,7 +138,7 @@ flatpak override --user io.github.luohoa97.Cordial \
 ## What is broken or untested
 
 - **Sound** goes to the same audio output as the normal game. It has been checked with Cordial's own counters, and one user reports it sounding fine in a game ([#111](https://github.com/luohoa97/cordial/issues/111)). The microphone in VR has not been tried.
-- **Typing** into a text box reaches it, checked through Cordial's own control socket. Typing on a real keyboard while in VR has not been checked.
+- **Typing** with the [on-screen keyboard](#typing) has not been tried on a headset or in Roblox. It has been checked against Monado's simulated headset with a stand-in for the game. Typing on a real keyboard while in VR has not been checked.
 - **Controller vibration** can buzz on and on with WiVRn 26.9. That is a bug in WiVRn's headset app, fixed in WiVRn's pull request #1131, which no release carries yet.
 - **Leaving a game** from the Roblox menu brings the menu back on Monado. The in-game Leave button has been exercised only partly.
 - **Joining a second game** after leaving one crashes when the runtime is Monado with its default in-process compositor, inside the graphics driver. It has not been tried on WiVRn, whose compositor runs in its own process.

@@ -12,6 +12,9 @@
 //! chains translated by `guest_vk`, so the handles work with the guest's stubs.
 //! Frames are counted at `xrEndFrame`, since an XR engine never presents.
 //!
+//! `guest_xr_keyboard` adds a keyboard for text boxes to host copies of some
+//! calls' arguments, and hides a trigger pull it owns from the engine.
+//!
 //! No guest memory is written except where a command's contract writes it.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -28,6 +31,12 @@ mod table;
 
 #[path = "guest_xr_input.rs"]
 mod input;
+
+#[path = "guest_xr_keyboard.rs"]
+mod keyboard;
+
+#[path = "guest_xr_keys.rs"]
+mod keys;
 
 #[path = "guest_xr_views.rs"]
 mod views;
@@ -298,16 +307,24 @@ fn handler(_rt: &Arc<Runtime>, name: &'static str, host: usize) -> Handler {
         "xrApplyHapticFeedback" => apply_haptic(host),
         "xrStopHapticFeedback" => stop_haptic(host),
         _ => {
-            let after = observer(name);
+            let after = keyboard::hooked(name, observer(name));
             let logged = input::hook(name);
             let said: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
             Box::new(move |c| {
                 let mut vals = cordial_guest::collect(c, args);
-                let _keep = after.before.as_ref().and_then(|before| before(&mut vals));
+                let copy = after.before.as_ref().and_then(|before| before(&mut vals));
                 // SAFETY: the host loader's function for `name`, whose SysV
                 // signature `args` describes, with the guest's values; every
                 // pointer is identity-mapped and every struct laid out alike.
-                let out = unsafe { cordial_guest::invoke(name, host as *const c_void, args, &vals) }?;
+                let mut out = unsafe { cordial_guest::invoke(name, host as *const c_void, args, &vals) }?;
+                // Only the keyboard replaces an argument. A runtime that will not
+                // have its copy is given the engine's own call.
+                if copy.is_some() && (out.rax as i32) < 0 {
+                    keyboard::refused(name, out.rax as i32);
+                    vals = cordial_guest::collect(c, args);
+                    // SAFETY: as above, with the guest's values unchanged.
+                    out = unsafe { cordial_guest::invoke(name, host as *const c_void, args, &vals) }?;
+                }
                 cordial_guest::write_ret(c, ret, &out);
                 let r = out.rax as i32;
                 if let Some(obs) = &after.after {
@@ -1889,6 +1906,20 @@ mod tests {
             ("XrFrameEndInfo", "layerCount"),
             ("XrFrameEndInfo", "layers"),
             ("XrFrameEndInfo", "displayTime"),
+            ("XrFrameState", "predictedDisplayTime"),
+            ("XrActionSetCreateInfo", "priority"),
+            ("XrInteractionProfileSuggestedBinding", "interactionProfile"),
+            ("XrInteractionProfileSuggestedBinding", "countSuggestedBindings"),
+            ("XrInteractionProfileSuggestedBinding", "suggestedBindings"),
+            ("XrSessionActionSetsAttachInfo", "countActionSets"),
+            ("XrSessionActionSetsAttachInfo", "actionSets"),
+            ("XrActionsSyncInfo", "countActiveActionSets"),
+            ("XrActionsSyncInfo", "activeActionSets"),
+            ("XrActionStateGetInfo", "action"),
+            ("XrActionStateGetInfo", "subactionPath"),
+            ("XrActionStateFloat", "currentState"),
+            ("XrActionStateFloat", "changedSinceLastSync"),
+            ("XrSystemProperties", "graphicsProperties"),
             ("XrCompositionLayerProjection", "space"),
             ("XrReferenceSpaceCreateInfo", "referenceSpaceType"),
             ("XrReferenceSpaceCreateInfo", "poseInReferenceSpace"),

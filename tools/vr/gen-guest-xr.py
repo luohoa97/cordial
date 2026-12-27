@@ -443,7 +443,9 @@ def main():
               "XrActionStateGetInfo", "XrActionStateBoolean", "XrActionStateFloat", "XrActionStateVector2f",
               "XrActionStatePose", "XrSpaceLocation", "XrViewState", "XrInteractionProfileState",
               "XrEventDataInteractionProfileChanged", "XrActionsSyncInfo", "XrActiveActionSet",
-              "XrHapticActionInfo", "XrHapticVibration"]
+              "XrHapticActionInfo", "XrHapticVibration",
+              # The on-screen keyboard (guest_xr_keyboard.rs).
+              "XrSessionActionSetsAttachInfo", "XrCompositionLayerQuad"]
     orows = [(s, mm, v) for (s, mm), v in sorted(offs.items()) if s in wanted]
     o.append(f"pub(crate) static OFFSETS: [(&str, &str, usize); {len(orows)}] = [")
     for s, mm, v in orows:

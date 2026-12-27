@@ -65,6 +65,9 @@ pub enum Cmd {
         modifiers: i32,
     },
     Text(String),
+    /// A key of the VR on-screen keyboard. Not a verb: it is queued here for the
+    /// same reason as everything else, the pump being the thread that types.
+    SoftKey(crate::android::input::SoftKey),
     Scroll {
         x: f32,
         y: f32,
@@ -107,6 +110,12 @@ fn push(c: Cmd) {
         q.push(c);
     }
     ACCEPTED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// From the XR thread; applied by [`apply_queued`] whether or not the control
+/// socket is on.
+pub fn soft_key(key: crate::android::input::SoftKey) {
+    push(Cmd::SoftKey(key));
 }
 
 /// Take everything queued. Called once per pump tick.
@@ -696,6 +705,7 @@ pub fn apply_queued(handle: i64) {
                 // textbox handle segfaults the client.
                 crate::android::input::script_type(handle, &s, now_ms());
             }
+            Cmd::SoftKey(key) => crate::android::input::soft_key(handle, key),
             Cmd::Scroll { x, y, detents } => crate::android::input::wheel(handle, x, y, 0.0, detents, now_ms()),
             Cmd::Fullscreen(on) => crate::android::backend_set_fullscreen(on),
             Cmd::PasteText(text) => {

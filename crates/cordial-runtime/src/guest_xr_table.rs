@@ -960,7 +960,7 @@ pub(crate) static TYPE_SIZES: [(u32, &str, usize); 430] = [
 /// Member offsets, from the x86-64 probe, for every struct the bridge reads
 /// a field of: struct, member, offset.
 #[rustfmt::skip]
-pub(crate) static OFFSETS: [(&str, &str, usize); 193] = [
+pub(crate) static OFFSETS: [(&str, &str, usize); 205] = [
     ("XrActionCreateInfo", "actionName", 16),
     ("XrActionCreateInfo", "actionType", 80),
     ("XrActionCreateInfo", "countSubactionPaths", 84),
@@ -1027,6 +1027,14 @@ pub(crate) static OFFSETS: [(&str, &str, usize); 193] = [
     ("XrCompositionLayerProjectionView", "pose", 16),
     ("XrCompositionLayerProjectionView", "subImage", 64),
     ("XrCompositionLayerProjectionView", "type", 0),
+    ("XrCompositionLayerQuad", "eyeVisibility", 32),
+    ("XrCompositionLayerQuad", "layerFlags", 16),
+    ("XrCompositionLayerQuad", "next", 8),
+    ("XrCompositionLayerQuad", "pose", 72),
+    ("XrCompositionLayerQuad", "size", 100),
+    ("XrCompositionLayerQuad", "space", 24),
+    ("XrCompositionLayerQuad", "subImage", 40),
+    ("XrCompositionLayerQuad", "type", 0),
     ("XrDebugUtilsMessengerCreateInfoEXT", "messageSeverities", 16),
     ("XrDebugUtilsMessengerCreateInfoEXT", "messageTypes", 24),
     ("XrDebugUtilsMessengerCreateInfoEXT", "next", 8),
@@ -1105,6 +1113,10 @@ pub(crate) static OFFSETS: [(&str, &str, usize); 193] = [
     ("XrReferenceSpaceCreateInfo", "poseInReferenceSpace", 20),
     ("XrReferenceSpaceCreateInfo", "referenceSpaceType", 16),
     ("XrReferenceSpaceCreateInfo", "type", 0),
+    ("XrSessionActionSetsAttachInfo", "actionSets", 24),
+    ("XrSessionActionSetsAttachInfo", "countActionSets", 16),
+    ("XrSessionActionSetsAttachInfo", "next", 8),
+    ("XrSessionActionSetsAttachInfo", "type", 0),
     ("XrSpaceLocation", "locationFlags", 16),
     ("XrSpaceLocation", "next", 8),
     ("XrSpaceLocation", "pose", 24),

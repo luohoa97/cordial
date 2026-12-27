@@ -4,10 +4,15 @@ use std::ffi::c_ulong;
 
 use super::keyboard::{deliver_key, keysym_to_android, pass_key_event};
 use super::mouse::{deliver_mouse, pass_mouse_button, pass_mouse_move};
-use super::text::{edit_text_buffer, pass_text, Edit};
+use super::text::{
+    apply_engine_text, can_return, edit_text_buffer, pass_text, return_pressed, text_buffer_snapshot, Edit,
+};
 use super::touch::{synthetic_device, touch_down, touch_motion, touch_up, SyntheticDevice, SYNTHETIC_CONTACT};
 use super::trace::{trace_text, trace_touch};
 use super::{ACTION_BUTTON_PRESS, ACTION_BUTTON_RELEASE, ACTION_DOWN, ACTION_HOVER_MOVE, ACTION_UP, BUTTON_PRIMARY};
+
+/// The evdev code of the Enter key.
+const KEY_ENTER: i32 = 28;
 
 // ------------------------------------------------------------ scripted input
 //
@@ -95,6 +100,58 @@ pub fn script_button(handle: i64, x: f32, y: f32, down: bool, android_button: i3
                 );
             }
         }
+    }
+}
+
+/// A key of the on-screen keyboard in VR (`guest_xr_keyboard`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SoftKey {
+    Char(char),
+    Backspace,
+    Enter,
+}
+
+/// Never what was typed, which may be a password.
+impl std::fmt::Debug for SoftKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SoftKey(..)")
+    }
+}
+
+/// One on-screen key, into whatever box has focus: the edit a desktop editor
+/// makes, sent the way it is sent there. No key events, which a focused box is
+/// never given ([`pass_key_event`]), so `handle` may be 0.
+pub fn soft_key(handle: i64, key: SoftKey) {
+    let Some(which) = cordial_linker_sys::game_activity::focused_textbox() else { return };
+    // The engine's own changes first, since it cuts a box to its maximum length
+    // and empties a chat box. Nothing else applies them on X11 under
+    // `--app-bridge`.
+    apply_engine_text();
+    let multiline = cordial_linker_sys::game_activity::focused_textbox_info().is_some_and(|i| i.multiline != 0);
+    let mut buf = [0u8; 4];
+    let edit = match key {
+        SoftKey::Char(c) => Edit::Insert(c.encode_utf8(&mut buf)),
+        SoftKey::Backspace => Edit::Backspace,
+        SoftKey::Enter if multiline => Edit::InsertLines("\n"),
+        SoftKey::Enter => {
+            // As the desktop editor: the final text, then Enter.
+            let (contents, caret) = text_buffer_snapshot();
+            pass_text(which, &contents, caret);
+            if can_return() {
+                return_pressed(which);
+            } else {
+                pass_key_event(true, KEY_ENTER, 0);
+                pass_key_event(false, KEY_ENTER, 0);
+            }
+            return;
+        }
+    };
+    if let Some((contents, caret)) = edit_text_buffer(edit) {
+        // AGDK's copy, as `script_type`; it refuses handle 0 by name.
+        if handle != 0 {
+            let _ = cordial_linker_sys::game_activity::text_input(handle, &contents, caret, caret);
+        }
+        pass_text(which, &contents, caret);
     }
 }
 
