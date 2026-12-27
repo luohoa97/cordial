@@ -208,6 +208,89 @@ fn a_closed_web_window_is_freed() {
     }
 }
 
+/// Every `T` in `root` that is `wanted`.
+fn find<T: IsA<gtk4::Widget>>(root: &gtk4::Widget, wanted: &dyn Fn(&T) -> bool, found: &mut Vec<T>) {
+    if let Some(widget) = root.downcast_ref::<T>().filter(|w| wanted(w)) {
+        found.push(widget.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        find(&widget, wanted, found);
+        child = widget.next_sibling();
+    }
+}
+
+/// How many windows say their page stopped working.
+fn stopped() -> usize {
+    let mut found = Vec::new();
+    for window in gtk4::Window::list_toplevels() {
+        find::<adw::StatusPage>(&window, &|page| page.title() == "This page stopped working", &mut found);
+    }
+    found.len()
+}
+
+fn press(dialog: &adw::Dialog, label: &str) {
+    let mut found = Vec::new();
+    find::<gtk4::Button>(dialog.upcast_ref(), &|b| b.label().as_deref() == Some(label), &mut found);
+    found.first().expect(label).emit_clicked();
+}
+
+/// A page whose process ends leaves a message in its window, and is not loaded
+/// again until asked.
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn web_windows_offer_a_reload_when_the_page_stops_working() {
+    adw::init().unwrap();
+    gtk4::Settings::default().expect("settings").set_gtk_enable_animations(false);
+    let window = gtk4::Window::new();
+    window.set_default_size(1280, 720);
+    window.present();
+    let request = cordial_window::webview::WindowRequest { url: "about:blank".into(), ..Default::default() };
+    let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows about:blank");
+    let page = page_in(&dialog);
+    run(10, || !page.is_loading());
+    page.load_uri("about:blank#kept");
+    run(10, || !page.is_loading() && page.uri().as_deref() == Some("about:blank#kept"));
+    let loads = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = loads.clone();
+    page.connect_load_changed(move |_, event| {
+        if event == webkit6::LoadEvent::Started {
+            seen.set(seen.get() + 1);
+        }
+    });
+
+    // Twice, since the page brought back can end too.
+    for crash in 1..=2 {
+        page.terminate_web_process();
+        run(10, || stopped() == 1);
+        assert_eq!(stopped(), 1, "no message after crash {crash}");
+        assert!(page.root().is_none(), "the page can still be given input");
+        run(1, || false);
+        assert_eq!(loads.get(), crash - 1, "loaded again unasked");
+        press(&dialog, "Reload");
+        run(10, || loads.get() == crash && !page.is_loading());
+        assert_eq!(stopped(), 0);
+        assert!(page.root().is_some());
+        assert_eq!(ask(&page, "location.href"), "about:blank#kept");
+    }
+
+    // A pop-up is a web view too, and shares its opener's process.
+    ask(&page, "window.open('about:blank'); ''");
+    run(10, || gtk4::Window::list_toplevels().len() == 3);
+    run(1, || false);
+    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = closed.clone();
+    dialog.connect_closed(move |_| seen.set(true));
+    page.terminate_web_process();
+    run(10, || stopped() == 2);
+    assert_eq!(stopped(), 2, "the pop-up says nothing");
+
+    press(&dialog, "Close");
+    run(10, || closed.get());
+    assert!(closed.get(), "the window did not close");
+    assert!(!cordial_window::webview::close_current(), "it is still counted as open");
+}
+
 /// The engine acts on what the bridge brings it, and is told the address of the
 /// page, not of whatever a frame in it holds.
 #[test]
