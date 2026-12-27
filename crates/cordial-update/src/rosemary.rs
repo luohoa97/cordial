@@ -301,13 +301,22 @@ impl Version {
     }
 }
 
+/// The words and numbers of a pre-release, so that `rc10` comes after `rc2`. A longer number is a
+/// larger one.
+fn pre_parts(pre: &str) -> impl Iterator<Item = (bool, usize, &[u8])> {
+    pre.as_bytes().chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit()).map(|part| {
+        let word = !part[0].is_ascii_digit();
+        (word, if word { 0 } else { part.len() }, part)
+    })
+}
+
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.nums.cmp(&other.nums).then_with(|| match (&self.pre, &other.pre) {
             (None, None) => std::cmp::Ordering::Equal,
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (Some(_), None) => std::cmp::Ordering::Less,
-            (Some(a), Some(b)) => a.cmp(b),
+            (Some(a), Some(b)) => pre_parts(a).cmp(pre_parts(b)),
         })
     }
 }
@@ -590,8 +599,10 @@ impl Installed {
     /// One honest sentence for a log or a settings row.
     pub fn summary(&self) -> String {
         format!(
-            "Rosemary {}: SHA-256 matches the release's SHA256SUMS (integrity only); provenance subject {}; Sigstore signature chain not verified",
+            "Rosemary {}: SHA-256 {} the release's SHA256SUMS (integrity only); provenance subject {}; Sigstore signature chain not verified",
             self.version,
+            // A kept build is not hashed again.
+            if self.already_installed { "matched, when it was installed," } else { "matches" },
             if self.provenance.subject_matches { "matches the file digest" } else { "not checked" },
         )
     }

@@ -112,10 +112,18 @@ pub fn import(apk_path: &Path, root: &Path, trusted: &[String]) -> Result<String
 /// the one holding the engine gives the libraries, and `base.apk` (or the single file) is kept as
 /// the entry's `base.apk`. Only one APK has been seen, but a store update could split it.
 pub fn import_files(files: &[PathBuf], root: &Path, trusted: &[String]) -> Result<String, Refused> {
-    let mut signer = None;
+    let mut signer: Option<apk_signature::Signer> = None;
     for f in files {
         apk::inspect(f, apk::Limits::default())?;
-        signer = Some(apk_signature::verify_signed_by(f, trusted).map_err(Refused::Signature)?);
+        let found = apk_signature::verify_signed_by(f, trusted).map_err(Refused::Signature)?;
+        // As for a download: files by different signers are not one build.
+        if signer.as_ref().is_some_and(|first| *first != found) {
+            return Err(Refused::Failed(Failed::Io {
+                path: f.display().to_string(),
+                why: "signed by a different certificate than the other files".into(),
+            }));
+        }
+        signer = Some(found);
     }
     let Some(signer) = signer else {
         return Err(Refused::NotArm64);

@@ -257,7 +257,9 @@ fn urls_in(record: &[u8]) -> Vec<String> {
         while j < record.len() && url_byte(record[j]) {
             j += 1;
         }
-        if let Ok(url) = std::str::from_utf8(&record[begin..j]) {
+        // The record may end inside the length, with no URL after it.
+        let Some(url) = record.get(begin..j) else { break };
+        if let Ok(url) = std::str::from_utf8(url) {
             if url.starts_with("https://") {
                 out.push(url.to_string());
             }
@@ -746,6 +748,13 @@ mod tests {
         d.extend_from_slice(b"\x001.2.3\x3a");
         let names: Vec<String> = versions_in(&d).into_iter().map(|a| a.name).collect();
         assert_eq!(names, ["2.738.1397", "2.734.917"]);
+    }
+
+    #[test]
+    fn a_record_that_ends_just_after_the_tag_has_no_url() {
+        for record in [b"APKJ".as_slice(), b"APKJ\x10", b"APKJ\x10\x01"] {
+            assert!(urls_in(record).is_empty(), "{record:?}");
+        }
     }
 
     #[test]

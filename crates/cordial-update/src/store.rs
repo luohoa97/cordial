@@ -137,11 +137,11 @@ pub fn relocate(from: &Path, to: &Path) -> io::Result<Vec<String>> {
         }
         moved.push(name);
     }
-    // Nothing left that is an entry: the lock files and staging names that
+    // Nothing left that is an entry: the lock file and staging folders that
     // remain are this store's own and go with it. Anything else stays.
-    let leftover = std::fs::read_dir(from)
-        .map(|r| r.flatten().any(|e| !e.file_name().to_string_lossy().starts_with('.')))
-        .unwrap_or(false);
+    let own = |name: &str| [LOCK, FETCHING].contains(&name) || WORKING.iter().any(|w| name.starts_with(w));
+    let leftover =
+        std::fs::read_dir(from).map(|r| r.flatten().any(|e| !own(&e.file_name().to_string_lossy()))).unwrap_or(false);
     if !leftover {
         let _ = std::fs::remove_dir_all(from);
     }
@@ -150,6 +150,11 @@ pub fn relocate(from: &Path, to: &Path) -> io::Result<Vec<String>> {
 
 /// Working folders, each named after the process filling it, which removes it unless it is killed.
 const WORKING: [&str; 3] = [".filing.", ".moving.", ".pulling."];
+
+/// The next download's folder, kept so that it can resume.
+pub(crate) const FETCHING: &str = ".fetching";
+
+const LOCK: &str = ".store.lock";
 
 /// Remove working folders that nobody has touched for a day: a killed one holds hundreds of MB, and
 /// [`list_in`] does not show it. By age and not by whether the process lives, because a Flatpak
@@ -161,7 +166,10 @@ fn sweep_abandoned(root: &Path) {
         if !WORKING.iter().any(|w| name.to_string_lossy().starts_with(w)) {
             continue;
         }
-        let touched = entry.metadata().and_then(|m| m.modified()).ok();
+        // A folder's own date changes only when a file is added, not while one is written.
+        let inside = std::fs::read_dir(entry.path()).into_iter().flatten().flatten();
+        let dates = inside.map(|e| e.metadata()).chain([entry.metadata()]);
+        let touched = dates.filter_map(|m| m.ok()?.modified().ok()).max();
         if touched.and_then(|t| t.elapsed().ok()).is_none_or(|age| age < DAY) {
             continue;
         }
@@ -562,7 +570,7 @@ pub fn find_by_content_hash(root: &Path, hash: &Sha256Hash) -> Option<Entry> {
 /// over a 100+ MB file, and refusing would fail a launch for a reason nobody could act on.
 pub(crate) fn lock(root: &Path) -> io::Result<std::fs::File> {
     std::fs::create_dir_all(root)?;
-    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(root.join(".store.lock"))?;
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(root.join(LOCK))?;
     rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).map_err(io::Error::from)?;
     Ok(file)
 }
@@ -754,6 +762,9 @@ pub fn remove_in(root: &Path, version: &str, protect: &[String]) -> Result<(), S
     }
     if protect.iter().any(|p| p == version) {
         return Err(format!("A profile is pinned to Roblox {version}. Clear that pin first."));
+    }
+    if !dir.is_dir() {
+        return Err(format!("Roblox {version} is not here any more."));
     }
     let Some(_held) = claim_unused(&dir) else {
         return Err(format!("Roblox {version} is running in a client. Close it first."));
@@ -1060,6 +1071,8 @@ mod tests {
         assert!(remove_in(&root, "3.0", &pins).is_err(), "the newest build, which Latest launches");
         assert!(remove_in(&root, "2.0", &pins).is_err(), "a pinned build");
         assert!(remove_in(&root, "../lib", &pins).is_err(), "not a version");
+        let gone = remove_in(&root, "0.9", &pins).unwrap_err();
+        assert!(gone.contains("not here"), "{gone}");
         remove_in(&root, "1.0", &pins).unwrap();
         let left: Vec<String> = list_in(&root).into_iter().map(|e| e.version).collect();
         assert_eq!(left, ["3.0", "2.0"]);
@@ -1202,16 +1215,22 @@ mod tests {
         let root = scratch.path();
         build(root, "2.742.0.9");
         let day = std::time::Duration::from_secs(24 * 60 * 60);
-        let names = [".filing.41", ".moving.42.2.1.0", ".pulling.43", ".filing.44", ".fetching"];
+        let names = [".filing.41", ".moving.42.2.1.0", ".pulling.43", ".filing.44", ".filing.45", ".fetching"];
         for name in names {
             std::fs::create_dir_all(root.join(name)).unwrap();
-            std::fs::write(root.join(name).join("engine"), "half").unwrap();
-            let age = if name == ".filing.44" { day / 2 } else { day * 2 };
-            std::fs::File::open(root.join(name)).unwrap().set_modified(std::time::SystemTime::now() - age).unwrap();
+            let engine = root.join(name).join("engine");
+            std::fs::write(&engine, "half").unwrap();
+            // The folder of 45 is old and the file in it is still being written.
+            let folder_age = if name == ".filing.44" { day / 2 } else { day * 2 };
+            let file_age = if name == ".filing.45" { day / 2 } else { folder_age };
+            for (path, age) in [(engine, file_age), (root.join(name), folder_age)] {
+                std::fs::File::open(path).unwrap().set_modified(std::time::SystemTime::now() - age).unwrap();
+            }
         }
         gc_in(root, &[], SPARE);
         let left: Vec<&str> = names.into_iter().filter(|n| root.join(n).exists()).collect();
-        assert_eq!(left, [".filing.44", ".fetching"], "one may still be filling, the other is the next download's");
+        let kept = [".filing.44", ".filing.45", ".fetching"];
+        assert_eq!(left, kept, "two may still be filling, the last is the next download's");
         assert_eq!(list_in(root).len(), 1);
     }
 
@@ -1667,6 +1686,19 @@ mod tests {
         std::fs::create_dir_all(&foreign).unwrap();
         assert_eq!(of(&foreign), None, "a hand-typed --lib-dir keeps the shared tree");
         assert_eq!(of(&root.join("missing")), None);
+    }
+
+    #[test]
+    fn a_move_takes_its_own_hidden_files_away_and_nobody_elses() {
+        let scratch = Scratch::new("relocate-hidden");
+        for (case, extra, stays) in [("own", ".filing.12", false), ("other", ".notes", true)] {
+            let (from, to) = (scratch.path().join(case), scratch.path().join(format!("{case}-to")));
+            launchable(&from, "2.738.0.1397");
+            std::fs::write(from.join(LOCK), b"").unwrap();
+            std::fs::write(from.join(extra), b"").unwrap();
+            relocate(&from, &to).unwrap();
+            assert_eq!(from.join(extra).exists(), stays, "{extra}");
+        }
     }
 
     #[test]
