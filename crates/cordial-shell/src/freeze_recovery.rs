@@ -249,6 +249,10 @@ impl Supervisor {
         if std::io::Read::read_to_end(&mut std::io::Read::take(file, READ_CAP), &mut bytes).is_err() {
             return Verdict::Undecided;
         }
+        // Cut short, so the line that says it is healthy may be in the rest.
+        if bytes.len() as u64 == READ_CAP {
+            return Verdict::Undecided;
+        }
         self.watch.observe(scan(&String::from_utf8_lossy(&bytes)), self.began.elapsed())
     }
 }
@@ -267,16 +271,28 @@ pub fn kill(pid: u32) -> Result<(), String> {
 }
 
 fn signal(pid: u32, sig: libc::c_int) -> Result<(), String> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let failed = |e: std::io::Error| format!("could not signal process {pid}: {e}");
+    // Held from before the check, so the signal cannot reach a process that got the
+    // same number after it.
+    // SAFETY: takes no pointer, and the descriptor it returns is nobody else's.
+    let process = unsafe {
+        match libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) {
+            -1 => return Err(failed(std::io::Error::last_os_error())),
+            fd => OwnedFd::from_raw_fd(fd as libc::c_int),
+        }
+    };
     let exe = std::fs::read_link(format!("/proc/{pid}/exe")).map_err(|e| format!("process {pid}: {e}"))?;
     if exe.file_name().and_then(|n| n.to_str()) != Some("cordial-run") {
         return Err(format!("process {pid} is not cordial-run ({}), so it was left alone", exe.display()));
     }
-    // SAFETY: `kill` with a signal number is safe for any pid; the worst case
-    // is ESRCH, the process having exited already.
-    if unsafe { libc::kill(pid as libc::pid_t, sig) } != 0 {
+    let info = std::ptr::null::<libc::siginfo_t>();
+    // SAFETY: `process` is open and a null `info` is allowed. The worst case is ESRCH,
+    // the process having exited already.
+    if unsafe { libc::syscall(libc::SYS_pidfd_send_signal, process.as_raw_fd(), sig, info, 0) } != 0 {
         let e = std::io::Error::last_os_error();
         if e.raw_os_error() != Some(libc::ESRCH) {
-            return Err(format!("could not signal process {pid}: {e}"));
+            return Err(failed(e));
         }
     }
     Ok(())

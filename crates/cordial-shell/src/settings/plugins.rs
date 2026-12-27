@@ -269,11 +269,6 @@ fn add_capability_rows(
                     return false;
                 }
                 if on {
-                    // A denial recorded before this grant is stale, so clear
-                    // it; best effort.
-                    if let Err(e) = denials::clear(&denials::path_in(&dir), &id, cap) {
-                        tracing::warn!(target: "plugins", "could not clear {id}'s recorded {} denial: {e}", cap.name());
-                    }
                     row.set_subtitle(&capability_row_subtitle(cap, false));
                 }
                 refresh_plugin_subtitle(&expander, &plugin, Some(&dir), enable_row.is_active(), tier);

@@ -165,7 +165,7 @@ fn plan_confirmation_text(plan: &resolve::Plan<'_>) -> String {
     format!(
         "Installing this grants each plugin below exactly what is listed, in this profile only. \
          Nothing is granted anywhere else, and nothing is granted at all if you cancel. Anything \
-         with code in it starts switched off.\n\n{}",
+         new with code in it starts switched off.\n\n{}",
         out.trim_end()
     )
 }
@@ -197,6 +197,36 @@ fn park_new_plugin_disabled(profile_dir: Option<&PathBuf>, plugin: &Plugin) {
     if let Err(e) = enablement::set_enabled(profile_dir, &plugin.manifest.id, false) {
         tracing::warn!(target: "plugins", "could not park {} as disabled: {e}", plugin.manifest.id);
     }
+}
+
+/// Run `install`, which unpacks `ids` into `root`, with the new ones switched off
+/// from before they are there: a running client starts whatever it finds switched
+/// on, and an install that fails later may have unpacked some. A plugin that was
+/// there already is only being updated and stays as it is. So does a new one with
+/// no code.
+fn install_switched_off<T, E: std::fmt::Display>(
+    profile_dir: &Path,
+    root: &Path,
+    ids: &[&str],
+    install: impl FnOnce() -> Result<T, E>,
+) -> Result<T, String> {
+    let there: Vec<String> = manifest::discover(root).into_iter().map(|p| p.manifest.id).collect();
+    let is_new = |id: &str| !there.iter().any(|t| t == id) && enablement::is_enabled(profile_dir, id);
+    let parked: Vec<&str> = ids.iter().copied().filter(|id| is_new(id)).collect();
+    for id in &parked {
+        enablement::set_enabled(profile_dir, id, false).map_err(|e| format!("could not switch {id} off: {e}"))?;
+    }
+    let done = install();
+    let unpacked = manifest::discover(root);
+    for id in parked {
+        if unpacked.iter().any(|p| p.manifest.id == id && consent::starts_disabled(p)) {
+            continue;
+        }
+        if let Err(e) = enablement::set_enabled(profile_dir, id, true) {
+            tracing::warn!(target: "plugins", "{id} stays switched off: {e}");
+        }
+    }
+    done.map_err(|e| e.to_string())
 }
 
 /// One marketplace entry with its Install button: resolve, show the plan, grant
@@ -311,7 +341,11 @@ fn build_marketplace_entry_row(
                         }
                         let granted = grants::load(&grants_path);
                         let source = LocalFileSource::new(&index_dir);
-                        match marketplace::install(&source, &opened, &wanted, &granted, &root) {
+                        let ids: Vec<&str> = plan.steps.iter().map(|step| step.id.as_str()).collect();
+                        let installed = install_switched_off(&profile_dir, &root, &ids, || {
+                            marketplace::install(&source, &opened, &wanted, &granted, &root)
+                        });
+                        match installed {
                             Ok(dirs) if dirs.is_empty() => {
                                 row_for_status
                                     .set_subtitle(&format!("{entry_id} is already installed at this version."));
@@ -322,10 +356,6 @@ fn build_marketplace_entry_row(
                                         continue;
                                     };
                                     let Ok(plugin) = manifest::parse(&text, dir) else { continue };
-                                    // The plan above granted what it listed;
-                                    // starting the process is the separate
-                                    // act, and it is the user's.
-                                    park_new_plugin_disabled(Some(&profile_dir), &plugin);
                                     let new_row = build_plugin_row(
                                         &row_dialog,
                                         &plugin,
@@ -595,6 +625,30 @@ mod tests {
             "data has nothing to start, so it must not be parked off"
         );
         let _ = std::fs::remove_dir_all(&profile);
+    }
+
+    #[test]
+    fn a_marketplace_install_leaves_no_new_code_switched_on_even_if_it_fails() {
+        let dir = std::env::temp_dir().join("cordial-settings-install-off");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (profile, root) = (dir.join("profile"), dir.join("plugins"));
+        let unpack = |id: &str, entry: &str| {
+            std::fs::create_dir_all(root.join(id)).unwrap();
+            std::fs::write(root.join(id).join("plugin.json"), format!(r#"{{"id":"{id}","name":"P"{entry}}}"#)).unwrap();
+            std::fs::write(root.join(id).join("main.ts"), "").unwrap();
+        };
+        let code = r#","entry":"main.ts""#;
+        unpack("updated", code);
+        let ids = ["updated", "library", "data", "never-came"];
+        let done = install_switched_off(&profile, &root, &ids, || {
+            assert!(!enablement::is_enabled(&profile, "library"), "off before it is there");
+            unpack("library", code);
+            unpack("data", "");
+            Err::<(), _>("no network")
+        });
+        assert_eq!(done, Err("no network".to_string()));
+        assert_eq!(ids.map(|id| enablement::is_enabled(&profile, id)), [true, false, true, true]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

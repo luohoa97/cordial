@@ -518,6 +518,20 @@ struct Rosemary {
     config_path: PathBuf,
 }
 
+/// Save the settings with `edit` made to them. If they cannot be saved they stay as
+/// they were here too, since the row says that the choice was not made.
+fn change(
+    config: &RefCell<ShellConfig>,
+    path: &std::path::Path,
+    edit: impl FnOnce(&mut ShellConfig),
+) -> Result<(), String> {
+    let mut changed = config.borrow().clone();
+    edit(&mut changed);
+    crate::shell_config::save(path, &changed).map_err(|e| e.to_string())?;
+    config.replace(changed);
+    Ok(())
+}
+
 impl Runtime for Rosemary {
     fn title(&self) -> String {
         "Cordial (rosemary)".into()
@@ -585,12 +599,10 @@ impl Runtime for Rosemary {
                 return Err("that build is no longer kept".into());
             }
         }
-        {
-            let mut config = self.config.borrow_mut();
+        change(&self.config, &self.config_path, |config| {
             config.rosemary_build = build.map(str::to_string);
             config.game_runtime = Some("rosemary".into());
-        }
-        crate::shell_config::save(&self.config_path, &self.config.borrow()).map_err(|e| e.to_string())
+        })
     }
 
     fn remove(&self, id: &str) -> Result<(), String> {
@@ -598,14 +610,10 @@ impl Runtime for Rosemary {
         cordial_update::mac::install::remove(&root, id).map_err(|e| e.to_string())?;
         // A pin to a build that is gone would silently mean Latest; say so by
         // clearing it.
-        let cleared = {
-            let mut config = self.config.borrow_mut();
-            (config.rosemary_build.as_deref() == Some(id)).then(|| config.rosemary_build = None).is_some()
-        };
-        if cleared {
-            crate::shell_config::save(&self.config_path, &self.config.borrow()).map_err(|e| e.to_string())?;
+        if self.config.borrow().rosemary_build.as_deref() != Some(id) {
+            return Ok(());
         }
-        Ok(())
+        change(&self.config, &self.config_path, |config| config.rosemary_build = None)
     }
 
     fn download_title(&self) -> Option<String> {
@@ -759,8 +767,7 @@ impl Runtime for AndroidVr {
         if build.is_some() {
             return Err("Play runs the newest build".into());
         }
-        self.config.borrow_mut().game_runtime = Some(ANDROID_VR_ID.into());
-        crate::shell_config::save(&self.config_path, &self.config.borrow()).map_err(|e| e.to_string())
+        change(&self.config, &self.config_path, |config| config.game_runtime = Some(ANDROID_VR_ID.into()))
     }
 
     fn remove(&self, id: &str) -> Result<(), String> {

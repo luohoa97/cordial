@@ -249,7 +249,10 @@ fn nonce() -> String {
 /// Split out of [`check_manifest`] for [`install_local`], which has no [`Entry`].
 fn read_manifest(dir: &Path) -> Result<manifest::Plugin, Refusal> {
     let path = dir.join("plugin.json");
-    let text = std::fs::read_to_string(&path).map_err(|_| Refusal::NoManifest)?;
+    let text = std::fs::read_to_string(&path).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => Refusal::NoManifest,
+        _ => Refusal::Malformed(format!("plugin.json cannot be read: {e}")),
+    })?;
     manifest::parse(&text, dir).map_err(Refusal::ManifestMismatch)
 }
 

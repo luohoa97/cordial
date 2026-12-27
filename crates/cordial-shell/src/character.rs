@@ -28,7 +28,7 @@ use libadwaita::subclass::prelude::*;
 
 pub use fetch::{files, is_robloxs, picture, Transport};
 pub use logo::{stops, LOGO, TILT};
-pub use model::{read, Avatar, Files};
+pub use model::{png_size, read, Avatar, Files};
 pub use render::Scene;
 pub use riding::{place as place_rider, CANVAS as SLEIGH};
 pub use standing::{GROUND, SHAPE as STANDING};

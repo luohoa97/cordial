@@ -323,7 +323,7 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     in_own_group(&mut command);
 
     let command_line =
-        extras.prefix() + &describe(&loader, &build.lib_dir, &build.apk, &run, request.join_url, request.vr.is_some());
+        extras.prefix() + &describe(&loader, build, &run, profile_name, request.join_url, request.vr.is_some());
     let mut child =
         command.spawn().map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", loader.display()))?;
     remember_client(&child, true);
@@ -1196,14 +1196,16 @@ fn ensure_vkbasalt_config(path: &Path) -> std::io::Result<()> {
 /// The command line quoted back when the client dies at once. It includes
 /// `--join-url`, to reproduce link-only failures, minus its private parts
 /// ([`crate::deep_link::quotable`]).
-fn describe(loader: &Path, lib_dir: &Path, apk: &Path, run: &str, join_url: Option<&str>, vr: bool) -> String {
+fn describe(loader: &Path, build: &Build, run: &str, profile: &str, join_url: Option<&str>, vr: bool) -> String {
     let join = join_url.map(crate::deep_link::quotable).unwrap_or_default();
     let mode = if vr { "--guest-arm64 --app-bridge" } else { "--game-activity" };
+    let path = |path: &Path| crate::launch_wrapper::quote(&path.to_string_lossy());
     format!(
-        "{} --lib-dir {} --apk {} --host-libc {mode} --run {run}{join}",
-        loader.display(),
-        lib_dir.display(),
-        apk.display()
+        "{} --lib-dir {} --apk {} --host-libc {mode} --run {run} --profile {}{join}",
+        path(loader),
+        path(&build.lib_dir),
+        path(&build.apk),
+        crate::launch_wrapper::quote(profile)
     )
 }
 
@@ -1464,6 +1466,10 @@ mod tests {
         }
     }
 
+    fn build(lib_dir: &str, apk: &str) -> Build {
+        Build { lib_dir: lib_dir.into(), apk: apk.into() }
+    }
+
     #[test]
     fn the_quoted_command_line_is_one_someone_could_retype() {
         // It is shown when the client dies at once, which is the moment a user
@@ -1471,15 +1477,15 @@ mod tests {
         // what it printed.
         let line = describe(
             Path::new("/app/bin/cordial-run"),
-            Path::new("/home/a/.cache/cordial/lib/x86_64"),
-            Path::new("/home/a/base.apk"),
+            &build("/home/a/.cache/cordial/lib/x86_64", "/home/a/my apks/base.apk"),
             "600",
+            "alt 2",
             None,
             false,
         );
         assert!(line.contains("--lib-dir /home/a/.cache/cordial/lib/x86_64"), "{line}");
-        assert!(line.contains("--apk /home/a/base.apk"), "{line}");
-        assert!(line.contains("--run 600"), "{line}");
+        assert!(line.contains("--apk '/home/a/my apks/base.apk'"), "{line}");
+        assert!(line.contains("--run 600 --profile 'alt 2'"), "{line}");
         assert!(!line.contains("--join-url"), "no link means no argument at all: {line}");
     }
 
@@ -1488,9 +1494,9 @@ mod tests {
         // The contract with `cordial-runtime`, a string in two crates.
         let line = describe(
             Path::new("/app/bin/cordial-run"),
-            Path::new("/lib/x86_64"),
-            Path::new("/base.apk"),
+            &build("/lib/x86_64", "/base.apk"),
             "0",
+            "default",
             Some("roblox://experiences/start?placeId=1818&linkCode=S3CRET"),
             false,
         );
@@ -1502,9 +1508,9 @@ mod tests {
     fn a_vr_launch_quotes_the_translator_and_the_app_bridge_instead_of_game_activity() {
         let line = describe(
             Path::new("/app/bin/cordial-run"),
-            Path::new("/c/builds/arm64-v8a/2.740.0.927"),
-            Path::new("/c/builds/arm64-v8a/2.740.0.927/base.apk"),
+            &build("/c/builds/arm64-v8a/2.740.0.927", "/c/builds/arm64-v8a/2.740.0.927/base.apk"),
             "0",
+            "default",
             None,
             true,
         );

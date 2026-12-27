@@ -1603,6 +1603,7 @@ fn start_rosemary(
         if left_dismissed(&window, &lifecycle, remaining_clients) {
             return;
         }
+        let _ = WidgetExt::activate_action(&window, "win.game-closed", None);
         let status = std::process::ExitStatus::from_raw(wait_status);
         if lifecycle.is_closing(&profile_name) {
             tracing::info!(target: "launch", "the macOS client {status}, closed for the next launch; no crash page");
