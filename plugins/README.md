@@ -76,6 +76,9 @@ before it too. That matters: `events.subscribe` only matches types somebody has
 already declared, so a plugin that subscribes to another's events needs that
 other one running first. It is the same order, from the same graph, on purpose.
 
+You get the newest versions that fit together. If the newest version of a
+dependency does not fit, an older one that does is installed instead.
+
 Cordial refuses, by name, on a missing dependency, a requirement nothing
 satisfies, a cycle, and two dependents needing incompatible versions of one
 plugin — there is one directory per plugin id, so exactly one version can win.
