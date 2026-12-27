@@ -867,3 +867,12 @@ The cost, both builds running side by side for 60 s, two rounds each:
 | Animated page | 4.3, 4.1% | 4.3, 4.3% | 181, about 238 |
 
 Not measured in a game.
+
+## `mallinfo` is not worth caching
+
+mocktail measured 5 to 10 ms a call on a large heap and keeps the answer for a
+second (issue #531). Here, signed out on the landing page with build
+2.749.0.1427, 2026-12-27, about 80 s: the engine called it 1,158 times, about 14
+a second, median 6 µs, 95th percentile 90 µs, worst 341 µs, 36 ms in all, on a
+loaded machine. Cordial's glibc heap was 115 MB with 1,900 free chunks, since
+the engine allocates for itself. Not measured in a game.
