@@ -77,6 +77,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.37.5" date="2026-12-27">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.5</url>
+      <description>
+        <p>
+          Fixes a crash on ARM computers when joining a game. The screen stays on while you play, you can choose the graphics card on a PC with more than one, MangoHud now shows up, FastFlags can be switched off and kept, and a web window that stops working offers to reload. Roblox's "press and hold" check may still not let you through.
+        </p>
+      </description>
+    </release>
     <release version="0.37.4" date="2026-12-26">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.4</url>
       <description>
