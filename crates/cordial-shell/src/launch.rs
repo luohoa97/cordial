@@ -422,6 +422,13 @@ fn apply_client_settings(command: &mut Command, config: &shell_config::ShellConf
     // `CORDIAL_RENDER_SCALE` Cordial itself was started with still counts.
     pass(command, "render_scale", (config.render_scale != 100).then(|| format!("{}%", config.render_scale)));
 
+    // Absent on Automatic. Not for VR, where the headset's runtime picks the
+    // card. A `CORDIAL_GPU` Cordial itself was started with wins; whether the
+    // drivers' own variables do is the client's to judge (`gpu_choice`), which
+    // sees what a launch wrapper added.
+    let theirs = std::env::var_os("CORDIAL_GPU").is_some();
+    pass(command, "gpu", config.gpu.as_deref().filter(|_| !vr && !theirs));
+
     apply_session_settings(command, config);
 
     // Engine forwarding is opt-in. Automatic account routing consumes and
@@ -1522,6 +1529,28 @@ mod tests {
                 .and_then(|value| value.to_str());
             assert_eq!(value, Some(expected));
         }
+    }
+
+    #[test]
+    fn a_chosen_graphics_card_is_passed_and_automatic_passes_nothing() {
+        let passed = |gpu: Option<&str>, vr| {
+            let config = shell_config::ShellConfig { gpu: gpu.map(String::from), ..Default::default() };
+            let mut command = Command::new("cordial-run");
+            apply_client_settings(&mut command, &config, vr);
+            let set: Vec<_> = command
+                .get_envs()
+                .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
+                .filter(|(k, _)| ["CORDIAL_GPU", "DRI_PRIME", "MESA_VK_DEVICE_SELECT"].contains(&k.as_str()))
+                .collect();
+            set
+        };
+        assert_eq!(passed(None, false), []);
+        assert_eq!(
+            passed(Some("10de:2882@0000:01:00.0"), false),
+            [("CORDIAL_GPU".to_string(), "10de:2882@0000:01:00.0".to_string())]
+        );
+        // The headset's runtime picks the card in VR.
+        assert_eq!(passed(Some("10de:2882@0000:01:00.0"), true), []);
     }
 
     #[test]

@@ -45,6 +45,9 @@ pub(crate) fn enter_process() -> Result<(), ExitCode> {
             }
         }
     }
+    // Still one thread. After the re-exec above, so that the nested run is not
+    // handed our own driver variable and take it for the user's.
+    cordial_runtime::android::gpu_choice::apply();
     Ok(())
 }
 

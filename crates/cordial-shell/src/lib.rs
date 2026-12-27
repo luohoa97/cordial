@@ -14,7 +14,7 @@
 #![allow(unsafe_code)]
 
 pub use cordial_host_core::{
-    branding, gamescope, network, nvidia, play_history, profile, secrets, stacking_gate, startup_watch, title_bar,
+    branding, gamescope, gpu, network, nvidia, play_history, profile, secrets, stacking_gate, startup_watch, title_bar,
     version, vulkan_probe, TEARDOWN_TIMEOUT_EXIT, TEARDOWN_TIMEOUT_MARKER,
 };
 #[cfg(feature = "webview")]

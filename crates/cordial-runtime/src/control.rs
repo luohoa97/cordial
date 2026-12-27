@@ -89,7 +89,7 @@ pub fn declared_settings() -> BTreeMap<String, Applies> {
 
 /// Keys read from the launch environment that a running game cannot take. A test
 /// holds this to the launcher's `settings_table`.
-pub const NEXT_LAUNCH_KEYS: [&str; 8] = [
+pub const NEXT_LAUNCH_KEYS: [&str; 9] = [
     "graphics",
     "graphics_optimization_mode",
     "present_mode",
@@ -98,6 +98,7 @@ pub const NEXT_LAUNCH_KEYS: [&str; 8] = [
     "unpacked_plugins",
     "touchscreen",
     "render_scale",
+    "gpu",
 ];
 
 static SERVER: OnceLock<Server> = OnceLock::new();

@@ -171,6 +171,9 @@ env:
                                      loader, forcing the GLES2/EGL fallback
                                      path Roblox uses when dlopen(libvulkan)
                                      fails
+  CORDIAL_GPU=<vendor:device[@pci]>  show Roblox this graphics card alone, as
+                                     Settings does: 10de:2882, with
+                                     @0000:01:00.0 between two of one model
   CORDIAL_PRESENT_MODE=<m>           swapchain present mode: auto (the default;
                                      MAILBOX when the driver advertises it --
                                      responsive, and it costs power; 'fifo'

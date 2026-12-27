@@ -415,6 +415,9 @@ pub struct ShellConfig {
     /// this machine's drivers.
     #[serde(default)]
     pub graphics_optimization_mode: GraphicsOptimization,
+    /// The graphics card Roblox is shown, as `cordial_host_core::gpu::id` writes
+    /// it, passed as `CORDIAL_GPU`. `None` is Automatic, which sets nothing.
+    pub gpu: Option<String>,
     /// Which present mode the client asks for ([`PresentMode`]). A file without
     /// the key reads as MAILBOX, which is what those builds already did.
     #[serde(default)]
@@ -521,6 +524,7 @@ impl Default for ShellConfig {
             render_scale: 100,
             graphics: "automatic".to_string(),
             graphics_optimization_mode: GraphicsOptimization::default(),
+            gpu: None,
             present_mode: PresentMode::default(),
             gamepad: true,
             close_on_leave: false,
@@ -710,6 +714,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         download_on: cordial_update::settings::DownloadOn { metered: true },
         graphics: "gles".into(),
         graphics_optimization_mode: GraphicsOptimization::MobileTier,
+        gpu: Some("10de:2882@0000:01:00.0".into()),
         present_mode: PresentMode::Fifo,
         gamepad: false,
         close_on_leave: true,
