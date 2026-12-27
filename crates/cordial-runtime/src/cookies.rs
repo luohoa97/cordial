@@ -56,6 +56,27 @@ static OBSERVED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// there: that would re-enter the engine on its own thread.
 static DIRTY: AtomicBool = AtomicBool::new(false);
 
+/// A jar pulled from the engine and not yet written.
+struct Pulled {
+    store: Store,
+    dir: PathBuf,
+    records: Vec<(String, Jar)>,
+    reason: String,
+    /// [`ERASURES`] from before the pull.
+    erasures: usize,
+}
+
+/// The newest jar to write. Only taken while holding [`WRITING`], so an older one
+/// never lands on top of a newer one.
+static PENDING: Mutex<Option<Pulled>> = Mutex::new(None);
+
+/// Held while the store is written or erased.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// How many sign-outs there have been. A jar pulled before one is not written
+/// after it: that would sign the user back in.
+static ERASURES: AtomicUsize = AtomicUsize::new(0);
+
 /// Whether persistence is on at all. The control for every measurement in this
 /// area: same binary, same profile, one thing different.
 pub fn enabled() -> bool {
@@ -229,10 +250,6 @@ fn load_from(store: Store, dir: &Path) -> Vec<(String, Jar)> {
 }
 
 /// Write the store. See [`crate::secrets`] for where it ends up.
-pub fn save(dir: &Path, records: &[(String, Jar)]) -> std::io::Result<()> {
-    save_to(secrets::active(), dir, records)
-}
-
 fn save_to(store: Store, dir: &Path, records: &[(String, Jar)]) -> std::io::Result<()> {
     let mut body = String::new();
     writeln!(body, "{HEADER}").expect("writing to a String cannot fail");
@@ -259,6 +276,8 @@ pub fn erase(dir: &Path, signed_in: bool) -> std::io::Result<()> {
 }
 
 fn erase_from(store: Store, dir: &Path, signed_in: bool) -> std::io::Result<()> {
+    ERASURES.fetch_add(1, Ordering::AcqRel);
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     // Signed in and out again before the first flush there is no file, which
     // `erase` takes for nothing to sign out of. An empty body is the marker.
     if signed_in && store == Store::File {
@@ -284,7 +303,7 @@ const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 /// Called every looper poll, so the cheap checks come first.
 pub fn flush_if_dirty() {
     if DIRTY.swap(false, Ordering::AcqRel) {
-        flush("changed");
+        flush_in_background("changed");
         return;
     }
     // `Mutex<Instant>` rather than an atomic: this runs on the looper thread
@@ -302,7 +321,7 @@ pub fn flush_if_dirty() {
         }
     };
     if due {
-        flush("periodic");
+        flush_in_background("periodic");
     }
 }
 
@@ -358,19 +377,73 @@ fn live_or_stored(live: Vec<(String, Jar)>, stored: impl FnOnce() -> Vec<(String
     }
 }
 
-/// Pull the jar for every host worth asking about and write it out.
+/// Pull the jar here and write it on another thread.
+///
+/// **A write waits for the disk (`fsync`) or the keyring, either of which can
+/// take seconds.** On the looper thread that held the player's keys and mouse
+/// (#108).
+fn flush_in_background(reason: &str) {
+    if let Some(pulled) = pull(reason) {
+        write_in_background(pulled);
+    }
+}
+
+fn write_in_background(pulled: Pulled) {
+    // One already waiting has a thread coming for it, which takes this instead.
+    if PENDING.lock().unwrap_or_else(|e| e.into_inner()).replace(pulled).is_some() {
+        return;
+    }
+    if let Err(e) = std::thread::Builder::new().name("cordial-session".into()).spawn(write_pending) {
+        tracing::warn!(target: "cookies", "[cookies] no thread to save the session on: {e}");
+        write_pending();
+    }
+}
+
+/// Write what is in [`PENDING`], after any write already going on.
+fn write_pending() {
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(pulled) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let Pulled { store, dir, records, reason, erasures } = pulled;
+    if erasures != ERASURES.load(Ordering::Acquire) {
+        return;
+    }
+    match save_to(store, &dir, &records) {
+        Ok(()) => {
+            let bytes: usize = records.iter().map(|(_, j)| j.len()).sum();
+            tracing::debug!(
+                target: "cookies",
+                "[cookies] {reason}: saved {} domain(s), {bytes} bytes to {}",
+                records.len(),
+                secrets::where_kept(store, &dir, KIND)
+            );
+        }
+        // Warned every time, while the user can still do something about it.
+        Err(e) => tracing::warn!(target: "cookies", "[cookies] the session was not saved: {e}"),
+    }
+}
+
+/// Pull the jar for every host worth asking about and write it out before
+/// returning, after any write still going on.
 ///
 /// Unconditional: the dirty bit is only a notification, and a session set before
 /// the handler was registered never raises it. Call on the looper thread,
 /// including at teardown **before `terminateNativeCode`**, after which there is
 /// nothing to read.
 pub fn flush(reason: &str) {
+    if let Some(pulled) = pull(reason) {
+        *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(pulled);
+    }
+    write_pending();
+}
+
+/// The engine's jar, or `None` with nothing to save. Same threads as [`pull_all`].
+fn pull(reason: &str) -> Option<Pulled> {
     if !enabled() {
-        return;
+        return None;
     }
     let native = PULL.load(Ordering::Acquire);
     if native == 0 {
-        return;
+        return None;
     }
 
     // Run late as well as early. The startup probe says nothing round-trips
@@ -386,6 +459,7 @@ pub fn flush(reason: &str) {
         }
     }
 
+    let erasures = ERASURES.load(Ordering::Acquire);
     let (records, observed) = pull_all(native);
     if records.is_empty() {
         // Logged so that "the engine had nothing" can be told from "never asked",
@@ -398,23 +472,15 @@ pub fn flush(reason: &str) {
                 SEED_HOSTS.len() + observed
             );
         }
-        return;
+        return None;
     }
-
-    let dir = crate::profile::active();
-    match save(&dir, &records) {
-        Ok(()) => {
-            let bytes: usize = records.iter().map(|(_, j)| j.len()).sum();
-            tracing::debug!(
-                target: "cookies",
-                "[cookies] {reason}: saved {} domain(s), {bytes} bytes to {}",
-                records.len(),
-                where_kept()
-            );
-        }
-        // Warned every time, while the user can still do something about it.
-        Err(e) => tracing::warn!(target: "cookies", "[cookies] the session was not saved: {e}"),
-    }
+    Some(Pulled {
+        store: secrets::active(),
+        dir: crate::profile::active(),
+        records,
+        reason: reason.to_string(),
+        erasures,
+    })
 }
 
 /// A jar's punctuation, never its content: tabs and newlines mean the Netscape
@@ -678,8 +744,61 @@ mod tests {
         assert_eq!(stored[0].1.expose(), "GuestData=saved");
     }
 
+    /// [`ERASURES`] is the process's, so tests that sign out or care take turns.
+    static TURN: Mutex<()> = Mutex::new(());
+
+    fn pulled(dir: &Path, jar: &str) -> Pulled {
+        Pulled {
+            store: Store::File,
+            dir: dir.to_path_buf(),
+            records: vec![("roblox.com".into(), Jar::from_stored(jar.into()))],
+            reason: "test".into(),
+            erasures: ERASURES.load(Ordering::Acquire),
+        }
+    }
+
+    fn saved(dir: &Path) -> Option<String> {
+        load(dir).first().map(|(_, jar)| jar.expose().to_string())
+    }
+
+    #[test]
+    fn a_slow_write_does_not_hold_the_caller_and_the_newest_jar_is_kept() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = scratch("slow");
+        // A write that is stuck on the disk or the keyring.
+        let stuck = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let (done, returned) = std::sync::mpsc::channel();
+        let theirs = dir.clone();
+        std::thread::spawn(move || {
+            write_in_background(pulled(&theirs, "a=old"));
+            write_in_background(pulled(&theirs, "a=new"));
+            done.send(()).unwrap();
+        });
+        let returned = returned.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(saved(&dir), None);
+        drop(stuck);
+        returned.expect("the input thread waited for the write");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while saved(&dir).is_none() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(saved(&dir).as_deref(), Some("a=new"));
+    }
+
+    #[test]
+    fn a_jar_pulled_before_a_sign_out_is_not_written_after_it() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = scratch("late");
+        let before = pulled(&dir, ".ROBLOSECURITY=old");
+        erase_from(Store::File, &dir, true).unwrap();
+        *PENDING.lock().unwrap() = Some(before);
+        write_pending();
+        assert_eq!(saved(&dir), None, "that would sign the user back in");
+    }
+
     #[test]
     fn signing_out_before_the_first_flush_still_leaves_the_marker() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let dir = scratch("early-signout");
         erase_from(Store::File, &dir, true).unwrap();
         assert_eq!(std::fs::read(dir.join(FILE)).ok(), Some(Vec::new()));
