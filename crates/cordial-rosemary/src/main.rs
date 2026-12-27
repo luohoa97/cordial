@@ -141,9 +141,14 @@ fn main() {
     let mut asked_at = None;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => break status.code().unwrap_or(1),
             Ok(None) => {}
-            Err(e) => fail(6, &format!("lost track of rosemary: {e}")),
+            // Ended like any other run, or the server would keep the profile lock.
+            Err(e) => {
+                eprintln!("cordial-rosemary: lost track of rosemary: {e}");
+                let _ = child.kill();
+                break 6;
+            }
         }
         if backend.stop_requested() || signalled.load(std::sync::atomic::Ordering::SeqCst) {
             // SIGTERM first through the system `kill`, because this crate has
@@ -180,7 +185,7 @@ fn main() {
     }
     // Asked to stop is not a crash, however the client went.
     let asked = backend.stop_requested() || signalled.load(std::sync::atomic::Ordering::SeqCst);
-    std::process::exit(if asked { 0 } else { status.code().unwrap_or(1) });
+    std::process::exit(if asked { 0 } else { status });
 }
 
 fn with(history: &std::sync::Mutex<Option<History>>, act: impl FnOnce(&mut History)) {
@@ -284,6 +289,8 @@ fn serve_devctl(path: &std::path::Path, pid: u32) {
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            // One at a time, so a client that never asks must not keep the others out.
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
             let mut line = String::new();
             let mut reader = BufReader::new(&stream);
             if reader.read_line(&mut line).is_err() {

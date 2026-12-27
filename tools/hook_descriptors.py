@@ -5,10 +5,8 @@ libjnivm builds a hook's JNI descriptor from its C++ types. If that descriptor
 does not match what the engine looks up, the hook registers cleanly, the symbol
 resolves, and it is simply never called -- there is no warning at build time or
 run time, and `Constructed Unresolved symbol` names a method that is right there
-in the source. Two live instances of this were found by hand in one evening
-(`getAllocatableBytes` hooked as an instance method when it is static, and
-`getWindowInsets` returning `Object` where the engine wants `Insets`), which is
-what this exists to stop happening a third time.
+in the source. One was found by hand (`getWindowInsets` returning `Object` where
+the engine wants `Insets`), which is what this exists to stop happening again.
 
 It compares, for every hook in `native/*.cpp`:
 

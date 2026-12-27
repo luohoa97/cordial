@@ -20,7 +20,13 @@ fn main() -> ExitCode {
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--stop" => opts.test_stop = true,
-            "--id" => opts.manifest_id = args.next(),
+            "--id" => {
+                opts.manifest_id = args.next();
+                if opts.manifest_id.is_none() {
+                    eprintln!("check_runtime: --id needs a runtime id");
+                    return ExitCode::from(2);
+                }
+            }
             other => {
                 eprintln!("check_runtime: unknown argument {other}");
                 return ExitCode::from(2);

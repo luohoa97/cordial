@@ -82,11 +82,10 @@ impl EventQueue {
 
     /// Like [`pop`](Self::pop), waiting up to `timeout` for something to send.
     pub fn pop_timeout(&self, timeout: Duration) -> Option<Event> {
-        let mut inner = self.lock();
-        if inner.queue.is_empty() && inner.dropped == 0 {
-            inner = self.ready.wait_timeout(inner, timeout).unwrap_or_else(|e| e.into_inner()).0;
-        }
-        Self::take(&mut inner)
+        // `while`, since a condition variable may wake with nothing to send.
+        let nothing = |inner: &mut Inner| inner.queue.is_empty() && inner.dropped == 0;
+        let waited = self.ready.wait_timeout_while(self.lock(), timeout, nothing);
+        Self::take(&mut waited.unwrap_or_else(|e| e.into_inner()).0)
     }
 
     /// A number for an event that bypasses the queue (`bye`, sent straight to a
@@ -124,6 +123,23 @@ impl EventQueue {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn a_wake_up_with_nothing_to_send_does_not_end_the_wait() {
+        let q = Arc::new(EventQueue::new());
+        let producer = {
+            let q = q.clone();
+            std::thread::spawn(move || {
+                for _ in 0..5 {
+                    std::thread::sleep(Duration::from_millis(20));
+                    q.ready.notify_one();
+                }
+                q.push("late", json!({}));
+            })
+        };
+        assert_eq!(q.pop_timeout(Duration::from_secs(30)).expect("the event").ev, "late");
+        producer.join().unwrap();
+    }
 
     #[test]
     fn events_leave_in_order_with_a_gapless_counter() {
