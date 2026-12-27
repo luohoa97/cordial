@@ -287,12 +287,10 @@ fn build_runtime_group(
         let config = config.clone();
         Rc::new(move || {
             let places = vr::Places::of_this_machine();
-            let readiness = vr::Readiness::gather_in(
-                config.borrow().vr_openxr_runtime.as_deref(),
-                &places,
-                None,
-                vr::wivrn_server_running,
-            );
+            let readiness =
+                vr::Readiness::gather_in(config.borrow().vr_openxr_runtime.as_deref(), &places, None, || {
+                    places.wivrn_running()
+                });
             combo.set_subtitle(match &readiness.runtime {
                 vr::Chosen::Missing(why) => why,
                 _ => "",
