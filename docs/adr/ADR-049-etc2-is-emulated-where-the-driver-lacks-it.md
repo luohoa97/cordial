@@ -153,6 +153,32 @@ the 2026-12-19 stutter measurements found the CPU path stutters more. On a
 2 to 4 GB AMD card, `CORDIAL_NO_GPU_ETC2=1` selects the BC path. Whether that
 is the better trade on such a card has not been measured.
 
+## A card that runs out of video memory gets BC from then on (2026-12-26, issue #535)
+
+Where Cordial converts the textures, it now sees the engine's
+`vkAllocateMemory` and hands its answer on unchanged. A refusal for video memory
+(`VK_ERROR_OUT_OF_DEVICE_MEMORY` on a type in the largest device-local heap, so
+neither system memory nor the 256 MiB BAR window) is said once in the log. Where
+BC would change anything, so the driver has it and the device is not on it
+already, the card's `vendor:device` is written to
+`$XDG_DATA_HOME/cordial/video-memory-ran-out`, and from the next start that card
+is given BC whatever its size. Deleting the file forgets, and
+`CORDIAL_NO_ETC_BC=1` overrides it. Nothing expires it: a card that ran out once
+is likely to again, and a timer would be guessing at when it will not. One card
+is held, so two cards that both run out in turn overwrite each other.
+
+**Nothing is freed and tried again.** The only memory Cordial could give up is
+its spare staging chunks, at most 64 MiB, and staging prefers host-cached memory
+that is not device-local (`select_staging_memory_type`). On an RX 6800 XT it is
+in the system heap, so freeing it returns no video memory, and NVIDIA offers the
+same kind of type (`INFERRED`). It could have helped an integrated GPU, where
+both share one heap, which is not the case this is for.
+
+No card has run out under this code. In a signed-out client on an RX 6800 XT
+with `CORDIAL_NO_GPU_ETC2=1` and one allocation refused on purpose (the 40th of
+video memory, 2026-12-27), Roblox stopped with `RBXCRASH: OutOfMemoryGraphics`;
+the card was already written by then, and the next start used BC.
+
 ## Failure behaviour
 
 If the engine was told ETC2 works and the state to serve it is missing, Cordial
