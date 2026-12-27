@@ -154,6 +154,35 @@ the 2026-12-19 stutter measurements found the CPU path stutters more. On a
 2 to 4 GB AMD card, `CORDIAL_NO_GPU_ETC2=1` selects the BC path. Whether that
 is the better trade on such a card has not been measured.
 
+## The decoder paints from a palette (2026-12-27, issue #531)
+
+Each colour block's four or eight colours are clamped once and then looked up
+per texel, and planar blocks are stepped in four `i16` lanes the compiler can
+vectorise. No intrinsics. The idea of the palette is from mocktail's pull
+request 255; its speed was not compared with this one. EAC was left alone: a
+palette there measured no gain.
+
+`decode_region`, one thread of a Ryzen 5 7600, x86-64 baseline build as the
+packages ship, on 8 to 9 Mtexels from that Phantom Forces cache, median
+of 24 alternating rounds, ns a texel:
+
+| | Before | After |
+|---|---|---|
+| RGB8 | 4.29 | 1.87 |
+| RGBA8 | 4.54 | 2.87 |
+| RGB8A1, random blocks | 8.18 | 1.96 |
+
+`transcode_region`, the BC path, gains only about 1.2 times, because the encoder
+is most of its cost. A `target-cpu=native` build gains about the same, so the
+11.5 and 3.7 ns quoted above are now lower. The output is unchanged: the same
+bytes as the old decoder on all 7,805 textures of that cache (decoded and
+re-encoded), on 20 million random blocks in each of the seven formats and on
+every value of the four header bytes of an RGB8 and RGB8A1 block. NVIDIA, which
+is what this path is for, was not measured, and no stutter was measured.
+
+Those RGB textures are 12% individual, 39% differential, 13% T, 6% H and 30%
+planar blocks, so no mode is rare enough to leave slow.
+
 ## A card that runs out of video memory gets BC from then on (2026-12-26, issue #535)
 
 Where Cordial converts the textures, it now sees the engine's
