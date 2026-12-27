@@ -1506,6 +1506,11 @@ fn device_identity(physical_device: *mut c_void) -> Option<DeviceIdentity> {
     Some(identity)
 }
 
+/// `vendorID:deviceID`, for what is remembered about one card (ADR-049).
+pub(super) fn card_id(physical_device: *mut c_void) -> Option<String> {
+    device_identity(physical_device).map(|id| format!("{:04x}:{:04x}", id.vendor_id, id.device_id))
+}
+
 /// Whether this physical device is one the NVIDIA behaviours apply to.
 fn is_nvidia_device(physical_device: *mut c_void) -> bool {
     device_identity(physical_device).is_some_and(|id| id.gate.nvidia())
