@@ -120,8 +120,8 @@ measured with a frame-time trace; the call is a once-in-two-minutes event.
   the cache was written is sent at its older value, as at launch.
 - **Nothing is applied for the engine's first fetch (about 2 to 4 s).** The
   reloader logs no line for it, and measured values held through it.
-- **No cap above 240.** A contributor reports the engine stops there. This
-  project could not check.
+- **No cap above 240 through this flag.** The engine stops there. Higher limits
+  go another way ([ADR-095](ADR-095-limits-above-240-go-through-robloxs-own-setting.md)).
 - **On the 60 Hz headless output a cap above 60 measured worse than none**: 90
   presented about 31 a second, against 57 to 60 with nothing set. Earlier
   measurements of 240 and 9999 gave about 36. Users on fast monitors report the

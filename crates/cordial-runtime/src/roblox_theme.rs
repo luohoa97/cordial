@@ -67,7 +67,7 @@ fn with_system_mode(app_storage: &str, seen: &mut BTreeSet<String>, dark: bool) 
 
 /// A new version of `path`, with its mode, to rename over it. Synced, because a rename
 /// can reach the disk before the bytes do and a power cut would leave an empty file.
-fn write_beside(path: &Path, text: &str) -> io::Result<PathBuf> {
+pub(crate) fn write_beside(path: &Path, text: &str) -> io::Result<PathBuf> {
     let new = path.with_extension("cordial-new");
     let mut file = File::create(&new)?;
     if let Ok(old) = path.metadata() {
