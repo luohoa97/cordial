@@ -180,9 +180,11 @@ None of these is measured on this project's hardware, which is why Balanced, whi
 
 ## Raise the frame rate
 
-**Settings → General → Graphics → Frame rate** sets how many frames a second Roblox aims for, from 30 to 240. **Automatic**, the default, follows your monitor's rate above 60 Hz, unless a plugin such as FPS Flex sets a cap. A running game picks a change up within a few seconds. Going back to **Automatic** on a 60 Hz display takes up to two minutes, until Roblox next refreshes its own settings.
+**Settings → General → Graphics → Frame rate** sets how many frames a second Roblox aims for, from 30 to 480. **Automatic**, the default, follows your monitor's rate above 60 Hz, unless a plugin such as FPS Flex sets a cap. A running game picks a change up within a few seconds, except to a limit above 240, which applies at the next launch. Going back to **Automatic** on a 60 Hz display takes up to two minutes, until Roblox next refreshes its own settings.
 
 The row saves `DFIntTaskSchedulerTargetFps` in this profile's flags, so it and the FastFlags editor always show the same number, and any other whole number can be typed there. A value of `30` held 30.0 presents a second with input flowing, against 59.9 with nothing set, on a 60 Hz output (measured 2026-12-21, signed out). Roblox's macOS client ignores it, so the row is greyed out for Cordial (rosemary) ([ADR-071](/adr/ADR-071-settings-apply-to-the-runtime-through-one-path)). A saved `CORDIAL_FRAME_RATE_LIMIT` or old `frame_rate_limit` setting is ignored.
+
+Roblox ignores anything above 240 in that flag, so for a higher limit, up to 1000, Cordial sets Roblox's own frame rate setting at launch instead. Tried signed out only: 360 gave 356 frames a second and 1000 about 780. Automatic stops at 240 on a faster monitor, so pick a number there. Why: [ADR-095](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-095-limits-above-240-go-through-robloxs-own-setting.md).
 
 Roblox's Android client may not show a Max Frame Rate setting in its own menu: it was missing on 2.749.0.1427 on a 180 Hz desktop (one report, 2026-12-23).
 
@@ -190,7 +192,7 @@ Drawing being pinned to your display's refresh is a separate lever: **Settings �
 
 <Warning>
 
-On a 60 Hz display, do not set a target above 60. On a 60 Hz output a cap of 90 presented about 31 frames a second and 240 about 36, against 57 to 60 with nothing set. That is one headless environment, and on a fast monitor the opposite holds: on a 240 Hz output with an NVIDIA GPU, `DFIntTaskSchedulerTargetFps=240` presented 216-232 frames a second against a flat 59.9 with the engine's own target (measured 2026-10-03). A contributor on a 180 Hz monitor reported on 0.34.0 with Roblox 2.741.0.1061 that the engine held exactly 240 for any `DFIntTaskSchedulerTargetFps` up to 99999999, with a 4.2 ms median frame time, and from disassembly that the target is read as `min(value, 240)` (2.742.0.1059 has the same sequence) ([#101](https://github.com/luohoa97/cordial/issues/101)). That is one person's report and nobody here has reproduced it, so treat a target above 240 as doing nothing until it is measured.
+On a 60 Hz display, do not set a target above 60. On a 60 Hz output a cap of 90 presented about 31 frames a second and 240 about 36, against 57 to 60 with nothing set. That is one headless environment, and on a fast monitor the opposite holds: on a 240 Hz output with an NVIDIA GPU, `DFIntTaskSchedulerTargetFps=240` presented 216-232 frames a second against a flat 59.9 with the engine's own target (measured 2026-10-03).
 
 </Warning>
 
