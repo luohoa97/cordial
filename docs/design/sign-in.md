@@ -1183,3 +1183,36 @@ absent one. Both collections on the machine this was written on are unlocked,
 and locking one to find out would have locked the owner's real keyring. What is
 measured is that the `Locked` read returns without a prompt, and that every
 downstream consequence of it saying "locked" degrades rather than fails.
+
+---
+
+## 11. Implemented: device integrity is answered "unsupported"
+
+The app's Lua can ask its host, over the message bus, whether device integrity
+is available and for an integrity token. Cordial has no Play Integrity and says
+so at once (`crates/cordial-runtime/src/device_integrity.rs`): support `false`,
+and an empty token with the result `TOKEN_PROVIDER_UNINITIALIZED`. No token is
+made up and support is never claimed. Answering these requests this way is
+[Nightcap](https://github.com/CoderDayton/nightcap)'s idea (Apache-2.0), taken
+without its code.
+
+**[verified: cordial, live run]** Build 2.749.0.1427's `JNIAccountProtocol`
+getters give protocol `Account`, methods `deviceIntegrityAvailable` and
+`getIntegrityToken`, and keys `support`, `token` and `result`. Cordial reads all
+six at every launch; if one is missing it binds nothing and logs a warning. The
+result name is the one that is not a getter's answer: it is a string in the
+APK's dex.
+
+**[verified: cordial, temporary probe]** A request sent with
+`MessageBus.makeRequestRaw` from inside the client got each answer, and got no
+reply at all with the two handlers left unbound.
+
+**Not observed:** the app itself asking. Signed out, nothing arrived at Landing
+or on opening Sign In.
+
+**[inferred]** That the app's own requests reach these handlers as the probe's
+did, and that unanswered, a sign-in challenge waits out
+`FIntDeviceIntegrityNativeTimeoutMilliseconds` and loops. The second is
+Nightcap's report and has not been seen on Cordial, since it takes an account.
+This is also a different thing from the press-and-hold check, which is a web
+page.

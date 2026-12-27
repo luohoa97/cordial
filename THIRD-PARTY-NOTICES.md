@@ -122,7 +122,8 @@ is derived from mocktail's `webview_helper_policy.cc`;
 `roblox_permissions_bridge.cc`; and the performance tables in
 `crates/cordial-shell/src/shell_config.rs` are adapted from its own. `native/quote_interface.cpp` adapts the "no keystore" reply to
 `NativeQuoteInterface.requestResponse` from Nightcap (a Mocktail fork,
-Apache-2.0), without its code. Those are
+Apache-2.0), without its code, and `crates/cordial-runtime/src/device_integrity.rs`
+does the same with its "unsupported" reply to the device-integrity requests. Those are
 adaptations of Apache-2.0 work and are named as such in each file.
 
 **Read, and the reason several things here are right rather than guessed.**
