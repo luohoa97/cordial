@@ -146,18 +146,18 @@ export class Discord {
    * an issue should tidy the thread away, not seal it.
    */
   /**
-   * The thread for issue or PR `number`, found by its name.
+   * The thread for issue `number`, found by its name.
    *
    * **Why by name and not by a marker.** Every thread the bridge opens is named
    * `#<number> <title>`, and for issues the pairing is also written into the
    * issue body as a hidden comment -- free to read, because GitHub's webhook
    * payload already carries the body, though `isIssueThread` checks it before
-   * it is used. A pull request the bridge did not create
-   * has no such marker, and putting one there would mean editing a
-   * contributor's description: visible in their edit history, for a machine's
-   * bookkeeping. Searching Discord costs a request and touches nobody's PR.
+   * it is used. An issue opened on GitHub
+   * has no such marker, and putting one there would mean editing somebody's
+   * text: visible in their edit history, for a machine's bookkeeping.
+   * Searching Discord costs a request and touches nobody's issue.
    *
-   * Active threads first, then the archived page, because a closed PR's thread
+   * Active threads first, then the archived page, because a closed issue's thread
    * is archived and a later comment on it still has to land somewhere.
    */
   async findThreadByNumber(channelId: string, number: number): Promise<string | null> {
