@@ -59,9 +59,9 @@ each is met:
 - **The signing block is verified, not merely present.** Parsing the block and
   reading a certificate out of it proves nothing on its own: an attacker
   supplying the archive also supplies the block. The signature over the signed
-  data must be checked with the signer's key, and the content digest recomputed
-  over the archive and compared. A verifier that skips either step is a
-  decoration.
+  data must be checked with the signer's key, that key must be the one in the
+  certificate, and the content digest recomputed over the archive and compared.
+  A verifier that skips any of these is a decoration.
 - **The certificate is pinned by digest**, and the pinned values live in a file
   a person can read and audit rather than a constant nobody looks at.
 - **A v1-only archive is refused.** v1 signatures cover entries rather than the
