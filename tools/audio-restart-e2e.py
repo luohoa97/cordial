@@ -8,6 +8,8 @@ against it, stops all three, starts them again, twice over in one process, and
 watches the count of frames (AAudio), drained buffers (OpenSL ES) or filled
 buffers (the OpenSL ES recorder, on a null source) move. The devices are made
 some time after the servers, as real ones are, which WirePlumber enumerates.
+AAudio's count must never stop for a second, server or no server: Roblox's FMOD
+closes a stream that does, and stays silent if it cannot open another at once.
 
     clang++ -std=c++17 -DCORDIAL_HAVE_PIPEWIRE=1 -DCORDIAL_HAVE_PULSE=1 \\
         -I/usr/include/pipewire-0.3 -I/usr/include/spa-0.2 native/opensles.cpp \\
@@ -20,6 +22,7 @@ some time after the servers, as real ones are, which WirePlumber enumerates.
 The pulse case is against pipewire-pulse, not the PulseAudio daemon.
 """
 
+import array
 import json
 import os
 import shutil
@@ -96,6 +99,21 @@ class Server:
         except ValueError:
             return []
 
+    def heard(self):
+        """Whether what reaches the null sink is more than silence."""
+        raw = f"{self.root}/heard.raw"
+        rec = subprocess.Popen(
+            ["pw-record", "--raw", "--target", SINK, "-P", "{ stream.capture.sink=true }",
+             "--format", "s16", "--rate", "48000", "--channels", "2", raw],
+            env=self.env, stdout=self.log, stderr=self.log)
+        time.sleep(1.5)
+        rec.terminate()
+        rec.wait(5)
+        with open(raw, "rb") as f:
+            data = f.read()
+        samples = array.array("h", data[:len(data) // 2 * 2])
+        return sum(abs(s) > 30 for s in samples) > 24000
+
     def linked(self, prefix):
         """Whether a stream of ours is linked to a null device, either way round."""
         dump = self.nodes()
@@ -137,6 +155,14 @@ class Probe:
         time.sleep(over)
         return (self.ticks[-1] if self.ticks else 0) - before
 
+    def longest_stop(self):
+        """Seconds, in steps of the probe's half-second TICK."""
+        longest = run = 0
+        for a, b in zip(self.ticks, self.ticks[1:]):
+            run = run + 1 if a == b else 0
+            longest = max(longest, run)
+        return longest / 2
+
     def cpu_seconds(self):
         with open(f"/proc/{self.proc.pid}/stat") as f:
             fields = f.read().rsplit(")", 1)[1].split()
@@ -157,7 +183,7 @@ class Probe:
 def one_run(server, probe_path, cmd, host, prefix, comes_back):
     """Returns (passed, summary)."""
     server.start()
-    probe = Probe(server, probe_path, cmd, host, 30 if comes_back else 12)
+    probe = Probe(server, probe_path, cmd, host, 36 if comes_back else 14)
     try:
         # The recorder sits realised but idle for three seconds first.
         end = time.time() + 10
@@ -169,13 +195,20 @@ def one_run(server, probe_path, cmd, host, prefix, comes_back):
             return False, "never played:\n" + "\n".join(probe.lines + probe.errors)
         ok = server.linked(prefix)
         summary = f"before: +{before} linked={ok}"
+        aaudio = cmd == "aaudio-play"
+        if cmd != "record":
+            heard = server.heard()
+            ok = ok and heard
+            summary += f" heard={heard}"
         for _ in range(2 if comes_back else 1):
             server.stop()
             time.sleep(1)
             cpu, logged = probe.cpu_seconds(), len(probe.errors)
             during = probe.advanced(4)
             cpu, logged = probe.cpu_seconds() - cpu, len(probe.errors) - logged
-            ok = ok and during == 0 and cpu < 0.5 and logged < 20
+            pace = during / 4 / (before / 1.5)
+            ok = ok and (0.8 < pace < 1.2 if aaudio else during == 0)
+            ok = ok and cpu < 0.5 and logged < 20
             summary += f"; down: +{during}, {cpu:.2f} s CPU, {logged} log line(s) in 4.6 s"
             if not comes_back:
                 break
@@ -185,7 +218,14 @@ def one_run(server, probe_path, cmd, host, prefix, comes_back):
             linked = server.linked(prefix)
             ok = ok and after > before / 2 and linked
             summary += f"; restarted: +{after} linked={linked}"
+            if cmd != "record":
+                heard = server.heard()
+                ok = ok and heard
+                summary += f" heard={heard}"
         code = probe.finish(30)
+        if aaudio:
+            ok = ok and probe.longest_stop() < 1
+            summary += f"; longest stop {probe.longest_stop()} s"
         # 1 is a probe that judged the frame rate across an outage.
         ok = ok and code in (0, 1)
         return ok, f"{summary}; {'' if comes_back else 'closed with the server down, '}exit {code}"

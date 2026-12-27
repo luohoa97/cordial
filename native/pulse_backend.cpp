@@ -157,6 +157,7 @@ private:
     static void on_stream_state(pa_stream*, void* self);
     static void on_write(pa_stream*, size_t bytes, void* self);
     static void on_retry(pa_mainloop_api*, pa_time_event*, const timeval*, void* self);
+    static void on_discard(pa_mainloop_api*, pa_time_event*, const timeval*, void* self);
 
     // The first three need the mainloop locked, which its own callbacks have.
     bool connect_context();
@@ -171,6 +172,11 @@ private:
     pa_time_event* retry_ = nullptr;
     /// Mainloop thread only, and only so that an outage is logged once.
     bool lost_ = false;
+    /// From the server going away until the next one asks for audio, with the
+    /// timer that takes it meanwhile. Mainloop thread only.
+    bool away_ = false;
+    pa_time_event* discard_ = nullptr;
+    Discard nowhere_;
     /// Set once `open` has succeeded: from then on a failure is retried.
     std::atomic<bool> open_{false};
     /// Kept to connect a second time.
@@ -232,8 +238,10 @@ void PulseStream::retry_later() {
     }
     timeval when;
     gettimeofday(&when, nullptr);
-    ++when.tv_sec;
     pa_mainloop_api* api = pulse()->mainloop_get_api(loop_);
+    away_ = true;
+    if (!discard_) discard_ = api->time_new(api, &when, &PulseStream::on_discard, this);
+    ++when.tv_sec;
     retry_ = api->time_new(api, &when, &PulseStream::on_retry, this);
 }
 
@@ -244,6 +252,31 @@ void PulseStream::on_retry(pa_mainloop_api* api, pa_time_event* event, const tim
     s->retry_ = nullptr;
     s->drop_connection();
     if (!s->connect_context()) s->retry_later();
+}
+
+void PulseStream::on_discard(pa_mainloop_api* api, pa_time_event* event, const timeval*,
+                             void* self) {
+    auto* s = static_cast<PulseStream*>(self);
+    if (!s->away_) {
+        api->time_free(event);
+        s->discard_ = nullptr;
+        return;
+    }
+    if (s->running_.load(std::memory_order_relaxed) &&
+        !s->nowhere_.tick(s->rate_, s->burst_.load(std::memory_order_relaxed), s->frame_bytes_,
+                          s->fill_, s->user_)) {
+        s->running_.store(false, std::memory_order_relaxed);
+    }
+    // From now and not from when this was due, or waking from sleep would be
+    // followed by every tick missed meanwhile.
+    timeval next;
+    gettimeofday(&next, nullptr);
+    next.tv_usec += Discard::kTickMs * 1000;
+    if (next.tv_usec >= 1'000'000) {
+        ++next.tv_sec;
+        next.tv_usec -= 1'000'000;
+    }
+    api->time_restart(event, &next);
 }
 
 void PulseStream::drop_connection() {
@@ -300,6 +333,7 @@ void PulseStream::on_write(pa_stream* stream, size_t bytes, void* self) {
     auto* s = static_cast<PulseStream*>(self);
     const Pulse* pa = pulse();
     if (!pa || s->frame_bytes_ == 0) return;
+    s->away_ = false;
 
     // The server's own idea of how much it wants, which is the only truthful
     // answer to `getFramesPerBurst` -- and FMOD multiplies it by nine to size
@@ -425,12 +459,14 @@ void PulseStream::close() {
     if (loop_) pa->mainloop_stop(loop_);
     drop_connection();
     if (loop_) {
-        // Frees a pending retry with it.
+        // Frees the pending timers with it.
         pa->mainloop_free(loop_);
         loop_ = nullptr;
         retry_ = nullptr;
+        discard_ = nullptr;
     }
     lost_ = false;
+    away_ = false;
     fill_ = nullptr;
     user_ = nullptr;
 }
