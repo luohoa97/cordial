@@ -114,8 +114,7 @@ continues in the older notes they link.
 - **VR can have a low frame rate** ([Playing in VR](vr.md#what-is-broken-or-untested)). 0.37.3 turns on a fix for one
   eye's picture being higher than the other's
   ([#154](https://github.com/luohoa97/cordial/issues/154)). If you still see that, add your log there.
-- **On Cordial (rosemary), MangoHUD does not show**
-  ([#274](https://github.com/luohoa97/cordial/issues/274)). If the mouse is not held in place on sway or KDE, or
+- **On Cordial (rosemary)**, if the mouse is not held in place on sway or KDE, or
   the cursor is not centred in first person, update Rosemary to 0.5.32 on the
   Version page. Those fixes were only tried with a simulated mouse ([#413](https://github.com/luohoa97/cordial/issues/413)).
 
