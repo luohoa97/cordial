@@ -539,6 +539,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     dialog.set_title(&title);
 
     empty_once_closed(&dialog, || ());
+    offer_reload(&view, &toolbar, &dialog);
 
     if policy.privileged_bridge_allowed && webview_captcha::is_check_path(&webview_policy::loggable_path(&request.url))
     {
@@ -622,6 +623,69 @@ fn explain_a_missing_check(view: &webkit6::WebView, toolbar: &adw::ToolbarView, 
                 toolbar.set_content(Some(&page));
             }
         });
+    });
+}
+
+/// Say in its window that a page's process ended, and offer the page again.
+///
+/// Never reloaded unasked: a sign-in link may work once, and a page that always
+/// crashes would reload for ever. The view is out of the window meanwhile, so it
+/// gets no focus and no input.
+fn offer_reload(view: &webkit6::WebView, toolbar: &adw::ToolbarView, dialog: &adw::Dialog) {
+    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+    dialog.connect_closed({
+        let closed = closed.clone();
+        move |_| closed.set(true)
+    });
+    let (toolbar, dialog) = (toolbar.downgrade(), dialog.downgrade());
+    view.connect_web_process_terminated(move |view, _| {
+        // Only over the page: not in a closing window, nor over another message.
+        let Some(toolbar) =
+            toolbar.upgrade().filter(|t| !closed.get() && t.content().as_ref() == Some(view.upcast_ref()))
+        else {
+            return;
+        };
+        // The last page that arrived. `load_uri` asks for it with a GET, where
+        // `reload` might send a form again.
+        let address = view.back_forward_list().and_then(|list| list.current_item()).and_then(|item| item.uri());
+        let address = address.or_else(|| view.uri());
+
+        let reload = gtk4::Button::with_label("Reload");
+        reload.add_css_class("suggested-action");
+        reload.add_css_class("pill");
+        let close = gtk4::Button::with_label("Close");
+        close.add_css_class("pill");
+        let buttons = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        buttons.set_halign(gtk4::Align::Center);
+        buttons.append(&close);
+        buttons.append(&reload);
+        let page = adw::StatusPage::builder()
+            .icon_name("dialog-error-symbolic")
+            .title("This page stopped working")
+            .child(&buttons)
+            .build();
+
+        reload.connect_clicked({
+            let (view, toolbar) = (view.clone(), toolbar.downgrade());
+            move |_| {
+                let Some(toolbar) = toolbar.upgrade() else { return };
+                toolbar.set_content(Some(&view));
+                if let Some(address) = &address {
+                    view.load_uri(address);
+                }
+                view.grab_focus();
+            }
+        });
+        close.connect_clicked({
+            let dialog = dialog.clone();
+            move |_| {
+                if let Some(dialog) = dialog.upgrade() {
+                    dialog.close();
+                }
+            }
+        });
+        toolbar.set_content(Some(&page));
+        reload.grab_focus();
     });
 }
 
@@ -1845,6 +1909,8 @@ fn create_popup_view(
     dialog.set_child(Some(&toolbar));
     dialog.set_content_width(900);
     dialog.set_content_height(700);
+
+    offer_reload(&view, &toolbar, &dialog);
 
     // WebKit never drops the reference its `create` signal returns
     // (`webkitWebViewCreateNewPage`, 2.54), so the view would outlive the
