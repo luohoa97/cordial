@@ -1660,23 +1660,48 @@ fn finish_window_report() {
     );
 }
 
+/// Refuse `decision` and say so. The path too, which tells `about:srcdoc` from
+/// `about:blank#...`; `loggable_path` drops query and fragment. Of a `data:`
+/// address only the scheme, the rest being the document.
+fn refuse(decision: &webkit6::PolicyDecision, what: &str, uri: &str) {
+    let verdict = webview_policy::evaluate(uri);
+    let path = if verdict.scheme == "data" { "(its content)".into() } else { webview_policy::loggable_path(uri) };
+    report(|r| r.blocked += 1);
+    tracing::warn!(
+        target: "webview",
+        "blocked {what} to scheme {} host {} path {path}",
+        verdict.scheme,
+        verdict.host,
+    );
+    decision.ignore();
+}
+
 /// Approve or refuse a navigation or new-window request against
 /// [`webview_policy::evaluate`], on every view, popups included.
 /// `NewWindowAction` is checked here too so that a refused popup logs. `INFERRED`,
 /// from WebKit's documentation: an unanswered decision defaults to `use`.
+///
+/// A navigation does not say which frame it is for, and its response does. So the
+/// addresses only a frame may have pass the first and are refused at the second
+/// when they turn out to be the page itself. Nothing has been fetched by then:
+/// they hold their own content.
 fn install_navigation_policy(view: &webkit6::WebView) {
     view.connect_decide_policy(|_, decision, kind| {
-        // `Response` decisions are logged only under the nav probe: a join
-        // that reads a launcher URL's response would otherwise leave no trace.
-        if nav_probe_enabled() && kind == webkit6::PolicyDecisionType::Response {
-            if let Some(resp) = decision.downcast_ref::<webkit6::ResponsePolicyDecision>() {
-                let uri = resp.response().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+        if let Some(resp) = decision.downcast_ref::<webkit6::ResponsePolicyDecision>() {
+            let uri = resp.response().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+            // Logged only under the nav probe: a join that reads a launcher
+            // URL's response would otherwise leave no trace.
+            if nav_probe_enabled() {
                 let status = resp.response().map(|r| r.status_code());
                 tracing::info!(
                     target: "webview",
                     "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy Response \
                      uri={uri} status={status:?}"
                 );
+            }
+            if resp.is_main_frame_main_resource() && webview_policy::allowed_in_a_frame(&uri) {
+                refuse(decision, "showing as the page itself", &uri);
+                return true;
             }
             return false;
         }
@@ -1693,8 +1718,8 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             .and_then(|r| r.uri())
             .map(|u| u.to_string())
             .unwrap_or_default();
-        let verdict = webview_policy::evaluate(&uri);
-        if verdict.allowed {
+        let new_window = kind == webkit6::PolicyDecisionType::NewWindowAction;
+        if webview_policy::evaluate(&uri).allowed || (!new_window && webview_policy::allowed_in_a_frame(&uri)) {
             // Allowed navigations are logged only under the nav probe, being
             // mostly noise; refusals below are always logged.
             if nav_probe_enabled() {
@@ -1706,22 +1731,7 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             }
             decision.use_();
         } else {
-            let what = if kind == webkit6::PolicyDecisionType::NewWindowAction {
-                "opening a new window"
-            } else {
-                "navigation"
-            };
-            // The path too, which tells `about:srcdoc` from `about:blank#...`.
-            // `loggable_path` drops query and fragment.
-            report(|r| r.blocked += 1);
-            tracing::warn!(
-                target: "webview",
-                "blocked {what} to scheme {} host {} path {}",
-                verdict.scheme,
-                verdict.host,
-                webview_policy::loggable_path(&uri)
-            );
-            decision.ignore();
+            refuse(decision, if new_window { "opening a new window" } else { "navigation" }, &uri);
         }
         true
     });

@@ -770,6 +770,21 @@ openings were displayed and never completed; after, the check completed
 (`captchav2`) on two accounts, one opening each. Not repeated with the change
 reverted. The refusal line now prints the path.
 
+Since 2026-12-25 a frame may also show `blob:` and `data:` addresses, which a
+page builds out of bytes it already has. Measured on WebKitGTK 2.54.6 with a page
+of seven kinds of frame: Cordial's window now loads the same ones as plain
+WebKitGTK, where it used to refuse these two. The page itself still may not go to
+either. A navigation does not say which frame it is for, so that refusal happens
+at its response. Frames on another port than 443 stay refused, because allowing
+those would let the page's own request go out before it could be judged. Signed
+out, `/login` was not seen to use a refused frame, so no page is known to need
+this.
+
+No frame is given the bridge object. One of the page's own origin, its `blob:`
+and `srcdoc` frames included, can still call the page's through `top`, as in any
+browser; a `data:` frame or another origin's cannot, and
+`web_bridge_answers_the_page_and_no_frame_inside_it` checks that.
+
 ## 14. Reading a security check in the log
 
 Every web window prints a `session:` line when it opens, a `press` line for each

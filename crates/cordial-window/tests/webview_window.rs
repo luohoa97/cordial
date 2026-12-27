@@ -321,23 +321,44 @@ fn web_bridge_answers_the_page_and_no_frame_inside_it() {
                 sent += " " + handler;
               } catch (_) {}
             }
+            // By the page's own two ways in. A frame of the page's origin is the
+            // page to a browser, so only the others try the object above them.
+            const command = '{"from":"${name}"}';
+            const detail = JSON.stringify(["executeRoblox", command]);
+            document.dispatchEvent(new CustomEvent("cordial-bridge", { cancelable: true, detail }));
+            if (origin === "null") {
+              try { top.__globalRobloxAndroidBridge__.executeRoblox(command); sent += " top"; } catch (_) {}
+            }
             const has = [typeof window.webkit, typeof window.__globalRobloxAndroidBridge__];
-            parent.postMessage("${name}: " + has + sent, "*");
+            top.postMessage("${name}: " + has + sent, "*");
           <\/script>`;
-          for (const [name, sandbox] of [["same origin"], ["other origin", "allow-scripts"]]) {
+          const blob = (text) => URL.createObjectURL(new Blob([text], { type: "text/html" }));
+          // A frame of another origin, with a blob: frame of its own.
+          const theirs = `<script>
+            const frame = document.createElement("iframe");
+            const text = ${JSON.stringify(inside("their blob")).replaceAll("</", "<\\/")};
+            frame.src = URL.createObjectURL(new Blob([text], { type: "text/html" }));
+            document.documentElement.append(frame);
+          <\/script>`;
+          for (const [attribute, value, sandbox] of [
+            ["srcdoc", inside("same origin")],
+            ["srcdoc", inside("other origin"), "allow-scripts"],
+            ["srcdoc", theirs, "allow-scripts"],
+            ["src", blob(inside("blob"))],
+            ["src", "data:text/html," + encodeURIComponent(inside("data"))],
+          ]) {
             const frame = document.createElement("iframe");
             if (sandbox) frame.sandbox = sandbox;
-            frame.srcdoc = inside(name);
+            frame[attribute] = value;
             document.body.append(frame);
           }
         </script>"#,
         Some("https://www.roblox.com/"),
     );
-    run(10, || ask(&page, "String(told.length)") == "2");
-    assert_eq!(
-        ask(&page, "told.sort().join('; ')"),
-        "other origin: undefined,undefined; same origin: undefined,undefined"
-    );
+    run(10, || ask(&page, "String(told.length)") == "5");
+    let none =
+        ["blob", "data", "other origin", "same origin", "their blob"].map(|f| format!("{f}: undefined,undefined"));
+    assert_eq!(ask(&page, "told.sort().join('; ')"), none.join("; "));
 
     // Sent last, so that whatever a frame got through is already in the list.
     let call = r#"window.__globalRobloxAndroidBridge__.executeRoblox('{"from":"the page"}'); 'sent'"#;
@@ -548,4 +569,47 @@ fn web_windows_keep_cookies_for_the_next_run_but_not_the_login() {
     drop(jar);
     close_and_expect_freed(dialog, "a window signed in by itself");
     assert_eq!(visit(&window, Some("fake-login"), READ), "");
+}
+
+/// Pages put what they build themselves into frames, by `blob:` and `data:`
+/// address among others. The page itself may not go to one: there would be no
+/// host to show for it.
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn web_frames_may_show_what_a_page_built_and_the_page_itself_may_not() {
+    adw::init().unwrap();
+    gtk4::Settings::default().expect("settings").set_gtk_enable_animations(false);
+    let window = gtk4::Window::new();
+    window.set_default_size(1280, 720);
+    window.present();
+    let request = cordial_window::webview::WindowRequest { url: "about:blank".into(), ..Default::default() };
+    let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows about:blank");
+    let page = page_in(&dialog);
+    page.load_html(
+        r#"<body><script>
+          const told = [];
+          addEventListener("message", (e) => told.push(e.data));
+          const inside = (name) => `<script>top.postMessage("${name}", "*")<\/script>`;
+          const blob = (text) => URL.createObjectURL(new Blob([text], { type: "text/html" }));
+          const frame = (set) => { const f = document.createElement("iframe"); set(f); document.body.append(f); };
+          frame((f) => (f.srcdoc = inside("srcdoc")));
+          frame((f) => (f.src = blob(inside("blob"))));
+          frame((f) => (f.src = "data:text/html," + encodeURIComponent(inside("data"))));
+        </script>"#,
+        Some("https://www.roblox.com/"),
+    );
+    run(10, || ask(&page, "String(told.length)") == "3");
+    assert_eq!(ask(&page, "told.sort().join()"), "blob,data,srcdoc");
+
+    for go in [
+        "location.href = blob('<p>moved'); ''",
+        "location.href = 'data:text/html,<p>moved'; ''",
+        // A frame may ask for the page around it to go somewhere too.
+        "frame((f) => (f.srcdoc = `<script>top.location = '${blob('<p>moved')}'<\\/script>`)); ''",
+    ] {
+        ask(&page, go);
+        run(2, || page.uri().is_some_and(|uri| !uri.starts_with("https:")));
+        assert_eq!(page.uri().as_deref(), Some("https://www.roblox.com/"), "after {go}");
+        assert_eq!(ask(&page, "String(told.length)"), "3", "the page was replaced after {go}");
+    }
 }
