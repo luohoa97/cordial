@@ -43,6 +43,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Audio | Works | Sound in an experience, from real play |
 | Voice chat | Works | In a real game, on 0.15.0 |
 | Feral GameMode | Works | Registered while the client runs |
+| Screen stays on in a game | Wayland only | Released on the home page and when minimised. Not yet tried in a joined game ([ADR-091](/adr/ADR-091-the-screen-is-held-by-the-wayland-idle-inhibitor)) |
 | Asset overlays | Works | Custom textures, sounds and fonts; non-destructive, remove the file and the original returns ([asset-overrides](/asset-overrides)) |
 | Launching from the shell | Works | Finds a build, or explains how to get one |
 
@@ -114,8 +115,7 @@ continues in the older notes they link.
 - **VR can have a low frame rate** ([Playing in VR](/vr#what-is-broken-or-untested)). 0.37.3 turns on a fix for one
   eye's picture being higher than the other's
   ([#154](https://github.com/luohoa97/cordial/issues/154)). If you still see that, add your log there.
-- **On Cordial (rosemary), MangoHUD does not show**
-  ([#274](https://github.com/luohoa97/cordial/issues/274)). If the mouse is not held in place on sway or KDE, or
+- **On Cordial (rosemary)**, if the mouse is not held in place on sway or KDE, or
   the cursor is not centred in first person, update Rosemary to 0.5.32 on the
   Version page. Those fixes were only tried with a simulated mouse ([#413](https://github.com/luohoa97/cordial/issues/413)).
 
