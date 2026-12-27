@@ -138,6 +138,11 @@ pub fn uses_x11(cordial_x11_set: bool, wayland_display_set: bool) -> bool {
 pub fn machine(inputs: &Inputs) -> Vec<Check> {
     let env = Env::from_process();
     let mut out = vec![build_origin(&crate::version::origin()), root(), session(&env)];
+    #[cfg(target_arch = "x86_64")]
+    out.push(processor(
+        is_x86_feature_detected!("sse4.1") && is_x86_feature_detected!("ssse3"),
+        is_x86_feature_detected!("sse4.2") && is_x86_feature_detected!("popcnt"),
+    ));
     out.extend(gpu(&env, inputs));
     out.push(audio(&env));
     let bus = session_bus();
@@ -268,6 +273,26 @@ pub fn root() -> Check {
         )
     } else {
         check(Level::Ok, "running as an ordinary user", "")
+    }
+}
+
+/// Whether Roblox's instructions run here (#174). `starts` is SSE4.1 and SSSE3,
+/// without which `cordial-run`'s `old_cpu` refuses to start it, and `native`
+/// SSE4.2 and POPCNT, which it emulates.
+#[cfg(any(target_arch = "x86_64", test))]
+pub fn processor(starts: bool, native: bool) -> Check {
+    match (starts, native) {
+        (false, _) => check(
+            Level::Fail,
+            "this processor is too old for Roblox, which needs at least SSE4.1",
+            "No setting changes that. Roblox needs a newer computer.",
+        ),
+        (true, false) => check(
+            Level::Warn,
+            "this processor has no SSE4.2 or POPCNT, so Cordial emulates them",
+            "Roblox should start, and be slower than the processor alone would make it.",
+        ),
+        (true, true) => check(Level::Ok, "the processor has the instructions Roblox uses", ""),
     }
 }
 
@@ -1081,6 +1106,16 @@ pub fn vr(readiness: &crate::vr::Readiness, runtime_chosen: bool) -> Vec<Check> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_processor_is_named_and_only_one_that_cannot_start_roblox_fails() {
+        assert_eq!(processor(true, true).level, Level::Ok);
+        // A Core 2 Quad Q8400: SSE4.1, but neither of the other two.
+        let emulated = processor(true, false);
+        assert_eq!(emulated.level, Level::Warn);
+        assert!(emulated.what.contains("POPCNT"));
+        assert_eq!(processor(false, false).level, Level::Fail);
+    }
 
     fn wayland_env() -> Env {
         Env {
