@@ -10,7 +10,8 @@ const EVERY: Duration = Duration::from_secs(60);
 
 pub struct History {
     profile_dir: PathBuf,
-    /// The game, and up to when the time in it has been saved.
+    /// The game, with the seconds that could not be saved yet, and up to when the
+    /// time in it has been counted.
     session: Option<(Played, Instant)>,
 }
 
@@ -45,9 +46,11 @@ impl History {
         let Some((game, counted)) = &mut self.session else { return };
         let seconds = counted.elapsed().as_secs();
         *counted += Duration::from_secs(seconds);
+        game.seconds += seconds;
         let last_played = std::time::UNIX_EPOCH.elapsed().map_or(0, |since| since.as_secs());
-        if let Err(e) = play_history::add(&self.profile_dir, Played { seconds, last_played, ..game.clone() }) {
-            tracing::warn!(target: "game", "could not save the play history: {e}");
+        match play_history::add(&self.profile_dir, Played { last_played, ..game.clone() }) {
+            Ok(()) => game.seconds = 0,
+            Err(e) => tracing::warn!(target: "game", "could not save the play history: {e}"),
         }
     }
 }
@@ -55,6 +58,20 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_that_could_not_be_saved_is_saved_later() {
+        let dir = std::env::temp_dir().join(format!("cordial-rosemary-history-late-{}", std::process::id()));
+        let mut history = History::new(dir.clone());
+        history.joined(99, 1818);
+        history.session.as_mut().unwrap().1 -= Duration::from_secs(61);
+        history.tick();
+        std::fs::create_dir_all(&dir).unwrap();
+        history.end();
+        let games = play_history::load(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(games.iter().map(|game| game.seconds).collect::<Vec<_>>(), [61]);
+    }
 
     #[test]
     fn a_teleport_stays_one_session_and_time_is_counted_once() {

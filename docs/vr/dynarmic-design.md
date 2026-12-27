@@ -907,7 +907,7 @@ Hand-written:
 **The OpenXR layout gate** (`guest_xr::tests::layout_gate`, over the
 generated `guest_xr_probe.c` and the vendored `third_party/openxr/include`
 1.1.47 headers): every struct `openxr.h` and `openxr_platform.h` declare with
-`XR_USE_PLATFORM_ANDROID` and `XR_USE_GRAPHICS_API_VULKAN` -- 499 types, 3,575
+`XR_USE_PLATFORM_ANDROID` and `XR_USE_GRAPHICS_API_VULKAN` -- 514 types, 3,653
 sizes, alignments, type values and offsets -- **0 differences** between
 `aarch64-linux-android26` and `x86_64-linux-gnu`. The control, i686, gives
 2,389. `jobject` is declared as `void*` for the probe, since the headers

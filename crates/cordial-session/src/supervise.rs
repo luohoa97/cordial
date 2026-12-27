@@ -44,6 +44,8 @@ pub struct Config {
 #[derive(Debug)]
 pub struct Summary {
     pub exit_code: Option<i32>,
+    /// The signal that ended the runtime, which then has no exit code.
+    pub signal: Option<i32>,
     /// Whether the protocol link ever opened.
     pub linked: bool,
     /// Events the runtime sent that became a core event.
@@ -312,6 +314,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     tracing::info!(target: "session", "runtime exited: {status}");
     Ok(Summary {
         exit_code: status.code(),
+        signal: signal_of(&status),
         linked: linked.load(std::sync::atomic::Ordering::SeqCst),
         forwarded: forwarded.load(std::sync::atomic::Ordering::SeqCst),
         plugins_started,

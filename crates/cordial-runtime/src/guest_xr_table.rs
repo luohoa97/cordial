@@ -960,7 +960,7 @@ pub(crate) static TYPE_SIZES: [(u32, &str, usize); 430] = [
 /// Member offsets, from the x86-64 probe, for every struct the bridge reads
 /// a field of: struct, member, offset.
 #[rustfmt::skip]
-pub(crate) static OFFSETS: [(&str, &str, usize); 205] = [
+pub(crate) static OFFSETS: [(&str, &str, usize); 211] = [
     ("XrActionCreateInfo", "actionName", 16),
     ("XrActionCreateInfo", "actionType", 80),
     ("XrActionCreateInfo", "countSubactionPaths", 84),
@@ -1016,6 +1016,10 @@ pub(crate) static OFFSETS: [(&str, &str, usize); 205] = [
     ("XrApplicationInfo", "applicationVersion", 128),
     ("XrApplicationInfo", "engineName", 132),
     ("XrApplicationInfo", "engineVersion", 260),
+    ("XrCompositionLayerBaseHeader", "layerFlags", 16),
+    ("XrCompositionLayerBaseHeader", "next", 8),
+    ("XrCompositionLayerBaseHeader", "space", 24),
+    ("XrCompositionLayerBaseHeader", "type", 0),
     ("XrCompositionLayerProjection", "layerFlags", 16),
     ("XrCompositionLayerProjection", "next", 8),
     ("XrCompositionLayerProjection", "space", 24),
@@ -1041,6 +1045,8 @@ pub(crate) static OFFSETS: [(&str, &str, usize); 205] = [
     ("XrDebugUtilsMessengerCreateInfoEXT", "type", 0),
     ("XrDebugUtilsMessengerCreateInfoEXT", "userCallback", 32),
     ("XrDebugUtilsMessengerCreateInfoEXT", "userData", 40),
+    ("XrEventDataBaseHeader", "next", 8),
+    ("XrEventDataBaseHeader", "type", 0),
     ("XrEventDataInstanceLossPending", "lossTime", 16),
     ("XrEventDataInstanceLossPending", "next", 8),
     ("XrEventDataInstanceLossPending", "type", 0),

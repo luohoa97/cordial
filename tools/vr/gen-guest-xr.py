@@ -272,7 +272,8 @@ def main():
     major, minor, patch = (int(x) for x in mv.groups())
     api_version = (major << 48) | (minor << 32) | patch
 
-    declared = set(re.findall(r"typedef\s+(?:struct|union)\s+(\w+)\s*\{", pre))
+    # XR_MAY_ALIAS puts an attribute before some of the names.
+    declared = set(re.findall(r"typedef\s+(?:struct|union)\s+(?:__attribute__\s*\(\(\w+\)\)\s*)?(\w+)\s*\{", pre))
     pfns = set(re.findall(r"\(\s*\*\s*PFN_(xr\w+)\)", pre))
     names = sorted(n for n in reg.structs if n in declared)
     missing = sorted(n for n in declared if n.startswith("Xr") and n not in reg.structs)

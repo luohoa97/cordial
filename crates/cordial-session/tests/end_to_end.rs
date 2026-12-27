@@ -159,6 +159,7 @@ fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
     assert!(started.elapsed() < Duration::from_secs(30), "the stop did not end the runtime");
     assert!(summary.linked);
     assert_eq!(summary.exit_code, None, "a killed process has no exit code");
+    assert!(matches!(summary.signal, Some(9 | 15)), "{:?}", summary.signal);
     assert!(summary.stopped);
     drop(runtime);
     let _ = std::fs::remove_dir_all(&root);

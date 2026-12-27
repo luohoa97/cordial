@@ -483,14 +483,12 @@ directions.** The hook registers, the symbol resolves, and the engine still
 reports `Constructed Unresolved symbol` — or worse, calls a default and gets a
 zero. `tools/dex_method.py`'s docstring has warned about this since it was
 written; what is new is that **two live instances were found in one evening**,
-both in code that had been committed and believed to be working.
+both in code that had been committed and believed to be working. The first of
+them was a misreading:
 
-**`LocalStorageManager.getAllocatableBytes` was hooked as an instance method and
-is static.** The JNI trace shows the engine calling it three times, every call
-logging a `java/lang/Class` receiver, which is what a static call looks like.
-`HookInstanceFunction` never matched, so the engine read free space as zero.
-Fixed. `docs/analysis/unresolved-jni.tsv` records it as an instance method and is
-wrong.
+**`LocalStorageManager.getAllocatableBytes` is an instance method**, by the dex's
+`ACC_STATIC` bit, and is hooked as one. A JNI trace line with a `java/lang/Class`
+receiver names the receiver's class and does not show that a call is static.
 
 **`GameActivity.getWindowInsets`/`getWaterfallInsets` return the wrong type.**
 They are hooked correctly, as instance methods on the right class, and they still

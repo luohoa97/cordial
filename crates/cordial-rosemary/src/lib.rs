@@ -14,6 +14,7 @@ pub mod gamemode;
 pub mod history;
 
 use cordial_host_core::profile::rosemary_processes;
+use cordial_host_core::{find_program, is_program};
 use cordial_protocol::msg::{ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
 use serde_json::Value;
@@ -78,12 +79,12 @@ impl cordial_runtime_core::Backend for Rosemary {
 /// (ADR-068, `managed`), then `rosemary` on `PATH`, passed in for tests.
 pub fn find_rosemary(explicit: Option<&Path>, managed: Option<&Path>, path: Option<&OsString>) -> Option<PathBuf> {
     if let Some(p) = explicit.filter(|p| !p.as_os_str().is_empty()) {
-        return p.is_file().then(|| p.to_path_buf());
+        return is_program(p).then(|| p.to_path_buf());
     }
-    if let Some(m) = managed.filter(|m| m.is_file()) {
+    if let Some(m) = managed.filter(|m| is_program(m)) {
         return Some(m.to_path_buf());
     }
-    std::env::split_paths(path?).map(|d| d.join("rosemary")).find(|c| c.is_file())
+    find_program("rosemary", path.map(OsString::as_os_str))
 }
 
 /// Where Cordial keeps the Rosemary it downloaded, `<data>/cordial/rosemary`.
@@ -170,15 +171,17 @@ pub fn launch_target(rosemary: &Path, exists: &dyn Fn(&Path) -> bool) -> PathBuf
 }
 
 /// Unpack `appimage` beside itself and return the `AppRun` inside. A previous
-/// unpacking is reused only if it is newer than the AppImage, so a replaced
-/// file is never run from stale contents.
+/// unpacking is reused only if its `AppRun` has the AppImage's own date, which is
+/// put there below: a newer date alone would also fit an older image put in place
+/// of the one that was unpacked.
 fn unpack_once(appimage: &Path) -> std::io::Result<PathBuf> {
     let appimage = appimage.canonicalize()?;
     let parent = appimage.parent().ok_or(std::io::ErrorKind::NotFound)?;
     let target = parent.join(UNPACKED);
     let app_run = target.join("AppRun");
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified());
-    if matches!((modified(&app_run), modified(&appimage)), (Ok(unpacked), Ok(image)) if unpacked >= image) {
+    let image = modified(&appimage)?;
+    if modified(&app_run).is_ok_and(|unpacked| unpacked == image) {
         return Ok(app_run);
     }
     // The AppImage only ever unpacks into `./squashfs-root`, hence the scratch
@@ -198,6 +201,7 @@ fn unpack_once(appimage: &Path) -> std::io::Result<PathBuf> {
         if !status.success() || !scratch.join(UNPACKED).join("AppRun").is_file() {
             return Err(std::io::Error::other("the AppImage did not unpack"));
         }
+        std::fs::File::open(scratch.join(UNPACKED).join("AppRun"))?.set_modified(image)?;
         let _ = std::fs::remove_dir_all(&target);
         std::fs::rename(scratch.join(UNPACKED), &target)
     })();
@@ -392,12 +396,20 @@ mod tests {
         }
     }
 
+    fn runnable(file: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     #[test]
     fn rosemary_is_found_on_path_or_by_override_and_not_otherwise() {
         let dir = std::env::temp_dir().join(format!("cordial-rose-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("rosemary");
         std::fs::write(&exe, b"").unwrap();
+        assert_eq!(find_rosemary(Some(&exe), Some(&exe), Some(&dir.clone().into_os_string())), None, "cannot be run");
+        assert_eq!(find_rosemary(None, Some(&exe), Some(&dir.clone().into_os_string())), None, "cannot be run");
+        runnable(&exe);
         assert_eq!(find_rosemary(None, None, Some(&dir.clone().into_os_string())), Some(exe.clone()));
         assert_eq!(find_rosemary(Some(&exe), None, None), Some(exe.clone()));
         assert_eq!(find_rosemary(Some(&dir.join("missing")), None, Some(&dir.clone().into_os_string())), None);
@@ -415,6 +427,7 @@ mod tests {
         let (on_path, managed, explicit) = (bin.join("rosemary"), other.join("managed"), other.join("explicit"));
         for f in [&on_path, &managed, &explicit] {
             std::fs::write(f, b"").unwrap();
+            runnable(f);
         }
         let path = bin.clone().into_os_string();
         assert_eq!(find_rosemary(None, Some(&managed), Some(&path)), Some(managed.clone()), "managed beats PATH");
@@ -469,9 +482,16 @@ mod tests {
         let no_fuse: &dyn Fn(&Path) -> bool = &|_| false;
         // No unpacked tree yet and the image cannot unpack: the AppImage itself.
         assert_eq!(launch_target(&ai, no_fuse), ai);
-        // A tree at least as new as the image is used without running anything.
-        std::fs::write(dir.join(UNPACKED).join("AppRun"), b"").unwrap();
-        assert_eq!(launch_target(&ai, no_fuse), dir.canonicalize().unwrap().join(UNPACKED).join("AppRun"));
+        // A tree newer than the image may be from the image before it.
+        let app_run = dir.canonicalize().unwrap().join(UNPACKED).join("AppRun");
+        std::fs::write(&app_run, b"").unwrap();
+        let date = std::fs::metadata(&ai).unwrap().modified().unwrap();
+        let dated = |date| std::fs::File::open(&app_run).unwrap().set_modified(date).unwrap();
+        dated(date + std::time::Duration::from_secs(60));
+        assert_eq!(launch_target(&ai, no_fuse), ai);
+        // One with the image's own date is used without running anything.
+        dated(date);
+        assert_eq!(launch_target(&ai, no_fuse), app_run);
         // With working FUSE the AppImage mounts itself and is left alone.
         let with_fuse: &dyn Fn(&Path) -> bool =
             &|p| p.ends_with("fuse") || p.ends_with("libfuse.so.2") && p.starts_with("/usr/lib");

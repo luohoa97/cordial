@@ -618,6 +618,9 @@ async fn publish(
         let node = NodeAccessible { bus_name: bus_name.to_string(), name, description, role, state: n.state };
         if let Err(e) = conn.object_server().at(&path, node).await {
             tracing::warn!(target: "accessibility", "could not register node {}: {e}", n.id);
+            // Its old objects are gone, so the next snapshot has to try again even
+            // if the node is what it was before.
+            known.remove(&n.id);
             continue;
         }
         let extents = NodeComponent { left: n.left, top: n.top, right: n.right, bottom: n.bottom };

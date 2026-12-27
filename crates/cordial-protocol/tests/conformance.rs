@@ -373,6 +373,8 @@ struct LauncherFlaws {
     accepts_any_major: bool,
     /// Accepts any runtime id.
     accepts_any_runtime_id: bool,
+    /// Sends `settings.set` without having listed the capability in its hello.
+    keeps_settings_to_itself: bool,
 }
 
 /// The launcher side of one session, running until the link closes.
@@ -385,7 +387,11 @@ fn launcher_session(link: Link, manifest_id: &str, flaws: LauncherFlaws) {
         protocol: Protocol::CURRENT,
         cordial: "test".into(),
         session: "ab12cd34".into(),
-        caps: ours.clone(),
+        caps: ours
+            .iter()
+            .filter(|(n, _)| !(flaws.keeps_settings_to_itself && *n == caps::SETTINGS))
+            .map(|(n, v)| (n.clone(), *v))
+            .collect(),
         reattach: false,
     };
     let first = Frame::Request(msg::request(1, names::HELLO, &hello));
@@ -463,6 +469,12 @@ fn a_correct_launcher_passes_every_case() {
     println!("{report}");
     assert!(report.ok(), "{report}");
     assert!(report.passed() >= 20, "too few cases ran:\n{report}");
+}
+
+#[test]
+fn a_launcher_that_uses_a_capability_it_did_not_list_is_caught() {
+    let report = run_launcher(LauncherFlaws { keeps_settings_to_itself: true, ..LauncherFlaws::default() }, true);
+    assert!(failed(&report, "only requests the handshake enabled"), "{report}");
 }
 
 #[test]

@@ -14,7 +14,7 @@ use crate::error::Code;
 use crate::frame::{decode_line, encode_line, DecodeError, Event, Frame, Reply, Request};
 use crate::lines::{LineReader, Next, MAX_LINE};
 use crate::msg::{self, names, Hello, HelloReply, Kind};
-use crate::version::{negotiate, Capabilities, Negotiated, Protocol};
+use crate::version::{intersect, negotiate, Capabilities, Negotiated, Protocol};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::fmt;
@@ -819,9 +819,11 @@ pub fn run_against_launcher(launch: &mut dyn FnMut() -> io::Result<Link>, opts: 
     let case = "after a handshake the launcher sends only requests the handshake enabled, and keeps the connection";
     if let Some(mut c) = session(&mut report, case) {
         let r = read_hello(&mut c)
-            .and_then(|(id, _)| answer(&mut c, opts, id, Protocol::CURRENT.major, &opts.runtime_id))
-            .and_then(|()| {
-                let live = opts.offer.clone();
+            .and_then(|(id, hello)| {
+                answer(&mut c, opts, id, Protocol::CURRENT.major, &opts.runtime_id)?;
+                Ok(intersect(&hello.caps, &opts.offer))
+            })
+            .and_then(|live| {
                 for _ in 0..32 {
                     match c.read() {
                         Got::Frame(Frame::Request(r)) => {

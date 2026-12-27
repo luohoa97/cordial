@@ -51,7 +51,7 @@ fn main() {
         // A game the launcher asked to stop ends cleanly even when it had to be
         // killed, or the launcher would show its crash page for a Quit.
         Ok(s) if s.stopped => std::process::exit(0),
-        Ok(s) => std::process::exit(s.exit_code.unwrap_or(1)),
+        Ok(s) => std::process::exit(s.exit_code.or(s.signal.map(|signal| 128 + signal)).unwrap_or(1)),
         Err(e) => fail(5, &e.to_string()),
     }
 }
