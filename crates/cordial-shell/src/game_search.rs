@@ -453,7 +453,7 @@ fn parse(answer: &Value) -> Vec<Game> {
                 place: game["rootPlaceId"].as_u64().filter(|&place| place > 0)?,
                 name: shown(game["name"].as_str()?),
                 players: Some(votes("playerCount")),
-                liked: (up + down > 0).then(|| (up * 100 + (up + down) / 2) / (up + down)),
+                liked: percent(up, down),
                 creator: shown(game["creatorName"].as_str().unwrap_or_default()),
                 verified: game["creatorHasVerifiedBadge"] == true,
                 ..Default::default()
@@ -462,6 +462,12 @@ fn parse(answer: &Value) -> Vec<Game> {
         // Some to spare for `fitting`.
         .take(2 * MOST)
         .collect()
+}
+
+/// How much of the votes is `up`, rounded, if there are any.
+fn percent(up: u64, down: u64) -> Option<u64> {
+    let (up, all) = (u128::from(up), u128::from(up) + u128::from(down));
+    (all > 0).then(|| ((up * 100 + all / 2) / all) as u64)
 }
 
 fn one_line(name: &str) -> String {
@@ -638,7 +644,8 @@ fn picture_name(universe: u64, (width, _): Size) -> String {
 /// Keep `file` in `dir` for the next start. Not being able to only costs that.
 pub fn keep_picture(universe: u64, size: Size, file: &[u8], dir: &Path) {
     let name = picture_name(universe, size);
-    let tmp = dir.join(format!("{name}.tmp"));
+    // Another launcher may be keeping the same one.
+    let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
     let kept = std::fs::create_dir_all(dir)
         .and_then(|()| std::fs::write(&tmp, file))
         .and_then(|()| std::fs::rename(&tmp, dir.join(&name)));
@@ -700,14 +707,33 @@ fn read_wide(file: Vec<u8>) -> Option<Icon> {
 }
 
 /// A picture out of an answer, unless it is larger than `bytes` or more than `widest`
-/// pixels across.
+/// pixels across. What it says of itself is looked at first, because GTK would set
+/// aside the memory for whatever a few bytes claim.
 fn read_picture(file: Vec<u8>, bytes: usize, widest: i32) -> Option<Icon> {
-    if file.len() > bytes {
+    if file.len() > bytes || picture_size(&file).is_none_or(|(width, height)| width.max(height) > widest as u32) {
         return None;
     }
     let file = glib::Bytes::from_owned(file);
     let picture = gdk::Texture::from_bytes(&file).ok()?;
     (picture.width().max(picture.height()) <= widest).then_some((picture, file))
+}
+
+/// The size a PNG or JPEG file says it has. Roblox is asked for no other kind.
+fn picture_size(file: &[u8]) -> Option<(u32, u32)> {
+    let Some(mut rest) = file.strip_prefix(b"\xff\xd8") else { return character::png_size(file) };
+    // Segments of a marker and a length, until the one that starts the frame.
+    loop {
+        let (&[0xff, marker, high, low], _) = rest.split_first_chunk()? else { return None };
+        if marker == 0xff {
+            rest = &rest[1..]; // padding
+            continue;
+        }
+        if matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
+            let side = |at: usize| Some(u32::from(u16::from_be_bytes(*rest.get(at..)?.first_chunk()?)));
+            return Some((side(7)?, side(5)?));
+        }
+        rest = rest.get(2 + usize::from(u16::from_be_bytes([high, low]))..)?;
+    }
 }
 
 fn listed(universes: &[u64]) -> String {
@@ -894,6 +920,24 @@ mod tests {
         let row = vec![7; width as usize * 3];
         let pixels = glib::Bytes::from(&row);
         gdk::MemoryTexture::new(width, 1, gdk::MemoryFormat::R8g8b8, &pixels, row.len()).save_to_png_bytes().to_vec()
+    }
+
+    #[test]
+    fn a_picture_says_how_large_it_is_before_it_is_decoded() {
+        assert_eq!(picture_size(&a_picture(3)), Some((3, 1)));
+        // The start of one of Roblox's: a JFIF segment, a table and the frame.
+        let jpeg = b"\xff\xd8\xff\xe0\0\x04JF\xff\xdb\0\x03\0\xff\xc0\0\x11\x08\x01\x0e\x01\xe0\x03";
+        assert_eq!(picture_size(jpeg), Some((480, 270)));
+        for end in 0..jpeg.len() - 1 {
+            assert_eq!(picture_size(&jpeg[..end]), None, "{end}");
+        }
+        assert_eq!(picture_size(b"GIF89a"), None);
+    }
+
+    #[test]
+    fn a_share_of_the_votes_fits_whatever_the_votes_are() {
+        assert_eq!(percent(u64::MAX, u64::MAX), Some(50));
+        assert_eq!((percent(2, 1), percent(0, 0)), (Some(67), None));
     }
 
     #[test]

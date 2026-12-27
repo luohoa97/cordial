@@ -335,6 +335,9 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(serde_json::json!({})),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
+        if text.len() > MAX_BYTES {
+            return Err(format!("{} is {} bytes; the limit is {MAX_BYTES}", path.display(), text.len()));
+        }
         match serde_json::from_str::<serde_json::Value>(&text) {
             Ok(v) if v.is_object() => Ok(v),
             Ok(_) => Err(format!("{} is not a JSON object", path.display())),

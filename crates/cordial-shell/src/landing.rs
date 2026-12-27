@@ -2015,13 +2015,19 @@ fn with_date(version: &str, date: Option<&str>) -> String {
     }
 }
 
-/// What `load` finds for who `user` says is signed in, unless that is somebody else
-/// or nobody once it is done: it can take a while, and [`Page::look_again`] cannot
-/// take away what is not there yet.
-fn for_the_same<T>(user: impl Fn() -> Option<u64>, load: impl FnOnce(u64) -> Option<T>) -> Option<(u64, T)> {
-    let asked = user()?;
-    let found = load(asked)?;
-    (user() == Some(asked)).then_some((asked, found))
+/// What `load` finds for who `user` says is signed in. Loading can take a while and
+/// [`Page::look_again`] cannot take away what is not there yet, so it is done again
+/// if that is somebody else afterwards, and there is nothing if it is nobody.
+fn for_the_same<T>(user: impl Fn() -> Option<u64>, load: impl Fn(u64) -> Option<T>) -> Option<(u64, T)> {
+    let mut asked = user()?;
+    loop {
+        let found = load(asked);
+        let now = user()?;
+        if now == asked {
+            return Some((asked, found?));
+        }
+        asked = now;
+    }
 }
 
 #[cfg(test)]
@@ -2078,7 +2084,7 @@ mod tests {
             )
         };
         assert_eq!(load(Some(1)), Some((1, 10)));
-        assert_eq!(load(Some(2)), None);
+        assert_eq!(load(Some(2)), Some((2, 20)));
         assert_eq!(load(None), None);
         assert_eq!(load(Some(1)), None);
     }

@@ -56,9 +56,20 @@ fn save(path: &Path, record: &BTreeMap<String, BTreeSet<Capability>>) -> std::io
     std::fs::rename(&tmp, path)
 }
 
+/// Held while the record is read, changed and written, on the folder it is in: plugins are refused
+/// on threads of their own, and Settings clears in another process.
+fn lock(path: &Path) -> std::io::Result<std::fs::File> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let dir = std::fs::File::open(dir)?;
+    dir.lock()?;
+    Ok(dir)
+}
+
 /// Record that `plugin` was refused `cap`. Idempotent; the serving loop also remembers what it has
 /// recorded, so a retrying plugin does not cause repeated disk writes.
 pub fn record(path: &Path, plugin: &str, cap: Capability) -> std::io::Result<()> {
+    let _lock = lock(path)?;
     let mut rec = load(path);
     rec.entry(plugin.to_string()).or_default().insert(cap);
     save(path, &rec)
@@ -66,6 +77,10 @@ pub fn record(path: &Path, plugin: &str, cap: Capability) -> std::io::Result<()>
 
 /// Clear one recorded denial because `cap` has just been granted. A no-op if nothing was recorded.
 pub fn clear(path: &Path, plugin: &str, cap: Capability) -> std::io::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let _lock = lock(path)?;
     let mut rec = load(path);
     if let Some(caps) = rec.get_mut(plugin) {
         caps.remove(&cap);
@@ -111,6 +126,18 @@ mod tests {
         record(&path, "p", Capability::Log).unwrap();
         record(&path, "p", Capability::Log).unwrap();
         assert_eq!(load(&path)["p"].len(), 1);
+    }
+
+    #[test]
+    fn plugins_refused_at_the_same_moment_are_all_recorded() {
+        let path = path_in(&scratch("together"));
+        std::thread::scope(|scope| {
+            for plugin in 0..8 {
+                let path = &path;
+                scope.spawn(move || record(path, &format!("p{plugin}"), Capability::Log).unwrap());
+            }
+        });
+        assert_eq!(load(&path).len(), 8);
     }
 
     #[test]

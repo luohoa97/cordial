@@ -133,7 +133,7 @@ pub fn save(path: &Path, grants: &BTreeMap<String, BTreeSet<Capability>>) -> std
 }
 
 /// Grant or revoke one capability for one plugin, leaving all else untouched. What a settings UI
-/// calls.
+/// calls. Granting also clears the denial recorded for it, which would otherwise still be shown.
 pub fn set(path: &Path, plugin: &str, cap: Capability, on: bool) -> std::io::Result<()> {
     let mut grants = load(path);
     let entry = grants.entry(plugin.to_string()).or_default();
@@ -146,7 +146,14 @@ pub fn set(path: &Path, plugin: &str, cap: Capability, on: bool) -> std::io::Res
             grants.remove(plugin);
         }
     }
-    save(path, &grants)
+    save(path, &grants)?;
+    if on {
+        let denials = crate::denials::path_in(path.parent().unwrap_or(Path::new(".")));
+        if let Err(e) = crate::denials::clear(&denials, plugin, cap) {
+            tracing::warn!(target: "plugins", "could not clear {plugin}'s recorded {} denial: {e}", cap.name());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

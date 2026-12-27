@@ -129,9 +129,14 @@ pub fn run_with(config: &mut ShellConfig, env: &Env) -> Report {
             Step::ImportChosen { apk } => match file(&apk, Source::for_path(&apk), env) {
                 Ok(version) => {
                     report.filed.push((version.clone(), Source::for_path(&apk)));
-                    report.pinned_profiles = pin_unpinned(&env.profiles, &version);
-                    config.roblox.apk = None;
-                    report.cleared_settings_apk = true;
+                    let failures = report.failures.len();
+                    report.pinned_profiles = pin_unpinned(&env.profiles, &version, &mut report.failures);
+                    // Or a profile that got no pin would have nothing left to say
+                    // which build it was on.
+                    if report.failures.len() == failures {
+                        config.roblox.apk = None;
+                        report.cleared_settings_apk = true;
+                    }
                 }
                 // Left in place: the file may be on a drive that is not mounted
                 // right now, and clearing the only record of what the user chose
@@ -162,17 +167,17 @@ fn file(apk: &Path, source: Source, env: &Env) -> Result<String, String> {
 }
 
 /// Pin every profile without a pin to `version` and return them. A user who
-/// chose a file meant it, and Latest would move them to the newest entry.
-pub fn pin_unpinned(profile_dirs: &[PathBuf], version: &str) -> Vec<String> {
+/// chose a file meant it, and Latest would move them to the newest entry. One that
+/// cannot be pinned goes to `failures`.
+pub fn pin_unpinned(profile_dirs: &[PathBuf], version: &str, failures: &mut Vec<String>) -> Vec<String> {
     let mut pinned = Vec::new();
     for dir in profile_dirs {
         if cordial_shell::profile::pinned_version(dir).is_some() {
             continue;
         }
-        if cordial_shell::profile::set_pinned_version(dir, Some(version)).is_ok() {
-            if let Some(name) = dir.file_name().and_then(|n| n.to_str()) {
-                pinned.push(name.to_string());
-            }
+        match cordial_shell::profile::set_pinned_version(dir, Some(version)) {
+            Ok(_) => pinned.extend(dir.file_name().and_then(|n| n.to_str()).map(str::to_string)),
+            Err(e) => failures.push(format!("could not pin {} to {version}: {e}", dir.display())),
         }
     }
     pinned
@@ -406,12 +411,19 @@ mod tests {
         let (a, b, c) = (mk("alpha"), mk("beta"), mk("gamma"));
         cordial_shell::profile::set_pinned_version(&b, Some("2.700.0.1")).unwrap();
 
-        let pinned = pin_unpinned(&[a.clone(), b.clone(), c.clone()], "2.730.0.790");
+        let mut failures = Vec::new();
+        let pinned = pin_unpinned(&[a.clone(), b.clone(), c.clone()], "2.730.0.790", &mut failures);
         assert_eq!(pinned, ["alpha", "gamma"]);
         assert_eq!(cordial_shell::profile::pinned_version(&a).as_deref(), Some("2.730.0.790"));
         assert_eq!(cordial_shell::profile::pinned_version(&b).as_deref(), Some("2.700.0.1"), "an existing pin is kept");
         assert_eq!(cordial_shell::profile::pinned_version(&c).as_deref(), Some("2.730.0.790"));
-        assert!(pin_unpinned(&[a, b, c], "2.730.0.790").is_empty(), "idempotent");
+        assert!(pin_unpinned(&[a, b, c], "2.730.0.790", &mut failures).is_empty(), "idempotent");
+        assert!(failures.is_empty(), "{failures:?}");
+        // A file where the profile's folder should be.
+        let broken = dir.join("broken");
+        std::fs::write(&broken, "").unwrap();
+        assert!(pin_unpinned(&[broken], "2.730.0.790", &mut failures).is_empty());
+        assert_eq!(failures.len(), 1);
     }
 
     #[test]

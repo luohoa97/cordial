@@ -90,6 +90,13 @@ use std::rc::Rc;
 const APP_ID: &str = "io.github.luohoa97.Cordial";
 
 fn main() -> libadwaita::glib::ExitCode {
+    // An empty one means the default, and every path made from it here and in the
+    // clients would be relative.
+    for name in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"] {
+        if std::env::var_os(name).is_some_and(|value| value.is_empty()) {
+            std::env::remove_var(name);
+        }
+    }
     // Answered before the `GApplication` exists: a second invocation would be
     // forwarded to the running Cordial and print there or nowhere. It must also
     // work when the shell cannot start (missing WebKitGTK, old GTK, no

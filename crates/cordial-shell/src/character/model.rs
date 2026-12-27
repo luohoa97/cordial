@@ -215,7 +215,7 @@ fn bounds(corners: &[Corner]) -> Bounds {
 }
 
 /// The size a PNG says it has, from its first chunk.
-fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     let head = png.strip_prefix(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")?;
     let side = |at: usize| Some(u32::from_be_bytes(head.get(at..at + 4)?.try_into().ok()?));
     Some((side(0)?, side(4)?))
