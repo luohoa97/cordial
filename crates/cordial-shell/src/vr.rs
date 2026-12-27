@@ -82,6 +82,16 @@ impl Places {
             home,
         }
     }
+
+    /// Whether WiVRn's server is running, by the evidence that can be seen from
+    /// here: its socket inside the Flatpak, its process outside.
+    pub fn wivrn_running(&self) -> bool {
+        if self.sandboxed {
+            wivrn_socket_present(self.runtime_dir.as_deref())
+        } else {
+            wivrn_server_running()
+        }
+    }
 }
 
 /// WiVRn's Flatpak location, asked once per process. Settings → VR re-reads
@@ -264,7 +274,7 @@ pub fn resolve(setting: Option<&str>, places: &Places) -> Chosen {
 /// Whether a WiVRn server is running, by its process name in `/proc`. As in
 /// `profile::a_client_is_running`, a record kept here could be stale and `/proc`
 /// cannot.
-pub fn wivrn_server_running() -> bool {
+fn wivrn_server_running() -> bool {
     process_running_in(Path::new("/proc"), "wivrn-server")
 }
 
@@ -273,7 +283,7 @@ pub fn wivrn_server_running() -> bool {
 /// reads as running, and the launch then fails to connect and says so.
 pub const WIVRN_SOCKET: &str = "wivrn/comp_ipc";
 
-pub fn wivrn_socket_present(runtime_dir: Option<&Path>) -> bool {
+fn wivrn_socket_present(runtime_dir: Option<&Path>) -> bool {
     runtime_dir.is_some_and(|d| d.join(WIVRN_SOCKET).exists())
 }
 
@@ -321,14 +331,7 @@ pub struct Readiness {
 impl Readiness {
     pub fn gather(setting: Option<&str>) -> Self {
         let places = Places::of_this_machine();
-        let (sandboxed, runtime_dir) = (places.sandboxed, places.runtime_dir.clone());
-        Self::gather_in(setting, &places, cordial_update::quest::current(), move || {
-            if sandboxed {
-                wivrn_socket_present(runtime_dir.as_deref())
-            } else {
-                wivrn_server_running()
-            }
-        })
+        Self::gather_in(setting, &places, cordial_update::quest::current(), || places.wivrn_running())
     }
 
     pub fn gather_in(
@@ -627,11 +630,12 @@ mod tests {
             "the sandbox's loader would not find the system's choice by itself"
         );
 
-        assert!(!wivrn_socket_present(Some(&root.join("run"))));
+        assert!(!p.wivrn_running(), "no runtime directory");
+        p.runtime_dir = Some(root.join("run"));
+        assert!(!p.wivrn_running());
         std::fs::create_dir_all(root.join("run/wivrn")).unwrap();
         std::fs::write(root.join("run/wivrn/comp_ipc"), b"").unwrap();
-        assert!(wivrn_socket_present(Some(&root.join("run"))));
-        assert!(!wivrn_socket_present(None));
+        assert!(p.wivrn_running(), "the socket is the evidence in the sandbox");
         let _ = std::fs::remove_dir_all(&root);
     }
 
