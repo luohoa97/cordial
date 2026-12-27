@@ -318,7 +318,7 @@ mod tests {
     }
 
     fn stage(root: &Path, name: &str, engine: &[u8], extra: &[u8]) -> PathBuf {
-        let staging = root.join(".fetching");
+        let staging = root.join(crate::store::FETCHING);
         std::fs::create_dir_all(&staging).unwrap();
         let path = staging.join(name);
         std::fs::write(&path, zip_of(&[("assets/x.json", extra), (apk::LIBRARY_IN_APK, engine)])).unwrap();
@@ -331,7 +331,7 @@ mod tests {
     fn filing_a_build_keeps_it_beside_the_one_in_use_and_touches_nothing_else() {
         let dir = scratch("file-into-store");
         let root = dir.join("builds");
-        let staging = root.join(".fetching");
+        let staging = root.join(crate::store::FETCHING);
         std::fs::create_dir_all(&staging).unwrap();
         let in_use = root.join("2.738.0.1397");
         std::fs::create_dir_all(&in_use).unwrap();
@@ -462,7 +462,7 @@ mod tests {
     }
 
     fn stage_without_engine(root: &Path) -> PathBuf {
-        let staging = root.join(".fetching");
+        let staging = root.join(crate::store::FETCHING);
         std::fs::create_dir_all(&staging).unwrap();
         let path = staging.join("base.apk");
         std::fs::write(&path, zip_of(&[("assets/content/fonts/x.json", b"{}")])).unwrap();
@@ -474,7 +474,7 @@ mod tests {
     fn a_split_build_files_both_halves_and_reads_the_engine_out_of_the_split() {
         let dir = scratch("split");
         let root = dir.join("builds");
-        let staging = root.join(".fetching");
+        let staging = root.join(crate::store::FETCHING);
         std::fs::create_dir_all(&staging).unwrap();
         let base = staging.join("base.apk");
         let split = staging.join("split.apk");
@@ -493,7 +493,7 @@ mod tests {
     fn an_archive_that_breaks_adr_014_is_refused_before_anything_is_filed() {
         let dir = scratch("hostile");
         let root = dir.join("builds");
-        let staging = root.join(".fetching");
+        let staging = root.join(crate::store::FETCHING);
         std::fs::create_dir_all(&staging).unwrap();
         let hostile = staging.join("base.apk");
         std::fs::write(&hostile, zip_of(&[("../../.bashrc", b"pwned")])).unwrap();

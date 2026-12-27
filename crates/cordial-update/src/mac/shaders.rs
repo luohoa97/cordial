@@ -3,6 +3,7 @@
 //! shaders are translated at use anyway.
 
 use std::ffi::OsString;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -51,10 +52,17 @@ pub fn pretranslate(rosemary: &Path, app: &Path) -> Result<String, String> {
         return Err(NO_COMMAND.into());
     }
     let mut child = command(rosemary).args(arguments(app)).stdout(Stdio::piped()).spawn().map_err(could_not_run)?;
+    // Read while it runs: a child that fills the pipe waits for a reader.
+    let mut stdout = child.stdout.take().expect("piped above");
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
     let started = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait().map_err(|e| e.to_string())? {
-            Some(_) => break,
+            Some(status) => break status,
             None if started.elapsed() > LIMIT => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -62,12 +70,12 @@ pub fn pretranslate(rosemary: &Path, app: &Path) -> Result<String, String> {
             }
             None => std::thread::sleep(Duration::from_millis(200)),
         }
-    }
-    let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    match output.status.success() {
+    };
+    let output = reader.join().unwrap_or_default();
+    let text = String::from_utf8_lossy(&output);
+    match status.success() {
         true => Ok(text.lines().next().unwrap_or("done").to_owned()),
-        false => Err(format!("rosemary shaders {}", output.status)),
+        false => Err(format!("rosemary shaders {status}")),
     }
 }
 
@@ -89,6 +97,19 @@ mod tests {
         let app = Path::new("/b/x.app");
         assert_eq!(pretranslate(Path::new("/bin/false"), app), Err(NO_COMMAND.into()));
         assert_eq!(pretranslate(Path::new("/bin/true"), app), Ok("done".into()));
+    }
+
+    #[test]
+    fn more_output_than_a_pipe_holds_does_not_stop_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::scratch("shaders-output");
+        let fake = dir.join("rosemary");
+        std::fs::write(&fake, "#!/bin/sh\n[ \"$1\" = help ] && exit 0\nyes line | head -c 300000\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (send, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(pretranslate(&fake, Path::new("/b/x.app"))));
+        assert_eq!(done.recv_timeout(Duration::from_secs(30)), Ok(Ok("line".into())));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -407,6 +407,8 @@ fn versions_order_as_numbers_and_a_release_beats_its_own_prerelease() {
     assert!(v("0.10.0") > v("0.9.0"));
     assert!(v("1.0.0") > v("1.0.0-rc1"));
     assert!(v("1.0.0-rc2") > v("1.0.0-rc1"));
+    assert!(v("1.0.0-rc10") > v("1.0.0-rc2"));
+    assert!(v("1.0.0-rc.1") > v("1.0.0-beta.12"));
     for bad in ["", "1", "1.2", "1.2.3.4", "1.2.x", "1.2.3-", "../1.2.3", "1.2.3/x"] {
         assert!(Version::parse(bad).is_none(), "{bad}");
     }

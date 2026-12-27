@@ -3,12 +3,16 @@
 //! It is unpacked before its signature is checked, so entry names are hostile: absolute paths,
 //! `..`, a symlink pointing out of the tree and a name passing through a symlink the archive made
 //! are refused, not normalised. A `.app` may hold symlinks (framework versions), so those staying
-//! inside are created.
+//! inside are created. How much it may unpack to is limited for the same reason.
 
 use std::fmt;
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
+
+/// The Player of December 2026 is 304 MB in about 3200 files.
+const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_ENTRIES: usize = 100_000;
 
 #[derive(Debug)]
 pub enum ExtractError {
@@ -16,6 +20,8 @@ pub enum ExtractError {
     Io(io::Error),
     /// An entry that would land outside `into`, by name or by symlink target.
     Escapes(String),
+    /// More files or bytes than any real build has.
+    TooLarge,
     /// More than one `.app` at the top, or none.
     NoApp,
 }
@@ -26,6 +32,7 @@ impl fmt::Display for ExtractError {
             ExtractError::Zip(e) => write!(f, "unreadable archive: {e}"),
             ExtractError::Io(e) => write!(f, "{e}"),
             ExtractError::Escapes(n) => write!(f, "archive entry {n:?} would leave the target directory"),
+            ExtractError::TooLarge => write!(f, "the archive unpacks to more than a Roblox build could be"),
             ExtractError::NoApp => write!(f, "the archive does not hold exactly one .app bundle"),
         }
     }
@@ -81,11 +88,19 @@ fn through_symlink(root: &Path, rel: &Path) -> bool {
 
 /// Unpack `zip` into `into` and return the path of the single `.app` at its top.
 pub fn extract_app(zip: &Path, into: &Path) -> Result<PathBuf, ExtractError> {
+    extract_within(zip, into, MAX_BYTES, MAX_ENTRIES)
+}
+
+fn extract_within(zip: &Path, into: &Path, max_bytes: u64, max_entries: usize) -> Result<PathBuf, ExtractError> {
     let mut archive = zip::ZipArchive::new(std::fs::File::open(zip)?).map_err(|e| ExtractError::Zip(e.to_string()))?;
+    if archive.len() > max_entries {
+        return Err(ExtractError::TooLarge);
+    }
+    let mut left = max_bytes;
     std::fs::create_dir_all(into)?;
     let mut apps = std::collections::BTreeSet::new();
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| ExtractError::Zip(e.to_string()))?;
+        let entry = archive.by_index(i).map_err(|e| ExtractError::Zip(e.to_string()))?;
         let name = entry.name().map_err(|e| ExtractError::Zip(e.to_string()))?.into_owned();
         let rel = PathBuf::from(&name);
         if !contained(&rel) || through_symlink(into, &rel) {
@@ -107,7 +122,8 @@ pub fn extract_app(zip: &Path, into: &Path) -> Result<PathBuf, ExtractError> {
         }
         if mode & 0o170000 == 0o120000 {
             let mut target = String::new();
-            io::Read::read_to_string(&mut entry, &mut target)?;
+            // Longer than any path Linux takes, so a cut target fails to link.
+            entry.take(8192).read_to_string(&mut target)?;
             if !link_stays_inside(&rel, Path::new(&target)) {
                 return Err(ExtractError::Escapes(name));
             }
@@ -115,7 +131,9 @@ pub fn extract_app(zip: &Path, into: &Path) -> Result<PathBuf, ExtractError> {
             continue;
         }
         let mut out = std::fs::File::create(&dest)?;
-        io::copy(&mut entry, &mut out)?;
+        // Counted as it arrives: the size an entry states is the archive's own claim.
+        let written = io::copy(&mut entry.take(left + 1), &mut out)?;
+        left = left.checked_sub(written).ok_or(ExtractError::TooLarge)?;
         std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(mode & 0o777))?;
     }
     match apps.len() {
@@ -212,6 +230,17 @@ mod tests {
         let _ = std::fs::remove_file(z);
         assert!(!escaped, "an entry was written to {}", outside.display());
         assert!(matches!(result, Err(ExtractError::Escapes(_))), "{result:?}");
+    }
+
+    #[test]
+    fn the_total_size_and_the_number_of_entries_are_limited() {
+        let z = zip_of(&[("A.app/x", &[0; 600], 0o100644), ("A.app/y", &[0; 400], 0o100644)]);
+        let d = scratch("limits");
+        assert!(extract_within(&z, &d, 1000, 2).is_ok());
+        assert!(matches!(extract_within(&z, &d, 999, 2), Err(ExtractError::TooLarge)));
+        assert!(matches!(extract_within(&z, &d, 1000, 1), Err(ExtractError::TooLarge)));
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_file(z);
     }
 
     #[test]

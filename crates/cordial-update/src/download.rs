@@ -272,7 +272,7 @@ pub fn fetch_with(source: &Source, into: &Path, limits: Limits, progress: Progre
 }
 
 fn stream_to(source: &Source, partial: &Path, limits: Limits, progress: Progress<'_>) -> Result<(), Refusal> {
-    let mut response = agent()
+    let mut response = agent(&source.url)
         .get(&source.url)
         .call()
         .map_err(|e| Unreachable::Transport { url: source.url.clone(), why: e.to_string() })?;
@@ -322,14 +322,23 @@ fn stream_to(source: &Source, partial: &Path, limits: Limits, progress: Progress
     Ok(())
 }
 
+/// As long as a Roblox download gets.
+const TRANSFER: std::time::Duration = std::time::Duration::from_secs(900);
+
 /// A download runs for minutes, so it gets its own agent rather than
 /// [`crate::http`]'s, whose global timeout is sized for a metadata request and
-/// would abandon this one part way through a perfectly healthy transfer.
-fn agent() -> ureq::Agent {
+/// would abandon this one part way through a perfectly healthy transfer. It still ends, or a
+/// server that stops sending would hold the caller for ever.
+///
+/// Redirects are followed, because GitHub serves its releases through one, but not from HTTPS down
+/// to HTTP. Only a test's URL is not HTTPS to begin with (see [`Source::new`]).
+fn agent(url: &str) -> ureq::Agent {
     let config = ureq::config::Config::builder()
         .http_status_as_error(false)
+        .https_only(url.starts_with("https://"))
         .user_agent(_http::USER_AGENT)
         .timeout_connect(Some(std::time::Duration::from_secs(30)))
+        .timeout_global(Some(TRANSFER))
         .build();
     ureq::Agent::new_with_config(config)
 }
@@ -384,6 +393,13 @@ mod tests {
             let _ = out.flush();
         });
         format!("http://127.0.0.1:{port}/base.apk")
+    }
+
+    #[test]
+    fn a_download_ends_and_a_redirect_cannot_leave_https() {
+        let agent = agent("https://example.invalid/deno.zip");
+        assert!(agent.config().https_only());
+        assert_eq!(agent.config().timeouts().global, Some(TRANSFER));
     }
 
     fn no_progress() -> impl FnMut(u64, Option<u64>) {

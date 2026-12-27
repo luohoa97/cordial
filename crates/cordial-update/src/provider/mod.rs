@@ -446,7 +446,7 @@ pub(crate) fn obtain_into_store_from(
         "another Cordial window is already downloading a Roblox build. Wait for it to finish.",
     )?;
 
-    let staging = root.join(".fetching");
+    let staging = root.join(crate::store::FETCHING);
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
 
