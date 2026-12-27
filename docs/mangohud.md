@@ -50,6 +50,8 @@ MANGOHUD_CONFIG=fps,frametime,frame_timing=1,cpu_stats,gpu_stats
 
 That is the frame rate, the frame-time graph, and CPU and GPU load. Cordial sets the value itself so the switch turns on a known overlay and not whatever config file is lying around. At launch the shell prints `shell: MangoHUD on, via <layer path>`, or says the layer is missing if the switch is on and MangoHud has since been removed.
 
+On Cordial (android) Cordial also draws its own title bar and web windows in software while MangoHud is on (`GSK_RENDERER=cairo`), because MangoHud draws nothing in a program where GTK uses Vulkan. If you set `GSK_RENDERER` yourself, Cordial keeps your value, and with `vulkan` the overlay stays hidden.
+
 ## Change what it shows
 
 Put your own `MANGOHUD_CONFIG` in **Settings → General → Launch command → Environment variables**, for example `MANGOHUD_CONFIG=gpu_temp,cpu_stats=0`, and leave the MangoHud switch on. It replaces Cordial's string ([Launch wrapper and environment variables](launch-wrapper.md)). A `MANGOHUD_CONFIG` exported in your shell does not work: Cordial replaces it with its own.
@@ -61,7 +63,7 @@ Put your own `MANGOHUD_CONFIG` in **Settings → General → Launch command → 
 
 ## What is not checked
 
-The overlay was not screenshotted for this page and its frame cost was not measured. `cordial_screenshot` reads the frame from Cordial's own swapchain, before any layer runs, so it cannot show the overlay; a `grim` capture in a nested compositor can.
+The overlay was seen on Cordial (android)'s sign-in page with MangoHud 0.8.4 on an AMD card, not in a game, and its frame cost was not measured. `cordial_screenshot` reads the frame from Cordial's own swapchain, before any layer runs, so it cannot show the overlay; a `grim` capture in a nested compositor can.
 
 > [!WARNING]
 > MangoHud is a third-party library loaded into the client's process by the Vulkan loader. Sober disabled and later restored it over anti-cheat concerns ([sober#868](https://github.com/vinegarhq/sober/issues/868)). Cordial ships neither it nor [vkBasalt](shaders.md).

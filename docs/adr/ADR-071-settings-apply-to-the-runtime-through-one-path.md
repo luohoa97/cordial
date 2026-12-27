@@ -111,7 +111,12 @@ disagrees. A setting that is not one variable is still written out in
 The "Frame rate limit" reason went with the old list: that row was removed on
 2026-12-19 (ADR-051), so it had matched nothing since.
 
-## Amendment 2026-12-24: MangoHud is greyed out
+## Amendment 2026-12-27: MangoHud is offered again
+
+It does show on Cordial (rosemary): seen on Rosemary 0.5.32's sign-in page
+([ADR-041](ADR-041-vkbasalt-post-processing.md)). The amendment below was wrong.
+
+## Amendment 2026-12-24: MangoHud is greyed out (withdrawn)
 
 MangoHud does not show on Cordial (rosemary), although the launcher sets its
 variables there as for any runtime
