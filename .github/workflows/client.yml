@@ -24,6 +24,10 @@ on:
       - '.github/workflows/client.yml'
   pull_request:
     paths: *paths
+  # Roblox updates on its own schedule, so a new build can break Cordial with no
+  # change here. A daily run stops early once a version has passed.
+  schedule:
+    - cron: '41 6 * * *'
   workflow_dispatch:
 
 # As in test.yml. Why: ADR-069.
@@ -39,6 +43,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: registry.fedoraproject.org/fedora:44
+    outputs:
+      version: ${{ steps.roblox.outputs.version }}
+      client: ${{ steps.start.outcome }}
     env:
       # All five as in test.yml, whose compiler cache this reads.
       CARGO_INCREMENTAL: 0
@@ -72,11 +79,28 @@ jobs:
           path: ~/.cache/sccache
           key: test-sccache-x86_64-${{ github.sha }}
           restore-keys: test-sccache-x86_64-
+      - name: Which Roblox build is the newest?
+        id: newest
+        if: github.event_name == 'schedule'
+        # Red if the mirror does not answer, with no issue: that is not Roblox.
+        run: |
+          version=$(cargo run -q -p cordial-update --example fetch_probe -- --newest)
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "$version" >tested-roblox
+      - name: Has it passed before?
+        id: tested
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tested-roblox
+          key: tested-roblox-${{ steps.newest.outputs.version }}
       - name: cargo build
+        if: steps.tested.outputs.cache-hit != 'true'
         # The same command as test.yml's last build, so that its cache fits.
         run: cargo build --workspace
       - name: Download Roblox
         id: roblox
+        if: steps.tested.outputs.cache-hit != 'true'
         # As `nobody` from here on: a player is not root either.
         run: |
           install -d -o nobody -g nobody /var/tmp/client
@@ -88,15 +112,21 @@ jobs:
             echo "Roblox $version" >>"$GITHUB_STEP_SUMMARY"
           else
             echo "::warning title=Roblox was not tested::It could not be downloaded, so this run says nothing about the change."
+            [ "$GITHUB_EVENT_NAME" != schedule ]
           fi
       - name: Start it, signed out
+        id: start
         if: steps.roblox.outputs.version != ''
         env:
           VERSION: ${{ steps.roblox.outputs.version }}
+        shell: bash
         run: |
+          set -o pipefail
+          install -d -o nobody -g nobody /var/tmp/client/result
           setpriv --reuid=nobody --regid=nobody --clear-groups env HOME=/var/tmp/client \
             tools/signed-out-client.py --client target/debug/cordial-run \
-            --build "/var/tmp/client/.local/share/cordial/builds/$VERSION" --out /var/tmp/client/result
+            --build "/var/tmp/client/.local/share/cordial/builds/$VERSION" --out /var/tmp/client/result |
+            tee /var/tmp/client/result/steps.txt
       - name: Keep the log and the pictures
         if: failure() && steps.roblox.outputs.version != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -104,3 +134,33 @@ jobs:
           name: signed-out-client
           path: /var/tmp/client/result
           retention-days: 7
+      - name: Remember that this version passed
+        if: github.event_name == 'schedule' && steps.start.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tested-roblox
+          key: tested-roblox-${{ steps.newest.outputs.version }}
+
+  # Its own job, so that the one that runs Roblox cannot write to the issues.
+  report:
+    needs: signed-out
+    if: always() && github.event_name == 'schedule' && needs.signed-out.outputs.client == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-out-client
+          path: result
+      - name: Open an issue, or add this version to the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.signed-out.outputs.version }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/client_report.py "$VERSION" result "$RUN"

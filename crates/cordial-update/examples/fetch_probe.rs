@@ -8,6 +8,8 @@
 //! cargo run --release -p cordial-update --example fetch_probe -- /tmp/probe
 //! ```
 //!
+//! `--newest` instead of a directory prints the version on offer and downloads nothing.
+//!
 //! Pair it with the symbol diff in AGENTS.md:
 //!
 //! ```text
@@ -20,10 +22,20 @@
 use cordial_update::provider::{self, Cancel, Progress, Want};
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--newest") {
+        match provider::named("apkpure").expect("Cordial's own mirror").newest(&mut |_| {}) {
+            Ok(v) => println!("{}", v.name),
+            Err(e) => {
+                eprintln!("no version: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let into = match std::env::args().nth(1) {
         Some(d) => std::path::PathBuf::from(d),
         None => {
-            eprintln!("usage: fetch_probe <directory to download into>");
+            eprintln!("usage: fetch_probe <directory to download into> | --newest");
             std::process::exit(2);
         }
     };
