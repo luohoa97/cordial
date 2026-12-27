@@ -10,6 +10,8 @@ use libadwaita::gtk;
 use libadwaita::prelude::*;
 
 use crate::shell_config::{AppearanceScheme, LauncherLayout, ShellConfig, ThrottleWhen};
+use cordial_shell::gpu;
+use cordial_shell::vulkan_probe::{self, Device, Kind};
 
 use super::{apply_runtime_support, detail, next_launch, persist, save_combo, save_switch, NEXT_LAUNCH};
 
@@ -522,6 +524,82 @@ fn touchscreen_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>)
     touchscreen
 }
 
+/// "Graphics card" (#536, ADR-093). Hidden until the machine turns out to have
+/// more than one. Their names come from Vulkan, asked off the GTK thread because
+/// starting it can wake a sleeping card, and only where sysfs lists a second one.
+fn gpu_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::ComboRow {
+    let row = adw::ComboRow::builder()
+        .name("gpu")
+        .title("Graphics card")
+        .subtitle("Automatic leaves it to your system.")
+        .visible(false)
+        .build();
+    next_launch(&row);
+    row.add_suffix(&detail(
+        "Roblox is shown only the card you choose. A variable you set yourself, such as DRI_PRIME or \
+         __NV_PRIME_RENDER_OFFLOAD, wins over this. If the card is gone, Automatic is used.\n\nVR uses \
+         the card your headset's software picks.",
+    ));
+    if gpu::cards().len() > 1 {
+        let (row, config, config_path) = (row.clone(), config.clone(), config_path.clone());
+        glib::spawn_future_local(async move {
+            let limit = std::time::Duration::from_secs(10);
+            match gtk::gio::spawn_blocking(move || vulkan_probe::probe(limit)).await {
+                Ok(Ok(devices)) => offer_cards(&row, &devices, &config, &config_path),
+                Ok(Err(e)) => tracing::warn!(target: "settings", "could not list the graphics cards: {e:?}"),
+                Err(_) => tracing::warn!(target: "settings", "could not list the graphics cards"),
+            }
+        });
+    }
+    row
+}
+
+/// Fill the row and show it, if `devices` holds more than one real card. A
+/// software renderer is not one, and Roblox refuses it.
+fn offer_cards(row: &adw::ComboRow, devices: &[Device], config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) {
+    let id = |d: &Device| gpu::id(d.vendor_id, d.device_id, d.pci.as_deref());
+    // Two drivers for one card (RADV beside AMDVLK) list it twice, at one
+    // address.
+    let mut cards: Vec<&Device> = Vec::new();
+    for d in devices.iter().filter(|d| d.kind != Kind::Cpu) {
+        if d.pci.is_none() || !cards.iter().any(|c| id(c) == id(d)) {
+            cards.push(d);
+        }
+    }
+    if cards.len() < 2 {
+        return;
+    }
+    let mut ids = vec![None];
+    let mut names = vec!["Automatic".to_string()];
+    for card in &cards {
+        ids.push(Some(id(card)));
+        let twin = cards.iter().filter(|other| other.name == card.name).count() > 1;
+        names.push(match &card.pci {
+            Some(pci) if twin => format!("{} ({pci})", card.name),
+            _ => card.name.clone(),
+        });
+    }
+    let chosen = config.borrow().gpu.clone();
+    let listed = cards.iter().map(|c| (c.vendor_id, c.device_id, c.pci.as_deref()));
+    let selected = match &chosen {
+        None => 0,
+        Some(choice) => gpu::pick(choice, listed).map_or_else(
+            // Kept as an entry of its own, so that opening Settings while a card
+            // is unplugged does not forget it.
+            || {
+                ids.push(chosen.clone());
+                names.push("Your chosen card (not found)".to_string());
+                ids.len() - 1
+            },
+            |i| i + 1,
+        ),
+    };
+    row.set_model(Some(&gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>())));
+    row.set_selected(selected as u32);
+    save_combo(row, config, config_path, move |c, i| c.gpu = ids.get(i as usize).cloned().flatten());
+    row.set_visible(true);
+}
+
 fn build_graphics_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder()
         .title("Graphics")
@@ -560,6 +638,7 @@ fn build_graphics_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<Path
     });
 
     group.add(&row);
+    group.add(&gpu_row(config, config_path));
 
     // Order has to match GraphicsOptimization::index/from_index. Keep labels
     // short, or an ellipsis hides what tells the Roblox app entries apart.
@@ -675,4 +754,71 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
     page.add(&build_session_group(config.clone(), config_path.clone()));
     page.add(&build_launch_command_group(config, config_path));
     page
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(vendor_id: u32, kind: Kind, name: &str, pci: &str) -> Device {
+        Device {
+            vendor_id,
+            device_id: 1,
+            kind,
+            name: name.into(),
+            driver_name: None,
+            driver_info: None,
+            driver_version: 0,
+            api_version: 0,
+            pci: (!pci.is_empty()).then(|| pci.into()),
+        }
+    }
+
+    fn entries(row: &adw::ComboRow) -> Vec<String> {
+        let model = row.model().and_downcast::<gtk::StringList>().expect("a list of names");
+        (0..model.n_items()).filter_map(|i| model.string(i)).map(Into::into).collect()
+    }
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn the_graphics_card_row_shows_only_with_a_second_card_and_saves_the_choice() {
+        adw::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = Rc::new(dir.path().join("shell.json"));
+        let config = Rc::new(RefCell::new(ShellConfig::default()));
+        let row = || adw::ComboRow::builder().visible(false).build();
+        let amd = card(0x1002, Kind::Discrete, "RX", "0000:03:00.0");
+        let software = card(0x10005, Kind::Cpu, "llvmpipe", "");
+
+        let one = row();
+        offer_cards(&one, &[amd.clone(), amd.clone(), software.clone()], &config, &path);
+        assert!(
+            !one.is_visible() && one.model().is_none(),
+            "neither a second driver for one card nor a software renderer is a second card"
+        );
+
+        let two = row();
+        let intel = card(0x8086, Kind::Integrated, "UHD", "0000:00:02.0");
+        offer_cards(&two, &[intel.clone(), amd.clone(), software], &config, &path);
+        assert!(two.is_visible());
+        assert_eq!(entries(&two), ["Automatic", "UHD", "RX"]);
+        assert_eq!((two.selected(), config.borrow().gpu.as_deref()), (0, None));
+        two.set_selected(2);
+        assert_eq!(config.borrow().gpu.as_deref(), Some("1002:0001@0000:03:00.0"));
+        assert_eq!(crate::shell_config::load(&path).gpu.as_deref(), Some("1002:0001@0000:03:00.0"));
+        two.set_selected(0);
+        assert_eq!(config.borrow().gpu, None);
+
+        // Two of one model are told apart by their address, and a chosen card
+        // that is not there stays chosen.
+        config.borrow_mut().gpu = Some("10de:0001@0000:09:00.0".into());
+        let twins = row();
+        let second = card(0x1002, Kind::Discrete, "RX", "0000:04:00.0");
+        offer_cards(&twins, &[amd, second], &config, &path);
+        assert_eq!(
+            entries(&twins),
+            ["Automatic", "RX (0000:03:00.0)", "RX (0000:04:00.0)", "Your chosen card (not found)"]
+        );
+        assert_eq!((twins.selected(), config.borrow().gpu.as_deref()), (3, Some("10de:0001@0000:09:00.0")));
+    }
 }

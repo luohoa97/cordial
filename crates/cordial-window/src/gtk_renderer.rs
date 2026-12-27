@@ -290,6 +290,7 @@ mod tests {
             driver_info: None,
             driver_version: 0,
             api_version: 0,
+            pci: None,
         }
     }
 

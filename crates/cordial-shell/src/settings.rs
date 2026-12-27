@@ -338,7 +338,8 @@ mod tests {
                 }
                 pump(400);
                 let shown = dialog.visible_page().unwrap();
-                for row in all_of::<adw::ComboRow>(shown.upcast_ref()) {
+                // Graphics card is hidden, and empty, until there is a second card.
+                for row in all_of::<adw::ComboRow>(shown.upcast_ref()).iter().filter(|r| r.is_mapped()) {
                     let chosen = row.selected_item().and_downcast::<gtk::StringObject>().unwrap().string();
                     let labels = all_of::<gtk::Label>(row.upcast_ref());
                     let value = labels.iter().find(|l| l.is_mapped() && l.label() == chosen);

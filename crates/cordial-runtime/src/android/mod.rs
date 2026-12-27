@@ -20,6 +20,7 @@ pub mod freeze_watch;
 pub mod gamepad;
 pub mod gl;
 pub mod glcount;
+pub mod gpu_choice;
 pub mod image_reader;
 pub mod input;
 pub mod looper;

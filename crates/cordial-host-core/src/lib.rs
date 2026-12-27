@@ -22,6 +22,7 @@ mod build_remote;
 // Which display backend a gamescope session gets; the launcher, `--doctor` and
 // the loader all ask it, so it is here and not in any one of them.
 pub mod gamescope;
+pub mod gpu;
 pub mod network;
 pub mod nvidia;
 pub mod play_history;

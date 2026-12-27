@@ -73,6 +73,9 @@ pub struct Device {
     /// [`Device::driver_version_text`].
     pub driver_version: u32,
     pub api_version: u32,
+    /// `0000:01:00.0`, from `VK_EXT_pci_bus_info`. `None` for a device with no
+    /// PCI address (a software one) or a driver without the extension.
+    pub pci: Option<String>,
 }
 
 impl Device {
@@ -182,7 +185,7 @@ pub fn radv_gpu_etc2_wanted() -> bool {
 type VkInstance = *mut c_void;
 type VkPhysicalDevice = *mut c_void;
 type VkResult = i32;
-type PfnVoid = Option<unsafe extern "C" fn()>;
+pub type PfnVoid = Option<unsafe extern "C" fn()>;
 
 #[repr(C)]
 struct ApplicationInfo {
@@ -231,10 +234,21 @@ struct DriverProperties {
     conformance: [u8; 4],
 }
 
+#[repr(C)]
+struct PciBusInfo {
+    s_type: u32,
+    p_next: *mut c_void,
+    domain: u32,
+    bus: u32,
+    device: u32,
+    function: u32,
+}
+
 const STRUCTURE_TYPE_APPLICATION_INFO: u32 = 0;
 const STRUCTURE_TYPE_INSTANCE_CREATE_INFO: u32 = 1;
 const STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2: u32 = 1_000_059_001;
 const STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES: u32 = 1_000_196_000;
+const STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES: u32 = 1_000_212_000;
 /// `VK_MAKE_API_VERSION(0, 1, 1, 0)`: the version that made
 /// `vkGetPhysicalDeviceProperties2` core.
 const API_1_1: u32 = (1 << 22) | (1 << 12);
@@ -352,58 +366,82 @@ fn list_devices(instance: VkInstance, load: &dyn Fn(VkInstance, &str) -> PfnVoid
 
     let props2 = load(instance, "vkGetPhysicalDeviceProperties2");
     let props1 = load(instance, "vkGetPhysicalDeviceProperties");
-    let mut out = Vec::new();
-    for device in devices {
-        let mut driver = DriverProperties {
-            s_type: STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
-            p_next: std::ptr::null_mut(),
-            driver_id: 0,
-            driver_name: [0; 256],
-            driver_info: [0; 256],
-            conformance: [0; 4],
-        };
-        let mut props = Properties2 {
-            s_type: STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
-            p_next: (&mut driver as *mut DriverProperties).cast(),
-            properties: Properties { raw: [0; 103] },
-        };
-        if let Some(f) = props2 {
-            // SAFETY: the documented signature; `props` is a full-sized,
-            // correctly typed out-structure whose `pNext` chain is `driver`.
-            let f: unsafe extern "C" fn(VkPhysicalDevice, *mut Properties2) = unsafe { std::mem::transmute(f) };
-            // SAFETY: `device` came from the enumeration above and `props` is
-            // valid for the call.
-            unsafe { f(device, &mut props) };
-        } else if let Some(f) = props1 {
-            // SAFETY: as above, for the Vulkan 1.0 command.
-            let f: unsafe extern "C" fn(VkPhysicalDevice, *mut Properties) = unsafe { std::mem::transmute(f) };
-            // SAFETY: as above.
-            unsafe { f(device, &mut props.properties) };
-        } else {
-            continue;
-        }
-        let bytes: Vec<u8> = props.properties.raw.iter().flat_map(|w| w.to_ne_bytes()).collect();
-        let word = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
-        // Offsets from `VkPhysicalDeviceProperties`: apiVersion, driverVersion,
-        // vendorID, deviceID, deviceType, then deviceName[256].
-        let name_bytes = &bytes[20..20 + 256];
-        let name = name_bytes.split(|&b| b == 0).next().map(|b| String::from_utf8_lossy(b).trim().to_string());
-        let answered_driver = props2.is_some() && driver.driver_name[0] != 0;
-        out.push(Device {
-            api_version: word(0),
-            driver_version: word(4),
-            vendor_id: word(8),
-            device_id: word(12),
-            kind: Kind::from_raw(word(16)),
-            name: name.filter(|n| !n.is_empty()).unwrap_or_else(|| "unnamed device".into()),
-            driver_name: answered_driver.then(|| text_of(&driver.driver_name)).flatten(),
-            driver_info: answered_driver.then(|| text_of(&driver.driver_info)).flatten(),
-        });
-    }
+    // SAFETY: `devices` came from the enumeration above, and the two commands are
+    // this instance's own or null.
+    let out: Vec<Device> = devices.into_iter().filter_map(|d| unsafe { describe(d, props2, props1) }).collect();
     if out.is_empty() {
         return Err(Failure::NoDevices);
     }
     Ok(out)
+}
+
+/// What one physical device says it is, through whichever properties command
+/// resolved. Also how `cordial-run` finds the chosen card among the engine's own.
+///
+/// # Safety
+///
+/// `device` is a live `VkPhysicalDevice`, and `props2` and `props1` are each null
+/// or that instance's `vkGetPhysicalDeviceProperties2` and
+/// `vkGetPhysicalDeviceProperties`.
+pub unsafe fn describe(device: *mut c_void, props2: PfnVoid, props1: PfnVoid) -> Option<Device> {
+    // All ones until a driver writes it, which one without the extension never
+    // does: unknown structures in a `pNext` chain are skipped.
+    let mut pci = PciBusInfo {
+        s_type: STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES,
+        p_next: std::ptr::null_mut(),
+        domain: u32::MAX,
+        bus: u32::MAX,
+        device: u32::MAX,
+        function: u32::MAX,
+    };
+    let mut driver = DriverProperties {
+        s_type: STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
+        p_next: (&mut pci as *mut PciBusInfo).cast(),
+        driver_id: 0,
+        driver_name: [0; 256],
+        driver_info: [0; 256],
+        conformance: [0; 4],
+    };
+    let mut props = Properties2 {
+        s_type: STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+        p_next: (&mut driver as *mut DriverProperties).cast(),
+        properties: Properties { raw: [0; 103] },
+    };
+    if let Some(f) = props2 {
+        // SAFETY: the documented signature; `props` is a full-sized,
+        // correctly typed out-structure whose `pNext` chain is `driver`.
+        let f: unsafe extern "C" fn(VkPhysicalDevice, *mut Properties2) = unsafe { std::mem::transmute(f) };
+        // SAFETY: `device` came from the enumeration above and `props` is
+        // valid for the call.
+        unsafe { f(device, &mut props) };
+    } else if let Some(f) = props1 {
+        // SAFETY: as above, for the Vulkan 1.0 command.
+        let f: unsafe extern "C" fn(VkPhysicalDevice, *mut Properties) = unsafe { std::mem::transmute(f) };
+        // SAFETY: as above.
+        unsafe { f(device, &mut props.properties) };
+    } else {
+        return None;
+    }
+    let bytes: Vec<u8> = props.properties.raw.iter().flat_map(|w| w.to_ne_bytes()).collect();
+    let word = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
+    // Offsets from `VkPhysicalDeviceProperties`: apiVersion, driverVersion,
+    // vendorID, deviceID, deviceType, then deviceName[256].
+    let name_bytes = &bytes[20..20 + 256];
+    let name = name_bytes.split(|&b| b == 0).next().map(|b| String::from_utf8_lossy(b).trim().to_string());
+    let answered_driver = props2.is_some() && driver.driver_name[0] != 0;
+    let address = (props2.is_some() && pci.domain != u32::MAX)
+        .then(|| format!("{:04x}:{:02x}:{:02x}.{}", pci.domain, pci.bus, pci.device, pci.function));
+    Some(Device {
+        api_version: word(0),
+        driver_version: word(4),
+        vendor_id: word(8),
+        device_id: word(12),
+        kind: Kind::from_raw(word(16)),
+        name: name.filter(|n| !n.is_empty()).unwrap_or_else(|| "unnamed device".into()),
+        driver_name: answered_driver.then(|| text_of(&driver.driver_name)).flatten(),
+        driver_info: answered_driver.then(|| text_of(&driver.driver_info)).flatten(),
+        pci: address,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -414,7 +452,7 @@ fn list_devices(instance: VkInstance, load: &dyn Fn(VkInstance, &str) -> PfnVoid
 pub fn to_line(d: &Device) -> String {
     let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
     format!(
-        "device\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        "device\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         d.vendor_id,
         d.device_id,
         d.kind.word(),
@@ -423,6 +461,7 @@ pub fn to_line(d: &Device) -> String {
         clean(&d.name),
         clean(d.driver_name.as_deref().unwrap_or("")),
         clean(d.driver_info.as_deref().unwrap_or("")),
+        clean(d.pci.as_deref().unwrap_or("")),
     )
 }
 
@@ -442,7 +481,8 @@ pub fn from_line(line: &str) -> Option<Device> {
     let some = |s: Option<&str>| s.map(str::to_string).filter(|s| !s.is_empty());
     let driver_name = some(f.next());
     let driver_info = some(f.next());
-    Some(Device { vendor_id, device_id, kind, name, driver_name, driver_info, driver_version, api_version })
+    let pci = some(f.next());
+    Some(Device { vendor_id, device_id, kind, name, driver_name, driver_info, driver_version, api_version, pci })
 }
 
 /// The whole of `--vulkan-probe`: print one line per device, or one `failure`
@@ -567,6 +607,7 @@ mod tests {
             // 555.58.02 packed the way NVIDIA packs it.
             driver_version: (555 << 22) | (58 << 14) | (2 << 6),
             api_version: (1 << 22) | (3 << 12) | 277,
+            pci: Some("0000:01:00.0".into()),
         }
     }
 
@@ -574,7 +615,7 @@ mod tests {
     fn a_device_survives_the_line_it_is_sent_as() {
         let d = nvidia();
         assert_eq!(from_line(&to_line(&d)), Some(d));
-        let bare = Device { driver_name: None, driver_info: None, ..nvidia() };
+        let bare = Device { driver_name: None, driver_info: None, pci: None, ..nvidia() };
         assert_eq!(from_line(&to_line(&bare)), Some(bare));
     }
 
