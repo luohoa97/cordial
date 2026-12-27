@@ -187,24 +187,31 @@ impl State {
     }
 
     fn needs_link(t: &Target) -> bool {
-        // A superseded link is not replaced. The link is asked as well as the
-        // flag, as it learns this on its reader thread first: reconnecting in
-        // that gap takes control back, and two launchers would do that to each
-        // other for ever.
-        if t.superseded || t.link.as_ref().is_some_and(|l| l.superseded()) {
-            return false;
-        }
         t.link.as_ref().is_none_or(|l| !l.alive())
     }
 
+    /// Whether another launcher has this client now. The link is asked as well
+    /// as the flag, as it learns this on its reader thread first: connecting in
+    /// that gap takes control back, and two launchers would do that to each
+    /// other for ever.
+    fn replaced(t: &Target) -> bool {
+        t.superseded || t.link.as_ref().is_some_and(|l| l.superseded())
+    }
+
+    /// Whether `t` has anything to be done: a link to open or a value to send.
+    /// Never for a replaced launcher, as sending a value opens a link.
+    fn due(&self, t: &Target) -> bool {
+        !Self::replaced(t) && t.failures < GIVE_UP_AFTER && (Self::needs_link(t) || !self.diff(t).is_empty())
+    }
+
     fn outstanding(&self) -> bool {
-        self.targets.iter().any(|t| t.failures < GIVE_UP_AFTER && (Self::needs_link(t) || !self.diff(t).is_empty()))
+        self.targets.iter().any(|t| self.due(t))
     }
 
     fn plan(&self) -> Vec<Job> {
         self.targets
             .iter()
-            .filter(|t| t.failures < GIVE_UP_AFTER && (Self::needs_link(t) || !self.diff(t).is_empty()))
+            .filter(|t| self.due(t))
             .map(|t| Job {
                 pid: t.pid,
                 session: t.session.clone(),
@@ -848,6 +855,18 @@ mod tests {
         assert!(s.plan().is_empty());
         // New wanted values start the count again.
         assert!(s.want(vec![Update::CloseOnLeave(false), Update::Throttle(Throttle::Off)]));
+    }
+
+    #[test]
+    fn a_replaced_launcher_does_not_come_back_when_a_setting_changes() {
+        let mut s = State::default();
+        s.register(1, session("s"), vec![Update::CloseOnLeave(false)], None, false);
+        // Control: the same change to a client nobody took over is delivered.
+        assert!(s.want(vec![Update::CloseOnLeave(true)]));
+        assert_eq!(s.plan().len(), 1);
+        s.targets[0].superseded = true;
+        assert!(!s.want(vec![Update::CloseOnLeave(true), Update::Throttle(Throttle::Off)]));
+        assert!(s.plan().is_empty(), "a job here opens a link, which takes control back");
     }
 
     #[test]
