@@ -6,13 +6,45 @@ static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Draw every visible window before a test that opened one returns. GTK
 /// rasterises icons on unjoined worker threads, and exiting under one segfaults
-/// after "ok" (#205).
+/// after "ok" (#205). Not `gtk::test_widget_wait_for_draw`, which never returns
+/// for a window that closes meanwhile (#542).
 pub(super) fn draw_windows() {
+    let context = glib::MainContext::default();
+    // Or the last wait below could sleep past its limit.
+    let wake = glib::timeout_add_local(Duration::from_millis(100), || glib::ControlFlow::Continue);
     for window in gtk::Window::list_toplevels() {
-        if window.is_visible() {
-            gtk::test_widget_wait_for_draw(&window);
+        let drawn = Rc::new(Cell::new(false));
+        window.add_tick_callback({
+            let drawn = drawn.clone();
+            move |_, _| {
+                drawn.set(true);
+                glib::ControlFlow::Break
+            }
+        });
+        let limit = std::time::Instant::now() + Duration::from_secs(20);
+        while window.is_visible() && !drawn.get() {
+            assert!(std::time::Instant::now() < limit, "{window:?} was not drawn in 20 s");
+            context.iteration(true);
         }
     }
+    wake.remove();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run alone"]
+fn a_window_closed_before_it_is_drawn_is_not_waited_for() {
+    // Given a window that closes before its next frame, as a progress window can.
+    adw::init().unwrap();
+    let window = gtk::Window::new();
+    window.present();
+    let closing = window.clone();
+    glib::idle_add_local_full(glib::Priority::HIGH, move || {
+        closing.close();
+        glib::ControlFlow::Break
+    });
+    // When the windows are drawn, then that ends.
+    draw_windows();
+    assert!(!window.is_visible());
 }
 
 /// A build a launch accepts: complete, in a store under `root` and recorded as
@@ -246,7 +278,9 @@ fn manual_launch_entry_invalidates_lookup_without_consuming_join() {
 
     // When manual launch is requested and fails before spawning a child.
     WidgetExt::activate_action(&shell.window, "win.launch", None).unwrap();
-    glib::MainContext::default().block_on(task).unwrap();
+    let limit = Duration::from_secs(20);
+    let done = glib::MainContext::default().block_on(glib::future_with_timeout(limit, task));
+    done.expect("the lookup did not end").unwrap();
 
     // Then its late lookup cannot select or launch, while retry data remains.
     assert_eq!(shell.config.borrow().profile, "last-used");
