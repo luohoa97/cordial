@@ -906,8 +906,8 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         if let Some(handle) = game_activity_handle {
             super::pump_input_events(handle);
             // Applied on the pump thread, the only one that has ever called the
-            // engine's input natives. A no-op unless `CORDIAL_DEV_CONTROL` is
-            // set.
+            // engine's input natives. Nothing is queued unless
+            // `CORDIAL_DEV_CONTROL` is set or the VR keyboard is typing.
             crate::devctl::apply_queued(handle);
             // A new game's DataModel has seen no input, and the movement controls
             // it binds at spawn depend on some. `due` is a cheap counter
@@ -981,9 +981,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             super::gamepad::poll();
         } else {
             super::pump_window_only();
-            // The control socket under `--app-bridge`, with handle 0, which AGDK
-            // entry points refuse by name; the plain JNI natives each verb also
-            // drives need none.
+            // The control socket and the VR keyboard under `--app-bridge`, with
+            // handle 0, which AGDK entry points refuse by name; the plain JNI
+            // natives each verb also drives need none.
             crate::devctl::apply_queued(0);
         }
         let wayland = super::backend_is_wayland();

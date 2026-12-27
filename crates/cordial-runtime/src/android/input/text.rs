@@ -67,6 +67,11 @@ pub fn return_pressed(which: i64) {
     }
 }
 
+/// Whether the engine can be told of Enter at all.
+pub(super) fn can_return() -> bool {
+    !RETURN_PRESSED.load(Ordering::Relaxed).is_null()
+}
+
 /// `manualFocusRelease` of the focused box, if there is one.
 fn spec_release_flag() -> Option<i32> {
     cordial_linker_sys::game_activity::focused_textbox_info().map(|i| i.manual_focus_release)

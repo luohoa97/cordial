@@ -32,7 +32,7 @@ pub use mouse::{
     pass_mouse_move, pass_mouse_move_delta, recently_active, roblox_mouse_button, set_mouse_lock_native,
     since_last_mouse_move, wheel, FAKE_ENGINE_LOCK, MOUSE_MOTION,
 };
-pub use script::{script_button, script_click, script_move, script_type};
+pub use script::{script_button, script_click, script_move, script_type, soft_key, SoftKey};
 pub use text::{
     adopt_editor_text, apply_engine_text, devctl_replace_text, edit_text_buffer, editor_consumes_enter,
     flatten_for_field, pass_text, return_pressed, text_buffer_peek, text_buffer_revision, text_buffer_snapshot, Caret,

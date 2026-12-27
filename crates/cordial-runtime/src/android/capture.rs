@@ -23,7 +23,13 @@ const ST_COMMAND_POOL_CREATE_INFO: u32 = 39;
 const ST_COMMAND_BUFFER_ALLOCATE_INFO: u32 = 40;
 const ST_COMMAND_BUFFER_BEGIN_INFO: u32 = 42;
 
+const BUFFER_USAGE_TRANSFER_SRC: u32 = 0x0000_0001;
 const BUFFER_USAGE_TRANSFER_DST: u32 = 0x0000_0002;
+const ST_FENCE_CREATE_INFO: u32 = 8;
+const FENCE_SIGNALED: u32 = 1;
+const LAYOUT_UNDEFINED: i32 = 0;
+const LAYOUT_TRANSFER_DST_OPTIMAL: i32 = 7;
+const ACCESS_TRANSFER_WRITE: u32 = 0x0000_1000;
 const MEMORY_HOST_VISIBLE: u32 = 0x0000_0002;
 const MEMORY_HOST_COHERENT: u32 = 0x0000_0004;
 const CMD_BUFFER_ONE_TIME_SUBMIT: u32 = 0x0000_0001;
@@ -249,6 +255,13 @@ pub fn pending() -> bool {
     PENDING_FAST.load(Ordering::Acquire)
 }
 
+#[repr(C)]
+struct FenceCreateInfo {
+    s_type: u32,
+    next: *const c_void,
+    flags: u32,
+}
+
 /// Device-level entry points, resolved through the host's
 /// `vkGetDeviceProcAddr` once per capture.
 struct DeviceFns {
@@ -266,6 +279,12 @@ struct DeviceFns {
     end_command_buffer: extern "C" fn(u64) -> i32,
     queue_submit: extern "C" fn(u64, u32, *const SubmitInfo, u64) -> i32,
     queue_wait_idle: extern "C" fn(u64) -> i32,
+    cmd_copy_buffer_to_image: extern "C" fn(u64, u64, u64, i32, u32, *const BufferImageCopy),
+    create_fence: extern "C" fn(u64, *const FenceCreateInfo, *const c_void, *mut u64) -> i32,
+    get_fence_status: extern "C" fn(u64, u64) -> i32,
+    reset_fences: extern "C" fn(u64, u32, *const u64) -> i32,
+    wait_for_fences: extern "C" fn(u64, u32, *const u64, u32, u64) -> i32,
+    destroy_fence: extern "C" fn(u64, u64, *const c_void),
     map_memory: extern "C" fn(u64, u64, u64, u64, u32, *mut *mut c_void) -> i32,
     unmap_memory: extern "C" fn(u64, u64),
     destroy_buffer: extern "C" fn(u64, u64, *const c_void),
@@ -426,6 +445,8 @@ pub struct Readback {
     memory: u64,
     pool: u64,
     cb: u64,
+    /// The last [`Readback::write`]'s, 0 until there has been one.
+    fence: u64,
     mapped: *const u8,
     size: usize,
     width: u32,
@@ -442,6 +463,11 @@ impl Drop for Readback {
         // Frees whatever `new` got as far as creating, in reverse. Handles are
         // zero until made, so a failure half way through allocation cleans up
         // exactly what exists and nothing else.
+        if self.fence != 0 {
+            // A write may still be running: at most a second, then free anyway.
+            (self.f.wait_for_fences)(self.device, 1, &self.fence, 1, 1_000_000_000);
+            (self.f.destroy_fence)(self.device, self.fence, std::ptr::null());
+        }
         if !self.mapped.is_null() {
             (self.f.unmap_memory)(self.device, self.memory);
         }
@@ -491,6 +517,12 @@ impl Readback {
                 destroy_buffer: load(gdpa, device, c"vkDestroyBuffer")?,
                 free_memory: load(gdpa, device, c"vkFreeMemory")?,
                 destroy_command_pool: load(gdpa, device, c"vkDestroyCommandPool")?,
+                cmd_copy_buffer_to_image: load(gdpa, device, c"vkCmdCopyBufferToImage")?,
+                create_fence: load(gdpa, device, c"vkCreateFence")?,
+                get_fence_status: load(gdpa, device, c"vkGetFenceStatus")?,
+                reset_fences: load(gdpa, device, c"vkResetFences")?,
+                wait_for_fences: load(gdpa, device, c"vkWaitForFences")?,
+                destroy_fence: load(gdpa, device, c"vkDestroyFence")?,
             }
         };
         let mut rb = Readback {
@@ -500,6 +532,7 @@ impl Readback {
             memory: 0,
             pool: 0,
             cb: 0,
+            fence: 0,
             mapped: std::ptr::null(),
             // Four bytes a pixel: every swapchain format on this path is 32-bit
             // BGRA or RGBA, and `FORMAT` says which.
@@ -514,7 +547,7 @@ impl Readback {
             flags: 0,
             _pad2: 0,
             size: rb.size as u64,
-            usage: BUFFER_USAGE_TRANSFER_DST,
+            usage: BUFFER_USAGE_TRANSFER_SRC | BUFFER_USAGE_TRANSFER_DST,
             sharing_mode: 0,
             queue_family_index_count: 0,
             _pad3: 0,
@@ -718,6 +751,109 @@ impl Readback {
         // value keeps mapped, and the copy above has completed because the
         // queue was waited on.
         Ok(unsafe { std::slice::from_raw_parts(self.mapped, self.size) })
+    }
+
+    /// The other way: copy `pixels` over the whole of `t`, which is left in
+    /// `t.layout`. Unlike [`Self::read`] it never waits on the queue: false, and
+    /// nothing done, while the last write is still running. Not to be mixed with
+    /// `read` on one `Readback`, which does not wait for a write's fence before
+    /// resetting the pool.
+    pub fn write(&mut self, queue: u64, t: &Target, pixels: &[u8]) -> Result<bool, String> {
+        let (x, y, width, height) = t.rect;
+        if (width, height) != (self.width, self.height) || pixels.len() != self.size {
+            return Err(format!("staging was sized {}x{}", self.width, self.height));
+        }
+        let (device, cb, f) = (self.device, self.cb, &self.f);
+        if self.fence == 0 {
+            let info = FenceCreateInfo { s_type: ST_FENCE_CREATE_INFO, next: std::ptr::null(), flags: FENCE_SIGNALED };
+            if (f.create_fence)(device, &info, std::ptr::null(), &mut self.fence) != VK_SUCCESS {
+                return Err("vkCreateFence failed".into());
+            }
+        }
+        if (f.get_fence_status)(device, self.fence) != VK_SUCCESS {
+            return Ok(false);
+        }
+        (f.reset_fences)(device, 1, &self.fence);
+        // SAFETY: `mapped` is `size` bytes of host-coherent memory, and the fence
+        // says nothing on the GPU is reading it.
+        unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), self.mapped as *mut u8, self.size) };
+        (f.reset_command_pool)(device, self.pool, 0);
+        let begin = CommandBufferBeginInfo {
+            s_type: ST_COMMAND_BUFFER_BEGIN_INFO,
+            _pad: 0,
+            next: std::ptr::null(),
+            flags: CMD_BUFFER_ONE_TIME_SUBMIT,
+            _pad2: 0,
+            inheritance_info: std::ptr::null(),
+        };
+        (f.begin_command_buffer)(cb, &begin);
+        // All of it is overwritten, so what it held is not kept.
+        let to_dst = ImageMemoryBarrier {
+            s_type: ST_IMAGE_MEMORY_BARRIER,
+            _pad: 0,
+            next: std::ptr::null(),
+            src_access_mask: t.src_access,
+            dst_access_mask: ACCESS_TRANSFER_WRITE,
+            old_layout: LAYOUT_UNDEFINED,
+            new_layout: LAYOUT_TRANSFER_DST_OPTIMAL,
+            src_queue_family_index: QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+            image: t.image,
+            subresource: ImageSubresourceRange {
+                aspect_mask: ASPECT_COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: t.layer,
+                layer_count: 1,
+            },
+            _pad2: 0,
+        };
+        let barrier = |from, to, b: &ImageMemoryBarrier| {
+            (f.cmd_pipeline_barrier)(cb, from, to, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, b);
+        };
+        barrier(STAGE_ALL_COMMANDS, STAGE_TRANSFER, &to_dst);
+        let region = BufferImageCopy {
+            buffer_offset: 0,
+            buffer_row_length: 0,
+            buffer_image_height: 0,
+            image_subresource: ImageSubresourceLayers {
+                aspect_mask: ASPECT_COLOR,
+                mip_level: 0,
+                base_array_layer: t.layer,
+                layer_count: 1,
+            },
+            image_offset: [x, y, 0],
+            image_extent: [width, height, 1],
+        };
+        (f.cmd_copy_buffer_to_image)(cb, self.buffer, t.image, LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        let back = ImageMemoryBarrier {
+            src_access_mask: ACCESS_TRANSFER_WRITE,
+            dst_access_mask: ACCESS_MEMORY_READ,
+            old_layout: LAYOUT_TRANSFER_DST_OPTIMAL,
+            new_layout: t.layout,
+            ..to_dst
+        };
+        barrier(STAGE_TRANSFER, STAGE_ALL_COMMANDS, &back);
+        (f.end_command_buffer)(cb);
+        let submit = SubmitInfo {
+            s_type: ST_SUBMIT_INFO,
+            _pad: 0,
+            next: std::ptr::null(),
+            wait_semaphore_count: 0,
+            _pad2: 0,
+            wait_semaphores: std::ptr::null(),
+            wait_dst_stage_mask: std::ptr::null(),
+            command_buffer_count: 1,
+            _pad3: 0,
+            command_buffers: &cb,
+            signal_semaphore_count: 0,
+            _pad4: 0,
+            signal_semaphores: std::ptr::null(),
+        };
+        if (f.queue_submit)(queue, 1, &submit, self.fence) != VK_SUCCESS {
+            return Err("vkQueueSubmit failed".into());
+        }
+        Ok(true)
     }
 }
 

@@ -15,6 +15,7 @@ of them. `cordial-run --help` lists the translator's own beside the rest.
 | `CORDIAL_DEVICE_PROFILE` | Not new, but `--guest-arm64` defaults it to `meta-quest`; `pc-windows-11` is the control that left `VREnabled` false. |
 | `CORDIAL_NO_OPENXR=1` | No host OpenXR loader: every OpenXR call answers as on a machine without one. |
 | `CORDIAL_NO_XR_MIRROR=1` | No left-eye mirror in the desktop window. |
+| `CORDIAL_NO_XR_KEYBOARD=1` | No on-screen keyboard for text boxes; the engine's OpenXR calls pass unchanged ([ADR-092](../adr/ADR-092-the-vr-keyboard-is-a-layer-cordial-draws.md)). |
 | `CORDIAL_NO_MAQUETTES_INIT=1` | Does not call `initMaquettesSDK` after `StartApp` under `--app-bridge`. |
 | `CORDIAL_NO_GAME_LAUNCH=1` | Does not answer `Game.launch`, so a Play press or deep link does not join (play-button.md). |
 | `CORDIAL_NO_GAME_LIFECYCLE=1` | Does not play `ExperienceSession`'s start and end around a game. |
