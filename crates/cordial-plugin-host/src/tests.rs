@@ -1623,8 +1623,19 @@ fn an_unpacked_plugin_is_left_to_deno() {
     let runs_it = |pid: &u32| {
         std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains(&dir))
     };
-    let pids = std::fs::read_dir("/proc").unwrap().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok());
-    let started: Vec<u32> = pids.filter(runs_it).collect();
+    let scan = || -> Vec<u32> {
+        let pids = std::fs::read_dir("/proc").unwrap().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok());
+        pids.filter(runs_it).collect()
+    };
+    // More than one look: a process just started has an empty command line for a moment.
+    let mut started = scan();
+    for _ in 0..1000 {
+        if !started.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        started = scan();
+    }
     started.iter().for_each(|pid| kill_process_group(*pid));
     assert!(!started.is_empty(), "no process runs {dir}");
     assert!(left_alone, "said {:?}", live.said.borrow());
