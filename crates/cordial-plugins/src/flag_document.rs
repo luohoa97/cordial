@@ -357,9 +357,139 @@ pub fn write(path: &Path, values: &BTreeMap<String, String>) -> Result<(), Strin
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Where the flags switched off are kept, beside `flags`, the ones in use. Nothing that starts
+/// Roblox reads it, which is what switches them off.
+pub fn off_path(flags: &Path) -> PathBuf {
+    flags.with_file_name("flags-off.json")
+}
+
+/// The flags in the file at `path`: none when there is no file.
+pub fn read(path: &Path) -> Result<BTreeMap<String, String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Save `values` as the flags in use. One of them that was switched off leaves that list, since
+/// being in use wins. A switched-off list that does not parse is left as it is.
+pub fn save(flags: &Path, values: &BTreeMap<String, String>) -> Result<(), String> {
+    write(flags, values)?;
+    let off_path = off_path(flags);
+    if let Ok(mut off) = read(&off_path) {
+        let before = off.len();
+        off.retain(|name, _| !values.contains_key(name));
+        if off.len() != before {
+            // A name left in both files is in use, so failing here loses nothing.
+            let _ = write(&off_path, &off);
+        }
+    }
+    Ok(())
+}
+
+/// Switch one flag on or off by moving it between the two files. The file it goes to is written
+/// first, so a failure in between leaves it in both, which counts as on, and never in neither.
+pub fn switch(flags: &Path, name: &str, on: bool) -> Result<(), String> {
+    let off_path = off_path(flags);
+    let named = |path: &Path| read(path).map_err(|e| format!("{}: {e}", path.display()));
+    let (mut used, mut off) = (named(flags)?, named(&off_path)?);
+    if on {
+        let Some(value) = off.remove(name) else { return Ok(()) };
+        used.entry(name.to_string()).or_insert(value);
+        write(flags, &used)?;
+        write(&off_path, &off)
+    } else {
+        let Some(value) = used.remove(name) else { return Ok(()) };
+        off.insert(name.to_string(), value);
+        write(&off_path, &off)?;
+        write(flags, &used)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A directory with `flags.json` and `flags-off.json` holding what is given.
+    fn pair(used: &str, off: &str) -> (PathBuf, PathBuf) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let nth = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("cordial-flagsoff-{}-{nth}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let flags = dir.join("flags.json");
+        std::fs::write(&flags, used).unwrap();
+        std::fs::write(off_path(&flags), off).unwrap();
+        (dir, flags)
+    }
+
+    #[test]
+    fn switching_moves_one_flag_between_the_two_files() {
+        let (dir, flags) = pair(r#"{"FFlagA": "True", "FIntB": "1"}"#, "{}");
+        switch(&flags, "FFlagA", false).unwrap();
+        assert_eq!(read(&flags).unwrap(), parse(r#"{"FIntB": "1"}"#).unwrap());
+        assert_eq!(read(&off_path(&flags)).unwrap(), parse(r#"{"FFlagA": "True"}"#).unwrap());
+
+        switch(&flags, "FFlagA", true).unwrap();
+        assert_eq!(read(&flags).unwrap(), parse(r#"{"FFlagA": "True", "FIntB": "1"}"#).unwrap());
+        assert!(read(&off_path(&flags)).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The second of the two writes fails, because a directory is where its temporary goes.
+    #[test]
+    fn a_failure_between_the_two_writes_loses_nothing() {
+        let (dir, flags) = pair(r#"{"FFlagA": "True"}"#, "{}");
+        std::fs::create_dir(dir.join("flags.json.new")).unwrap();
+        assert!(switch(&flags, "FFlagA", false).is_err());
+        assert_eq!(read(&flags).unwrap()["FFlagA"], "True", "still in use");
+        assert_eq!(read(&off_path(&flags)).unwrap()["FFlagA"], "True");
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (dir, flags) = pair("{}", r#"{"FFlagA": "True"}"#);
+        std::fs::create_dir(dir.join("flags-off.json.new")).unwrap();
+        assert!(switch(&flags, "FFlagA", true).is_err());
+        assert_eq!(read(&flags).unwrap()["FFlagA"], "True");
+        assert_eq!(read(&off_path(&flags)).unwrap()["FFlagA"], "True");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_flag_put_back_in_use_leaves_the_switched_off_list() {
+        let (dir, flags) = pair("{}", r#"{"FFlagA": "True", "FIntB": "1"}"#);
+        save(&flags, &parse(r#"{"FFlagA": "False"}"#).unwrap()).unwrap();
+        assert_eq!(read(&flags).unwrap()["FFlagA"], "False");
+        assert_eq!(read(&off_path(&flags)).unwrap(), parse(r#"{"FIntB": "1"}"#).unwrap());
+        // Clearing what is in use keeps what is switched off.
+        save(&flags, &BTreeMap::new()).unwrap();
+        assert_eq!(read(&off_path(&flags)).unwrap(), parse(r#"{"FIntB": "1"}"#).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// In both files means in use, so switching off takes the value in use.
+    #[test]
+    fn the_value_in_use_wins_over_a_switched_off_one() {
+        let (dir, flags) = pair(r#"{"FIntB": "2"}"#, r#"{"FIntB": "1"}"#);
+        switch(&flags, "FIntB", true).unwrap();
+        assert_eq!(read(&flags).unwrap()["FIntB"], "2");
+        std::fs::write(off_path(&flags), r#"{"FIntB": "1"}"#).unwrap();
+        switch(&flags, "FIntB", false).unwrap();
+        assert_eq!(read(&off_path(&flags)).unwrap()["FIntB"], "2");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_damaged_switched_off_list_is_never_written_over() {
+        let broken = r#"{"FFlagKeep": "True",}"#;
+        let (dir, flags) = pair(r#"{"FFlagA": "True"}"#, broken);
+        let e = switch(&flags, "FFlagA", false).unwrap_err();
+        assert!(e.contains("flags-off.json"), "{e}");
+        save(&flags, &parse(r#"{"FFlagKeep": "False"}"#).unwrap()).unwrap();
+        assert_eq!(std::fs::read_to_string(off_path(&flags)).unwrap(), broken);
+        assert_eq!(read(&flags).unwrap()["FFlagKeep"], "False", "saving what is in use still works");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     /// Whole names only, every prefix and list ending removed first, and Cordial's own left alone.
     #[test]

@@ -17,6 +17,7 @@ in.
 | | |
 |---|---|
 | `flags.json` | the user's own FastFlag overrides |
+| `flags-off.json` | the ones switched off, which nothing hands to Roblox |
 | `plugin-grants.json` | what each plugin is allowed to do |
 | `plugins/<id>/settings.json` | what each plugin remembers |
 
@@ -26,6 +27,7 @@ in.
 |---|---|
 | `$XDG_DATA_HOME/cordial/plugins/<id>/` | installed plugin code, and its own `flags.json` |
 | `$XDG_CONFIG_HOME/cordial/shell.json` | the shell's appearance |
+| `$XDG_CONFIG_HOME/cordial/flag-presets/` | saved flag lists, which affect nothing until applied to a profile |
 
 Installing a plugin once is right; a plugin is software on the machine. What it
 may do, and what it knows, are decided per account.

@@ -128,7 +128,7 @@ fn import_into(path: &Path, text: &str, replace: bool) -> Result<Report, String>
     let (added, changed) = fd::merge(&mut flags, &imported.flags);
     let nothing_taken = imported.flags.is_empty() && !imported.skipped.is_empty();
     if !nothing_taken {
-        fd::write(path, &flags)?;
+        fd::save(path, &flags)?;
     }
     let mut notes = Vec::new();
     for s in &imported.skipped {
