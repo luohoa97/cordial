@@ -357,3 +357,26 @@ fn each_button_switch_removes_its_own_button_only() {
     assert_eq!(sent[0]["cordial_button"], false);
     assert_eq!(sent[0]["place_id"], 7);
 }
+
+#[test]
+fn button_texts_are_filled_in_and_cut_to_what_discord_takes() {
+    if std::process::Command::new("deno").arg("--version").output().is_err() {
+        eprintln!("skipping: deno is not installed");
+        return;
+    }
+    let games = [
+        in_game("Obby", "Ann", serde_json::json!({})),
+        in_game(&"\u{1F3AE}".repeat(20), "Ann", serde_json::json!({})),
+        serde_json::json!({}),
+    ];
+    let answers = serde_json::json!({"join_label": "Join {experience}", "cordial_label": "My launcher"});
+    let sent = presences("labels", answers, &games);
+    let labels: Vec<_> = sent.iter().map(|s| (s["join_label"].clone(), s["cordial_label"].clone())).collect();
+    let own = Value::from("My launcher");
+    assert_eq!(labels[0], ("Join Obby".into(), own.clone()));
+    // Five for "Join ", and thirteen emoji of two units each make 31.
+    assert_eq!(labels[1], (format!("Join {}", "\u{1F3AE}".repeat(13)).into(), own.clone()));
+    // No game, so no name to fill in: Cordial's own text is used.
+    assert_eq!(labels[2], (Value::Null, own));
+    assert!(sent.iter().all(|s| s.get("page_label").is_none()), "blank must send nothing: {sent:?}");
+}
