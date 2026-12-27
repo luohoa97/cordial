@@ -131,6 +131,35 @@ fn bit_string_body(t: Tlv<'_>) -> Result<&[u8], Bad> {
     }
 }
 
+/// The fields every certificate has, read in order from the start of its `TBSCertificate`.
+struct Head<'a> {
+    serial: &'a [u8],
+    issuer: &'a [u8],
+    validity: &'a [u8],
+    subject: &'a [u8],
+    /// The whole SubjectPublicKeyInfo element, header included.
+    spki: Tlv<'a>,
+}
+
+/// Leaves `t` at the optional fields that follow the key.
+fn head<'a>(t: &mut Reader<'a>) -> Result<Head<'a>, Bad> {
+    t.optional(der::CONTEXT_0)?;
+    let serial = t.expect(der::INTEGER)?.content;
+    t.expect(der::SEQUENCE)?;
+    let issuer = t.expect(der::SEQUENCE)?.full;
+    let validity = t.expect(der::SEQUENCE)?.content;
+    let subject = t.expect(der::SEQUENCE)?.full;
+    let spki = t.expect(der::SEQUENCE)?;
+    Ok(Head { serial, issuer, validity, subject, spki })
+}
+
+/// The SubjectPublicKeyInfo of certificate `full`, whole and of any key type.
+pub(crate) fn subject_public_key_info(full: &[u8]) -> Result<&[u8], Bad> {
+    let outer = Reader::new(full).expect(der::SEQUENCE)?;
+    let tbs = Reader::new(outer.content).expect(der::SEQUENCE)?;
+    Ok(head(&mut Reader::new(tbs.content))?.spki.full)
+}
+
 fn parse_cert(full: &[u8]) -> Result<Cert<'_>, Bad> {
     let outer = Reader::new(full).expect(der::SEQUENCE)?;
     let mut r = Reader::new(outer.content);
@@ -138,14 +167,10 @@ fn parse_cert(full: &[u8]) -> Result<Cert<'_>, Bad> {
     let sig_alg = oid_of(r.expect(der::SEQUENCE)?.content)?;
     let sig = bit_string_body(r.expect(der::BIT_STRING)?)?;
     let mut t = Reader::new(tbs.content);
-    t.optional(der::CONTEXT_0)?;
-    let serial = t.expect(der::INTEGER)?.content;
-    t.expect(der::SEQUENCE)?;
-    let issuer = t.expect(der::SEQUENCE)?.full;
-    let mut validity = Reader::new(t.expect(der::SEQUENCE)?.content);
+    let Head { serial, issuer, validity, subject, spki } = head(&mut t)?;
+    let mut validity = Reader::new(validity);
     let (not_before, not_after) = (der::time(validity.next()?)?, der::time(validity.next()?)?);
-    let subject = t.expect(der::SEQUENCE)?.full;
-    let mut spki = Reader::new(t.expect(der::SEQUENCE)?.content);
+    let mut spki = Reader::new(spki.content);
     if oid_of(spki.expect(der::SEQUENCE)?.content)? != OID_RSA_ENCRYPTION {
         return Err(Bad("a key that is not RSA"));
     }
