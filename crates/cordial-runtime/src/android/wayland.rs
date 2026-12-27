@@ -30,6 +30,7 @@ use std::sync::{Mutex, OnceLock};
 use super::{canvas_size, clipboard, editor_font, input, parse_scale, scale_override, set_screen_px, trace, window};
 
 mod drag_hold;
+mod idle;
 mod keyboard;
 mod libs;
 mod lock_state;
@@ -44,6 +45,7 @@ mod relative;
 mod text_input;
 mod textbox;
 mod touch;
+pub use idle::hold_screen;
 use keyboard::XkbState;
 use libs::{WlClient, WlEgl};
 pub use native_window::overrides;
@@ -137,6 +139,10 @@ pub struct WaylandWindow {
     /// motion whenever the pointer has focus, locked or not, and
     /// `dispatch_relative_motion` decides whether to act.
     relative_pointer: AtomicPtr<c_void>,
+    /// `zwp_idle_inhibit_manager_v1`, or null on a compositor without it, and
+    /// the inhibitor that is up, or null. Pump thread only ([`idle`]).
+    idle_inhibit_manager: *mut c_void,
+    idle_inhibitor: AtomicPtr<c_void>,
     /// The live `zwp_locked_pointer_v1`, or null when the pointer is free.
     /// Destroying this object *is* the release — there is no "unlock" request
     /// — so this being null and the pointer being free are the same statement.

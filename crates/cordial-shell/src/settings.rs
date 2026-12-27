@@ -185,7 +185,7 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
             if let Some(reason) = rosemary_cannot(&row.widget_name()) {
                 // The row's own subtitle and sensitivity are kept on it while
                 // it is greyed, so switching back restores both. A row can be
-                // dead before this, such as MangoHud's without its layer.
+                // dead before this for a reason of its own.
                 const KEY: &str = "cordial-original-row";
                 if rosemary {
                     // SAFETY: only this function sets or takes the data under `KEY`, always a
@@ -338,7 +338,8 @@ mod tests {
                 }
                 pump(400);
                 let shown = dialog.visible_page().unwrap();
-                for row in all_of::<adw::ComboRow>(shown.upcast_ref()) {
+                // Graphics card is hidden, and empty, until there is a second card.
+                for row in all_of::<adw::ComboRow>(shown.upcast_ref()).iter().filter(|r| r.is_mapped()) {
                     let chosen = row.selected_item().and_downcast::<gtk::StringObject>().unwrap().string();
                     let labels = all_of::<gtk::Label>(row.upcast_ref());
                     let value = labels.iter().find(|l| l.is_mapped() && l.label() == chosen);
@@ -479,8 +480,8 @@ mod tests {
             let known = setting(&name).is_some() || name == frame_rate::NAME;
             assert!(known, "a row is named {name}, which is not a setting");
         }
-        // As on a PC without MangoHud's layer, whatever this one has.
-        let dead = all.iter().find(|r| r.widget_name() == "mangohud").unwrap();
+        // As a row that is dead for a reason of its own.
+        let dead = all.iter().find(|r| r.widget_name() == "gamepad").unwrap();
         dead.set_sensitive(false);
         let greyed: Vec<_> = SETTINGS
             .iter()
@@ -492,7 +493,6 @@ mod tests {
             let row = all.iter().find(|r| r.widget_name() == key);
             let row = row.unwrap_or_else(|| panic!("{key} has no row to grey out"));
             let row = row.downcast_ref::<adw::ActionRow>().expect("only an ActionRow has a subtitle for the reason");
-            // Not always sensitive: MangoHud's is not without its layer.
             let before = (row.subtitle(), row.get_sensitive());
             apply_runtime_support(dialog.upcast_ref(), Some("rosemary"));
             assert!(!row.get_sensitive() && row.subtitle().unwrap().starts_with(reason), "{key}");

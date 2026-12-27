@@ -113,6 +113,34 @@ pub(super) const TEXT_INPUT_SET_CONTENT_TYPE: u32 = 5;
 pub(super) const TEXT_INPUT_SET_CURSOR_RECTANGLE: u32 = 6;
 pub(super) const TEXT_INPUT_COMMIT: u32 = 7;
 
+// --------------------------------------------- zwp_idle_inhibit_manager_v1
+
+static IDLE_INHIBIT_MANAGER_METHODS: [WlMessage; 2] = [
+    WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"create_inhibitor".as_ptr(), signature: c"no".as_ptr(), types: NO_TYPES.0.as_ptr() },
+];
+pub(super) static IDLE_INHIBIT_MANAGER_INTERFACE: WlInterface = WlInterface {
+    name: c"zwp_idle_inhibit_manager_v1".as_ptr(),
+    version: 1,
+    method_count: 2,
+    methods: IDLE_INHIBIT_MANAGER_METHODS.as_ptr(),
+    event_count: 0,
+    events: std::ptr::null(),
+};
+pub(super) const IDLE_INHIBIT_MANAGER_CREATE_INHIBITOR: u32 = 1;
+
+static IDLE_INHIBITOR_METHODS: [WlMessage; 1] =
+    [WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() }];
+pub(super) static IDLE_INHIBITOR_INTERFACE: WlInterface = WlInterface {
+    name: c"zwp_idle_inhibitor_v1".as_ptr(),
+    version: 1,
+    method_count: 1,
+    methods: IDLE_INHIBITOR_METHODS.as_ptr(),
+    event_count: 0,
+    events: std::ptr::null(),
+};
+pub(super) const IDLE_INHIBITOR_DESTROY: u32 = 0;
+
 // ------------------------------------------- zwp_pointer_constraints_v1
 //
 // The locked pointer, for first person and camera drags: the cursor stops and

@@ -27,7 +27,7 @@ if [ -z "${CORDIAL_DISPLAY_TESTS_INNER:-}" ]; then
             grep -vE '^(the_compositor_draws_|hyprland_)' | sed "s#\$# $bin#" >>"$work/tests" || true
     }
     pick cordial-shell src/lib.rs 'every_field_shape_actually_builds_a_widget|shown_as_written'
-    pick cordial-shell src/main.rs '^(window::browser_|window::warning_dialog_|settings::tests::|landing::tests::|played::tests::|instructions::tests::)|shown_as_written|^quest_wizard::tests::'
+    pick cordial-shell src/main.rs '^(window::browser_|window::warning_dialog_|settings::(general::)?tests::|landing::tests::|played::tests::|instructions::tests::)|shown_as_written|^quest_wizard::tests::'
     pick cordial-window tests/title_bar_window.rs .
     pick cordial-window tests/webview_window.rs .
     pick cordial-window tests/editor_window.rs .
@@ -117,8 +117,29 @@ case $name in
     # WebKit's sandbox does not start in the CI container.
     a_closed_web_window*|web_*) export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 ;;
 esac
+# A hang leaves nothing to read once killed, so its stacks are taken first. Yama
+# refuses gdb, which is not the test's parent, unless the test is started
+# allowing this shell and its children to trace it.
+may_trace=()
+! setpriv --ptracer $$ true 2>/dev/null || may_trace=(setpriv --ptracer $$)
 status=0
-timeout 60 "$bin" --ignored --exact "$name" || status=$?
+# Its own process group, to be killed along with whatever it launched. Without
+# this bash also starts a background job ignoring SIGINT.
+set -m
+"${may_trace[@]}" "$bin" --ignored --exact "$name" &
+test=$!
+set +m
+sleep 60 &
+alarm=$!
+wait -n -p ended "$test" "$alarm" || status=$?
+if [ "$ended" = "$test" ]; then
+    kill "$alarm" 2>/dev/null || true
+else
+    status=124
+    echo "hung for 60 s:"
+    timeout 60 gdb -batch -p "$test" -ex 'thread apply all bt' 2>&1 || echo "no backtrace"
+    kill -KILL -- "-$test" 2>/dev/null || true
+fi
 if [ "$status" = 0 ]; then
     touch "$work/ok"
 else

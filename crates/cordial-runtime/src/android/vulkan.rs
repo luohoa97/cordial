@@ -178,8 +178,8 @@ fn real_surface_extension_name() -> &'static CStr {
 }
 
 const VK_SUCCESS: i32 = 0;
-const VK_INCOMPLETE: i32 = 5;
-const VK_ERROR_INITIALIZATION_FAILED: i32 = -3;
+pub(super) const VK_INCOMPLETE: i32 = 5;
+pub(super) const VK_ERROR_INITIALIZATION_FAILED: i32 = -3;
 const VK_ERROR_EXTENSION_NOT_PRESENT: i32 = -7;
 /// The two the WSI returns when the swapchain no longer matches the surface —
 /// the driver's own way of saying "you are painting at the wrong size". See
@@ -308,6 +308,10 @@ extern "C" fn vk_get_instance_proc_addr(instance: *mut c_void, name: *const c_ch
         // self-verifies its loader this way exists.
         b"vkGetInstanceProcAddr" => vk_get_instance_proc_addr as *const () as *mut c_void,
         b"vkCreateInstance" => vk_create_instance as *const () as *mut c_void,
+        // Only with a card chosen in Settings; see `gpu_choice`.
+        b"vkEnumeratePhysicalDevices" if super::gpu_choice::active() => {
+            super::gpu_choice::enumerate as *const () as *mut c_void
+        }
         b"vkEnumerateInstanceExtensionProperties" => {
             vk_enumerate_instance_extension_properties as *const () as *mut c_void
         }
@@ -414,11 +418,15 @@ extern "C" fn vk_get_instance_proc_addr(instance: *mut c_void, name: *const c_ch
 }
 
 pub(super) fn host_instance_proc(name: &CStr) -> *mut c_void {
+    instance_proc(INSTANCE.load(std::sync::atomic::Ordering::Relaxed) as *mut c_void, name)
+}
+
+/// The host's command `name` for `instance`, or null.
+pub(super) fn instance_proc(instance: *mut c_void, name: &CStr) -> *mut c_void {
     let Some(h) = host() else {
         return std::ptr::null_mut();
     };
-    let inst = INSTANCE.load(std::sync::atomic::Ordering::Relaxed) as *mut c_void;
-    unsafe { (h.get_instance_proc_addr)(inst, name.as_ptr()) }
+    unsafe { (h.get_instance_proc_addr)(instance, name.as_ptr()) }
 }
 
 /// The host's `vkGetDeviceProcAddr`, so device-level lookups can be forwarded
@@ -1504,6 +1512,11 @@ fn device_identity(physical_device: *mut c_void) -> Option<DeviceIdentity> {
         known.push((physical_device as usize, identity.clone()));
     }
     Some(identity)
+}
+
+/// `vendorID:deviceID`, for what is remembered about one card (ADR-049).
+pub(super) fn card_id(physical_device: *mut c_void) -> Option<String> {
+    device_identity(physical_device).map(|id| format!("{:04x}:{:04x}", id.vendor_id, id.device_id))
 }
 
 /// Whether this physical device is one the NVIDIA behaviours apply to.

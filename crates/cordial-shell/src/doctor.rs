@@ -1251,6 +1251,7 @@ mod tests {
             driver_info: None,
             driver_version: 1 << 22,
             api_version: (1 << 22) | (3 << 12),
+            pci: None,
         }
     }
 

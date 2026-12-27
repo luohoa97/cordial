@@ -13,6 +13,9 @@
 //! Vulkan renderer crashes inside the driver (seen on 620.70.06, cause unknown).
 //! ADR-047 has both.
 //!
+//! **MangoHud gets cairo as well.** It draws nothing in a process where any Vulkan
+//! instance names its engine "GTK", and Roblox runs in GTK's process (ADR-041).
+//!
 //! The probe starts in `cordial-run`'s `main` and [`settle`] collects it, so a
 //! healthy machine pays no startup latency. A user's own `GSK_RENDERER` skips it.
 
@@ -48,6 +51,9 @@ pub enum Decision {
     /// Set `GSK_RENDERER=cairo` because GTK's Vulkan renderer would run on
     /// NVIDIA's own driver beside the engine; carries the device.
     CairoBesideNvidia(String),
+    /// Set `GSK_RENDERER=cairo` because MangoHud is on and GTK's Vulkan
+    /// instance would make it skip the whole process.
+    CairoForMangoHud,
 }
 
 impl Decision {
@@ -65,6 +71,9 @@ impl Decision {
                 "GTK's Vulkan renderer has crashed inside that driver while the engine draws through it too \
                  (docs/nvidia.md).",
             )),
+            Decision::CairoForMangoHud => {
+                Some(("MangoHud is on", "MangoHud draws nothing in a process where GTK uses Vulkan."))
+            }
             _ => None,
         }
     }
@@ -111,6 +120,20 @@ pub fn decide(user: Option<&str>, probed: &Result<Vec<Device>, Failure>) -> Deci
         Err(Failure::NoDevices) => Decision::Cairo("Vulkan lists no GPU".into()),
         Err(Failure::TimedOut) => Decision::KeepUnknown("the Vulkan probe did not finish".into()),
         Err(Failure::Crashed(why)) => Decision::KeepUnknown(format!("the Vulkan probe failed ({why})")),
+    }
+}
+
+/// MangoHud's layer is on for exactly this value (its manifest's
+/// `enable_environment`).
+fn mangohud_is_on(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+/// A decision that leaves GTK on Vulkan, changed where that would hide MangoHud.
+fn beside_mangohud(decision: Decision, mangohud: bool) -> Decision {
+    match decision {
+        Decision::KeepHealthy | Decision::KeepUnknown(_) if mangohud => Decision::CairoForMangoHud,
+        other => other,
     }
 }
 
@@ -210,10 +233,11 @@ pub fn settle() -> Option<Decision> {
     // slow driver is a number and not an unexplained pause.
     let waited = asked.elapsed().as_millis();
     let user = user_choice();
-    let decision = decide(user.as_deref(), &probed);
+    let mangohud = mangohud_is_on(std::env::var("MANGOHUD").ok().as_deref());
+    let decision = beside_mangohud(decide(user.as_deref(), &probed), mangohud);
     match &decision {
-        Decision::Cairo(_) | Decision::CairoBesideNvidia(_) => {
-            let (why, cost) = decision.cairo().expect("both arms are cairo");
+        Decision::Cairo(_) | Decision::CairoBesideNvidia(_) | Decision::CairoForMangoHud => {
+            let (why, cost) = decision.cairo().expect("all three arms are cairo");
             // SAFETY: `g_setenv` is not thread-safe against a concurrent
             // `getenv`, and the engine's threads are already running here --
             // the same compromise `init_wayland` makes for `GDK_BACKEND`, and
@@ -266,6 +290,7 @@ mod tests {
             driver_info: None,
             driver_version: 0,
             api_version: 0,
+            pci: None,
         }
     }
 
@@ -390,6 +415,16 @@ mod tests {
         assert!(removed(Some("ngl"), true) && removed(Some("gl"), true));
         assert!(!removed(Some("ngl"), false), "the user's own stays");
         assert!(!removed(Some("vulkan"), true), "and so does one set after the launcher's");
+    }
+
+    #[test]
+    fn mangohud_takes_gtk_off_vulkan_but_not_off_the_users_choice() {
+        let healthy = || decide(None, &Ok(vec![device(Kind::Discrete, "gpu")]));
+        assert_eq!(beside_mangohud(healthy(), true), Decision::CairoForMangoHud);
+        assert_eq!(beside_mangohud(healthy(), false), Decision::KeepHealthy);
+        let users = Decision::KeepUsers("vulkan".into());
+        assert_eq!(beside_mangohud(users.clone(), true), users);
+        assert!(mangohud_is_on(Some("1")) && !mangohud_is_on(Some("0")) && !mangohud_is_on(None));
     }
 
     #[test]

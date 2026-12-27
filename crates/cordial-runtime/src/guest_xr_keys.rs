@@ -239,12 +239,12 @@ impl Panel {
 
 /// The box's contents as the preview strip shows them: a bar at the caret, a dot
 /// per character for a password, and the part around the caret when it is long.
-pub fn preview(text: &str, caret: usize, password: bool) -> String {
+pub fn preview(text: &str, caret: usize, masked: bool) -> String {
     const SHOWN: usize = 44;
     let mut s: Vec<char> = text
         .chars()
         .map(|c| match c {
-            _ if password => '\u{2022}',
+            _ if masked => '\u{2022}',
             c if c.is_control() => ' ',
             c => c,
         })

@@ -194,3 +194,18 @@ client with a config file to see which wins.
 **Not checked:** the overlay was not screenshotted and its frame cost was not
 measured. `cordial_screenshot` reads the swapchain before any implicit layer
 runs, so it cannot show the overlay either; a nested-compositor `grim` capture can.
+
+## MangoHud and GTK's Vulkan renderer (2026-12-27)
+
+MangoHud 0.8.4 skips a whole process once any Vulkan instance in it names its
+engine "GTK" (`blacklist_engine` in its `src/blacklist.cpp`). The Android runtime
+draws its window with GTK in Roblox's process, so the layer loaded and drew
+nothing ([#274](https://github.com/luohoa97/cordial/issues/274)). Measured on
+0.37.4, signed out, RX 6800 XT: no overlay in 4 of 4 launches, an overlay in 3 of
+3 with `GSK_RENDERER=cairo`, and in 1 of 1 each with `GSK_RENDERER=gl` and
+`GDK_DISABLE=vulkan`. Cairo was chosen because GTK's GL renderer has stopped
+presenting beside the engine ([ADR-047](ADR-047-the-canvas-is-lowered-only-under-a-presented-frame.md)).
+
+Rosemary was never affected: with 0.5.32, MangoHud logged the macOS client's
+frames in 2 of 2 signed-out runs and drew its overlay in a third. It does report the process `rosemary` as
+blacklisted there, which is a different process from the one running Roblox.

@@ -144,6 +144,13 @@ pub const SETTINGS: &[Setting] = &[
         rosemary_cannot: Some("Tunes the Android phone build."),
     },
     Setting {
+        key: "gpu",
+        applies: Applies::NextLaunch,
+        why: "the card is settled before Vulkan or OpenGL ES starts",
+        env: Some("CORDIAL_GPU"),
+        rosemary_cannot: Some("Only the Android client takes it so far."),
+    },
+    Setting {
         key: "present_mode",
         applies: Applies::NextLaunch,
         why: "a field of the swapchain, and Cordial never rebuilds a swapchain: the engine does, when the extent it reads changes, and nothing in Cordial can ask for one at the same size",
@@ -184,7 +191,7 @@ pub const SETTINGS: &[Setting] = &[
         why: "a Vulkan layer, loaded at instance creation",
         // The layer's own two variables, and only when it is installed.
         env: None,
-        rosemary_cannot: Some("MangoHUD does not show on Cordial (rosemary) yet."),
+        rosemary_cannot: None,
     },
     Setting {
         key: "vkbasalt",

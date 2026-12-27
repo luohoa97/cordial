@@ -9,12 +9,12 @@ use super::pointer::{canvas_scale, pack_pointer_position, to_pixels};
 use super::pointer_lock::{drag_lock_allowed, no_drag_lock, no_pointer_lock, on_hyprland};
 use super::protocol::{
     no_canvas_clamp, RegistryListener, SeatListener, TextInputListener, TouchListener, WlInterface,
-    POINTER_CONSTRAINTS_INTERFACE, RELATIVE_POINTER_MANAGER_INTERFACE, TEXT_INPUT_INTERFACE,
-    TEXT_INPUT_MANAGER_GET_TEXT_INPUT, TEXT_INPUT_MANAGER_INTERFACE, VIEWPORTER_GET_VIEWPORT, VIEWPORTER_INTERFACE,
-    VIEWPORT_INTERFACE, VIEWPORT_SET_DESTINATION, WL_COMPOSITOR_CREATE_SURFACE, WL_DISPLAY_GET_REGISTRY,
-    WL_REGISTRY_BIND, WL_SEAT_CAPABILITY_KEYBOARD, WL_SEAT_CAPABILITY_POINTER, WL_SEAT_CAPABILITY_TOUCH,
-    WL_SEAT_GET_TOUCH, WL_SUBCOMPOSITOR_GET_SUBSURFACE, WL_SUBSURFACE_SET_DESYNC, WL_SUBSURFACE_SET_POSITION,
-    WL_SURFACE_COMMIT,
+    IDLE_INHIBIT_MANAGER_INTERFACE, POINTER_CONSTRAINTS_INTERFACE, RELATIVE_POINTER_MANAGER_INTERFACE,
+    TEXT_INPUT_INTERFACE, TEXT_INPUT_MANAGER_GET_TEXT_INPUT, TEXT_INPUT_MANAGER_INTERFACE, VIEWPORTER_GET_VIEWPORT,
+    VIEWPORTER_INTERFACE, VIEWPORT_INTERFACE, VIEWPORT_SET_DESTINATION, WL_COMPOSITOR_CREATE_SURFACE,
+    WL_DISPLAY_GET_REGISTRY, WL_REGISTRY_BIND, WL_SEAT_CAPABILITY_KEYBOARD, WL_SEAT_CAPABILITY_POINTER,
+    WL_SEAT_CAPABILITY_TOUCH, WL_SEAT_GET_TOUCH, WL_SUBCOMPOSITOR_GET_SUBSURFACE, WL_SUBSURFACE_SET_DESYNC,
+    WL_SUBSURFACE_SET_POSITION, WL_SURFACE_COMMIT,
 };
 use super::text_input::{ImeState, PendingImeGroup, TEXT_INPUT_LISTENER};
 use super::touch::TOUCH_LISTENER;
@@ -135,6 +135,7 @@ struct Globals {
     pointer_constraints: Option<(u32, u32)>,
     viewporter: Option<(u32, u32)>,
     relative_pointer_manager: Option<(u32, u32)>,
+    idle_inhibit_manager: Option<(u32, u32)>,
     /// Only whether it exists, never bound (GDK binds it): can GDK's frame
     /// timings report a presentation at all? See
     /// `HostWindow::present_probe_committed`.
@@ -162,6 +163,7 @@ unsafe extern "C" fn registry_global(
         "zwp_text_input_manager_v3" => globals.text_input_manager = Some((name, version)),
         "zwp_pointer_constraints_v1" => globals.pointer_constraints = Some((name, version)),
         "zwp_relative_pointer_manager_v1" => globals.relative_pointer_manager = Some((name, version)),
+        "zwp_idle_inhibit_manager_v1" => globals.idle_inhibit_manager = Some((name, version)),
         "wp_viewporter" => globals.viewporter = Some((name, version)),
         "wp_presentation" => globals.presentation = true,
         _ => {}
@@ -482,6 +484,20 @@ fn create_canvas(registry: &Registry, core: &Core, toplevel: &Toplevel) -> Resul
     Ok(Canvas { surface, subsurface, viewport, touch_stand_in, scale, pixel_width, pixel_height })
 }
 
+/// `zwp_idle_inhibit_manager_v1`, or null where the compositor has none.
+fn bind_idle_inhibit_manager(registry: &Registry) -> *mut c_void {
+    let manager = registry.globals.idle_inhibit_manager.map_or(std::ptr::null_mut(), |(name, ver)| {
+        registry.bind(name, 1, ver, &IDLE_INHIBIT_MANAGER_INTERFACE, "zwp_idle_inhibit_manager_v1")
+    });
+    if manager.is_null() {
+        tracing::warn!(
+            target: "wayland",
+            "the compositor has no zwp_idle_inhibit_manager_v1, so the screen may dim or lock during a game"
+        );
+    }
+    manager
+}
+
 /// The relative-pointer manager and the constraints manager, null where absent.
 fn bind_pointer_capture(registry: &Registry) -> (*mut c_void, *mut c_void) {
     // ---- pointer capture. A lock with no relative pointer is a pointer that
@@ -638,6 +654,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     let (relative_pointer_manager, pointer_constraints) = bind_pointer_capture(&registry);
 
     let text_input = create_text_input(&wl, core.seat, text_input_manager);
+    let idle_inhibit_manager = bind_idle_inhibit_manager(&registry);
 
     let conn_fd = unsafe { (wl.get_fd)(toplevel.display) };
 
@@ -666,6 +683,8 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         pointer_constraints,
         relative_pointer_manager,
         relative_pointer: AtomicPtr::new(std::ptr::null_mut()),
+        idle_inhibit_manager,
+        idle_inhibitor: AtomicPtr::new(std::ptr::null_mut()),
         locked_pointer: Mutex::new(std::ptr::null_mut()),
         lock_requested_at: Mutex::new(None),
         lock_inactive_since: Mutex::new(None),

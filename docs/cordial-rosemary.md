@@ -8,9 +8,7 @@ macOS programs on Linux. It is the second backend next to Cordial (android),
 and it is off unless you choose it under **Settings → General → Game runtime**;
 the choice applies the next time you press Play. It runs on x86-64 only: on an
 ARM machine the choice is greyed out and says so. It is early: Settings greys out each
-setting Cordial (rosemary) cannot use yet and says why. MangoHUD does not show on
-it yet, so its switch is one of them
-([#274](https://github.com/luohoa97/cordial/issues/274)). Shaders, plugins and
+setting Cordial (rosemary) cannot use yet and says why. Shaders, plugins and
 quit when you leave a game apply to it; none of that has been watched working yet. Why: [ADR-071](adr/ADR-071-settings-apply-to-the-runtime-through-one-path.md).
 
 ## Where Rosemary comes from
