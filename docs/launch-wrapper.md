@@ -37,5 +37,7 @@ From 21 to 25 December and on 1 April, Cordial calls itself Frostbite, changes i
 
 Feral GameMode is already requested by the client itself and is on by default, so do not add `gamemoderun`. Turn it off under **Performance → Feral GameMode**.
 
+On some CPUs, such as Intel chips with P and E cores and the Ryzen 7900X3D and 7950X3D, GameMode keeps the game on only some of the cores. The log then says `GameMode limits Roblox to ... CPU threads`. To stop that, set `pin_cores=no` under `[cpu]` in `gamemode.ini`.
+
 > [!NOTE]
 > There is no list of known wrappers to pick from. Type the program's name.
