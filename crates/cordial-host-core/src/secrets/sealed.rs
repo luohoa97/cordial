@@ -195,7 +195,8 @@ fn merge(items: &mut Items, left: &Items) {
     }
 }
 
-/// Make `change`, and take in what is still in the keyring.
+/// Take in what is still in the keyring, then make `change`. The file is not changed
+/// past an item that could not be deleted, which would replace it next time.
 fn change(
     key: &Key,
     dir: &str,
@@ -207,7 +208,6 @@ fn change(
     let before = open_to_change(key, &path)?;
     let mut items = before.clone();
     merge(&mut items, &left);
-    change(&mut items);
     if items != before {
         store(key, &path, &items)?;
     }
@@ -221,6 +221,11 @@ fn change(
             left.len(),
             path.display()
         );
+    }
+    let mut next = items.clone();
+    change(&mut next);
+    if next != items {
+        store(key, &path, &next)?;
     }
     Ok(())
 }

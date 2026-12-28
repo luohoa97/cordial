@@ -263,7 +263,9 @@ const STORES: [(Choice, &str); 3] =
 fn where_sign_in_is_kept(requested: &str, keyring: Result<(), String>, encrypted: bool) -> String {
     match (requested, keyring) {
         ("auto" | "keyring", Ok(())) if encrypted => {
-            "Kept in an encrypted file in each profile, with the key in the desktop keyring.".to_string()
+            "Kept in an encrypted file in each profile, with the key in the desktop keyring. A profile not \
+             started since moves there when it next is."
+                .to_string()
         }
         ("auto", Err(why)) if encrypted => format!(
             "Kept in a plain-text file in each profile, because {why}. Where it is already encrypted, \

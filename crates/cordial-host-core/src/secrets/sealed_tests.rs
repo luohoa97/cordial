@@ -149,6 +149,22 @@ fn a_move_that_stops_half_way_is_finished_later() {
 }
 
 #[test]
+fn the_file_does_not_get_ahead_of_an_item_that_cannot_be_deleted() {
+    let dir = scratch("sealed-stale");
+    let keyring = Keyring::holding(&dir, &[(Kind::Cookies, LOGIN)]);
+    keyring.keeps.set(true);
+    let key = key(1);
+    let ask = |request| handle(&key, request, &|request| keyring.ask(request));
+    assert!(save_with(Store::Keyring, &dir, Kind::Cookies, NEWER, &ask).is_err());
+    let empty = Keyring::default();
+    let file = |request| handle(&key, request, &|request| empty.ask(request));
+    assert_eq!(load_with(Store::Keyring, &dir, Kind::Cookies, &file).as_deref(), Some(LOGIN));
+    keyring.keeps.set(false);
+    save_with(Store::Keyring, &dir, Kind::Cookies, NEWER, &ask).unwrap();
+    assert_eq!(load_with(Store::Keyring, &dir, Kind::Cookies, &ask).as_deref(), Some(NEWER));
+}
+
+#[test]
 fn a_keyring_login_made_since_wins_and_a_signed_out_jar_does_not() {
     let dir = scratch("sealed-older-cordial");
     let keyring = Keyring::holding(&dir, &[(Kind::Cookies, LOGIN)]);
