@@ -131,7 +131,9 @@ impl Capability {
                 "Change a dynamic Roblox setting while you are playing, without a restart. Static \
                  settings are read once at startup and cannot be changed this way."
             }
-            Capability::Log => "Write lines into Cordial's own log output. Nothing leaves this machine.",
+            Capability::Log => {
+                "Write lines into Cordial's own log. It stays on this machine unless you send somebody the log."
+            }
             // The words follow what the *payloads* carry: the profile name (user-chosen, often
             // naming the account) and the Roblox build, not only timings (ADR-007). No "becomes
             // ready": nothing publishes `client.ready`, and a prompt must not promise it.
@@ -174,6 +176,32 @@ impl Capability {
                  another plugin."
             }
             Capability::EventsSubscribe => "Receive messages other plugins send, including ones it did not declare.",
+        }
+    }
+
+    /// Where granting this lets the plugin send something, in words that finish "it could send what
+    /// you enter in its settings out through". `None` when what it does stays with the user.
+    ///
+    /// An exhaustive match, so a new capability has to be placed. What was decided about each, and
+    /// why notifications and overlays are not here, is in
+    /// [ADR-096](../../../docs/adr/ADR-096-plugin-pages.md).
+    pub fn outbound(self) -> Option<&'static str> {
+        match self {
+            // A text flag can hold an address that Roblox then contacts.
+            Capability::FlagsWrite | Capability::FlagsWriteDynamic => Some("Roblox's own settings"),
+            Capability::PresenceSet => Some("your Discord status"),
+            Capability::UrlOpen => Some("web pages it opens in your browser"),
+            // Declaring counts: another plugin can find out which names exist.
+            Capability::EventsDeclare | Capability::EventsPublish => Some("messages to other plugins"),
+            Capability::FlagsRead
+            | Capability::Log
+            | Capability::LifecycleRead
+            | Capability::StateRead
+            | Capability::NotifySend
+            | Capability::AssetsOverride
+            | Capability::SettingsRead
+            | Capability::SettingsWrite
+            | Capability::EventsSubscribe => None,
         }
     }
 

@@ -50,6 +50,8 @@ The list is closed and lives in `crates/cordial-plugins/src/capability.rs`. The 
 > [!WARNING]
 > `flags.write.dynamic` is permanently unimplemented: `flags.setDynamic` always answers `flags.setDynamic is not implemented yet`. A live write would need the in-process access [ADR-001](../adr/ADR-001-in-process-hooking.md) and [ADR-003](../adr/ADR-003-plugin-isolation.md) rule out. Plan around it. `lifecycle.read` is partial: it gates five core events, of which two are published by nothing ([events](events.md#core-events)). Everything else in the table works.
 
+Six of these count as a **way out**: `presence.set`, `url.open`, `events.declare`, `events.publish`, `flags.write` and `flags.write.dynamic`. The install dialog and the top of your settings page say in plain words that what the user enters could leave through them, so ask for one only if you use it. Why these six: [ADR-096](../adr/ADR-096-plugin-pages.md).
+
 Every capability also has a second-person consequence sentence, which the install dialog shows instead of the wire name. A test asserts that no sentence contains its own dotted name.
 
 ### Why the capabilities are split
@@ -62,7 +64,7 @@ Every capability also has a second-person consequence sentence, which the instal
 | `events.subscribe` and `events.publish` | Hearing that something happened is a lesser power than being believed when you say it did. |
 | `presence.set` and `presence.clear` share one capability | Clearing presence says as much about what the user is doing as setting it. |
 
-`preferences.get` sits under `settings.read`, and there is deliberately no `preferences.set`: those answers are the user's ([ADR-020](../adr/ADR-020-declarative-plugin-preferences.md)).
+`preferences.get` sits under `settings.read`, and there is deliberately no `preferences.set`: those answers are the user's ([ADR-096](../adr/ADR-096-plugin-pages.md)).
 
 ### Two things that are not capabilities
 
@@ -116,7 +118,7 @@ Plugin code is installed once for the machine. What a plugin may do belongs to t
 
 ### Install
 
-`consent::verdict` decides whether to ask. A plugin with no entry module and no capabilities installs silently. Anything else gets a dialog listing each capability's consequence sentence, and Allow writes **every requested capability** into the grants file at once. Escape and "Not now" grant nothing. Why: [ADR-003](../adr/ADR-003-plugin-isolation.md).
+`consent::verdict` decides whether to ask. A plugin with no entry module and no capabilities installs silently. Anything else gets a dialog listing each capability's consequence sentence and the ways out they add up to, and Allow writes **every requested capability** into the grants file at once. Escape and "Not now" grant nothing. Why: [ADR-003](../adr/ADR-003-plugin-isolation.md).
 
 ### Switch it on
 
