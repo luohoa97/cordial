@@ -26,7 +26,7 @@ if [ -z "${CORDIAL_DISPLAY_TESTS_INNER:-}" ]; then
         "$bin" --ignored --list 2>/dev/null | sed -n 's/: test$//p' | grep -E "$3" |
             grep -vE '^(the_compositor_draws_|hyprland_)' | sed "s#\$# $bin#" >>"$work/tests" || true
     }
-    pick cordial-shell src/lib.rs 'every_field_shape_actually_builds_a_widget|shown_as_written'
+    pick cordial-shell src/lib.rs '^plugin_preferences::tests::|shown_as_written'
     pick cordial-shell src/main.rs '^(window::browser_|window::warning_dialog_|settings::(general::)?tests::|landing::tests::|played::tests::|instructions::tests::|updater::tests::|download_progress::tests::)|shown_as_written|^quest_wizard::tests::'
     pick cordial-window tests/title_bar_window.rs .
     pick cordial-window tests/webview_window.rs .
