@@ -211,16 +211,19 @@ fn publish(id: &Identity) {
 ///
 /// `data`, if non-null, must be a nul-terminated C string valid for the call.
 pub unsafe extern "C" fn observe_login(data: *const std::ffi::c_char) {
+    // SAFETY: the C side passes a nul-terminated buffer that outlives the call.
+    if let Some(data) = unsafe { crate::ffi_util::borrow_request(data) } {
+        login_notification(data);
+    }
+}
+
+fn login_notification(data: &std::ffi::CStr) {
     // Before the identity gate: a link held for the sign-in (#151) needs to know
     // the shell signed in whether or not this module is keeping the identity.
-    if !data.is_null() {
-        crate::deeplink::note_sign_in();
-    }
-    if data.is_null() || !enabled() {
+    crate::deeplink::note_sign_in();
+    if !enabled() {
         return;
     }
-    // SAFETY: the C side passes a nul-terminated buffer that outlives the call.
-    let data = unsafe { std::ffi::CStr::from_ptr(data) };
     let Ok(data) = data.to_str() else { return };
 
     let Some(id) = parse(data) else {

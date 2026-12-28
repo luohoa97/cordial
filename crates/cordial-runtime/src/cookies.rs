@@ -101,12 +101,8 @@ pub fn where_kept() -> String {
 ///
 /// `host`, if non-null, must be a nul-terminated C string valid for the call.
 pub unsafe extern "C" fn observe_host(host: *const std::ffi::c_char) {
-    if host.is_null() {
-        return;
-    }
     // SAFETY: the C side passes a nul-terminated buffer that outlives the call.
-    let host = unsafe { std::ffi::CStr::from_ptr(host) };
-    let Ok(host) = host.to_str() else { return };
+    let Some(Ok(host)) = unsafe { crate::ffi_util::borrow_request(host) }.map(|h| h.to_str()) else { return };
     if host.is_empty() {
         return;
     }
