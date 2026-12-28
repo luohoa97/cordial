@@ -5,7 +5,7 @@ import re
 import unittest
 from pathlib import Path
 
-from unwrap_notes import unwrap
+from unwrap_notes import absolute, unwrap
 
 RELEASES = Path(__file__).resolve().parents[2] / "docs" / "releases"
 
@@ -37,6 +37,13 @@ class Unwrap(unittest.TestCase):
         ]:
             with self.subTest(text):
                 self.assertEqual(unwrap(text), text)
+
+    def test_relative_links_point_at_the_tag(self):
+        top = "https://github.com/luohoa97/cordial/blob/v1/docs/"
+        self.assertEqual(
+            absolute("[a](../vr.md#x) [b](v0.md) [c](#d) [e](https://f/)", "v1"),
+            f"[a]({top}vr.md#x) [b]({top}releases/v0.md) [c](#d) [e](https://f/)",
+        )
 
     def test_every_release_keeps_its_words(self):
         def words(text):
