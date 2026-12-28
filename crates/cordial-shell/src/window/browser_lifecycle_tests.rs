@@ -307,21 +307,24 @@ fn manual_launch_entry_invalidates_lookup_without_consuming_join() {
     let config = Rc::new(RefCell::new(ShellConfig::default()));
     config.borrow_mut().profile = "last-used".into();
     config.borrow_mut().roblox.apk = Some(root.path().join("missing.apk"));
-    let shell = build(&app, config, Rc::new(root.path().join("shell.json")), false);
-    let requested = "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x";
-    let task = shell.queue_with_lookup(requested.into(), |_| Some("browser-account".into())).unwrap();
+    for action in ["win.launch", "win.launch-vr"] {
+        config.borrow_mut().profile = "last-used".into();
+        let shell = build(&app, config.clone(), Rc::new(root.path().join("shell.json")), false);
+        let requested = "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x";
+        let task = shell.queue_with_lookup(requested.into(), |_| Some("browser-account".into())).unwrap();
 
-    // When manual launch is requested and fails before spawning a child.
-    WidgetExt::activate_action(&shell.window, "win.launch", None).unwrap();
-    let limit = Duration::from_secs(20);
-    let done = glib::MainContext::default().block_on(glib::future_with_timeout(limit, task));
-    done.expect("the lookup did not end").unwrap();
+        // When manual launch is requested and fails before spawning a child.
+        WidgetExt::activate_action(&shell.window, action, None).unwrap();
+        let limit = Duration::from_secs(20);
+        let done = glib::MainContext::default().block_on(glib::future_with_timeout(limit, task));
+        done.expect("the lookup did not end").unwrap();
 
-    // Then its late lookup cannot select or launch, while retry data remains.
-    assert_eq!(shell.config.borrow().profile, "last-used");
-    assert_eq!(shell.join.peek().as_deref(), Some("roblox-player:1+launchmode:play+placelauncherurl:x"));
-    draw_windows();
-    shell.window.close();
+        // Then its late lookup cannot select or launch, while retry data remains.
+        assert_eq!(shell.config.borrow().profile, "last-used");
+        assert_eq!(shell.join.peek().as_deref(), Some("roblox-player:1+launchmode:play+placelauncherurl:x"));
+        draw_windows();
+        shell.window.close();
+    }
     std::env::remove_var("CORDIAL_PROFILE_ROOT");
 }
 

@@ -663,6 +663,8 @@ fn launch_actions(
         let join = join.clone();
         let lifecycle = lifecycle.clone();
         launch_vr_action.connect_activate(move |_, _| {
+            // As Play: a lookup answering later would start a second game.
+            join.invalidate_lookup(&config.borrow().profile);
             activate_roblox(&window.clone().upcast(), &toasts, &config, &join, &lifecycle, Mode::Vr);
         });
     }
