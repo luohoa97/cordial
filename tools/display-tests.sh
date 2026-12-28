@@ -43,13 +43,29 @@ if [ -z "${CORDIAL_DISPLAY_TESTS_INNER:-}" ]; then
     # bus, a keyring, portals) gets the bus's environment, and with the real
     # runtime directory it replaced the desktop's own accessibility socket.
     # And into a file, because such a helper can outlive the run holding a pipe.
+    # A bus that can start nothing. The stock session config lets any call start
+    # the desktop's portal and keyring services, which on KDE have no display
+    # here and abort over and over.
+    cat >"$work/bus.conf" <<'EOF'
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+EOF
+    chmod 644 "$work/bus.conf"
     one() {
         local dir=$work/$1
         "${user[@]}" mkdir -m 700 "$dir" "$dir/run" "$dir/home"
         env -u DISPLAY CORDIAL_DISPLAY_TESTS_INNER="$dir" XDG_RUNTIME_DIR="$dir/run" HOME="$dir/home" \
             XDG_DATA_HOME="$dir/home/data" XDG_CONFIG_HOME="$dir/home/config" \
             XDG_CACHE_HOME="$dir/home/cache" XDG_STATE_HOME="$dir/home/state" \
-            "${user[@]}" dbus-run-session -- "$0" "$2" "$3" >"$dir/log" 2>&1 </dev/null || true
+            "${user[@]}" dbus-run-session --config-file="$work/bus.conf" -- "$0" "$2" "$3" >"$dir/log" 2>&1 </dev/null || true
     }
     jobs=$(nproc)
     [ "$jobs" -le 4 ] || jobs=4
