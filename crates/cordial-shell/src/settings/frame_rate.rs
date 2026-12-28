@@ -221,8 +221,11 @@ mod tests {
             assert_eq!(spin.value_as_int(), 60, "starts from the rate in force");
             // Typed and not yet taken in, as when Enter is pressed at once.
             spin.set_text("777");
-            dialog.emit_by_name::<()>("response", &[&answer]);
-            dialog.force_close();
+            if answer == "set" {
+                spin.delegate().unwrap().emit_by_name::<()>("activate", &[]);
+            } else {
+                dialog.force_close();
+            }
             pump();
             assert_eq!((read(&path), shown()), (Ok(Some(saved.into())), format!("{saved} fps").into()), "{answer}");
         }
