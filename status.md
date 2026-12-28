@@ -60,7 +60,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 
 The engine aims at 60 by itself whatever your display is, so above 60 Hz Cordial
 raises its target to your monitor's rate. **Settings → General → Graphics → Frame
-rate** picks another target, from 30 to 240
+rate** picks another target, up to 1000
 ([details](/fastflags#raise-the-frame-rate)). Why, and what was measured:
 [ADR-044](/adr/ADR-044-settings-reach-a-running-game).
 
