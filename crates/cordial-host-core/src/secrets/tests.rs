@@ -324,6 +324,7 @@ impl Fake {
             Ask::Read(_) => return Ok(self.item.borrow().clone()),
             Ask::Write { body, .. } => *self.item.borrow_mut() = Some(body),
             Ask::Remove(_) => *self.item.borrow_mut() = None,
+            Ask::Move(_) => return Ok(None),
             Ask::Usable | Ask::List(_) => unreachable!(),
         }
         Ok(None)

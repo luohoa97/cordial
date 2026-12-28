@@ -18,3 +18,5 @@ zruntime = { version = "0.2.5", default-features = false, features = ["helper", 
 serde = "1"
 # `geteuid`, safely (ADR-036).
 rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
+# Sends a file descriptor over that socket. zbus's own crate for it, so already in the tree.
+zocket = { version = "0.2.1", default-features = false }

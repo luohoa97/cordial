@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::keyring::{read_keyring_with, service, Answer, Ask};
 use super::{
-    attributes, erase_with, holds_session, owed, requested, save_with, settle_owed, snapshot_with, Kind,
+    attributes, erase_with, holds_session, owed, requested, save_with, sealed, settle_owed, snapshot_with, Kind,
     SnapshotRequest, Store,
 };
 
@@ -44,6 +44,10 @@ pub(super) fn signed_out_with(store: Store, files_wanted: bool, dir: &Path, ask:
     // The macOS client keeps its own login in here, which nothing below can see,
     // and its next launch would put a saved one over it (`rosemary_login::seed`).
     if dir.join("rosemary/prefix").exists() {
+        return false;
+    }
+    // Its login cannot be looked at, and a file would keep the next one in plaintext.
+    if store == Store::File && !files_wanted && sealed::present(dir) {
         return false;
     }
     let saved = match std::fs::read(dir.join(Kind::Cookies.name())) {

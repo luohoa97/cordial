@@ -223,6 +223,10 @@ finish-args:
   #
   # Measured: without the grant `org.freedesktop.secrets` is ServiceUnknown;
   # with it, Collections returns the login and session collections.
+  #
+  # Sign-ins are now kept in an encrypted file with a key from the Secret portal,
+  # which needs no grant. This stays for one release, to move existing ones out of
+  # the keyring, and is then to go (ADR-096, #603).
   - --talk-name=org.freedesktop.secrets
   # Feral GameMode. Absent, it was ServiceUnknown and the runtime carried on
   # without it, which is the honest behaviour and also a silently missing

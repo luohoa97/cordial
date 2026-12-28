@@ -2,6 +2,8 @@
 //! whole-account access, and the username and user id. It goes to the desktop's
 //! Secret Service (`org.freedesktop.secrets`), spoken over `zbus` rather than
 //! libsecret, or else to a `0600` file named in a line logged at every launch.
+//! A Flatpak keeps an encrypted file instead, whose key is in that service
+//! ([`sealed`]).
 //! `CORDIAL_SECRET_STORE=keyring` refuses the file.
 //! [ADR-012](../../../docs/adr/ADR-012-profiles-and-instances.md) has why.
 //!
@@ -21,6 +23,10 @@ mod choice;
 mod file;
 mod keyring;
 mod migration;
+mod portal;
+mod sealed;
+#[cfg(test)]
+mod sealed_tests;
 mod sign_in;
 #[cfg(test)]
 mod sign_in_tests;
@@ -99,12 +105,14 @@ impl Kind {
 /// Where this instance keeps a session.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Store {
-    /// `org.freedesktop.secrets`, keyed per profile.
+    /// `org.freedesktop.secrets`, keyed per profile, or a file encrypted with a key
+    /// kept there.
     Keyring,
     /// A `0600` file in the profile, in plaintext. Announced, never silent.
     File,
-    /// Nothing is kept. Reached only by asking for `keyring` on a machine that
-    /// has none: the session works, it is simply not saved.
+    /// Nothing is kept: the session works, it is simply not saved. Reached by asking
+    /// for `keyring` on a machine that has none, and for a profile with an encrypted
+    /// file that cannot be opened, which plaintext must not stand in for.
     None,
 }
 
@@ -179,7 +187,8 @@ fn decide(requested: &str, fallback_file: &Path, probe: impl FnOnce() -> Result<
             Ok(()) => (
                 Store::Keyring,
                 "the session is kept in the desktop secret service \
-                 (org.freedesktop.secrets); nothing is written to the profile"
+                 (org.freedesktop.secrets), or in a Flatpak encrypted with a key kept there; \
+                 nothing is written in plaintext"
                     .to_string(),
             ),
             Err(why) if requested == "keyring" => (
@@ -187,6 +196,13 @@ fn decide(requested: &str, fallback_file: &Path, probe: impl FnOnce() -> Result<
                 format!(
                     "the keyring was asked for ({SETTING} or Settings), and {why}. This session \
                      will not be saved; you will sign in again next launch."
+                ),
+            ),
+            Err(why) if fallback_file.parent().is_some_and(sealed::present) => (
+                Store::None,
+                format!(
+                    "{why}, and this profile's sign-in is in an encrypted file that needs it. It is \
+                     left as it is. This session will not be saved, as it would be in plaintext."
                 ),
             ),
             Err(why) => (
@@ -208,6 +224,11 @@ fn decide(requested: &str, fallback_file: &Path, probe: impl FnOnce() -> Result<
             ),
         ),
     }
+}
+
+/// Whether the sign-in of the profile at `dir` is in an encrypted file.
+pub fn encrypted(dir: &Path) -> bool {
+    sealed::present(dir)
 }
 
 /// Whether the service is there *and* open, without asking it to open.
@@ -295,6 +316,10 @@ pub(crate) fn load_with(store: Store, dir: &Path, kind: Kind, ask: &dyn Fn(Ask) 
             // read. That also migrates an older install on its first launch.
             if let Some(body) = adopt_file(dir, kind, ask) {
                 return Some(body);
+            }
+            // Under the profile's claim, which reading it is not always ([`snapshot`]).
+            if let Err(why) = ask(Ask::Move(dir.display().to_string())) {
+                tracing::warn!(target: "secrets", "not moved out of the keyring ({why})");
             }
             match read_keyring_with(ask, &attributes(dir, kind)) {
                 Ok(body) => body,
@@ -442,9 +467,32 @@ pub(crate) fn erase_engine_values(dir: &Path, ask: &dyn Fn(Ask) -> Answer) -> Re
     ask(Ask::Remove(choice::local_attributes(dir))).map(drop)
 }
 
+/// One of the engine's secure values.
+pub fn engine_value(dir: &Path, user: i64, key: &str) -> Result<Option<String>, String> {
+    service(Ask::Read(engine_attributes(dir, user, Some(key))))
+}
+
+pub fn set_engine_value(dir: &Path, user: i64, key: &str, value: &str) -> Result<(), String> {
+    let attrs = engine_attributes(dir, user, Some(key));
+    service(Ask::Write { attrs, label: choice::local_label(dir, key), body: value.to_string() }).map(drop)
+}
+
+/// Remove one of an account's values, or without a `key` all of them.
+pub fn remove_engine_values(dir: &Path, user: i64, key: Option<&str>) -> Result<(), String> {
+    service(Ask::Remove(engine_attributes(dir, user, key))).map(drop)
+}
+
+fn engine_attributes(dir: &Path, user: i64, key: Option<&str>) -> HashMap<String, String> {
+    let mut attrs = choice::local_attributes(dir);
+    attrs.insert("user".to_string(), user.to_string());
+    attrs.extend(key.map(|key| ("key".to_string(), key.to_string())));
+    attrs
+}
+
 /// Where a session is kept, for a startup line to name.
 pub fn where_kept(store: Store, dir: &Path, kind: Kind) -> String {
     match store {
+        Store::Keyring if sealed::present(dir) => "an encrypted file in the profile".to_string(),
         Store::Keyring => "the desktop secret service".to_string(),
         Store::File => dir.join(kind.name()).display().to_string(),
         Store::None => "nowhere; this session is not being saved".to_string(),

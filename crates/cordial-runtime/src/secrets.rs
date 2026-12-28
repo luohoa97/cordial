@@ -6,8 +6,8 @@
 use std::sync::OnceLock;
 
 pub use cordial_host_core::secrets::{
-    erase, load, save, snapshot, usable, where_kept, Kind, SnapshotRequest, Store, LOCAL_STORAGE_FILE,
-    LOCAL_STORAGE_SCHEMA,
+    engine_value, erase, load, remove_engine_values, save, set_engine_value, snapshot, usable, where_kept, Kind,
+    SnapshotRequest, Store, LOCAL_STORAGE_FILE,
 };
 
 /// Decide once, say so once.

@@ -175,6 +175,7 @@ dependencies = [
  "rustix",
  "serde",
  "zbus",
+ "zocket",
  "zruntime",
 ]
 
@@ -193,6 +194,7 @@ dependencies = [
  "cordial-protocol",
  "cordial-update",
  "libc",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

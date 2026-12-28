@@ -26,6 +26,7 @@ impl Fake {
             }
             Ask::Write { attrs, body, .. } => self.items.borrow_mut().insert(attrs["store"].clone(), body),
             Ask::Remove(attrs) => self.items.borrow_mut().remove(&attrs["store"]),
+            Ask::Move(_) => return Ok(None),
             Ask::Usable | Ask::List(_) => unreachable!(),
         };
         Ok(None)
