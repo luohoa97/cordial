@@ -20,7 +20,10 @@ pub(super) const NAME: &str = "frame_rate";
 pub(super) const ROSEMARY_CANNOT: &str = "Roblox's macOS client ignores it.";
 
 /// Above 240 the client goes through Roblox's own setting instead of the flag (ADR-095).
-const RATES: [&str; 10] = ["30", "60", "90", "120", "144", "165", "180", "240", "360", "480"];
+const RATES: [&str; 11] = ["30", "60", "90", "120", "144", "165", "180", "240", "360", "480", MOST];
+
+/// The most the client sets, the highest limit seen working (ADR-095).
+const MOST: &str = "1000";
 
 /// Short, or the row squeezes the chosen value into "Autom...".
 const SUBTITLE: &str = "Automatic matches your display.";
@@ -47,6 +50,38 @@ fn choices(current: Option<&str>) -> Vec<String> {
     let mut rates: Vec<String> = RATES.map(String::from).to_vec();
     rates.extend(current.filter(|c| !RATES.contains(c)).map(String::from));
     rates
+}
+
+/// Save `rate`, or say on the Settings window why not.
+fn store(row: &adw::ComboRow, path: &Path, rate: Option<&str>) -> bool {
+    let Err(e) = save(path, rate) else { return true };
+    tracing::warn!(target: "settings", "could not save the frame rate to {}: {e}", path.display());
+    if let Some(dialog) = row.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>() {
+        dialog.add_toast(crate::settings::plain_toast(&format!("Could not save: {e}")));
+    }
+    false
+}
+
+/// Ask for a number, starting from `current`. `None` is a no.
+async fn ask(parent: &adw::ComboRow, current: Option<&str>) -> Option<String> {
+    let most: f64 = MOST.parse().unwrap_or_default();
+    let spin = gtk::SpinButton::with_range(10.0, most, 1.0);
+    spin.set_value(current.and_then(|c| c.parse().ok()).unwrap_or(240.0));
+    spin.set_activates_default(true);
+    spin.update_property(&[gtk::accessible::Property::Label("Frames a second")]);
+    let dialog = adw::AlertDialog::builder()
+        .heading("Custom frame rate")
+        .body(format!("The most frames a second Roblox draws, from 10 to {MOST}."))
+        .extra_child(&spin)
+        .default_response("set")
+        .close_response("cancel")
+        .build();
+    dialog.add_responses(&[("cancel", "Cancel"), ("set", "Set")]);
+    dialog.set_response_appearance("set", adw::ResponseAppearance::Suggested);
+    let answer = dialog.choose_future(Some(parent)).await;
+    // A number still being typed is taken in only once the box is told to.
+    spin.update();
+    (answer == "set").then(|| spin.value_as_int().to_string())
 }
 
 /// `greyed` answers whether the row is greyed out for the runtime right now.
@@ -83,6 +118,7 @@ pub(super) fn build_row(profile_dir: Option<PathBuf>, greyed: impl Fn() -> bool 
             let selected = current.and_then(|c| offered.iter().position(|r| *r == c)).map_or(0, |i| i as u32 + 1);
             let model = gtk::StringList::new(&["Automatic"]);
             offered.iter().for_each(|rate| model.append(&format!("{rate} fps")));
+            model.append("Custom…");
             filling.set(true);
             *rates.borrow_mut() = offered;
             row.set_model(Some(&model));
@@ -96,14 +132,21 @@ pub(super) fn build_row(profile_dir: Option<PathBuf>, greyed: impl Fn() -> bool 
         if filling.get() {
             return;
         }
-        let rate = (row.selected() as usize).checked_sub(1).and_then(|i| rates.borrow().get(i).cloned());
-        if let Err(e) = save(&path, rate.as_deref()) {
-            tracing::warn!(target: "settings", "could not save the frame rate to {}: {e}", path.display());
-            if let Some(dialog) =
-                row.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>()
-            {
-                dialog.add_toast(crate::settings::plain_toast(&format!("Could not save: {e}")));
-            }
+        let chosen = row.selected() as usize;
+        if chosen > rates.borrow().len() {
+            let (path, fill, row) = (path.clone(), fill.clone(), row.clone());
+            gtk::glib::spawn_future_local(async move {
+                let current = read(&path).unwrap_or_default();
+                if let Some(rate) = ask(&row, current.as_deref()).await {
+                    store(&row, &path, Some(&rate));
+                }
+                // Also after a no: the row still says "Custom…".
+                fill(&row);
+            });
+            return;
+        }
+        let rate = chosen.checked_sub(1).and_then(|i| rates.borrow().get(i).cloned());
+        if !store(row, &path, rate.as_deref()) {
             fill(row);
         }
     });
@@ -144,5 +187,41 @@ mod tests {
         assert_eq!(choices(None).len(), RATES.len());
         assert_eq!(choices(Some("240")).len(), RATES.len());
         assert_eq!(choices(Some("75")).last().unwrap(), "75");
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_custom_rate_is_asked_for_and_saved() {
+        adw::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flags.json");
+        save(&path, Some("60")).unwrap();
+        let row = build_row(Some(dir.path().into()), || false);
+        let group = adw::PreferencesGroup::new();
+        group.add(&row);
+        let window = adw::Window::builder().content(&group).default_width(500).default_height(500).build();
+        window.present();
+        let pump = || {
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            while std::time::Instant::now() < until {
+                gtk::glib::MainContext::default().iteration(false);
+            }
+        };
+        pump();
+        let shown = || row.selected_item().and_downcast::<gtk::StringObject>().unwrap().string();
+        assert_eq!(shown(), "60 fps");
+        for (answer, saved) in [("cancel", "60"), ("set", "777")] {
+            row.set_selected(row.model().unwrap().n_items() - 1);
+            pump();
+            let dialog = window.visible_dialog().and_downcast::<adw::AlertDialog>().expect("the question");
+            let spin = dialog.extra_child().and_downcast::<gtk::SpinButton>().unwrap();
+            assert_eq!(spin.value_as_int(), 60, "starts from the rate in force");
+            // Typed and not yet taken in, as when Enter is pressed at once.
+            spin.set_text("777");
+            dialog.emit_by_name::<()>("response", &[&answer]);
+            dialog.force_close();
+            pump();
+            assert_eq!((read(&path), shown()), (Ok(Some(saved.into())), format!("{saved} fps").into()), "{answer}");
+        }
     }
 }
