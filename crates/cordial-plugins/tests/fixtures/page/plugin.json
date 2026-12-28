@@ -1,0 +1,19 @@
+{
+  "id": "page-demo",
+  "name": "Page demo",
+  "entry": "main.ts",
+  "capabilities": [
+    "settings.read", "settings.write", "log", "presence.set", "url.open", "notify.send",
+    "events.declare", "events.publish", "flags.write", "flags.write.dynamic", "assets.override"
+  ],
+  "preview": { "file": "preview.svg", "description": "A status card with your text on it" },
+  "preferences": [
+    { "key": "size", "type": "int", "title": "Text size", "slider": true,
+      "minimum": 10, "maximum": 60, "default": 30, "group": "Card" },
+    { "key": "words", "type": "list", "title": "Words to rotate through",
+      "description": "Shown one after another.", "default": ["Playing", "Building"], "group": "Card" },
+    { "key": "note_on", "type": "bool", "title": "Add a note", "default": true, "group": "Note" },
+    { "key": "note", "type": "text", "title": "Note", "default": "Back soon", "group": "Note",
+      "show-when": { "key": "note_on", "is": true } }
+  ]
+}

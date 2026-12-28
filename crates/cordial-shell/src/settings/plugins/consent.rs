@@ -196,6 +196,10 @@ fn builtin_consent_text(prompts: &[consent::Prompt]) -> (String, String) {
             body.push_str(effect.description);
             body.push('\n');
         }
+        if let Some(ways) = prompt.outbound() {
+            body.push_str(&ways);
+            body.push('\n');
+        }
         body.push('\n');
     }
     body.push_str(
@@ -220,6 +224,10 @@ fn consent_body_for_builtin(prompt: &consent::Prompt) -> String {
     }
     if !out.is_empty() {
         out.push('\n');
+    }
+    if let Some(ways) = prompt.outbound() {
+        out.push_str(&ways);
+        out.push_str("\n\n");
     }
     out.push_str(
         "This comes with Cordial. Its own Enabled switch below governs whether it runs at all, \
@@ -246,6 +254,7 @@ mod tests {
         let body = consent_body_for_builtin(&prompt);
         assert!(!body.contains("starts switched off"), "{body}");
         assert!(body.contains(Capability::PresenceSet.consequence()), "{body}");
+        assert!(body.contains("out through your Discord status."), "{body}");
         assert!(body.contains("Enabled switch"), "{body}");
     }
 
@@ -265,6 +274,9 @@ mod tests {
         assert!(body.contains("Alpha") && body.contains("Beta"), "{body}");
         assert!(body.contains(Capability::PresenceSet.consequence()), "{body}");
         assert!(body.contains(Capability::FlagsWrite.consequence()), "{body}");
+        // Each plugin's own ways out, not the sum of them.
+        assert!(body.contains("out through your Discord status.\n"), "{body}");
+        assert!(body.contains("out through Roblox's own settings.\n"), "{body}");
         assert!(body.contains("Not now"), "must say how to allow only some: {body}");
         assert!(!body.contains("starts switched off"), "{body}");
 

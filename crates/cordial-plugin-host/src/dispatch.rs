@@ -16,7 +16,7 @@ pub(super) fn dispatch(
         // given, so a plugin naming another in its params reaches its own
         // document.
         "settings.get" | "settings.set" => settings::serve(Some(store), id, req),
-        // ADR-020. Read-only, as the answers belong to the user. The declarations
+        // ADR-096. Read-only, as the answers belong to the user. The declarations
         // come from this plugin's manifest, never from the request, so it cannot
         // claim a range it does not have.
         "preferences.get" => {

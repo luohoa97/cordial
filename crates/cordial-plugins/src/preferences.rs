@@ -1,8 +1,7 @@
 //! What a plugin declares it wants asked, and the answers Cordial keeps.
 //!
-//! A plugin cannot draw (ADR-003), so it declares fields in its `plugin.json` and Cordial renders
-//! an `AdwPreferencesPage` from them
-//! ([ADR-020](../../../docs/adr/ADR-020-declarative-plugin-preferences.md)).
+//! A plugin's code has no display (ADR-003), so it lays its page out in `plugin.json` and Cordial
+//! builds the widgets ([ADR-096](../../../docs/adr/ADR-096-plugin-pages.md)).
 //!
 //! ```json
 //! {
@@ -35,6 +34,12 @@ pub const MAX_FIELDS: usize = 64;
 /// security boundary: the whole document is capped at `MAX_BYTES` as well.
 pub const MAX_TEXT_BYTES: usize = 4 * 1024;
 
+/// How many items a `list` answer may hold, for the same reason as [`MAX_FIELDS`].
+pub const MAX_ITEMS: usize = 32;
+
+/// How large a preview file may be. It is read and drawn on the GTK thread.
+pub const MAX_PREVIEW_BYTES: u64 = 256 * 1024;
+
 /// One declared field, as it appears in `plugin.json`.
 ///
 /// `title` and `description` are the author's words shown in Cordial's own window, so
@@ -51,11 +56,37 @@ pub struct Declaration {
     /// group that has no title anyway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// Show this row only while an earlier one has a given answer.
+    #[serde(default, rename = "show-when", skip_serializing_if = "Option::is_none")]
+    pub show_when: Option<ShowWhen>,
     #[serde(flatten)]
     pub field: Field,
 }
 
-/// The four shapes a field can have, and the row each becomes. Adding one changes this enum and
+/// The answer another row must have for a row to be on the page.
+///
+/// `key` names a row declared **earlier**, so two rows cannot wait for each other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShowWhen {
+    pub key: String,
+    pub is: serde_json::Value,
+}
+
+/// A picture at the top of the page: an SVG file the plugin ships, redrawn as answers change.
+///
+/// `{{key}}` in the file becomes that row's answer ([`fill`]). It is only ever drawn, so nothing in
+/// it can be pressed or typed into.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preview {
+    /// Inside the plugin's own directory; see [`crate::manifest::Plugin::preview_path`].
+    pub file: String,
+    /// What the picture shows, for somebody who cannot see it.
+    pub description: String,
+}
+
+/// The five shapes a field can have, and the row each becomes. Adding one changes this enum and
 /// the renderer together, or a field would silently not appear.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -67,7 +98,8 @@ pub enum Field {
     },
     /// `AdwSpinRow`. `minimum` and `maximum` bound it; without them the row
     /// still needs an adjustment, so [`Field::bounds`] supplies a range rather
-    /// than leaving the renderer to invent one per call site.
+    /// than leaving the renderer to invent one per call site. With `slider` it is a slider, which
+    /// needs both.
     Int {
         #[serde(default)]
         default: i64,
@@ -77,6 +109,8 @@ pub enum Field {
         maximum: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step: Option<i64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        slider: bool,
     },
     /// `AdwComboRow`, one entry per option.
     Choice { default: String, options: Vec<Choice> },
@@ -84,6 +118,12 @@ pub enum Field {
     Text {
         #[serde(default)]
         default: String,
+    },
+    /// `AdwExpanderRow` holding one row per item, which the user adds to and removes from. Items
+    /// are short lines of text, no two alike.
+    List {
+        #[serde(default)]
+        default: Vec<String>,
     },
 }
 
@@ -104,6 +144,7 @@ impl Field {
             Field::Int { default, .. } => serde_json::Value::from(*default),
             Field::Choice { default, .. } => serde_json::Value::String(default.clone()),
             Field::Text { default } => serde_json::Value::String(default.clone()),
+            Field::List { default } => serde_json::Value::from(default.clone()),
         }
     }
 
@@ -132,6 +173,11 @@ impl Field {
             }
             Field::Choice { options, .. } => value.as_str().is_some_and(|s| options.iter().any(|o| o.value == s)),
             Field::Text { .. } => value.as_str().is_some_and(|s| s.len() <= MAX_TEXT_BYTES),
+            Field::List { .. } => value.as_array().is_some_and(|items| {
+                let mut seen = BTreeSet::new();
+                items.len() <= MAX_ITEMS
+                    && items.iter().all(|i| i.as_str().is_some_and(|s| is_drawable(s) && seen.insert(s)))
+            }),
         }
     }
 
@@ -143,6 +189,7 @@ impl Field {
             Field::Int { .. } => "int",
             Field::Choice { .. } => "choice",
             Field::Text { .. } => "text",
+            Field::List { .. } => "list",
         }
     }
 }
@@ -189,7 +236,10 @@ impl Declaration {
             }
         }
         match &self.field {
-            Field::Int { default, minimum, maximum, step } => {
+            Field::Int { default, minimum, maximum, step, slider } => {
+                if *slider && (minimum.is_none() || maximum.is_none()) {
+                    return Err(format!("preference {:?} is a slider, so it needs a minimum and a maximum", self.key));
+                }
                 if let (Some(lo), Some(hi)) = (minimum, maximum) {
                     if lo > hi {
                         return Err(format!("preference {:?} has minimum {lo} above maximum {hi}", self.key));
@@ -241,6 +291,16 @@ impl Declaration {
                     return Err(format!("preference {:?} has a control character in its default", self.key));
                 }
             }
+            Field::List { default } => {
+                if !self.field.accepts(&self.field.default_value()) {
+                    return Err(format!(
+                        "preference {:?} has a default list of {} items; it may hold {MAX_ITEMS}, no two the same, \
+                         each at most 200 characters with no line breaks",
+                        self.key,
+                        default.len()
+                    ));
+                }
+            }
             Field::Bool { .. } => {}
         }
         Ok(())
@@ -253,14 +313,95 @@ pub fn check_all(fields: &[Declaration]) -> Result<(), String> {
     if fields.len() > MAX_FIELDS {
         return Err(format!("{} preferences declared; the limit is {MAX_FIELDS}", fields.len()));
     }
-    let mut seen = BTreeSet::new();
+    let mut seen: BTreeMap<&str, &Field> = BTreeMap::new();
     for field in fields {
         field.check()?;
-        if !seen.insert(&field.key) {
+        if let Some(when) = &field.show_when {
+            let Some(other) = seen.get(when.key.as_str()) else {
+                return Err(format!(
+                    "preference {:?} is shown when {:?} has an answer, but no earlier preference has that key",
+                    field.key, when.key
+                ));
+            };
+            // A row waiting for an answer nobody can give would never appear.
+            if !other.accepts(&when.is) {
+                return Err(format!(
+                    "preference {:?} is shown when {:?} is {}, which it can never be",
+                    field.key, when.key, when.is
+                ));
+            }
+        }
+        if seen.insert(&field.key, &field.field).is_some() {
             return Err(format!("preference key {:?} is declared twice", field.key));
         }
     }
     Ok(())
+}
+
+/// The keys of the rows that are on the page, given the answers. A row that waits for one that is
+/// itself hidden is hidden too.
+///
+/// Only the page asks. A hidden row keeps its answer and the plugin still gets it, or turning a
+/// switch off and on would lose what was set behind it.
+pub fn shown<'a>(fields: &'a [Declaration], values: &BTreeMap<String, serde_json::Value>) -> BTreeSet<&'a str> {
+    let mut out = BTreeSet::new();
+    for field in fields {
+        let on = field
+            .show_when
+            .as_ref()
+            .is_none_or(|when| out.contains(when.key.as_str()) && values.get(&when.key) == Some(&when.is));
+        if on {
+            out.insert(field.key.as_str());
+        }
+    }
+    out
+}
+
+/// A preview file with every `{{key}}` replaced by that answer.
+///
+/// Answers are escaped, so what somebody typed cannot add an element, and never searched for more
+/// placeholders. A switch is `1` or `0`, to use as an `opacity`. A key nothing declares is left as
+/// written, so a typo shows in the picture.
+pub fn fill(template: &str, values: &BTreeMap<String, serde_json::Value>) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some((before, after)) = rest.split_once("{{") {
+        out.push_str(before);
+        let found = after.split_once("}}").and_then(|(key, tail)| Some((values.get(key.trim())?, tail)));
+        match found {
+            Some((value, tail)) => {
+                escape_into(&mut out, value);
+                rest = tail;
+            }
+            None => {
+                out.push_str("{{");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn escape_into(out: &mut String, value: &serde_json::Value) {
+    let text = match value {
+        serde_json::Value::Bool(on) => u8::from(*on).to_string(),
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Array(items) => items.iter().filter_map(|i| i.as_str()).collect::<Vec<_>>().join(", "),
+        other => other.to_string(),
+    };
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            // XML has no way to write most of them, and one makes the file unreadable.
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
 }
 
 /// The complete, valid set of answers for `fields`, given whatever is saved: every declared key is
@@ -651,6 +792,7 @@ mod tests {
                 title: format!("Field {i}"),
                 description: String::new(),
                 group: None,
+                show_when: None,
                 field: Field::Bool { default: false },
             })
             .collect();
@@ -662,10 +804,10 @@ mod tests {
     fn an_unbounded_integer_still_has_a_range_the_renderer_can_use() {
         // The renderer must never have to invent a bound of its own, or two
         // call sites will invent different ones.
-        let f = Field::Int { default: 0, minimum: None, maximum: None, step: None };
+        let f = Field::Int { default: 0, minimum: None, maximum: None, step: None, slider: false };
         let (lo, hi) = f.bounds().unwrap();
         assert!(lo < 0 && hi > 0);
-        let narrow = Field::Int { default: 5, minimum: Some(1), maximum: Some(10), step: None };
+        let narrow = Field::Int { default: 5, minimum: Some(1), maximum: Some(10), step: None, slider: false };
         assert_eq!(narrow.bounds(), Some((1, 10)));
         assert!(Field::Bool { default: false }.bounds().is_none());
     }
@@ -777,6 +919,104 @@ mod tests {
                 assert!(message.contains("profile"), "{message}")
             }
             other => panic!("expected an explicit failure, got {other:?}"),
+        }
+    }
+
+    fn refused(preferences: serde_json::Value) -> String {
+        check_all(&serde_json::from_value::<Vec<Declaration>>(preferences).unwrap()).unwrap_err()
+    }
+
+    #[test]
+    fn a_slider_without_both_ends_is_refused() {
+        let slider = |extra: serde_json::Value| {
+            let mut field = serde_json::json!({"key": "k", "type": "int", "title": "K", "slider": true, "default": 5});
+            field.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::json!([field])
+        };
+        assert!(refused(slider(serde_json::json!({"minimum": 1}))).contains("slider"));
+        let fine: Vec<Declaration> =
+            serde_json::from_value(slider(serde_json::json!({"minimum": 1, "maximum": 9}))).unwrap();
+        assert!(check_all(&fine).is_ok());
+    }
+
+    #[test]
+    fn a_list_takes_a_few_short_lines_and_no_two_alike() {
+        let list = Field::List { default: vec![] };
+        assert!(list.accepts(&serde_json::json!([])));
+        assert!(list.accepts(&serde_json::json!(["one", "two"])));
+        for bad in [
+            serde_json::json!("one"),
+            serde_json::json!([1]),
+            serde_json::json!([""]),
+            serde_json::json!(["one", "one"]),
+            serde_json::json!(["two\nlines"]),
+            serde_json::json!((0..=MAX_ITEMS).map(|i| i.to_string()).collect::<Vec<_>>()),
+        ] {
+            assert!(!list.accepts(&bad), "{bad}");
+        }
+        assert!(refused(serde_json::json!([{"key": "k", "type": "list", "title": "K", "default": ["a", "a"]}]))
+            .contains("no two the same"));
+    }
+
+    fn conditional() -> Vec<Declaration> {
+        serde_json::from_value(serde_json::json!([
+            {"key": "on", "type": "bool", "title": "On", "default": true},
+            {"key": "mode", "type": "choice", "title": "Mode", "default": "a",
+             "show-when": {"key": "on", "is": true},
+             "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}]},
+            {"key": "note", "type": "text", "title": "Note", "show-when": {"key": "mode", "is": "b"}}
+        ]))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_row_is_shown_only_while_the_row_it_waits_for_is_shown_and_has_the_answer() {
+        let fields = conditional();
+        assert!(check_all(&fields).is_ok());
+        let page = |saved: serde_json::Value| -> Vec<String> {
+            shown(&fields, &quietly(&fields, &saved)).into_iter().map(String::from).collect()
+        };
+        assert_eq!(page(serde_json::json!({})), ["mode", "on"]);
+        assert_eq!(page(serde_json::json!({"mode": "b"})), ["mode", "note", "on"]);
+        // `mode` still holds "b", and is hidden itself.
+        assert_eq!(page(serde_json::json!({"mode": "b", "on": false})), ["on"]);
+        // The plugin is handed the answer whether or not its row shows.
+        assert_eq!(quietly(&fields, &serde_json::json!({"mode": "b", "on": false}))["mode"], "b");
+    }
+
+    #[test]
+    fn a_condition_that_could_never_be_met_is_refused() {
+        let with = |when: serde_json::Value| {
+            serde_json::json!([
+                {"key": "on", "type": "bool", "title": "On"},
+                {"key": "a", "type": "text", "title": "A", "show-when": when},
+                {"key": "later", "type": "bool", "title": "Later"}
+            ])
+        };
+        for (when, why) in [
+            (serde_json::json!({"key": "nonesuch", "is": true}), "no earlier"),
+            (serde_json::json!({"key": "a", "is": "x"}), "no earlier"),
+            (serde_json::json!({"key": "later", "is": true}), "no earlier"),
+            (serde_json::json!({"key": "on", "is": "yes"}), "never be"),
+        ] {
+            let said = refused(with(when));
+            assert!(said.contains(why), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_preview_is_filled_with_answers_that_cannot_add_to_the_drawing() {
+        let values: BTreeMap<String, serde_json::Value> = serde_json::from_value(serde_json::json!({
+            "on": true, "size": 7, "names": ["a", "b"], "note": "\"/><script/>{{size}}\u{7}"
+        }))
+        .unwrap();
+        assert_eq!(
+            fill("<g opacity=\"{{on}}\" r=\"{{ size }}\">{{names}}</g>", &values),
+            "<g opacity=\"1\" r=\"7\">a, b</g>"
+        );
+        assert_eq!(fill("<t a=\"{{note}}\"/>", &values), "<t a=\"&quot;/&gt;&lt;script/&gt;{{size}}\"/>");
+        for as_written in ["{{typo}} {{", "}} {{ {{"] {
+            assert_eq!(fill(as_written, &values), as_written);
         }
     }
 
