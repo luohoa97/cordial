@@ -876,3 +876,13 @@ second (issue #531). Here, signed out on the landing page with build
 a second, median 6 µs, 95th percentile 90 µs, worst 341 µs, 36 ms in all, on a
 loaded machine. Cordial's glibc heap was 115 MB with 1,900 free chunks, since
 the engine allocates for itself. Not measured in a game.
+
+## The freeze on returning to a menu is not `vkFreeMemory`
+
+rosemary-stud frees video memory on a background thread, which was a guess at
+Phantom Forces' freeze of about 0.1 s on each return from its free camera to the
+menu (issue #531). Timed 2026-12-28 with build 2.749.0.1427 on an RX 6800 XT
+(RADV), six returns: the longest frame of each was 77 to 201 ms, within 0.7 s of
+the key, and the engine's `vkFreeMemory` calls took 0.11 ms of one of them and
+nothing of the rest. All 300 calls over those 95 s took 13 ms. A background thread
+would not help. What the freeze is has not been looked at. Not measured on NVIDIA.
