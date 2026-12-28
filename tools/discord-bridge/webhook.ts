@@ -50,8 +50,10 @@ export interface CommentEvent {
   action?: string;
   issue?: {
     number?: number;
+    title?: string;
     body?: string | null;
     html_url?: string;
+    user?: { login?: string };
     state_reason?: string | null;
     /** Present when the "issue" is really a pull request. */
     pull_request?: unknown;
@@ -62,8 +64,6 @@ export interface CommentEvent {
     title?: string;
     body?: string | null;
     html_url?: string;
-    merged?: boolean;
-    draft?: boolean;
     user?: { login?: string };
   };
   comment?: { body?: string; html_url?: string; user?: { login?: string; type?: string } };
@@ -72,12 +72,12 @@ export interface CommentEvent {
 
 export interface Relay {
   /**
-   * Known only when the pairing was in the issue body. A pull request the
-   * bridge did not create has no marker there, so the caller resolves
+   * Known only when the pairing was in the issue body. An issue opened on
+   * GitHub has no marker there, so the caller resolves
    * [`number`] against Discord instead -- see `Discord.findThreadByNumber`.
    */
   threadId?: string;
-  /** The issue or PR this concerns, for that lookup. */
+  /** The issue this concerns, for that lookup. */
   number?: number;
   content: string;
   /**
@@ -110,12 +110,9 @@ export function relayFor(
   const login = event.comment?.user?.login ?? "";
   if (login === selfLogin || login === `${selfLogin}[bot]`) return null;
 
-  // A pull request the bridge did not create carries no marker, so the number
-  // is passed on for the caller to resolve. An ordinary issue still takes the
-  // free path: its pairing is already in the body the webhook delivered.
-  const match = threadOf(event.issue?.body);
-  const isPr = event.issue?.pull_request !== undefined;
-  if (!match && !isPr) return null;
+  // Pull requests have no thread. An issue opened on GitHub has one but carries
+  // no marker, so the number is passed on for the caller to resolve.
+  if (event.issue?.pull_request !== undefined || !event.issue?.number) return null;
 
   const text = (event.comment?.body ?? "").trim();
   if (!text) return null;
@@ -126,63 +123,62 @@ export function relayFor(
   const limit = 1500;
   const shown = text.length > limit ? text.slice(0, limit - 1).trimEnd() + "…" : text;
   return {
-    threadId: match ?? undefined,
-    number: event.issue?.number,
-    content: `**${login}** commented on #${event.issue?.number}:\n\n${shown}` +
+    threadId: threadOf(event.issue.body) ?? undefined,
+    number: event.issue.number,
+    content: `**${login}** commented on #${event.issue.number}:\n\n${shown}` +
       (event.comment?.html_url ? `\n\n<${event.comment.html_url}>` : ""),
   };
 }
 
+/** The issue a pull request says it is for: "Fixes #7", "Part of #7". */
+function linkedIssue(body: string | null | undefined): number | null {
+  const linked = /\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|part of):?\s+#(\d{1,9})\b/i;
+  const number = (body ?? "").match(linked)?.[1];
+  return number ? Number(number) : null;
+}
+
 /**
- * A pull request opened, closed, merged or reopened.
+ * A pull request opened for an issue, said in that issue's thread.
  *
- * **Merged is not the same as closed and the thread should not say it is.** A
- * merged PR is the good outcome and a closed one usually is not; collapsing
- * them into "closed" is the same class of mistake as an issue tracker that
- * cannot tell "fixed" from "not planned", which `setIssueOpen` already refuses
- * to make on the issue side.
- *
- * `opened` returns nothing here: there is no thread yet, so it is not a relay.
- * See `openingFor`, which the caller uses to create one.
+ * Pull requests get no thread of their own: the channel is for reports, and
+ * review lives on GitHub. Its merge is not relayed, because the issue it
+ * closes sends its own event.
  */
 function pullRelay(event: CommentEvent, selfLogin: string): Relay | null {
   const pr = event.pull_request;
-  if (!pr?.number) return null;
+  if (event.action !== "opened" || !pr?.number) return null;
   const login = event.sender?.login ?? "";
   if (login === selfLogin || login === `${selfLogin}[bot]`) return null;
 
-  const open = event.action === "reopened";
-  if (event.action !== "closed" && !open) return null;
-
-  const what = open ? "reopened" : pr.merged ? "**merged**" : "closed without merging";
+  const number = linkedIssue(pr.body);
+  if (!number) return null;
   return {
-    number: pr.number,
-    content: `**${login}** ${what} #${pr.number}.` +
+    number,
+    content: `**${login}** opened pull request #${pr.number} for this: ${pr.title ?? ""}` +
       (pr.html_url ? `\n<${pr.html_url}>` : ""),
-    // A merged or closed PR's thread follows it; a reopened one comes back.
-    archive: !open,
   };
 }
 
 /**
- * A pull request that has just been opened, and wants a thread.
+ * An issue that has just been opened on GitHub, and wants a thread.
  *
- * Separate from [`relayFor`] because it is the one case with nothing to relay
- * *to* yet. Kept pure -- it decides, the caller acts -- for the reason the
- * rest of this file is: the decision is testable without a Discord token.
+ * Separate from [`relayFor`] because there is nothing to relay *to* yet. One
+ * filed from Discord is the App's own and already has its thread.
  */
 export function openingFor(
   event: CommentEvent,
+  selfLogin: string,
   eventName: string,
 ): { number: number; title: string; url: string; author: string } | null {
-  if (eventName !== "pull_request" || event.action !== "opened") return null;
-  const pr = event.pull_request;
-  if (!pr?.number) return null;
+  if (eventName !== "issues" || event.action !== "opened") return null;
+  const issue = event.issue;
+  const author = issue?.user?.login ?? "someone";
+  if (!issue?.number || author === selfLogin || author === `${selfLogin}[bot]`) return null;
   return {
-    number: pr.number,
-    title: pr.title ?? `Pull request #${pr.number}`,
-    url: pr.html_url ?? "",
-    author: pr.user?.login ?? "someone",
+    number: issue.number,
+    title: issue.title ?? `Issue #${issue.number}`,
+    url: issue.html_url ?? "",
+    author,
   };
 }
 
@@ -206,13 +202,12 @@ function stateRelay(event: CommentEvent, selfLogin: string): Relay | null {
   const login = event.sender?.login ?? "";
   if (login === selfLogin || login === `${selfLogin}[bot]`) return null;
 
-  const threadId = threadOf(event.issue?.body);
-  if (!threadId) return null;
   const number = event.issue?.number;
+  if (!number) return null;
   const fixed = event.issue?.state_reason === "completed";
   const what = open ? "reopened" : fixed ? "closed as completed" : "closed";
   return {
-    threadId,
+    threadId: threadOf(event.issue?.body) ?? undefined,
     number,
     content: `**${login}** ${what} #${number} on GitHub.` +
       (open

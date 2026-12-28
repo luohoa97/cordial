@@ -19,8 +19,10 @@ From then on the thread is the issue's other face:
 | **Mark as completed**                               | Closes as _completed_. Maintainers only                                            |
 | **Edit**                                            | Changes the title, text and labels. The filer or a moderator; every edit is logged |
 
-And in the other direction: a comment on the issue appears in the thread, and closing or reopening
-it on GitHub moves the thread to match.
+And in the other direction: an issue opened on GitHub gets a thread too, a comment on an issue
+appears in its thread, and closing or reopening it on GitHub moves the thread to match. A pull
+request gets no thread. If its description says "Fixes #7" or "Part of #7" when it is opened, #7's
+thread says so.
 
 **Close and complete are separate on purpose.** "I do not need this any more" is the reporter's to
 say and closes as `not_planned`; "this is fixed" is a claim about the project and closes as
@@ -116,10 +118,10 @@ each thread are a Container with a separator. Mixing the two is what stopped eve
 opening for one release; `components_test.ts` pins the invariant.
 
 **It has no database.** The issue-to-thread pairing lives in the two artefacts: the thread id in a
-hidden HTML comment in the issue body, the issue number in the thread's opening message. GitHub's
-webhook payload already carries `issue.body`, so there is no state to lose or migrate. Anybody can
-type such a comment, so the id is used only if it is a thread in the report channel named for that
-issue.
+hidden HTML comment in the issue body (only for issues filed from Discord), the issue number in the
+thread's name. GitHub's webhook payload already carries `issue.body`, so there is no state to lose
+or migrate. Anybody can type such a comment, so the id is used only if it is a thread in the report
+channel named for that issue.
 
 ## Running the checks
 
@@ -184,10 +186,11 @@ the answer is wrong, which is a useful first test.
 id**, a **private key**, and the **installation id** (the number at the end of the installation's
 settings URL). The private key works in either encoding GitHub or `openssl` hands you.
 
-**A webhook** on that App for **`issue_comment` and `issues`** events, pointing at
-`https://your-host/github`, with a secret. `issues` is what carries a close or a reopen back into
-the thread; without it the Discord side never learns an issue was finished. Neither the event list
-nor the webhook's Active flag has an API — both are set in the App's settings page.
+**A webhook** on that App for **`issue_comment`, `issues` and `pull_request`** events, pointing at
+`https://your-host/github`, with a secret. `issues` is what opens a thread for an issue filed on
+GitHub and carries a close or a reopen back into it; without it the Discord side never learns an
+issue was finished. Neither the event list nor the webhook's Active flag has an API — both are set
+in the App's settings page.
 
 Then:
 

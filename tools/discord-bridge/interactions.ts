@@ -392,7 +392,7 @@ export async function handle(
 }
 
 /** The controls that sit on an issue thread's first message. */
-function threadControls(number: number): unknown[] {
+export function threadControls(number: number): unknown[] {
   return [{
     type: ACTION_ROW,
     components: [

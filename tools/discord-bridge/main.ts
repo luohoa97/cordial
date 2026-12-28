@@ -20,7 +20,7 @@
  */
 import { Discord } from "./discord.ts";
 import { appJwt, GitHub, importAppKey, installationToken } from "./github.ts";
-import { handle } from "./interactions.ts";
+import { handle, threadControls } from "./interactions.ts";
 import { Templates } from "./templates.ts";
 import { importPublicKey, verifyRequest } from "./verify.ts";
 import { openingFor, relayFor, verifyGitHubSignature } from "./webhook.ts";
@@ -174,9 +174,9 @@ export async function build(source: Env) {
       const payload = JSON.parse(body);
       const eventName = request.headers.get("x-github-event") ?? "issue_comment";
 
-      // A pull request opening is the one case with no thread to relay into
+      // An issue opened on GitHub is the one case with no thread to relay into
       // yet, so it is handled first and separately.
-      const opening = openingFor(payload, eventName);
+      const opening = openingFor(payload, selfLogin, eventName);
       if (opening) {
         try {
           await context.discord.openThread(
@@ -187,18 +187,19 @@ export async function build(source: Env) {
                 text(`### ${opening.title}\n${opening.url}`),
                 separator(),
                 text(
-                  `Pull request opened by ${opening.author}. Comments on it appear here, ` +
-                    `and so does it being merged or closed. To say something back, comment ` +
-                    `on the pull request itself -- review lives on GitHub.`,
+                  `Opened on GitHub by ${opening.author}. Comments on the issue appear here. ` +
+                    `To add something from this thread, right-click a message → Apps → ` +
+                    `**Add to the issue**.`,
                 ),
+                ...threadControls(opening.number),
               ]),
             ],
           );
         } catch (error) {
-          // Same posture as a failed issue thread: the pull request exists
+          // Same posture as a failed issue thread: the issue exists
           // either way, and a missing thread is a worse report rather than a
           // lost one.
-          console.error(`thread for pull request #${opening.number}: ${error}`);
+          console.error(`thread for #${opening.number}: ${error}`);
         }
         return new Response("ok");
       }
@@ -206,9 +207,9 @@ export async function build(source: Env) {
       const relay = relayFor(payload, selfLogin, eventName);
       if (relay) {
         try {
-          // A pull request the bridge did not create has no marker in its body,
-          // so the thread is found by name. One request, and it touches
-          // nobody's pull request description -- see `findThreadByNumber`.
+          // An issue opened on GitHub has no marker in its body, so the thread is
+          // found by name, which touches nobody's text -- see
+          // `findThreadByNumber`.
           // A marker that fails the check is dropped, not looked up another way.
           let threadId: string | null = null;
           if (relay.threadId) {
