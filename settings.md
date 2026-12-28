@@ -77,6 +77,14 @@ yourself wins over the setting: `CORDIAL_GPU`, `DRI_PRIME`,
 It has not been tried on a PC with two graphics cards, with NVIDIA's driver or in
 the Flatpak.
 
+## Sound output and microphone
+
+Cordial (android) plays through the desktop's default output, and Roblox's own
+settings list only one device. To send Roblox somewhere else, use a mixer that lists
+apps, such as KDE's sound settings or `pavucontrol`, and pick a device for Cordial
+while a game is playing. [Cordial (rosemary)](/cordial-rosemary) lists the PC's
+devices inside Roblox.
+
 ## Profiles
 
 A profile is one Roblox account: its sign-in, FastFlags, plugin permissions and

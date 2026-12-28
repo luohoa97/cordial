@@ -31,11 +31,16 @@ and they are not documented as a feature.
 
 ## Not done
 
-**INFERRED, unmeasured:** the Android client's in-game device list is filled by
-FMOD's output backend, which sees one device on every path Cordial provides
-(`docs/analysis/aaudio-contract.md`). So on Android the in-game picker will list
-one device until the AAudio and `AudioManager` answers expose the host's devices
-the way Rosemary does. That is follow-up work and nothing here measures it.
+**The in-game list cannot be filled on the Android runtime.** Roblox gets it from
+FMOD, not from Android's `AudioManager`, whose `getDevices` already answers with the
+host's devices. Every device list in the logs of 12 play sessions with 2.749.0.1427,
+on a PC with several outputs, had one entry, `Android audio output`, which is a
+constant in `libroblox.so`. The library also has no `AAudioStreamBuilder_setDeviceId`
+to open another device with. Listing more would mean changing the engine in memory,
+which [ADR-001](/adr/ADR-001-in-process-hooking) rules out. The desktop's own mixer can
+move Cordial's sound while it plays
+([ADR-044](/adr/ADR-044-settings-reach-a-running-game)). **INFERRED:** that the menu
+shows that one entry; it was read from the logs, not looked at in a game.
 
 An old `shell.json` that still carries `audio_output`, `audio_input`,
 `record_session` or `record_audio` loads normally; the keys are ignored.
