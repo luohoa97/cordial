@@ -89,7 +89,7 @@ pub fn declared_settings() -> BTreeMap<String, Applies> {
 
 /// Keys read from the launch environment that a running game cannot take. A test
 /// holds this to the launcher's `settings_table`.
-pub const NEXT_LAUNCH_KEYS: [&str; 9] = [
+pub const NEXT_LAUNCH_KEYS: [&str; 10] = [
     "graphics",
     "graphics_optimization_mode",
     "present_mode",
@@ -97,6 +97,7 @@ pub const NEXT_LAUNCH_KEYS: [&str; 9] = [
     "vkbasalt",
     "unpacked_plugins",
     "touchscreen",
+    "sound_delay",
     "render_scale",
     "gpu",
 ];

@@ -68,6 +68,7 @@ struct Library {
     int (*core_disconnect)(pw_core*);
 
     pw_properties* (*properties_new)(const char*, ...);
+    int (*properties_setf)(pw_properties*, const char*, const char*, ...);
 
     pw_stream* (*stream_new_simple)(pw_loop*, const char*, pw_properties*,
                                      const pw_stream_events*, void*);
@@ -120,6 +121,7 @@ bool load_library() {
         {"pw_context_connect", reinterpret_cast<void**>(&g_lib.context_connect)},
         {"pw_core_disconnect", reinterpret_cast<void**>(&g_lib.core_disconnect)},
         {"pw_properties_new", reinterpret_cast<void**>(&g_lib.properties_new)},
+        {"pw_properties_setf", reinterpret_cast<void**>(&g_lib.properties_setf)},
         {"pw_stream_new_simple", reinterpret_cast<void**>(&g_lib.stream_new_simple)},
         {"pw_stream_destroy", reinterpret_cast<void**>(&g_lib.stream_destroy)},
         {"pw_stream_connect", reinterpret_cast<void**>(&g_lib.stream_connect)},
@@ -185,6 +187,16 @@ struct LiveStream {
     bool away = false;
     void (*discard)(LiveStream*) = nullptr;
 };
+
+/// Ask the graph for the blocks the player chose while the stream is up. PipeWire
+/// takes the shortest any stream asks for, within the user's own
+/// `clock.min-quantum` and `clock.max-quantum`, and `PIPEWIRE_LATENCY` in the
+/// environment replaces this (ADR-097).
+void request_latency(pw_properties* props) {
+    if (const uint32_t frames = output_latency_frames()) {
+        g_lib.properties_setf(props, PW_KEY_NODE_LATENCY, "%u/48000", frames);
+    }
+}
 
 int connect_stream(LiveStream* live) {
     uint8_t pod_buffer[1024];
@@ -1291,6 +1303,7 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
                   PW_KEY_NODE_DESCRIPTION,
                   node_description ? node_description : "Cordial (Roblox via AAudio)",
                   PW_KEY_TARGET_OBJECT, target.c_str(), nullptr);
+    request_latency(props);
 
     impl_->stream = g_lib.stream_new_simple(g_lib.thread_loop_get_loop(session->loop), name, props,
                                              &Impl::events(), impl_);
@@ -1709,6 +1722,7 @@ bool PlaybackStream::open(uint32_t rate_hz, uint32_t channels, uint32_t bits_per
                                    PW_KEY_NODE_NAME, name, PW_KEY_NODE_DESCRIPTION,
                                    "Cordial (Roblox via OpenSL ES)", PW_KEY_TARGET_OBJECT,
                                    target.c_str(), nullptr);
+    request_latency(props);
 
     impl_->stream = g_lib.stream_new_simple(g_lib.thread_loop_get_loop(session->loop), name, props,
                                              &Impl::events(), impl_);
@@ -2092,6 +2106,15 @@ OutputSwitch set_input_device(const std::string& name) {
 // pipewire-devel its `open` fails honestly.
 
 namespace cordial::audio {
+
+uint32_t output_latency_frames() {
+    const char* raw = std::getenv("CORDIAL_AUDIO_LATENCY");
+    if (!raw || *raw < '0' || *raw > '9') return 0;
+    char* end = nullptr;
+    const unsigned long frames = std::strtoul(raw, &end, 10);
+    // 8192 is PipeWire's own `quantum-limit`.
+    return *end == '\0' && frames <= 8192 ? static_cast<uint32_t>(frames) : 0;
+}
 
 const char* host_backend_name() {
     // One reader, and it caches. `aaudio.cpp`'s own `CORDIAL_AUDIO` parser

@@ -77,6 +77,30 @@ yourself wins over the setting: `CORDIAL_GPU`, `DRI_PRIME`,
 It has not been tried on a PC with two graphics cards, with NVIDIA's driver or in
 the Flatpak.
 
+## Sound delay
+
+**Settings → General → Performance → Sound delay** makes sounds arrive sooner after
+what caused them.
+
+| Choice | What it does |
+|---|---|
+| Normal (default) | Your sound server decides |
+| Low | Asks for blocks of 512 frames, about 11 ms |
+| Lowest | Asks for blocks of 256 frames, about 5 ms. The likeliest to crackle |
+
+If sound crackles, go back to Normal. A change applies at the next launch and works in
+Cordial (android), with PipeWire or PulseAudio. Other apps' sound uses the shorter
+blocks too while a game is open.
+
+If you hear no difference, your sound server may have a longer minimum. On PipeWire,
+`pw-top` shows the block in use in the `QUANT` column, and
+`pw-metadata -n settings` shows `clock.min-quantum`, which Cordial cannot go below.
+A `PIPEWIRE_LATENCY` you set yourself wins over the setting.
+
+It has not been tried in a game yet.
+
+Why: [ADR-097](adr/ADR-097-a-shorter-sound-delay-is-a-choice.md).
+
 ## Sound output and microphone
 
 Cordial (android) plays through the desktop's default output, and Roblox's own

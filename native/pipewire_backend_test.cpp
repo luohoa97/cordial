@@ -418,6 +418,20 @@ void choosing_a_microphone_opens_no_microphone() {
     std::printf("ok: choosing_a_microphone_opens_no_microphone\n");
 }
 
+void a_latency_that_is_not_a_number_of_frames_asks_for_nothing() {
+    using cordial::audio::output_latency_frames;
+    ::unsetenv("CORDIAL_AUDIO_LATENCY");
+    assert(output_latency_frames() == 0);
+    ::setenv("CORDIAL_AUDIO_LATENCY", "256", 1);
+    assert(output_latency_frames() == 256);
+    for (const char* bad : {"", "low", "-1", "256/48000", "99999", "99999999999999999999999"}) {
+        ::setenv("CORDIAL_AUDIO_LATENCY", bad, 1);
+        assert(output_latency_frames() == 0);
+    }
+    ::unsetenv("CORDIAL_AUDIO_LATENCY");
+    std::printf("ok: a_latency_that_is_not_a_number_of_frames_asks_for_nothing\n");
+}
+
 } // namespace
 
 int main() {
@@ -447,6 +461,7 @@ int main() {
     a_slot_that_never_retries_keeps_its_first_failure();
     a_live_change_of_sink_is_seen_by_the_next_reader_and_says_what_it_could_not_do();
     choosing_a_microphone_opens_no_microphone();
+    a_latency_that_is_not_a_number_of_frames_asks_for_nothing();
     std::printf("all pipewire_backend checks passed\n");
     return 0;
 }

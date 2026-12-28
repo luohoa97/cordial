@@ -61,6 +61,12 @@ struct DeviceInfo {
 /// "no devices" rather than a plausible substitute.
 std::vector<DeviceInfo> enumerate_devices();
 
+/// The block a playback stream should ask its server for, in frames at 48 kHz:
+/// `CORDIAL_AUDIO_LATENCY`, which the launcher sets from its Sound delay row.
+/// Zero, ask for nothing, where that is absent or not a number of frames
+/// (ADR-097).
+uint32_t output_latency_frames();
+
 /// The PipeWire sink Cordial plays into, as a `node.name`. Seeded from
 /// `CORDIAL_AUDIO_SINK` (set by the shell's Audio row) and replaced by
 /// [`set_output_device`]. Returned by value, since it can change under the

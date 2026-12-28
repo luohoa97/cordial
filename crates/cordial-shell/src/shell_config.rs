@@ -212,6 +212,33 @@ impl Touchscreen {
     }
 }
 
+/// How short a block of sound Cordial asks the sound server for (ADR-097).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SoundDelay {
+    /// Nothing is asked for, so the server's own setting decides.
+    #[default]
+    Normal,
+    Low,
+    Lowest,
+}
+
+impl SoundDelay {
+    /// In the order the row shows them.
+    pub const ALL: [(SoundDelay, &'static str); 3] =
+        [(SoundDelay::Normal, "Normal"), (SoundDelay::Low, "Low"), (SoundDelay::Lowest, "Lowest")];
+
+    /// `CORDIAL_AUDIO_LATENCY`, in frames, or `None` for Normal, which is what
+    /// the client does without it.
+    pub fn as_env(self) -> Option<&'static str> {
+        match self {
+            SoundDelay::Normal => None,
+            SoundDelay::Low => Some("512"),
+            SoundDelay::Lowest => Some("256"),
+        }
+    }
+}
+
 /// What the Render scale row offers, in percent of the screen's resolution.
 pub const RENDER_SCALES: [u32; 6] = [50, 75, 100, 125, 150, 200];
 
@@ -395,6 +422,9 @@ pub struct ShellConfig {
     /// Whether games are told about a touchscreen. See [`Touchscreen`].
     #[serde(default)]
     pub touchscreen: Touchscreen,
+    /// How soon a sound is heard. See [`SoundDelay`].
+    #[serde(default)]
+    pub sound_delay: SoundDelay,
     /// How sharply the game is drawn, in percent of the screen's resolution. One
     /// of [`RENDER_SCALES`].
     #[serde(deserialize_with = "render_scale")]
@@ -521,6 +551,7 @@ impl Default for ShellConfig {
             throttle: ThrottleWhen::default(),
             pointer_acceleration: PointerAcceleration::default(),
             touchscreen: Touchscreen::default(),
+            sound_delay: SoundDelay::default(),
             render_scale: 100,
             graphics: "automatic".to_string(),
             graphics_optimization_mode: GraphicsOptimization::default(),
@@ -709,6 +740,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         throttle: ThrottleWhen::Unfocused,
         pointer_acceleration: PointerAcceleration::UnlockedCursor,
         touchscreen: Touchscreen::Always,
+        sound_delay: SoundDelay::Lowest,
         render_scale: 75,
         automatic_updates: cordial_update::settings::Automatic::Manual,
         download_on: cordial_update::settings::DownloadOn { metered: true },
