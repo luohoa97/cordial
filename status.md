@@ -5,7 +5,7 @@ icon: "gauge"
 ---
 Experimental, but playable: sign in, load a game, move around. Install it
 expecting rough edges. This page is current as of
-[0.37.5](/releases/v0.37.5) (2026-12-27); what each version changed is on the
+[0.37.6](/releases/v0.37.6) (2026-12-28); what each version changed is on the
 [releases page](https://github.com/luohoa97/cordial/releases).
 
 This page is about Cordial (android), the default backend. Cordial (rosemary),
@@ -67,7 +67,7 @@ rate** picks another target, from 30 to 240
 ## What is broken
 
 The bugs you are most likely to meet. The
-[0.37.5 notes](/releases/v0.37.5#what-is-still-broken) start the full list, which
+[0.37.6 notes](/releases/v0.37.6#what-is-still-broken) start the full list, which
 continues in the older notes they link.
 
 - **Roblox can crash while starting or when joining a game.** 0.37.1 removed one
@@ -94,7 +94,7 @@ continues in the older notes they link.
   Cordial draws its window on NVIDIA; whether that fixes it is not known.
 - **Keyboard and mouse can stop responding for a few seconds** while the game
   goes on ([#108](https://github.com/luohoa97/cordial/issues/108)). One report. 0.37.3 removes a likely cause
-  (`INFERRED`), a slow battery check, and versions after 0.37.5 another: saving
+  (`INFERRED`), a slow battery check, and 0.37.6 another: saving
   your sign-in every 30 seconds held them while the disk was busy. If it still happens, use
   **Report a Problem → Save logs…** and add the file to that issue.
 - **Music is missing in some games** while other sounds play
