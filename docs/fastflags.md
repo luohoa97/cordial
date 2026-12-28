@@ -163,9 +163,9 @@ None of these is measured on this project's hardware, which is why Balanced, whi
 
 ## Raise the frame rate
 
-**Settings → General → Graphics → Frame rate** sets how many frames a second Roblox aims for, from 30 to 480. **Automatic**, the default, follows your monitor's rate above 60 Hz, unless a plugin such as FPS Flex sets a cap. A running game picks a change up within a few seconds, except to a limit above 240, which applies at the next launch. Going back to **Automatic** on a 60 Hz display takes up to two minutes, until Roblox next refreshes its own settings.
+**Settings → General → Graphics → Frame rate** sets how many frames a second Roblox aims for. Pick one of the usual limits, or **Custom…** to enter any number from 10 to 1000. **Automatic**, the default, follows your monitor's rate above 60 Hz, unless a plugin such as FPS Flex sets a cap. A running game picks a change up within a few seconds, except to a limit above 240, which applies at the next launch. Going back to **Automatic** on a 60 Hz display takes up to two minutes, until Roblox next refreshes its own settings.
 
-The row saves `DFIntTaskSchedulerTargetFps` in this profile's flags, so it and the FastFlags editor always show the same number, and any other whole number can be typed there. A value of `30` held 30.0 presents a second with input flowing, against 59.9 with nothing set, on a 60 Hz output (measured 2026-12-21, signed out). Roblox's macOS client ignores it, so the row is greyed out for Cordial (rosemary) ([ADR-071](adr/ADR-071-settings-apply-to-the-runtime-through-one-path.md)). A saved `CORDIAL_FRAME_RATE_LIMIT` or old `frame_rate_limit` setting is ignored.
+The row saves `DFIntTaskSchedulerTargetFps` in this profile's flags, so it and the FastFlags editor always show the same number. A value of `30` held 30.0 presents a second with input flowing, against 59.9 with nothing set, on a 60 Hz output (measured 2026-12-21, signed out). Roblox's macOS client ignores it, so the row is greyed out for Cordial (rosemary) ([ADR-071](adr/ADR-071-settings-apply-to-the-runtime-through-one-path.md)). A saved `CORDIAL_FRAME_RATE_LIMIT` or old `frame_rate_limit` setting is ignored.
 
 Roblox ignores anything above 240 in that flag, so for a higher limit, up to 1000, Cordial sets Roblox's own frame rate setting at launch instead. Tried signed out only: 360 gave 356 frames a second and 1000 about 780. Automatic stops at 240 on a faster monitor, so pick a number there. Why: [ADR-095](adr/ADR-095-limits-above-240-go-through-robloxs-own-setting.md).
 
@@ -180,7 +180,7 @@ Drawing being pinned to your display's refresh is a separate lever: **Settings �
 
 Start Cordial (android) with `CORDIAL_FRAME_SPACING=4` to hold frames that are ready early, for up to 4 ms, so they leave evenly spaced. It is off by default and takes `0` to `8`.
 
-It adds about 2 ms of delay at 60 fps, and lowers the frame rate by about a tenth in games that do not reach their limit, so use it only with a limit your PC holds. It does not remove freezes. It has been measured in one game, where frames got clearly more even at 60 fps, so if you compare it on and off, [say what you saw](https://github.com/luohoa97/cordial/issues/334). Why: [ADR-086](adr/ADR-086-early-frames-can-be-held-for-an-even-beat.md).
+It adds about 2 ms of delay at 60 fps, and lowers the frame rate by about a tenth in games that do not reach their limit, so use it only with a limit your PC holds. It does not remove freezes. It has been measured in three games, where frames got clearly more even at 60 fps, but nobody has said yet whether they can see it. Why: [ADR-086](adr/ADR-086-early-frames-can-be-held-for-an-even-beat.md).
 
 ## Import a list from another launcher
 

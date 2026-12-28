@@ -242,6 +242,15 @@ pub(crate) fn host_symbol(name: &CStr) -> Option<usize> {
     (!p.is_null()).then_some(p as usize)
 }
 
+/// [`host_symbol`] as a function pointer.
+///
+/// # Safety
+/// `F` must be the C signature of the host function `name`.
+pub(crate) unsafe fn host_fn<F: Copy>(name: &CStr) -> Option<F> {
+    // SAFETY: the caller's contract.
+    unsafe { crate::ffi_util::fn_from_address(host_symbol(name)? as *const c_void) }
+}
+
 impl BionicMallinfo {
     /// What a host without `mallinfo2` reports: all zeroes, never a guess.
     const ZERO: BionicMallinfo = BionicMallinfo {

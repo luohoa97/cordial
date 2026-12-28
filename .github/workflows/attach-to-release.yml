@@ -26,11 +26,12 @@
 # to be created from something, and this project's release notes say what is
 # still broken -- an auto-generated list of commit subjects does not, so
 # release creation fails outright rather than falling back to one. Beyond
-# `docs/releases`, this job has no reason to see the tree: it never builds
-# anything, and a `workflow_call` job cannot see the caller's workspace in any
-# case, which is why the caller hands over its build output as an uploaded
-# artifact rather than a path. `GH_REPO` is set explicitly below because that
-# sparse checkout gives `gh` no remote to infer one from.
+# `docs/releases` and the script that unwraps them, this job has no reason
+# to see the tree: it never builds anything, and a `workflow_call` job
+# cannot see the caller's workspace in any case, which is why the caller
+# hands over its build output as an uploaded artifact rather than a path.
+# `GH_REPO` is set explicitly below because that sparse checkout gives `gh`
+# no remote to infer one from.
 #
 # **The count is checked before anything is uploaded**, using whatever the
 # caller says it expects: a release carrying three packages out of four is
@@ -113,7 +114,9 @@ jobs:
         with:
           fetch-depth: 1
           submodules: false
-          sparse-checkout: docs/releases
+          sparse-checkout: |
+            docs/releases
+            .github/scripts/unwrap_notes.py
           sparse-checkout-cone-mode: false
 
       - name: Collect what the caller built
@@ -158,8 +161,11 @@ jobs:
           notes="docs/releases/${GITHUB_REF_NAME}.md"
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
               if [ -f "$notes" ]; then
+                  # GitHub shows each newline in a release body as a line
+                  # break, and the notes are wrapped.
+                  python3 .github/scripts/unwrap_notes.py "$notes" > "$RUNNER_TEMP/notes.md"
                   gh release create "$GITHUB_REF_NAME" --verify-tag \
-                      --title "Cordial ${GITHUB_REF_NAME#v}" --notes-file "$notes"
+                      --title "Cordial ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"
                   # **Announcing has to be asked for here, because publishing
                   # the release does not ask for it.** discord-release.yml
                   # listens for `release: published`, and GitHub does not

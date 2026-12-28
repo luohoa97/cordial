@@ -50,9 +50,10 @@ becomes structurally impossible rather than avoided by discipline.
 * **No device selection.** `AAudioStreamBuilder_setDeviceId` is absent, so the
   engine will never ask for a particular output on this path. Roblox's own
   device picker (`FmodAudioDevice::setOutputDevice deviceIndex`,
-  `GetOutputDevices`) is populated by FMOD's backend rather than by AAudio, so
-  exposing PipeWire sinks in Roblox's own settings is a separate job from this
-  one and does not block it.
+  `GetOutputDevices`) is populated by FMOD's backend rather than by AAudio, which
+  reports one fixed device, so PipeWire sinks cannot be listed there
+  ([ADR-072](../adr/ADR-072-no-audio-picker-and-no-recorder.md)). Unchanged in
+  2.749.0.1427.
 * **`getXRunCount` is present**, which is the measurement this work should be
   scored with. It is the engine's own count of underruns, so a before/after is
   available without inventing an instrument — and this project's history says

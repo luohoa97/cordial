@@ -1827,13 +1827,12 @@ extern "C" fn egl_create_window_surface(
     attribs: *mut c_void,
 ) -> *mut c_void {
     crate::android::glcount::CREATE_WINDOW_SURFACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // libEGL is in the global scope by the time the engine reaches this call.
-    let Some(f) = crate::bionic::host_symbol(c"eglCreateWindowSurface") else {
+    type Fn_ = extern "C" fn(*mut c_void, *mut c_void, c_ulong, *mut c_void) -> *mut c_void;
+    // SAFETY: EGL's signature for this name. libEGL is in the global scope by the
+    // time the engine reaches this call.
+    let Some(f) = (unsafe { crate::bionic::host_fn::<Fn_>(c"eglCreateWindowSurface") }) else {
         return std::ptr::null_mut();
     };
-    type Fn_ = extern "C" fn(*mut c_void, *mut c_void, c_ulong, *mut c_void) -> *mut c_void;
-    // SAFETY: resolved from the host for exactly this name.
-    let f: Fn_ = unsafe { std::mem::transmute(f) };
     let win = current().map(|w| w.egl_native_window()).unwrap_or(0);
     f(dpy, config, win, attribs)
 }
@@ -1844,13 +1843,10 @@ extern "C" fn egl_create_window_surface(
 /// `vblank_mode=0`, which would affect every GL user in the process; the engine
 /// still paces itself.
 extern "C" fn egl_swap_interval(dpy: *mut c_void, _interval: c_int) -> u32 {
-    // libEGL is in the global scope by the time the engine reaches this call.
-    let Some(f) = crate::bionic::host_symbol(c"eglSwapInterval") else {
-        return 0;
-    };
     type Fn_ = extern "C" fn(*mut c_void, c_int) -> u32;
-    // SAFETY: resolved from the host for exactly this name.
-    let f: Fn_ = unsafe { std::mem::transmute(f) };
+    // SAFETY: EGL's signature for this name. libEGL is in the global scope by the
+    // time the engine reaches this call.
+    let Some(f) = (unsafe { crate::bionic::host_fn::<Fn_>(c"eglSwapInterval") }) else { return 0 };
     f(dpy, 0)
 }
 

@@ -153,7 +153,11 @@ pub fn from_pasted(text: &str) -> Result<Pasted, Rejected> {
     if !first.is_some_and(|s| s.eq_ignore_ascii_case("games")) {
         return Err(Rejected::NotAGameLink(NOT_A_GAME));
     }
-    let place = parse_place(segments.next().unwrap_or(""))?;
+    let second = segments.next().unwrap_or("");
+    if second.eq_ignore_ascii_case("start") {
+        return start_link(query);
+    }
+    let place = parse_place(second)?;
 
     let code = query
         .split('&')
@@ -173,6 +177,31 @@ pub fn from_pasted(text: &str) -> Result<Pasted, Rejected> {
         }
     };
     finish(place, code)
+}
+
+/// `/games/start?placeId=...`, the form Roblox's deep-link documentation gives.
+/// What says which server is carried over, or the join would land in another one.
+fn start_link(query: &str) -> Result<Pasted, Rejected> {
+    let pairs = || query.split('&').filter_map(|pair| pair.split_once('='));
+    let value = |name: &str| pairs().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value);
+    let place = parse_place(value("placeId").unwrap_or(""))?;
+    let mut url = format!("roblox://experiences/start?placeId={place}");
+    let mut private_server = false;
+    for name in ["linkCode", "accessCode", "gameInstanceId", "launchData"] {
+        let Some(value) = value(name).filter(|v| !v.is_empty()) else { continue };
+        // Launch data is percent-encoded. With no `&` in it, it stays one value.
+        let data = name == "launchData";
+        let fits = |b: u8| b.is_ascii_alphanumeric() || b"-_".contains(&b) || (data && b"%.~".contains(&b));
+        if (!data && value.len() > MAX_LINK_CODE) || !value.bytes().all(fits) {
+            return Err(Rejected::NotAGameLink("that link has a value in it that Cordial cannot pass on"));
+        }
+        private_server |= matches!(name, "linkCode" | "accessCode");
+        url.push('&');
+        url.push_str(name);
+        url.push('=');
+        url.push_str(value);
+    }
+    Ok(Pasted { url: accept(&url)?, place_id: Some(place), private_server })
 }
 
 const NOT_A_GAME: &str = "that is not a roblox.com game link, a roblox-player: link or a place ID";
@@ -533,6 +562,25 @@ mod tests {
         for text in ["1818", "https://www.roblox.com/games/1818/x?privateServerLinkCode=42"] {
             let url = pasted(text);
             assert_eq!(accept(&url).as_deref(), Ok(url.as_str()));
+        }
+    }
+
+    #[test]
+    fn the_documented_start_link_joins_the_server_it_names() {
+        let pasted = |text| from_pasted(text).unwrap_or_else(|e| panic!("{text:?} was refused: {e}"));
+        let got = pasted("https://www.roblox.com/games/start?placeId=6900305353&launchData=%7B%22a%22%3A%202%7D");
+        assert_eq!(got.url, "roblox://experiences/start?placeId=6900305353&launchData=%7B%22a%22%3A%202%7D");
+        assert_eq!(got.place_id, Some(6900305353));
+        assert!(!got.private_server);
+
+        let got = pasted("roblox.com/games/start?gameInstanceId=ab-12&placeid=1818&linkCode=99");
+        assert_eq!(got.url, "roblox://experiences/start?placeId=1818&linkCode=99&gameInstanceId=ab-12");
+        assert!(got.private_server);
+        assert!(pasted("roblox.com/games/start?placeId=1818&accessCode=ab-12").private_server);
+
+        for bad in ["placeId=x", "userId=1", "placeId=1&accessCode=a.b", "placeId=1&launchData=a=b"] {
+            let text = format!("https://www.roblox.com/games/start?{bad}");
+            assert!(matches!(from_pasted(&text), Err(Rejected::NotAGameLink(_))), "{text}");
         }
     }
 }

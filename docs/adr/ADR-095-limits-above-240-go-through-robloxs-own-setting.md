@@ -16,7 +16,7 @@ Roblox treats `DFIntTaskSchedulerTargetFps`, the flag behind the Frame rate row,
 2. **240 and below keep using the flag**, which a running game follows.
 3. **Only that one value is edited.** A file in another shape is left alone, the limit stays at 240 and the log says so.
 4. **When the limit is 240 or less again, a `FramerateCap` above 240 goes back to -1**, the value of a profile nobody has set it in. Lower values may be the player's own.
-5. **At most 1000**, the highest tried.
+5. **At most 1000**, the highest tried. The Frame rate row offers it, and any other number through **Custom…**.
 6. **Whoever sets the switch in their own flags is left to it**: Cordial then touches neither the file nor the target.
 
 ## Limits

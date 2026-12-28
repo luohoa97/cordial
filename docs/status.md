@@ -5,7 +5,7 @@
 
 Experimental, but playable: sign in, load a game, move around. Install it
 expecting rough edges. This page is current as of
-[0.37.5](releases/v0.37.5.md) (2026-12-27); what each version changed is on the
+[0.37.6](releases/v0.37.6.md) (2026-12-28); what each version changed is on the
 [releases page](https://github.com/luohoa97/cordial/releases).
 
 This page is about Cordial (android), the default backend. Cordial (rosemary),
@@ -60,14 +60,14 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 
 The engine aims at 60 by itself whatever your display is, so above 60 Hz Cordial
 raises its target to your monitor's rate. **Settings → General → Graphics → Frame
-rate** picks another target, from 30 to 240
+rate** picks another target, up to 1000
 ([details](fastflags.md#raise-the-frame-rate)). Why, and what was measured:
 [ADR-044](adr/ADR-044-settings-reach-a-running-game.md).
 
 ## What is broken
 
 The bugs you are most likely to meet. The
-[0.37.5 notes](releases/v0.37.5.md#what-is-still-broken) start the full list, which
+[0.37.6 notes](releases/v0.37.6.md#what-is-still-broken) start the full list, which
 continues in the older notes they link.
 
 - **Roblox can crash while starting or when joining a game.** 0.37.1 removed one
@@ -91,10 +91,11 @@ continues in the older notes they link.
   [Flatpak](install.md) there.
 - **A game can become unplayable after going fullscreen a second time**
   ([#126](https://github.com/luohoa97/cordial/issues/126)). One report, from an RTX 3070 on 0.34.0. 0.37.0 changed how
-  Cordial draws its window on NVIDIA; whether that fixes it is not known.
+  Cordial draws its window on NVIDIA, and versions after 0.37.6 resize Roblox once
+  instead of dozens of times for each change. Whether either fixes it is not known.
 - **Keyboard and mouse can stop responding for a few seconds** while the game
   goes on ([#108](https://github.com/luohoa97/cordial/issues/108)). One report. 0.37.3 removes a likely cause
-  (`INFERRED`), a slow battery check, and versions after 0.37.5 another: saving
+  (`INFERRED`), a slow battery check, and 0.37.6 another: saving
   your sign-in every 30 seconds held them while the disk was busy. If it still happens, use
   **Report a Problem → Save logs…** and add the file to that issue.
 - **Music is missing in some games** while other sounds play

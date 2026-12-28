@@ -55,7 +55,7 @@ across, or your screen's own width if that is more.
 ## Frame rate
 
 **Settings → General → Graphics → Frame rate** sets how many frames a second
-Roblox aims for. Unlike the settings above it is saved per profile, as a
+Roblox aims for: a usual limit, or **Custom…** for any number from 10 to 1000. Unlike the settings above it is saved per profile, as a
 [FastFlag](fastflags.md#raise-the-frame-rate). **Automatic** follows your monitor,
 up to 240. A higher limit applies at the next launch.
 It works in Cordial (android) only: Roblox's macOS client ignores the flag, so the
@@ -76,6 +76,14 @@ yourself wins over the setting: `CORDIAL_GPU`, `DRI_PRIME`,
 
 It has not been tried on a PC with two graphics cards, with NVIDIA's driver or in
 the Flatpak.
+
+## Sound output and microphone
+
+Cordial (android) plays through the desktop's default output, and Roblox's own
+settings list only one device. To send Roblox somewhere else, use a mixer that lists
+apps, such as KDE's sound settings or `pavucontrol`, and pick a device for Cordial
+while a game is playing. [Cordial (rosemary)](cordial-rosemary.md) lists the PC's
+devices inside Roblox.
 
 ## Profiles
 

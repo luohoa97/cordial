@@ -982,6 +982,11 @@ faithfully forwarded. Exactly **one** `surface_resized` per transition, so there
 is no swapchain-rebuild storm; the cost is that the canvas is visibly out of
 register with the window for the seconds in between.
 
+**Corrected 2026-12-27: not one resize but dozens.** The header bar slid in and
+out, the canvas gets the bar's room, and each step of the slide resized the
+engine: 1582 resizes in 60 changes on headless Mutter 51.2 at 180 Hz, and 60
+now that the bar moves in one step (`reveal_at_once` in `host_window.rs`).
+
 **Which size the intermediate `set_position(12, 58)` carries is a race.** Across
 four leave-fullscreen transitions in two runs it was `3440x1394` twice and
 `1280x721` twice — GTK had applied the position half of the transition and the
