@@ -81,11 +81,8 @@ Observed on a laptop bundle (2026-12-19): the client **reads** the staged
 staged `content/` folder (`setAssetFolder` names it). It did **not** visibly act
 on `FFlagDebugDisplayFPS` or `DFIntTaskSchedulerTargetFps`, most likely Roblox's
 own flag allowlist, which Cordial does not and will not work around, so a flag
-the client ignores is ignored on Android-parity terms. An overlay file that
-visibly changes something (`oof.ogg`, the death sound on that build) is not yet
-checked, and GameMode has not been seen registered in a real session: inside a
-Flatpak the portal failed with `PIDFD_GET_PID_NAMESPACE ioctl failed` on a
-headless bus, so a failed portal now falls back to gamemoded directly.
+the client ignores is ignored on Android-parity terms. See the amendment of 2026-12-27
+for the overlay and GameMode.
 
 Not applied: any plugin overlay, whether a shipped
 `overlay/` folder or one registered while a game runs, since staging takes only
@@ -139,3 +136,24 @@ in both runs that had it. Not measured in a game, or for a value above 60.
 A measurement shows a layer is not loaded by Rosemary, the client's leave line
 is only in a file, or a third-party runtime wants a launcher-level setting that
 cannot be applied from the environment.
+
+## Amendment 2026-12-27: overlays and GameMode on Rosemary, checked
+
+Signed out on the landing page, macOS build version-946bb971ab374656, Rosemary 0.5.32,
+in a hidden KWin:
+
+- **Overlays work.** With another font at `content/fonts/BuilderSans-*.otf` in the
+  user's overlay folder, the page's buttons and links are drawn in that font; without
+  the files they are not. One start each, through the launcher.
+- **GameMode works outside a Flatpak.** gamemoded 1.8.2 with `pin_cores=0-3` listed
+  the client while it ran and not after, and the client and the processes it started
+  were on CPUs 0 to 3.
+- **In a sandbox only the portal is asked.** The fallback to gamemoded directly is
+  gone. In a stand-in Flatpak (its own PID namespace and a `/.flatpak-info`) with a
+  portal that refused, the fallback registered sandbox pid 25, and gamemoded limited an
+  unrelated host process with that number while the log claimed success. With the
+  portal working, xdg-desktop-portal 1.22.2 mapped the pid and the client itself was
+  registered. The real Flatpak has not been tried.
+
+No FastFlag with a visible effect on this runtime is known yet. `DFFlagDisableDPIScale`
+was read and changed nothing on the landing page at 200% scale.
