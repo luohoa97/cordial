@@ -136,6 +136,48 @@ fn the_window_keeps_one_row_the_engine_does_not_cover_when_no_bar_shows() {
     game.window().close();
 }
 
+/// Every size the canvas takes is one the engine rebuilds its frame buffers for, so
+/// the bar's room is given and taken in one step and not slid (#126).
+#[test]
+#[ignore = "requires a Wayland display; launch without CORDIAL_TITLE_BAR"]
+fn the_bar_comes_and_goes_without_resizing_the_canvas_many_times() {
+    libadwaita::init().unwrap();
+    assert_eq!(TitleBar::from_env(), TitleBar::Default, "launch this test without CORDIAL_TITLE_BAR");
+    let game = HostWindow::with_canvas("Cordial resize count fixture", 640, 480);
+    game.present();
+    game.wait_until_mapped(Duration::from_secs(5)).unwrap();
+    spin(600);
+    let animations = || game.window().settings().is_gtk_enable_animations();
+    let before = animations();
+
+    let sizes = |change: &dyn Fn()| {
+        let size = || game.content_rect().map(|(_, _, w, h)| (w, h)).unwrap();
+        let mut seen = vec![size()];
+        change();
+        for _ in 0..200 {
+            spin(4);
+            if *seen.last().unwrap() != size() {
+                seen.push(size());
+            }
+        }
+        seen
+    };
+    // At most one size on the way: GTK may take the window's new size and the bar's
+    // room in either order.
+    for (what, change) in [
+        ("fullscreen", &(|| game.set_fullscreen(true)) as &dyn Fn()),
+        ("windowed", &|| game.set_fullscreen(false)),
+        ("hidden", &|| game.set_title_bar(TitleBar::Hidden)),
+        ("shown", &|| game.set_title_bar(TitleBar::Default)),
+    ] {
+        let seen = sizes(change);
+        println!("{what}: {seen:?}");
+        assert!((2..=3).contains(&seen.len()), "{what}: {seen:?}");
+    }
+    assert_eq!(animations(), before, "the desktop's own choice about animations is back");
+    game.window().close();
+}
+
 /// Where the compositor draws title bars, the game window lets it (ADR-074): no
 /// bar of its own, Hidden asks for none, and the ADR-056 row is there except
 /// under KWin's bar. The window height shows the *compositor* acted: KWin fits its

@@ -91,7 +91,8 @@ continues in the older notes they link.
   [Flatpak](install.md) there.
 - **A game can become unplayable after going fullscreen a second time**
   ([#126](https://github.com/luohoa97/cordial/issues/126)). One report, from an RTX 3070 on 0.34.0. 0.37.0 changed how
-  Cordial draws its window on NVIDIA; whether that fixes it is not known.
+  Cordial draws its window on NVIDIA, and versions after 0.37.6 resize Roblox once
+  instead of dozens of times for each change. Whether either fixes it is not known.
 - **Keyboard and mouse can stop responding for a few seconds** while the game
   goes on ([#108](https://github.com/luohoa97/cordial/issues/108)). One report. 0.37.3 removes a likely cause
   (`INFERRED`), a slow battery check, and 0.37.6 another: saving
