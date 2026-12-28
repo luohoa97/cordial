@@ -57,7 +57,7 @@ This table covers ADR-001 to ADR-055; later ones are in [`adr/`](adr/). Status i
 | [ADR-017](adr/ADR-017-sober-issue-corpus.md) | Why the local Sober issue corpus exists and what it deliberately drops |
 | [ADR-018](adr/ADR-018-plugin-sub-sandboxing.md) | A kernel sandbox under Deno, why it cannot replace the broker, and the Flatpak grant not taken |
 | [ADR-019](adr/ADR-019-development-control-surface.md) | A development control surface, in coordinates and pixels |
-| [ADR-020](adr/ADR-020-declarative-plugin-preferences.md) | A plugin declares its preferences; Cordial draws them (proposed) |
+| [ADR-020](adr/ADR-020-declarative-plugin-preferences.md) | A plugin declares its preferences; Cordial draws them (superseded by [ADR-096](adr/ADR-096-plugin-pages.md)) |
 | [ADR-021](adr/ADR-021-everything-is-a-plugin.md) | Everything is a plugin; code is a property, not a category (proposed) |
 | [ADR-022](adr/ADR-022-plugins-observe-decide-act.md) | A plugin observes, decides and acts; that is what justifies a runtime (proposed) |
 | [ADR-023](adr/ADR-023-host-audio-backends.md) | PipeWire is the primary audio backend, and the others go behind a seam |

@@ -804,7 +804,7 @@ superseded by 024, which restores X11).
 | [ADR-017](../adr/ADR-017-sober-issue-corpus.md) | A local, incremental corpus of Sober's issue tracker | Accepted |
 | [ADR-018](../adr/ADR-018-plugin-sub-sandboxing.md) | Plugins get an OS sandbox under Deno, and it does not replace the broker | Accepted |
 | [ADR-019](../adr/ADR-019-development-control-surface.md) | A development control surface, in coordinates and pixels | Accepted |
-| [ADR-020](../adr/ADR-020-declarative-plugin-preferences.md) | A plugin declares its preferences; Cordial draws them | Proposed |
+| [ADR-020](../adr/ADR-020-declarative-plugin-preferences.md) | A plugin declares its preferences; Cordial draws them | Superseded by [ADR-096](../adr/ADR-096-plugin-pages.md) |
 | [ADR-021](../adr/ADR-021-everything-is-a-plugin.md) | Everything is a plugin; code is a property, not a category | Proposed |
 | [ADR-022](../adr/ADR-022-plugins-observe-decide-act.md) | A plugin observes, decides and acts; that is what justifies a runtime | Proposed |
 | [ADR-023](../adr/ADR-023-host-audio-backends.md) | PipeWire is the primary audio backend, and the others go behind a seam | Accepted |

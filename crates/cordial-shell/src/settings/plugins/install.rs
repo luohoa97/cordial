@@ -160,6 +160,11 @@ fn plan_confirmation_text(plan: &resolve::Plan<'_>) -> String {
             out.push_str(cap.consequence());
             out.push('\n');
         }
+        if let Some(ways) = consent::outbound(step.capabilities.iter().copied()) {
+            out.push_str("    ");
+            out.push_str(&ways);
+            out.push('\n');
+        }
         out.push('\n');
     }
     format!(
@@ -181,6 +186,10 @@ fn consent_body(prompt: &consent::Prompt) -> String {
     }
     if !out.is_empty() {
         out.push('\n');
+    }
+    if let Some(ways) = prompt.outbound() {
+        out.push_str(&ways);
+        out.push_str("\n\n");
     }
     out.push_str(prompt.footer());
     out

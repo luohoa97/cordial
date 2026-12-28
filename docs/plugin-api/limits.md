@@ -15,7 +15,7 @@ Each limit is a decision, not a gap. Knowing which one you have hit stops you de
 | Write your own preference values, or read or write another plugin's settings | There is no `preferences.set`, and `settings.*` has no field to name another plugin. Enforced by an absent parameter, not a check. | [ADR-020](../adr/ADR-020-declarative-plugin-preferences.md) |
 | Write into Roblox's own files | Overlays resolve reads and never redirect a write, and nothing is copied into the APK or the extracted asset tree, so uninstalling is a complete undo. | [ADR-010](../adr/ADR-010-plugin-asset-overlays.md) |
 
-What does exist for the surfaces above: `notify.send`, asset overlays and the declarative preferences page. There is no general UI surface.
+What does exist for the surfaces above: `notify.send`, asset overlays and [your own settings page](surface.md#preferences-the-users-answers), which you lay out and Cordial builds. There is no other UI surface.
 
 ## What a plugin can learn about the game
 

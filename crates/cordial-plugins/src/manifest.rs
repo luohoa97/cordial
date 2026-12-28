@@ -54,10 +54,13 @@ pub struct Manifest {
     /// requirement. Never npm packages; see the module note.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dependencies: BTreeMap<String, String>,
-    /// The settings Cordial renders as a preferences page (ADR-020). Declaring any is the whole
+    /// The settings Cordial renders as a preferences page (ADR-096). Declaring any is the whole
     /// signal that the plugin has a page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preferences: Vec<crate::preferences::Declaration>,
+    /// A picture above those settings, drawn from their answers (ADR-096).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<crate::preferences::Preview>,
 }
 
 /// A version requirement on another plugin, with the operator spelled out.
@@ -153,11 +156,21 @@ impl Plugin {
         if self.manifest.entry.is_empty() {
             return Err(format!("{:?} declares no entry module, so there is nothing to run", self.manifest.id));
         }
-        let entry = Path::new(&self.manifest.entry);
-        if entry.is_absolute() || entry.components().any(|c| c.as_os_str() == "..") {
-            return Err(format!("entry {:?} must be a path inside the plugin directory", self.manifest.entry));
+        self.inside("entry", &self.manifest.entry)
+    }
+
+    /// The preview file, resolved like [`Plugin::entry_path`] and for the same reason, or `None`
+    /// when the plugin has none.
+    pub fn preview_path(&self) -> Option<Result<PathBuf, String>> {
+        self.manifest.preview.as_ref().map(|p| self.inside("preview", &p.file))
+    }
+
+    fn inside(&self, what: &str, rel: &str) -> Result<PathBuf, String> {
+        let path = Path::new(rel);
+        if path.is_absolute() || path.components().any(|c| c.as_os_str() == "..") {
+            return Err(format!("{what} {rel:?} must be a path inside the plugin directory"));
         }
-        Ok(self.dir.join(entry))
+        Ok(self.dir.join(path))
     }
 }
 
@@ -256,6 +269,16 @@ pub fn parse(text: &str, dir: &Path) -> Result<Plugin, String> {
     }
     // Refused with the plugin, not pruned, or its page would quietly miss a row.
     crate::preferences::check_all(&manifest.preferences)?;
+    if let Some(preview) = &manifest.preview {
+        if manifest.preferences.is_empty() {
+            return Err(
+                "a preview is drawn on the plugin's settings page, and this plugin declares no preferences".into()
+            );
+        }
+        if preview.description.trim().is_empty() {
+            return Err("the preview needs a description, for somebody who cannot see it".into());
+        }
+    }
     let version = match &manifest.version {
         Some(v) => Some(Version::parse(v).map_err(|e| format!("version {v:?} is not a semantic version ({e})"))?),
         None => None,
@@ -267,7 +290,9 @@ pub fn parse(text: &str, dir: &Path) -> Result<Plugin, String> {
     for (id, req) in &manifest.dependencies {
         dependencies.push(Dependency::new(id, req)?);
     }
-    Ok(Plugin { manifest, dir: dir.to_path_buf(), requested, version, dependencies })
+    let plugin = Plugin { manifest, dir: dir.to_path_buf(), requested, version, dependencies };
+    plugin.preview_path().transpose()?;
+    Ok(plugin)
 }
 
 /// Every plugin under `root`, one subdirectory each. One that fails to parse is reported and
@@ -332,6 +357,27 @@ mod tests {
         assert_eq!(p.manifest.id, "fps");
         assert!(p.requested.contains(&Capability::FlagsRead));
         assert!(p.requested.contains(&Capability::Log));
+    }
+
+    #[test]
+    fn a_preview_is_a_file_of_the_plugins_own_on_a_page_that_exists() {
+        let with = |file: &str, description: &str, preferences: &str| {
+            parse(
+                &format!(
+                    r#"{{"id":"p","entry":"m.ts","preferences":[{preferences}],
+                        "preview":{{"file":"{file}","description":"{description}"}}}}"#
+                ),
+                &dir(),
+            )
+        };
+        let field = r#"{"key":"k","type":"bool","title":"K"}"#;
+        let fine = with("art/card.svg", "A card", field).unwrap();
+        assert_eq!(fine.preview_path(), Some(Ok(dir().join("art/card.svg"))));
+        for file in ["../card.svg", "/etc/passwd", "art/../../card.svg"] {
+            assert!(with(file, "A card", field).unwrap_err().contains("inside the plugin directory"));
+        }
+        assert!(with("card.svg", "A card", "").unwrap_err().contains("no preferences"));
+        assert!(with("card.svg", " ", field).unwrap_err().contains("description"));
     }
 
     #[test]

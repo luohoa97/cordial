@@ -129,6 +129,15 @@ pub fn selected(profile_dir: Option<&Path>) -> Option<Entry> {
     found.cloned()
 }
 
+/// The profile's pin or Latest over a listing, as [`resolve`] decides it but
+/// without verifying anything, for the reports that name the build.
+pub fn chosen<'a>(entries: &'a [Entry], pinned: Option<&str>) -> Result<&'a Entry, Refusal> {
+    match store::resolve(pinned.map_or(Choice::Latest, Choice::Pinned), entries) {
+        Resolved::Entry(version) => Ok(entries.iter().find(|e| e.version == version).expect("resolved from this list")),
+        Resolved::Refused(refusal) => Err(refusal),
+    }
+}
+
 /// What a profile's choice comes to on this machine. `CORDIAL_APK` first, then
 /// the profile's pin, else Latest. Every entry a launch may run has had its
 /// signer checked ([`cordial_update::store::ensure_verified`]).
@@ -139,10 +148,7 @@ pub fn resolve(profile_dir: &Path) -> Result<Build, NotFound> {
     verify_store();
     let entries = store::list();
     let pinned = cordial_shell::profile::pinned_version(profile_dir);
-    let choice = match pinned.as_deref() {
-        Some(v) => Choice::Pinned(v),
-        None => Choice::Latest,
-    };
+    let choice = pinned.as_deref().map_or(Choice::Latest, Choice::Pinned);
     pick(&entries, choice, &cordial_update::apk_signature::pinned())
 }
 

@@ -7,7 +7,7 @@
 
 use crate::install;
 use cordial_shell::doctor::{self, check, Check, Inputs, Level};
-use cordial_update::store::{self, Entry};
+use cordial_update::store::{self, Entry, Refusal};
 use std::time::Duration;
 
 /// Every check, in the order a reader wants them: can it run at all, then the
@@ -93,7 +93,10 @@ fn loader() -> Check {
 }
 
 fn roblox(offline: bool) -> Vec<Check> {
-    let (mut out, installed) = store_checks(&store::list(), install::override_apk().as_deref());
+    let config = crate::shell_config::load(&crate::shell_config::path());
+    let pinned =
+        cordial_shell::profile::dir(&config.profile).ok().and_then(|d| cordial_shell::profile::pinned_version(&d));
+    let (mut out, installed) = store_checks(&store::list(), pinned.as_deref(), install::override_apk().as_deref());
     let Some(installed) = installed else { return out };
     if offline || install::updates_blocked().is_some() {
         return out;
@@ -113,9 +116,14 @@ fn roblox(offline: bool) -> Vec<Check> {
     out
 }
 
-/// What the store says, with no network: the checks and the version a profile
-/// on Latest would run, if there is one.
-fn store_checks(entries: &[Entry], overridden: Option<&std::path::Path>) -> (Vec<Check>, Option<String>) {
+/// What the store says, with no network: the check naming the build the chosen
+/// profile runs, and the version to compare with what is on offer. None for a
+/// pinned profile, which a newer build would not move.
+fn store_checks(
+    entries: &[Entry],
+    pinned: Option<&str>,
+    overridden: Option<&std::path::Path>,
+) -> (Vec<Check>, Option<String>) {
     if let Some(apk) = overridden {
         return (
             vec![if apk.is_file() {
@@ -144,19 +152,27 @@ fn store_checks(entries: &[Entry], overridden: Option<&std::path::Path>) -> (Vec
             None,
         );
     }
-    let Some(latest) = store::latest(entries) else {
-        return (
-            vec![check(
-                Level::Fail,
-                "Cordial's store holds Roblox builds it cannot run",
-                "A build is only run once it holds its own APK and Cordial has checked who signed \
-                 it. Download Roblox again from Settings.",
-            )],
-            None,
-        );
+    let build = match install::chosen(entries, pinned) {
+        Ok(build) => build,
+        Err(Refusal::NothingUsable { .. }) => {
+            return (
+                vec![check(
+                    Level::Fail,
+                    "Cordial's store holds Roblox builds it cannot run",
+                    "A build is only run once it holds its own APK and Cordial has checked who signed \
+                     it. Download Roblox again from Settings.",
+                )],
+                None,
+            );
+        }
+        Err(refusal) => {
+            return (vec![check(Level::Fail, refusal.to_string(), "Choose another version in Settings.")], None)
+        }
     };
-    let how = latest.provenance.map(|p| p.label()).unwrap_or_else(|| "source not recorded".into());
-    (vec![check(Level::Ok, format!("Roblox {} ({how})", latest.version), "")], Some(latest.version.clone()))
+    let how = build.provenance.map(|p| p.label()).unwrap_or_else(|| "source not recorded".into());
+    let pin = if pinned.is_some() { ", pinned" } else { "" };
+    let newer_matters = pinned.is_none().then(|| build.version.clone());
+    (vec![check(Level::Ok, format!("Roblox {} ({how}{pin})", build.version), "")], newer_matters)
 }
 
 /// The newest build any source can supply, or `None` if nothing answered in
@@ -203,12 +219,12 @@ mod tests {
 
     #[test]
     fn an_empty_store_says_to_download_and_a_good_one_names_its_build_and_how_it_came() {
-        let (out, installed) = store_checks(&[], None);
+        let (out, installed) = store_checks(&[], None, None);
         assert_eq!(out[0].level, Level::Info);
         assert!(out[0].fix.contains("Download Roblox"));
         assert_eq!(installed, None);
 
-        let (out, installed) = store_checks(&[entry("2.736.0.1408", true), entry("2.738.0.1397", true)], None);
+        let (out, installed) = store_checks(&[entry("2.736.0.1408", true), entry("2.738.0.1397", true)], None, None);
         assert_eq!(out[0].level, Level::Ok);
         assert!(
             out[0].what.contains("2.738.0.1397") && out[0].what.contains("Downloaded on 4 Oct 2026"),
@@ -216,11 +232,16 @@ mod tests {
             out[0]
         );
         assert_eq!(installed.as_deref(), Some("2.738.0.1397"));
+
+        let both = [entry("2.736.0.1408", true), entry("2.738.0.1397", true)];
+        let (out, installed) = store_checks(&both, Some("2.736.0.1408"), None);
+        assert!(out[0].what.contains("2.736.0.1408") && out[0].what.contains("pinned"), "{:?}", out[0]);
+        assert_eq!(installed, None);
     }
 
     #[test]
     fn a_store_with_nothing_runnable_is_a_failure_with_a_fix() {
-        let (out, installed) = store_checks(&[entry("2.738.0.1397", false)], None);
+        let (out, installed) = store_checks(&[entry("2.738.0.1397", false)], None, None);
         assert_eq!(out[0].level, Level::Fail);
         assert!(!out[0].fix.is_empty());
         assert_eq!(installed, None);
@@ -229,12 +250,12 @@ mod tests {
     #[test]
     fn a_missing_override_is_a_failure_with_a_fix_and_a_present_one_is_only_said() {
         let dir = tempfile::tempdir().unwrap();
-        let (out, _) = store_checks(&[], Some(&dir.path().join("not-there.apk")));
+        let (out, _) = store_checks(&[], None, Some(&dir.path().join("not-there.apk")));
         assert_eq!(out[0].level, Level::Fail, "{out:?}");
         assert!(!out[0].fix.is_empty());
         let there = dir.path().join("there.apk");
         std::fs::write(&there, b"x").unwrap();
-        let (out, installed) = store_checks(&[entry("2.738.0.1397", true)], Some(&there));
+        let (out, installed) = store_checks(&[entry("2.738.0.1397", true)], None, Some(&there));
         assert_eq!(out[0].level, Level::Info);
         assert_eq!(installed, None, "the store says nothing about what an override runs");
     }

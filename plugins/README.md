@@ -244,9 +244,14 @@ you get a page, so the button can never appear with nothing behind it.
 | `type` | the row you get | its own keys |
 |---|---|---|
 | `bool` | a switch | `default` |
-| `int` | a spin box | `default`, `minimum`, `maximum`, `step` |
+| `int` | a spin box, or a slider with `"slider": true` | `default`, `minimum`, `maximum`, `step`, `slider` |
 | `choice` | a drop-down | `default`, `options` of `{value,label}` |
 | `text` | an entry | `default` |
+| `list` | lines the user adds and removes | `default`, an array of strings |
+
+A row can wait for another one's answer (`show-when`), and the page can carry a
+picture that follows the answers (`preview`):
+[the reference](../docs/plugin-api/surface.md#preferences-the-users-answers).
 
 Every field takes `key`, `title`, and optionally `description` and `group`.
 Fields sharing a `group` become one group on the page, in the order the groups
@@ -276,13 +281,11 @@ chosen it. Your own state goes in `settings.json`, which is yours to replace.
 names and option labels are shown literally; a control character anywhere in
 them refuses the whole plugin at install rather than being stripped quietly.
 
-**Why you cannot draw the page yourself.** GNOME Shell extensions can, because
-they run inside the shell's own process. Your plugin does not: it is a separate
-sandboxed process with no display and no toolkit, and a plugin able to draw in
-Cordial's window could draw something indistinguishable from Cordial's own
-sign-in dialog. See
-[ADR-020](../docs/adr/ADR-020-declarative-plugin-preferences.md), which also
-lists what the declarative form gives up and what is planned to be added to it.
+**Your code cannot draw on the page.** GNOME Shell extensions can, because they
+run inside the shell's own process. Your plugin is a separate sandboxed process
+with no display, so you lay the page out and Cordial builds it, under a line
+that says whose page it is
+([ADR-096](../docs/adr/ADR-096-plugin-pages.md)).
 
 ## Plugins may declare their own events
 

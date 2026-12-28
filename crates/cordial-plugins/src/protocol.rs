@@ -74,7 +74,7 @@ pub fn required_capability(method: &str) -> Option<Capability> {
         "settings.get" => Capability::SettingsRead,
         // Under `SettingsRead`: the answers are the plugin's own, and a separately deniable
         // permission would leave it asking questions it cannot hear. There is deliberately no
-        // `preferences.set`; Cordial is the only writer (ADR-020).
+        // `preferences.set`; Cordial is the only writer (ADR-096).
         "preferences.get" => Capability::SettingsRead,
         "settings.set" => Capability::SettingsWrite,
         "events.declare" => Capability::EventsDeclare,

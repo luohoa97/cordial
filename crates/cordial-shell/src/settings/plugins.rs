@@ -326,7 +326,7 @@ fn build_plugin_row(
     if tier == Tier::Development {
         expander.add_suffix(&row_tag("Development", "accent"));
     }
-    // The gear only when there is something to configure (ADR-020), before
+    // The gear only when there is something to configure (ADR-096), before
     // Remove. `parent` is the `AdwPreferencesDialog`, not a `GtkWindow`; a
     // failed downcast would silently drop the gear.
     {
