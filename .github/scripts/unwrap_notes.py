@@ -6,13 +6,16 @@ break in a release body. The notes in docs/releases are wrapped, so they go
 through this before they become a release page.
 
 Only newlines inside running text change. Code fences, tables, headings,
-lists, callouts and explicit line breaks stay as they are.
+lists, callouts and explicit line breaks stay as they are. Relative links become
+links to the file at the tag.
 
     unwrap_notes.py docs/releases/v1.2.3.md > body.md
 """
 
 import re
 import sys
+from pathlib import Path
+from urllib.parse import urljoin
 
 FENCE = re.compile(r" *(?:[-*+] +|\d+[.)] +)?(`{3,}|~{3,})")
 # Lines that stand alone: headings, table rows, HTML, link definitions, rules.
@@ -56,6 +59,16 @@ def unwrap(text: str) -> str:
     return "\n".join(out)
 
 
+def absolute(text: str, tag: str) -> str:
+    """Point relative links at the tagged files. A release page has no folder."""
+    base = f"https://github.com/luohoa97/cordial/blob/{tag}/docs/releases/"
+    return re.sub(
+        r"\]\((?![a-z]+:|#)([^)\s]+)\)",
+        lambda m: f"]({urljoin(base, m[1])})",
+        text,
+    )
+
+
 if __name__ == "__main__":
     with open(sys.argv[1], encoding="utf-8", newline="") as notes:
-        sys.stdout.write(unwrap(notes.read()))
+        sys.stdout.write(absolute(unwrap(notes.read()), Path(sys.argv[1]).stem))
