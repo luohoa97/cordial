@@ -110,26 +110,35 @@ fn session() -> String {
     }
 }
 
-/// The Roblox build and how Cordial came to know it, read from the store as a
-/// launch does (ADR-054). `CORDIAL_APK` is said when set, since the store then
-/// says nothing about what runs.
+/// The Roblox build the chosen profile runs and how Cordial came to know it,
+/// read from the store as a launch does (ADR-054). `CORDIAL_APK` is said when
+/// set, since the store then says nothing about what runs.
 fn roblox() -> String {
     if let Some(apk) = crate::install::override_apk() {
         let engine = roblox_in(&crate::install::engine_cache());
         return format!("{engine}, CORDIAL_APK override ({})", apk.file_name().and_then(|n| n.to_str()).unwrap_or("?"));
     }
-    roblox_from(&cordial_update::store::list())
+    let config = crate::shell_config::load(&crate::shell_config::path());
+    let pinned =
+        cordial_shell::profile::dir(&config.profile).ok().and_then(|d| cordial_shell::profile::pinned_version(&d));
+    roblox_from(&cordial_update::store::list(), pinned.as_deref())
 }
 
 /// Split from [`roblox`] so the branches are testable without a store.
-fn roblox_from(entries: &[cordial_update::store::Entry]) -> String {
-    match cordial_update::store::latest(entries) {
-        Some(e) => {
+fn roblox_from(entries: &[cordial_update::store::Entry], pinned: Option<&str>) -> String {
+    use cordial_update::store::Refusal;
+    match crate::install::chosen(entries, pinned) {
+        Ok(e) => {
             let how = e.provenance.map(|p| p.label()).unwrap_or_else(|| "source not recorded".into());
-            format!("{} ({how})", e.version)
+            let pin = if pinned.is_some() { ", pinned" } else { "" };
+            format!("{} ({how}{pin})", e.version)
         }
-        None if entries.is_empty() => "none (nothing in Cordial's store yet)".into(),
-        None => "none runnable (the store holds builds without an APK or a checked signature)".into(),
+        Err(Refusal::Empty) => "none (nothing in Cordial's store yet)".into(),
+        Err(Refusal::NothingUsable { .. }) => {
+            "none runnable (the store holds builds without an APK or a checked signature)".into()
+        }
+        // A pin that cannot be honoured: say which, not the newest build.
+        Err(refusal) => format!("none ({refusal})"),
     }
 }
 
@@ -366,9 +375,17 @@ mod roblox_version_tests {
     fn the_report_names_the_latest_runnable_build_and_how_it_arrived() {
         use cordial_update::store::Source;
         let both = [kept("2.736.0.1408", true, Some(Source::Sober)), kept("2.738.0.1397", true, Some(Source::Mirror))];
-        assert_eq!(roblox_from(&both), "2.738.0.1397 (Downloaded on 4 Oct 2026)");
-        assert_eq!(roblox_from(&[kept("2.736.0.1408", true, None)]), "2.736.0.1408 (source not recorded)");
-        assert!(roblox_from(&[]).starts_with("none (nothing"));
-        assert!(roblox_from(&[kept("2.740.0.1", false, None)]).starts_with("none runnable"));
+        assert_eq!(roblox_from(&both, None), "2.738.0.1397 (Downloaded on 4 Oct 2026)");
+        assert_eq!(roblox_from(&[kept("2.736.0.1408", true, None)], None), "2.736.0.1408 (source not recorded)");
+        assert!(roblox_from(&[], None).starts_with("none (nothing"));
+        assert!(roblox_from(&[kept("2.740.0.1", false, None)], None).starts_with("none runnable"));
+    }
+
+    #[test]
+    fn a_pinned_profile_is_reported_as_its_pin_and_never_as_the_newest() {
+        let both = [kept("2.742.0.1", true, None), kept("2.748.0.1", true, None)];
+        assert_eq!(roblox_from(&both, Some("2.742.0.1")), "2.742.0.1 (source not recorded, pinned)");
+        let gone = roblox_from(&both, Some("2.700.0.1"));
+        assert!(gone.starts_with("none (") && gone.contains("2.700.0.1") && !gone.contains("2.748"), "{gone}");
     }
 }
