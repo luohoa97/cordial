@@ -162,7 +162,7 @@ A write goes to `settings.json.new` and is renamed, so a plugin killed mid-write
 
 ## Preferences: the user's answers
 
-You declare fields in `plugin.json` and Cordial builds the page. There is no capability for declaring: declaring a field is how you get a page ([ADR-020](/adr/ADR-020-declarative-plugin-preferences)).
+You declare fields in `plugin.json` and Cordial builds the page. There is no capability for declaring: declaring a field is how you get a page ([ADR-096](/adr/ADR-096-plugin-pages)).
 
 ```json
 {
@@ -177,19 +177,29 @@ You declare fields in `plugin.json` and Cordial builds the page. There is no cap
     { "key": "mode", "type": "choice", "title": "Mode", "default": "slow",
       "options": [ { "value": "slow", "label": "Slow" },
                    { "value": "fast", "label": "Fast" } ] },
-    { "key": "note", "type": "text", "title": "Note", "default": "" }
-  ]
+    { "key": "note", "type": "text", "title": "Note", "default": "",
+      "show-when": { "key": "mode", "is": "fast" } },
+    { "key": "words", "type": "list", "title": "Words", "default": ["one", "two"] }
+  ],
+  "preview": { "file": "preview.svg", "description": "What the picture shows" }
 }
 ```
 
 | `type` | Row | Its own keys |
 |---|---|---|
 | `bool` | `AdwSwitchRow` | `default` |
-| `int` | `AdwSpinRow` | `default`, `minimum`, `maximum`, `step` |
+| `int` | `AdwSpinRow`, or a slider with `"slider": true` | `default`, `minimum`, `maximum`, `step`, `slider` |
 | `choice` | `AdwComboRow` | `default`, `options` of `{value,label}` |
 | `text` | `AdwEntryRow` | `default` |
+| `list` | `AdwExpanderRow` the user adds lines to and removes them from | `default`, an array of strings |
 
-Every field takes `key` and `title`, and optionally `description` and `group`. Fields sharing a `group` become one group on the page, in order of first appearance, with ungrouped fields first. In a `choice`, `value` is what lands in the document and `label` is prose, so renaming a label does not reset anybody's choice.
+Every field takes `key` and `title`, and optionally `description`, `group` and `show-when`. Fields sharing a `group` become one group on the page, in order of first appearance, with ungrouped fields first. In a `choice`, `value` is what lands in the document and `label` is prose, so renaming a label does not reset anybody's choice.
+
+**`show-when`** puts a row on the page only while an earlier row has the answer in `is`. A hidden row keeps its answer and you still receive it, so check the other key as well.
+
+**`preview`** is an SVG file in your plugin's folder, drawn at the top of the page and again whenever an answer changes. `{{key}}` in the file becomes that answer: a switch is `1` or `0` (use it as an `opacity`), a list is joined with commas, and anything typed is escaped. It is a picture, so links, scripts and files it refers to do nothing. The finished example is [`tests/fixtures/page`](https://github.com/luohoa97/cordial/blob/main/crates/cordial-plugins/tests/fixtures/page/plugin.json).
+
+Cordial puts a line above every plugin's page saying which plugin it belongs to, and never to enter a password there.
 
 The manifest is refused at install, by name with the key quoted, if any of these fails:
 
@@ -200,7 +210,11 @@ The manifest is refused at install, by name with the key quoted, if any of these
 | A non-empty `title` with no control characters; the same for `description`, `group` and every option `label` where present |
 | `int`: `minimum` no greater than `maximum`, a `default` inside the range, `step` greater than zero if given |
 | `choice`: at least one option, no two sharing a `value`, a `default` that is one of them |
+| `int` with `slider`: both `minimum` and `maximum` |
 | `text`: a `default` of at most 4 KiB with no control characters |
+| `list`: at most 32 items, no two the same, each a non-empty line of at most 200 characters |
+| `show-when`: `key` names an earlier field, and `is` is an answer that field can have |
+| `preview`: at least one field, a `file` inside the plugin's folder and a `description`. A file over 256 KiB is not drawn. |
 
 Length caps on drawable text are bytes, not codepoints, so 150 characters in a non-Latin script can be refused by a message saying "at most 200 characters". Your words are drawn as text, never markup, and a control character anywhere refuses the whole plugin rather than being stripped.
 
@@ -212,7 +226,7 @@ const prefs = (await call("preferences.get")).result;
 
 **The document is always complete and valid**: every declared key is present and every value fits its declaration. No `?? default` and no range checks. A saved value that no longer fits your manifest falls back to the current default and Cordial logs `plugin <id>: preference …`. Keys nothing declares are dropped. A plugin that declares no fields and holds `settings.read` gets `{}`; `null` still means not granted.
 
-**There is no `preferences.set`.** A plugin that could rewrite the answers could have the page show its choice back as the user's. Your own state goes in `settings.json`. You cannot draw the page yourself: you are a separate process with no display, and one able to draw in Cordial's window could imitate its sign-in dialog.
+**There is no `preferences.set`.** A plugin that could rewrite the answers could have the page show its choice back as the user's. Your own state goes in `settings.json`. Your code cannot draw on the page: it is a separate process with no display.
 
 ## Asset overlays: `assets.override`
 

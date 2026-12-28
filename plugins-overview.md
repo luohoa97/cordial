@@ -139,4 +139,5 @@ event.
   declared but nothing publishes them yet, so a plugin waiting for them waits
   forever.
 - **Plugins cannot draw anything** over the game or add buttons to Cordial's
-  window.
+  window. A plugin's own settings page is the one place it can lay out, and a
+  line at the top always says whose page it is. No plugin needs your password.

@@ -1,7 +1,7 @@
 ---
 title: "ADR-020: A plugin declares its preferences; Cordial draws them"
 ---
-**Status:** proposed
+**Status:** superseded by [ADR-096](/adr/ADR-096-plugin-pages), which gives plugins fuller pages and guards what they can send instead. Storage, delivery and "the declaration is the only signal" still stand.
 **Related:** [ADR-003](/adr/ADR-003-plugin-isolation), [ADR-007](/adr/ADR-007-host-resources-are-brokered), [ADR-011](/adr/ADR-011-wayland-and-libadwaita), [ADR-013](/adr/ADR-013-per-profile-configuration), [ADR-018](/adr/ADR-018-plugin-sub-sandboxing)
 
 ## Decision
