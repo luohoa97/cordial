@@ -1,4 +1,4 @@
-//! Frame rate limits above 240
+//! Roblox's own frame rate setting, and limits above 240
 //! ([ADR-095](../../../docs/adr/ADR-095-limits-above-240-go-through-robloxs-own-setting.md)).
 //!
 //! The engine treats `DFIntTaskSchedulerTargetFps` as at most 240. Its own frame rate
@@ -11,13 +11,15 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::flags::Resolved;
+use crate::flags::{Resolved, Source};
 
 const TARGET: &str = "DFIntTaskSchedulerTargetFps";
 
-/// Lets the engine follow `FramerateCap`. The 5 is part of the name: Roblox raises it
-/// to void old overrides, and one without it is ignored without a word.
-const SWITCH: &str = "FFlagGameBasicSettingsFramerateCap5";
+/// Shows Maximum Frame Rate in Roblox's in-game settings and lets the engine follow
+/// `FramerateCap`, which it saves. Roblox turns it on for Windows, macOS and iOS but
+/// not Android, so it is one of Cordial's own flags. The 5 is part of the name: Roblox
+/// raises it to void old overrides, and one without it is ignored without a word.
+pub(crate) const SWITCH: &str = "FFlagGameBasicSettingsFramerateCap5";
 
 /// The most the engine takes from [`TARGET`].
 const CEILING: u32 = 240;
@@ -38,7 +40,7 @@ static LIFTED: AtomicBool = AtomicBool::new(false);
 pub fn prepare(prefs: &Path) {
     let resolved = crate::flags::resolve(crate::flags::collect());
     // Whoever sets the switch themselves looks after the file themselves.
-    if resolved.contains_key(SWITCH) {
+    if resolved.get(SWITCH).is_some_and(|r| r.source != Source::Builtin) {
         return;
     }
     let limit = above_ceiling(&resolved);
@@ -56,6 +58,12 @@ pub fn prepare(prefs: &Path) {
             None => tracing::warn!(target: "flags", "an old frame rate limit was left in {}: {e}", prefs.display()),
         },
     }
+}
+
+/// Whether the player picked a rate in Roblox's own menu. The scheduler target wins
+/// over that rate, so Cordial's display default has to stand down for it.
+pub(crate) fn chosen_in_roblox(prefs: &Path) -> bool {
+    std::fs::read_to_string(prefs).ok().and_then(|xml| saved_cap(&xml)).is_some_and(|cap| cap > 0)
 }
 
 fn above_ceiling(resolved: &BTreeMap<String, Resolved>) -> Option<u32> {
@@ -113,7 +121,6 @@ pub(crate) fn lift(overrides: &mut serde_json::Map<String, serde_json::Value>) {
 }
 
 fn point_at_preferences(overrides: &mut serde_json::Map<String, serde_json::Value>) {
-    overrides.insert(SWITCH.into(), "True".into());
     let target = overrides.get(TARGET).and_then(|v| v.as_str()?.trim().parse::<u32>().ok());
     if target.is_some_and(|fps| fps > CEILING) {
         // 0 and not absent: the engine can bring back the last launch's value.
@@ -138,11 +145,11 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_gets_the_switch_and_a_target_only_up_to_240() {
+    fn the_engine_gets_a_target_only_up_to_240() {
         for (asked, told) in [("360", "0"), ("240", "240"), ("60", "60")] {
             let mut flags = serde_json::Map::from_iter([(TARGET.to_string(), asked.into())]);
             point_at_preferences(&mut flags);
-            assert_eq!((&flags[SWITCH], &flags[TARGET]), (&"True".into(), &told.into()), "{asked}");
+            assert_eq!(flags[TARGET], told, "{asked}");
         }
     }
 
@@ -170,9 +177,11 @@ mod tests {
         // Back to 240 or less: ours goes, and one Roblox could have saved stays.
         write(&prefs, None).unwrap();
         assert_eq!(read(), with(-1));
+        assert!(!chosen_in_roblox(&prefs));
         std::fs::write(&prefs, with(120)).unwrap();
         write(&prefs, None).unwrap();
         assert_eq!(read(), with(120));
+        assert!(chosen_in_roblox(&prefs));
 
         std::fs::write(&prefs, "not settings").unwrap();
         assert!(write(&prefs, Some(360)).is_err());

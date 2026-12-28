@@ -367,9 +367,15 @@ fn performance_layer() -> Layer {
 /// `DFIntTaskSchedulerTargetFps` for a display above 60 Hz, and nothing otherwise.
 /// Passing the refresh rate to the engine (`refresh.rs`) does not move its
 /// scheduler target, so a 120 Hz output sat at 60 without this.
-pub fn display_refresh_flags(display_hz: Option<f32>) -> Vec<(String, String)> {
+///
+/// A rate chosen in Roblox's own settings is left in charge by a target of 0, not by
+/// leaving the target out: the engine can bring back the last launch's value.
+pub fn display_refresh_flags(display_hz: Option<f32>, chosen_in_roblox: bool) -> Vec<(String, String)> {
     match crate::refresh::target_fps_for(display_hz) {
-        Some(fps) => vec![("DFIntTaskSchedulerTargetFps".to_string(), fps.to_string())],
+        Some(fps) => {
+            let target = if chosen_in_roblox { 0 } else { fps };
+            vec![("DFIntTaskSchedulerTargetFps".to_string(), target.to_string())]
+        }
         None => Vec::new(),
     }
 }
@@ -377,7 +383,9 @@ pub fn display_refresh_flags(display_hz: Option<f32>) -> Vec<(String, String)> {
 /// The layer [`display_refresh_flags`] contributes. See [`collect`] for where it
 /// sits: above Cordial's defaults, below plugins and the user's file.
 fn display_refresh_layer() -> Layer {
-    let values: BTreeMap<String, String> = display_refresh_flags(crate::refresh::announced()).into_iter().collect();
+    let prefs = crate::profile::engine_data().join("files/appData/GlobalBasicSettings_13.xml");
+    let chosen = crate::frame_cap::chosen_in_roblox(&prefs);
+    let values = display_refresh_flags(crate::refresh::announced(), chosen).into_iter().collect();
     Layer { source: Source::DisplayRefresh, values }
 }
 
@@ -406,7 +414,12 @@ pub fn physical_cores() -> usize {
 }
 
 fn builtin_layer() -> Layer {
-    Layer { source: Source::Builtin, values: BUILTIN.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
+    let mut values: BTreeMap<_, _> = BUILTIN.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    // Not in VR, where Roblox has no such setting (ADR-095).
+    if crate::profile::build() == crate::profile::Build::Phone {
+        values.insert(crate::frame_cap::SWITCH.into(), "True".into());
+    }
+    Layer { source: Source::Builtin, values }
 }
 
 /// Whether `dir`, whose id is already taken, is a plugin not yet reported. Only a
@@ -1017,16 +1030,17 @@ mod display_refresh_tests {
     #[test]
     fn at_or_below_60_hz_or_unknown_sets_nothing() {
         for hz in [None, Some(0.0), Some(50.0), Some(59.94), Some(60.0)] {
-            assert!(display_refresh_flags(hz).is_empty(), "{hz:?}");
+            assert!(display_refresh_flags(hz, false).is_empty(), "{hz:?}");
         }
     }
 
     #[test]
     fn above_60_hz_the_target_is_the_display_rate() {
-        let v = |hz| display_refresh_flags(Some(hz));
+        let v = |hz| display_refresh_flags(Some(hz), false);
         let want = |n: &str| vec![("DFIntTaskSchedulerTargetFps".to_string(), n.to_string())];
         assert_eq!(v(120.0), want("120"));
         assert_eq!(v(143.98), want("144"));
+        assert_eq!(display_refresh_flags(Some(180.0), true), want("0"), "Roblox's own setting is left in charge");
     }
 
     #[test]
