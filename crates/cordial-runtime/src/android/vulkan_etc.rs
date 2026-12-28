@@ -8,6 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 
 use super::etc_decode::{self, EtcFormat, Surface};
 use super::glcount;
+use crate::ffi_util::{fn_from_address, HostFn};
 
 const VK_SUCCESS: i32 = 0;
 const VK_ERROR_OUT_OF_DEVICE_MEMORY: i32 = -2;
@@ -161,7 +162,8 @@ type MemoryProperties = [u8; 520];
 
 fn memory_properties(pd: *mut c_void) -> Option<MemoryProperties> {
     let f: extern "C" fn(*mut c_void, *mut c_void) =
-        as_fn(super::vulkan::host_instance_proc(c"vkGetPhysicalDeviceMemoryProperties") as usize)?;
+        // SAFETY: the specification's signature for this name.
+        unsafe { fn_from_address(super::vulkan::host_instance_proc(c"vkGetPhysicalDeviceMemoryProperties")) }?;
     let mut raw = [0u8; 520];
     f(pd, raw.as_mut_ptr() as *mut c_void);
     Some(raw)
@@ -204,11 +206,6 @@ fn slice_mut<'a>(base: *mut c_void, len: usize) -> &'a mut [u8] {
     unsafe { std::slice::from_raw_parts_mut(base as *mut u8, len) }
 }
 
-fn as_fn<F: Copy>(p: usize) -> Option<F> {
-    assert_eq!(std::mem::size_of::<F>(), std::mem::size_of::<usize>());
-    (p != 0).then(|| unsafe { std::mem::transmute_copy::<usize, F>(&p) })
-}
-
 fn chain_find(mut node: *const c_void, s_type: u32) -> *const c_void {
     while !node.is_null() {
         if rd::<u32>(node, 0) == s_type {
@@ -220,45 +217,46 @@ fn chain_find(mut node: *const c_void, s_type: u32) -> *const c_void {
 }
 
 macro_rules! slots {
-    ($($name:ident),* $(,)?) => { $(static $name: AtomicUsize = AtomicUsize::new(0);)* };
+    ($($name:ident: $signature:ty),* $(,)?) => { $(static $name: HostFn<$signature> = HostFn::new();)* };
 }
 
+// Each has the specification's signature for the command it is named after.
 slots!(
-    H_FEATURES,
-    H_FEATURES2,
-    H_FORMAT_PROPS2,
-    H_IMAGE_FORMAT_PROPS,
-    H_IMAGE_FORMAT_PROPS2,
-    H_CREATE_IMAGE,
-    H_DEVICE_IMAGE_REQS,
-    H_DEVICE_IMAGE_SPARSE_REQS,
-    H_DESTROY_IMAGE,
-    H_CREATE_IMAGE_VIEW,
-    H_CMD_COPY_BUFFER_TO_IMAGE,
-    H_CMD_COPY_BUFFER_TO_IMAGE2,
-    H_CMD_COPY_IMAGE,
-    H_CMD_COPY_IMAGE2,
-    H_CMD_BLIT_IMAGE,
-    H_CMD_BLIT_IMAGE2,
-    H_CMD_COPY_IMAGE_TO_BUFFER,
-    H_CMD_COPY_IMAGE_TO_BUFFER2,
-    H_BIND_BUFFER_MEMORY,
-    H_BIND_BUFFER_MEMORY2,
-    H_DESTROY_BUFFER,
-    H_MAP_MEMORY,
-    H_MAP_MEMORY2,
-    H_UNMAP_MEMORY,
-    H_ALLOCATE_MEMORY,
-    H_FREE_MEMORY,
-    H_QUEUE_SUBMIT,
-    H_QUEUE_SUBMIT2,
-    H_ALLOCATE_COMMAND_BUFFERS,
-    H_BEGIN_COMMAND_BUFFER,
-    H_RESET_COMMAND_BUFFER,
-    H_FREE_COMMAND_BUFFERS,
-    H_RESET_COMMAND_POOL,
-    H_DESTROY_COMMAND_POOL,
-    H_DESTROY_DEVICE,
+    H_FEATURES: extern "C" fn(*mut c_void, *mut u32),
+    H_FEATURES2: extern "C" fn(*mut c_void, *mut c_void),
+    H_FORMAT_PROPS2: extern "C" fn(*mut c_void, u32, *mut c_void),
+    H_IMAGE_FORMAT_PROPS: ImageFormatPropsFn,
+    H_IMAGE_FORMAT_PROPS2: extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> i32,
+    H_CREATE_IMAGE: extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32,
+    H_DEVICE_IMAGE_REQS: extern "C" fn(*mut c_void, *const c_void, *mut c_void),
+    H_DEVICE_IMAGE_SPARSE_REQS: extern "C" fn(*mut c_void, *const c_void, *mut u32, *mut c_void),
+    H_DESTROY_IMAGE: extern "C" fn(*mut c_void, u64, *const c_void),
+    H_CREATE_IMAGE_VIEW: extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32,
+    H_CMD_COPY_BUFFER_TO_IMAGE: CopyBufferToImageFn,
+    H_CMD_COPY_BUFFER_TO_IMAGE2: extern "C" fn(*mut c_void, *const c_void),
+    H_CMD_COPY_IMAGE: extern "C" fn(*mut c_void, u64, i32, u64, i32, u32, *const c_void),
+    H_CMD_COPY_IMAGE2: extern "C" fn(*mut c_void, *const c_void),
+    H_CMD_BLIT_IMAGE: extern "C" fn(*mut c_void, u64, i32, u64, i32, u32, *const c_void, i32),
+    H_CMD_BLIT_IMAGE2: extern "C" fn(*mut c_void, *const c_void),
+    H_CMD_COPY_IMAGE_TO_BUFFER: extern "C" fn(*mut c_void, u64, i32, u64, u32, *const c_void),
+    H_CMD_COPY_IMAGE_TO_BUFFER2: extern "C" fn(*mut c_void, *const c_void),
+    H_BIND_BUFFER_MEMORY: extern "C" fn(*mut c_void, u64, u64, u64) -> i32,
+    H_BIND_BUFFER_MEMORY2: extern "C" fn(*mut c_void, u32, *const c_void) -> i32,
+    H_DESTROY_BUFFER: extern "C" fn(*mut c_void, u64, *const c_void),
+    H_MAP_MEMORY: extern "C" fn(*mut c_void, u64, u64, u64, u32, *mut *mut c_void) -> i32,
+    H_MAP_MEMORY2: extern "C" fn(*mut c_void, *const c_void, *mut *mut c_void) -> i32,
+    H_UNMAP_MEMORY: extern "C" fn(*mut c_void, u64),
+    H_ALLOCATE_MEMORY: extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32,
+    H_FREE_MEMORY: extern "C" fn(*mut c_void, u64, *const c_void),
+    H_QUEUE_SUBMIT: extern "C" fn(*mut c_void, u32, *const c_void, u64) -> i32,
+    H_QUEUE_SUBMIT2: extern "C" fn(*mut c_void, u32, *const c_void, u64) -> i32,
+    H_ALLOCATE_COMMAND_BUFFERS: extern "C" fn(*mut c_void, *const c_void, *mut usize) -> i32,
+    H_BEGIN_COMMAND_BUFFER: extern "C" fn(*mut c_void, *const c_void) -> i32,
+    H_RESET_COMMAND_BUFFER: extern "C" fn(*mut c_void, u32) -> i32,
+    H_FREE_COMMAND_BUFFERS: extern "C" fn(*mut c_void, u64, u32, *const usize),
+    H_RESET_COMMAND_POOL: extern "C" fn(*mut c_void, u64, u32) -> i32,
+    H_DESTROY_COMMAND_POOL: extern "C" fn(*mut c_void, u64, *const c_void),
+    H_DESTROY_DEVICE: extern "C" fn(*mut c_void, *const c_void),
 );
 
 /// Devices created on an emulating physical device. Recorded even if the staging
@@ -285,67 +283,72 @@ pub fn hook(name: &[u8], host: *mut c_void, device: *mut c_void) -> Option<*mut 
     if !device.is_null() && !device_emulates(device) && !crate::android::tracing() {
         return None;
     }
-    let (slot, ours): (&AtomicUsize, *const ()) = match name {
-        b"vkGetPhysicalDeviceFeatures" => (&H_FEATURES, get_features as *const ()),
-        b"vkGetPhysicalDeviceFeatures2" | b"vkGetPhysicalDeviceFeatures2KHR" => {
-            (&H_FEATURES2, get_features2 as *const ())
+    // SAFETY: `host` is the loader's answer for `name`, whose signature its slot has.
+    let ours = unsafe {
+        match name {
+            b"vkGetPhysicalDeviceFeatures" => H_FEATURES.hook(host, get_features as *const ()),
+            b"vkGetPhysicalDeviceFeatures2" | b"vkGetPhysicalDeviceFeatures2KHR" => {
+                H_FEATURES2.hook(host, get_features2 as *const ())
+            }
+            b"vkGetPhysicalDeviceFormatProperties2" | b"vkGetPhysicalDeviceFormatProperties2KHR" => {
+                H_FORMAT_PROPS2.hook(host, get_format_props2 as *const ())
+            }
+            b"vkGetPhysicalDeviceImageFormatProperties" => {
+                H_IMAGE_FORMAT_PROPS.hook(host, get_image_format_props as *const ())
+            }
+            b"vkGetPhysicalDeviceImageFormatProperties2" | b"vkGetPhysicalDeviceImageFormatProperties2KHR" => {
+                H_IMAGE_FORMAT_PROPS2.hook(host, get_image_format_props2 as *const ())
+            }
+            b"vkGetDeviceImageMemoryRequirements" | b"vkGetDeviceImageMemoryRequirementsKHR" => {
+                H_DEVICE_IMAGE_REQS.hook(host, get_device_image_requirements as *const ())
+            }
+            b"vkGetDeviceImageSparseMemoryRequirements" | b"vkGetDeviceImageSparseMemoryRequirementsKHR" => {
+                H_DEVICE_IMAGE_SPARSE_REQS.hook(host, get_device_image_sparse_requirements as *const ())
+            }
+            b"vkCreateImage" => H_CREATE_IMAGE.hook(host, create_image as *const ()),
+            b"vkDestroyImage" => H_DESTROY_IMAGE.hook(host, destroy_image as *const ()),
+            b"vkCreateImageView" => H_CREATE_IMAGE_VIEW.hook(host, create_image_view as *const ()),
+            b"vkCmdCopyBufferToImage" => H_CMD_COPY_BUFFER_TO_IMAGE.hook(host, cmd_copy_buffer_to_image as *const ()),
+            b"vkCmdCopyBufferToImage2" | b"vkCmdCopyBufferToImage2KHR" => {
+                H_CMD_COPY_BUFFER_TO_IMAGE2.hook(host, cmd_copy_buffer_to_image2 as *const ())
+            }
+            b"vkCmdCopyImage" => H_CMD_COPY_IMAGE.hook(host, cmd_copy_image as *const ()),
+            b"vkCmdCopyImage2" | b"vkCmdCopyImage2KHR" => H_CMD_COPY_IMAGE2.hook(host, cmd_copy_image2 as *const ()),
+            b"vkCmdBlitImage" => H_CMD_BLIT_IMAGE.hook(host, cmd_blit_image as *const ()),
+            b"vkCmdBlitImage2" | b"vkCmdBlitImage2KHR" => H_CMD_BLIT_IMAGE2.hook(host, cmd_blit_image2 as *const ()),
+            b"vkCmdCopyImageToBuffer" => H_CMD_COPY_IMAGE_TO_BUFFER.hook(host, cmd_copy_image_to_buffer as *const ()),
+            b"vkCmdCopyImageToBuffer2" | b"vkCmdCopyImageToBuffer2KHR" => {
+                H_CMD_COPY_IMAGE_TO_BUFFER2.hook(host, cmd_copy_image_to_buffer2 as *const ())
+            }
+            b"vkBindBufferMemory" => H_BIND_BUFFER_MEMORY.hook(host, bind_buffer_memory as *const ()),
+            b"vkBindBufferMemory2" | b"vkBindBufferMemory2KHR" => {
+                H_BIND_BUFFER_MEMORY2.hook(host, bind_buffer_memory2 as *const ())
+            }
+            b"vkDestroyBuffer" => H_DESTROY_BUFFER.hook(host, destroy_buffer as *const ()),
+            b"vkMapMemory" => H_MAP_MEMORY.hook(host, map_memory as *const ()),
+            b"vkMapMemory2" | b"vkMapMemory2KHR" => H_MAP_MEMORY2.hook(host, map_memory2 as *const ()),
+            b"vkUnmapMemory" => H_UNMAP_MEMORY.hook(host, unmap_memory as *const ()),
+            b"vkAllocateMemory" => H_ALLOCATE_MEMORY.hook(host, allocate_memory as *const ()),
+            b"vkFreeMemory" => H_FREE_MEMORY.hook(host, free_memory as *const ()),
+            b"vkQueueSubmit" => H_QUEUE_SUBMIT.hook(host, queue_submit as *const ()),
+            b"vkQueueSubmit2" | b"vkQueueSubmit2KHR" => H_QUEUE_SUBMIT2.hook(host, queue_submit2 as *const ()),
+            b"vkAllocateCommandBuffers" => H_ALLOCATE_COMMAND_BUFFERS.hook(host, allocate_command_buffers as *const ()),
+            b"vkBeginCommandBuffer" => H_BEGIN_COMMAND_BUFFER.hook(host, begin_command_buffer as *const ()),
+            b"vkResetCommandBuffer" => H_RESET_COMMAND_BUFFER.hook(host, reset_command_buffer as *const ()),
+            b"vkFreeCommandBuffers" => H_FREE_COMMAND_BUFFERS.hook(host, free_command_buffers as *const ()),
+            b"vkResetCommandPool" => H_RESET_COMMAND_POOL.hook(host, reset_command_pool as *const ()),
+            b"vkDestroyCommandPool" => H_DESTROY_COMMAND_POOL.hook(host, destroy_command_pool as *const ()),
+            b"vkDestroyDevice" => H_DESTROY_DEVICE.hook(host, destroy_device as *const ()),
+            _ => return None,
         }
-        b"vkGetPhysicalDeviceFormatProperties2" | b"vkGetPhysicalDeviceFormatProperties2KHR" => {
-            (&H_FORMAT_PROPS2, get_format_props2 as *const ())
-        }
-        b"vkGetPhysicalDeviceImageFormatProperties" => (&H_IMAGE_FORMAT_PROPS, get_image_format_props as *const ()),
-        b"vkGetPhysicalDeviceImageFormatProperties2" | b"vkGetPhysicalDeviceImageFormatProperties2KHR" => {
-            (&H_IMAGE_FORMAT_PROPS2, get_image_format_props2 as *const ())
-        }
-        b"vkGetDeviceImageMemoryRequirements" | b"vkGetDeviceImageMemoryRequirementsKHR" => {
-            (&H_DEVICE_IMAGE_REQS, get_device_image_requirements as *const ())
-        }
-        b"vkGetDeviceImageSparseMemoryRequirements" | b"vkGetDeviceImageSparseMemoryRequirementsKHR" => {
-            (&H_DEVICE_IMAGE_SPARSE_REQS, get_device_image_sparse_requirements as *const ())
-        }
-        b"vkCreateImage" => (&H_CREATE_IMAGE, create_image as *const ()),
-        b"vkDestroyImage" => (&H_DESTROY_IMAGE, destroy_image as *const ()),
-        b"vkCreateImageView" => (&H_CREATE_IMAGE_VIEW, create_image_view as *const ()),
-        b"vkCmdCopyBufferToImage" => (&H_CMD_COPY_BUFFER_TO_IMAGE, cmd_copy_buffer_to_image as *const ()),
-        b"vkCmdCopyBufferToImage2" | b"vkCmdCopyBufferToImage2KHR" => {
-            (&H_CMD_COPY_BUFFER_TO_IMAGE2, cmd_copy_buffer_to_image2 as *const ())
-        }
-        b"vkCmdCopyImage" => (&H_CMD_COPY_IMAGE, cmd_copy_image as *const ()),
-        b"vkCmdCopyImage2" | b"vkCmdCopyImage2KHR" => (&H_CMD_COPY_IMAGE2, cmd_copy_image2 as *const ()),
-        b"vkCmdBlitImage" => (&H_CMD_BLIT_IMAGE, cmd_blit_image as *const ()),
-        b"vkCmdBlitImage2" | b"vkCmdBlitImage2KHR" => (&H_CMD_BLIT_IMAGE2, cmd_blit_image2 as *const ()),
-        b"vkCmdCopyImageToBuffer" => (&H_CMD_COPY_IMAGE_TO_BUFFER, cmd_copy_image_to_buffer as *const ()),
-        b"vkCmdCopyImageToBuffer2" | b"vkCmdCopyImageToBuffer2KHR" => {
-            (&H_CMD_COPY_IMAGE_TO_BUFFER2, cmd_copy_image_to_buffer2 as *const ())
-        }
-        b"vkBindBufferMemory" => (&H_BIND_BUFFER_MEMORY, bind_buffer_memory as *const ()),
-        b"vkBindBufferMemory2" | b"vkBindBufferMemory2KHR" => {
-            (&H_BIND_BUFFER_MEMORY2, bind_buffer_memory2 as *const ())
-        }
-        b"vkDestroyBuffer" => (&H_DESTROY_BUFFER, destroy_buffer as *const ()),
-        b"vkMapMemory" => (&H_MAP_MEMORY, map_memory as *const ()),
-        b"vkMapMemory2" | b"vkMapMemory2KHR" => (&H_MAP_MEMORY2, map_memory2 as *const ()),
-        b"vkUnmapMemory" => (&H_UNMAP_MEMORY, unmap_memory as *const ()),
-        b"vkAllocateMemory" => (&H_ALLOCATE_MEMORY, allocate_memory as *const ()),
-        b"vkFreeMemory" => (&H_FREE_MEMORY, free_memory as *const ()),
-        b"vkQueueSubmit" => (&H_QUEUE_SUBMIT, queue_submit as *const ()),
-        b"vkQueueSubmit2" | b"vkQueueSubmit2KHR" => (&H_QUEUE_SUBMIT2, queue_submit2 as *const ()),
-        b"vkAllocateCommandBuffers" => (&H_ALLOCATE_COMMAND_BUFFERS, allocate_command_buffers as *const ()),
-        b"vkBeginCommandBuffer" => (&H_BEGIN_COMMAND_BUFFER, begin_command_buffer as *const ()),
-        b"vkResetCommandBuffer" => (&H_RESET_COMMAND_BUFFER, reset_command_buffer as *const ()),
-        b"vkFreeCommandBuffers" => (&H_FREE_COMMAND_BUFFERS, free_command_buffers as *const ()),
-        b"vkResetCommandPool" => (&H_RESET_COMMAND_POOL, reset_command_pool as *const ()),
-        b"vkDestroyCommandPool" => (&H_DESTROY_COMMAND_POOL, destroy_command_pool as *const ()),
-        b"vkDestroyDevice" => (&H_DESTROY_DEVICE, destroy_device as *const ()),
-        _ => return None,
     };
-    slot.store(host as usize, Relaxed);
-    Some(ours as *mut c_void)
+    Some(ours)
 }
 
 fn host_features(pd: *mut c_void) -> Option<[u32; FEATURE_COUNT]> {
     let f: extern "C" fn(*mut c_void, *mut u32) =
-        as_fn(super::vulkan::host_instance_proc(c"vkGetPhysicalDeviceFeatures") as usize)?;
+        // SAFETY: the specification's signature for this name.
+        unsafe { fn_from_address(super::vulkan::host_instance_proc(c"vkGetPhysicalDeviceFeatures")) }?;
     let mut feats = [0u32; FEATURE_COUNT];
     f(pd, feats.as_mut_ptr());
     Some(feats)
@@ -431,7 +434,7 @@ fn decide(pd: *mut c_void) -> (bool, bool) {
 }
 
 extern "C" fn get_features(pd: *mut c_void, out: *mut u32) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *mut u32)>(H_FEATURES.load(Relaxed)) else {
+    let Some(f) = H_FEATURES.get() else {
         return;
     };
     f(pd, out);
@@ -442,7 +445,7 @@ extern "C" fn get_features(pd: *mut c_void, out: *mut u32) {
 }
 
 extern "C" fn get_features2(pd: *mut c_void, out: *mut c_void) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *mut c_void)>(H_FEATURES2.load(Relaxed)) else {
+    let Some(f) = H_FEATURES2.get() else {
         return;
     };
     f(pd, out);
@@ -488,7 +491,7 @@ pub fn patch_format_properties(
 }
 
 extern "C" fn get_format_props2(pd: *mut c_void, format: u32, out: *mut c_void) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, u32, *mut c_void)>(H_FORMAT_PROPS2.load(Relaxed)) else {
+    let Some(f) = H_FORMAT_PROPS2.get() else {
         return;
     };
     let etc = etc_format_on(format, bc_for(pd));
@@ -539,7 +542,7 @@ extern "C" fn get_image_format_props(
     flags: u32,
     out: *mut c_void,
 ) -> i32 {
-    let Some(f) = as_fn::<ImageFormatPropsFn>(H_IMAGE_FORMAT_PROPS.load(Relaxed)) else {
+    let Some(f) = H_IMAGE_FORMAT_PROPS.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     let Some((_, sub, name)) = etc_format_on(format, bc_for(pd)) else {
@@ -568,9 +571,7 @@ extern "C" fn get_image_format_props(
 }
 
 extern "C" fn get_image_format_props2(pd: *mut c_void, info: *const c_void, out: *mut c_void) -> i32 {
-    let Some(f) =
-        as_fn::<extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> i32>(H_IMAGE_FORMAT_PROPS2.load(Relaxed))
-    else {
+    let Some(f) = H_IMAGE_FORMAT_PROPS2.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     if info.is_null() {
@@ -750,12 +751,13 @@ pub fn device_created(pd: *mut c_void, device: *mut c_void) {
     if !device_emulates(device) {
         emulating().push(device as usize);
     }
-    let gdpa = super::vulkan::host_instance_proc(c"vkGetDeviceProcAddr");
-    let Some(gdpa) = as_fn::<extern "C" fn(*mut c_void, *const c_char) -> *mut c_void>(gdpa as usize) else {
+    // SAFETY: the specification's signature for this name.
+    let gdpa = unsafe { fn_from_address(super::vulkan::host_instance_proc(c"vkGetDeviceProcAddr")) };
+    let Some(gdpa): Option<extern "C" fn(*mut c_void, *const c_char) -> *mut c_void> = gdpa else {
         unhandled(format_args!("no host vkGetDeviceProcAddr; ETC uploads cannot be decoded"));
         return;
     };
-    let get = |n: &CStr| gdpa(device, n.as_ptr()) as usize;
+    let get = |n: &CStr| gdpa(device, n.as_ptr());
     let dev = (|| {
         let mut memory_types = Vec::new();
         let raw = memory_properties(pd)?;
@@ -764,25 +766,29 @@ pub fn device_created(pd: *mut c_void, device: *mut c_void) {
             let o = 4 + i * 8;
             memory_types.push(u32::from_ne_bytes(raw[o..o + 4].try_into().ok()?));
         }
-        Some(Dev {
-            device: device as usize,
-            create_buffer: as_fn(get(c"vkCreateBuffer"))?,
-            destroy_buffer: as_fn(get(c"vkDestroyBuffer"))?,
-            buffer_requirements: as_fn(get(c"vkGetBufferMemoryRequirements"))?,
-            allocate_memory: as_fn(get(c"vkAllocateMemory"))?,
-            free_memory: as_fn(get(c"vkFreeMemory"))?,
-            bind_buffer_memory: as_fn(get(c"vkBindBufferMemory"))?,
-            map_memory: as_fn(get(c"vkMapMemory"))?,
-            copy_buffer_to_image: as_fn(get(c"vkCmdCopyBufferToImage"))?,
-            memory_types,
-            chunk_pool: Mutex::new(Vec::new()),
-            bc: bc_for(pd),
-            video_memory_types: video_memory_types(&raw),
-            bc_would_help: !bc_for(pd) && host_features(pd).is_some_and(|f| f[FEATURE_BC] != 0),
-            card: super::vulkan::card_id(pd),
-            marker: ran_out_marker(),
-            said_ran_out: std::sync::Once::new(),
-        })
+        // SAFETY: each call has the specification's signature for the name it is looked
+        // up by.
+        unsafe {
+            Some(Dev {
+                device: device as usize,
+                create_buffer: fn_from_address(get(c"vkCreateBuffer"))?,
+                destroy_buffer: fn_from_address(get(c"vkDestroyBuffer"))?,
+                buffer_requirements: fn_from_address(get(c"vkGetBufferMemoryRequirements"))?,
+                allocate_memory: fn_from_address(get(c"vkAllocateMemory"))?,
+                free_memory: fn_from_address(get(c"vkFreeMemory"))?,
+                bind_buffer_memory: fn_from_address(get(c"vkBindBufferMemory"))?,
+                map_memory: fn_from_address(get(c"vkMapMemory"))?,
+                copy_buffer_to_image: fn_from_address(get(c"vkCmdCopyBufferToImage"))?,
+                memory_types,
+                chunk_pool: Mutex::new(Vec::new()),
+                bc: bc_for(pd),
+                video_memory_types: video_memory_types(&raw),
+                bc_would_help: !bc_for(pd) && host_features(pd).is_some_and(|f| f[FEATURE_BC] != 0),
+                card: super::vulkan::card_id(pd),
+                marker: ran_out_marker(),
+                said_ran_out: std::sync::Once::new(),
+            })
+        }
     })();
     match dev {
         Some(d) => {
@@ -838,7 +844,7 @@ extern "C" fn destroy_device(device: *mut c_void, alloc: *const c_void) {
         forget_device();
     }
     emulating().retain(|&d| d != device as usize);
-    if let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void)>(H_DESTROY_DEVICE.load(Relaxed)) {
+    if let Some(f) = H_DESTROY_DEVICE.get() {
         f(device, alloc);
     }
 }
@@ -988,8 +994,7 @@ fn substitute_image_info(info: *const c_void, bc: bool) -> Option<Box<Substitute
 }
 
 extern "C" fn get_device_image_requirements(device: *mut c_void, info: *const c_void, out: *mut c_void) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void, *mut c_void)>(H_DEVICE_IMAGE_REQS.load(Relaxed))
-    else {
+    let Some(f) = H_DEVICE_IMAGE_REQS.get() else {
         return;
     };
     match device_emulates(device).then(|| substitute_image_info(info, device_bc(device))).flatten() {
@@ -1007,9 +1012,7 @@ extern "C" fn get_device_image_sparse_requirements(
     count: *mut u32,
     out: *mut c_void,
 ) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void, *mut u32, *mut c_void)>(
-        H_DEVICE_IMAGE_SPARSE_REQS.load(Relaxed),
-    ) else {
+    let Some(f) = H_DEVICE_IMAGE_SPARSE_REQS.get() else {
         return;
     };
     match device_emulates(device).then(|| substitute_image_info(info, device_bc(device))).flatten() {
@@ -1019,9 +1022,7 @@ extern "C" fn get_device_image_sparse_requirements(
 }
 
 extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *const c_void, out: *mut u64) -> i32 {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32>(
-        H_CREATE_IMAGE.load(Relaxed),
-    ) else {
+    let Some(f) = H_CREATE_IMAGE.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     if info.is_null() {
@@ -1097,15 +1098,13 @@ extern "C" fn destroy_image(device: *mut c_void, image: u64, alloc: *const c_voi
             note_live(-(emu.bytes as i64), -(emu.rgba_bytes as i64));
         }
     }
-    if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, *const c_void)>(H_DESTROY_IMAGE.load(Relaxed)) {
+    if let Some(f) = H_DESTROY_IMAGE.get() {
         f(device, image, alloc);
     }
 }
 
 extern "C" fn create_image_view(device: *mut c_void, info: *const c_void, alloc: *const c_void, out: *mut u64) -> i32 {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32>(
-        H_CREATE_IMAGE_VIEW.load(Relaxed),
-    ) else {
+    let Some(f) = H_CREATE_IMAGE_VIEW.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     if info.is_null() {
@@ -1727,7 +1726,7 @@ extern "C" fn cmd_copy_buffer_to_image(
     count: u32,
     regions: *const c_void,
 ) {
-    let Some(f) = as_fn::<CopyBufferToImageFn>(H_CMD_COPY_BUFFER_TO_IMAGE.load(Relaxed)) else { return };
+    let Some(f) = H_CMD_COPY_BUFFER_TO_IMAGE.get() else { return };
     let (Some(emu), Some(dev)) = (is_emulated(image), active()) else {
         return f(cmd, src, image, layout, count, regions);
     };
@@ -1769,7 +1768,7 @@ fn copy_regions(
 }
 
 extern "C" fn cmd_copy_buffer_to_image2(cmd: *mut c_void, info: *const c_void) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void)>(H_CMD_COPY_BUFFER_TO_IMAGE2.load(Relaxed)) else {
+    let Some(f) = H_CMD_COPY_BUFFER_TO_IMAGE2.get() else {
         return;
     };
     if info.is_null() {
@@ -1814,9 +1813,7 @@ extern "C" fn cmd_copy_image(
     count: u32,
     regions: *const c_void,
 ) {
-    let Some(f) =
-        as_fn::<extern "C" fn(*mut c_void, u64, i32, u64, i32, u32, *const c_void)>(H_CMD_COPY_IMAGE.load(Relaxed))
-    else {
+    let Some(f) = H_CMD_COPY_IMAGE.get() else {
         return;
     };
     if check_image_pair("vkCmdCopyImage", src, dst) {
@@ -1825,7 +1822,7 @@ extern "C" fn cmd_copy_image(
 }
 
 extern "C" fn cmd_copy_image2(cmd: *mut c_void, info: *const c_void) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void)>(H_CMD_COPY_IMAGE2.load(Relaxed)) else {
+    let Some(f) = H_CMD_COPY_IMAGE2.get() else {
         return;
     };
     if info.is_null() || check_image_pair("vkCmdCopyImage2", rd(info, 16), rd(info, 32)) {
@@ -1862,9 +1859,7 @@ extern "C" fn cmd_blit_image(
     regions: *const c_void,
     filter: i32,
 ) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, i32, u64, i32, u32, *const c_void, i32)>(
-        H_CMD_BLIT_IMAGE.load(Relaxed),
-    ) else {
+    let Some(f) = H_CMD_BLIT_IMAGE.get() else {
         return;
     };
     note_blit("vkCmdBlitImage", src, dst);
@@ -1872,7 +1867,7 @@ extern "C" fn cmd_blit_image(
 }
 
 extern "C" fn cmd_blit_image2(cmd: *mut c_void, info: *const c_void) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void)>(H_CMD_BLIT_IMAGE2.load(Relaxed)) else {
+    let Some(f) = H_CMD_BLIT_IMAGE2.get() else {
         return;
     };
     if !info.is_null() {
@@ -1897,9 +1892,7 @@ extern "C" fn cmd_copy_image_to_buffer(
     count: u32,
     regions: *const c_void,
 ) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, i32, u64, u32, *const c_void)>(
-        H_CMD_COPY_IMAGE_TO_BUFFER.load(Relaxed),
-    ) else {
+    let Some(f) = H_CMD_COPY_IMAGE_TO_BUFFER.get() else {
         return;
     };
     if is_emulated(image).is_some() {
@@ -1912,7 +1905,7 @@ extern "C" fn cmd_copy_image_to_buffer(
 }
 
 extern "C" fn cmd_copy_image_to_buffer2(cmd: *mut c_void, info: *const c_void) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void)>(H_CMD_COPY_IMAGE_TO_BUFFER2.load(Relaxed)) else {
+    let Some(f) = H_CMD_COPY_IMAGE_TO_BUFFER2.get() else {
         return;
     };
     if !info.is_null() {
@@ -1928,7 +1921,7 @@ extern "C" fn cmd_copy_image_to_buffer2(cmd: *mut c_void, info: *const c_void) {
 }
 
 extern "C" fn bind_buffer_memory(device: *mut c_void, buffer: u64, memory: u64, offset: u64) -> i32 {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, u64, u64) -> i32>(H_BIND_BUFFER_MEMORY.load(Relaxed)) else {
+    let Some(f) = H_BIND_BUFFER_MEMORY.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     let rc = f(device, buffer, memory, offset);
@@ -1939,8 +1932,7 @@ extern "C" fn bind_buffer_memory(device: *mut c_void, buffer: u64, memory: u64, 
 }
 
 extern "C" fn bind_buffer_memory2(device: *mut c_void, count: u32, infos: *const c_void) -> i32 {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, u32, *const c_void) -> i32>(H_BIND_BUFFER_MEMORY2.load(Relaxed))
-    else {
+    let Some(f) = H_BIND_BUFFER_MEMORY2.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     let rc = f(device, count, infos);
@@ -1958,7 +1950,7 @@ extern "C" fn destroy_buffer(device: *mut c_void, buffer: u64, alloc: *const c_v
     if active_device(device as usize).is_some() {
         state().buffers.write().unwrap_or_else(|e| e.into_inner()).remove(&buffer);
     }
-    if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, *const c_void)>(H_DESTROY_BUFFER.load(Relaxed)) {
+    if let Some(f) = H_DESTROY_BUFFER.get() {
         f(device, buffer, alloc);
     }
 }
@@ -1971,9 +1963,7 @@ extern "C" fn map_memory(
     flags: u32,
     out: *mut *mut c_void,
 ) -> i32 {
-    let Some(f) =
-        as_fn::<extern "C" fn(*mut c_void, u64, u64, u64, u32, *mut *mut c_void) -> i32>(H_MAP_MEMORY.load(Relaxed))
-    else {
+    let Some(f) = H_MAP_MEMORY.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     let rc = f(device, memory, offset, size, flags, out);
@@ -1985,9 +1975,7 @@ extern "C" fn map_memory(
 }
 
 extern "C" fn map_memory2(device: *mut c_void, info: *const c_void, out: *mut *mut c_void) -> i32 {
-    let Some(f) =
-        as_fn::<extern "C" fn(*mut c_void, *const c_void, *mut *mut c_void) -> i32>(H_MAP_MEMORY2.load(Relaxed))
-    else {
+    let Some(f) = H_MAP_MEMORY2.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     let rc = f(device, info, out);
@@ -2002,15 +1990,13 @@ extern "C" fn unmap_memory(device: *mut c_void, memory: u64) {
     if active_device(device as usize).is_some() {
         state().mapped.write().unwrap_or_else(|e| e.into_inner()).remove(&memory);
     }
-    if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64)>(H_UNMAP_MEMORY.load(Relaxed)) {
+    if let Some(f) = H_UNMAP_MEMORY.get() {
         f(device, memory);
     }
 }
 
 extern "C" fn allocate_memory(device: *mut c_void, info: *const c_void, alloc: *const c_void, out: *mut u64) -> i32 {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32>(
-        H_ALLOCATE_MEMORY.load(Relaxed),
-    ) else {
+    let Some(f) = H_ALLOCATE_MEMORY.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     let rc = f(device, info, alloc, out);
@@ -2025,7 +2011,7 @@ extern "C" fn free_memory(device: *mut c_void, memory: u64, alloc: *const c_void
     if active_device(device as usize).is_some() {
         state().mapped.write().unwrap_or_else(|e| e.into_inner()).remove(&memory);
     }
-    if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, *const c_void)>(H_FREE_MEMORY.load(Relaxed)) {
+    if let Some(f) = H_FREE_MEMORY.get() {
         f(device, memory, alloc);
     }
 }
@@ -2092,8 +2078,7 @@ fn check_pending(cmds: impl Iterator<Item = usize>) {
 }
 
 extern "C" fn queue_submit(queue: *mut c_void, count: u32, submits: *const c_void, fence: u64) -> i32 {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, u32, *const c_void, u64) -> i32>(H_QUEUE_SUBMIT.load(Relaxed))
-    else {
+    let Some(f) = H_QUEUE_SUBMIT.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     if LIVE_CMDS.load(Relaxed) != 0 && !submits.is_null() {
@@ -2110,8 +2095,7 @@ extern "C" fn queue_submit(queue: *mut c_void, count: u32, submits: *const c_voi
 }
 
 extern "C" fn queue_submit2(queue: *mut c_void, count: u32, submits: *const c_void, fence: u64) -> i32 {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, u32, *const c_void, u64) -> i32>(H_QUEUE_SUBMIT2.load(Relaxed))
-    else {
+    let Some(f) = H_QUEUE_SUBMIT2.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     if LIVE_CMDS.load(Relaxed) != 0 && !submits.is_null() {
@@ -2128,9 +2112,7 @@ extern "C" fn queue_submit2(queue: *mut c_void, count: u32, submits: *const c_vo
 }
 
 extern "C" fn allocate_command_buffers(device: *mut c_void, info: *const c_void, out: *mut usize) -> i32 {
-    let Some(f) =
-        as_fn::<extern "C" fn(*mut c_void, *const c_void, *mut usize) -> i32>(H_ALLOCATE_COMMAND_BUFFERS.load(Relaxed))
-    else {
+    let Some(f) = H_ALLOCATE_COMMAND_BUFFERS.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     let rc = f(device, info, out);
@@ -2146,8 +2128,7 @@ extern "C" fn allocate_command_buffers(device: *mut c_void, info: *const c_void,
 }
 
 extern "C" fn begin_command_buffer(cmd: *mut c_void, info: *const c_void) -> i32 {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, *const c_void) -> i32>(H_BEGIN_COMMAND_BUFFER.load(Relaxed))
-    else {
+    let Some(f) = H_BEGIN_COMMAND_BUFFER.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     release_cmds(&[cmd as usize]);
@@ -2155,7 +2136,7 @@ extern "C" fn begin_command_buffer(cmd: *mut c_void, info: *const c_void) -> i32
 }
 
 extern "C" fn reset_command_buffer(cmd: *mut c_void, flags: u32) -> i32 {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, u32) -> i32>(H_RESET_COMMAND_BUFFER.load(Relaxed)) else {
+    let Some(f) = H_RESET_COMMAND_BUFFER.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     release_cmds(&[cmd as usize]);
@@ -2163,8 +2144,7 @@ extern "C" fn reset_command_buffer(cmd: *mut c_void, flags: u32) -> i32 {
 }
 
 extern "C" fn free_command_buffers(device: *mut c_void, pool: u64, count: u32, cmds: *const usize) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, u32, *const usize)>(H_FREE_COMMAND_BUFFERS.load(Relaxed))
-    else {
+    let Some(f) = H_FREE_COMMAND_BUFFERS.get() else {
         return;
     };
     if !cmds.is_null() && active_device(device as usize).is_some() {
@@ -2190,7 +2170,7 @@ fn cmds_of_pool(pool: u64, forget: bool) -> Vec<usize> {
 }
 
 extern "C" fn reset_command_pool(device: *mut c_void, pool: u64, flags: u32) -> i32 {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, u32) -> i32>(H_RESET_COMMAND_POOL.load(Relaxed)) else {
+    let Some(f) = H_RESET_COMMAND_POOL.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     if LIVE_CMDS.load(Relaxed) != 0 && active_device(device as usize).is_some() {
@@ -2200,7 +2180,7 @@ extern "C" fn reset_command_pool(device: *mut c_void, pool: u64, flags: u32) -> 
 }
 
 extern "C" fn destroy_command_pool(device: *mut c_void, pool: u64, alloc: *const c_void) {
-    let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, *const c_void)>(H_DESTROY_COMMAND_POOL.load(Relaxed)) else {
+    let Some(f) = H_DESTROY_COMMAND_POOL.get() else {
         return;
     };
     if active_device(device as usize).is_some() {
@@ -2512,7 +2492,8 @@ mod tests {
     #[test]
     fn the_engines_refused_allocation_comes_back_unchanged() {
         let _turn = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        H_ALLOCATE_MEMORY.store(fake_allocate_memory as *const () as usize, Relaxed);
+        // SAFETY: the fake has the signature of the command it stands in for.
+        unsafe { H_ALLOCATE_MEMORY.set(fake_allocate_memory as *const c_void) };
         for rc in [VK_SUCCESS, VK_ERROR_OUT_OF_DEVICE_MEMORY] {
             FAKE_ALLOCATE_RC.store(i64::from(rc), Relaxed);
             let got = allocate_memory(std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null_mut());
@@ -2616,7 +2597,8 @@ mod tests {
     #[test]
     fn an_etc_image_on_an_emulating_device_without_state_is_refused_not_forwarded() {
         let _turn = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        H_CREATE_IMAGE.store(fake_create_image as *const () as usize, Relaxed);
+        // SAFETY: the fake has the signature of the command it stands in for.
+        unsafe { H_CREATE_IMAGE.set(fake_create_image as *const c_void) };
         let mut create = [0u64; 11];
         word(&mut create, 24, 147);
         word(&mut create, 40, 1);

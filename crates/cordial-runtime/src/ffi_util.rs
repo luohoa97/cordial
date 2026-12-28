@@ -4,6 +4,8 @@
 //! `extern "C"` functions remain.
 
 use std::ffi::{c_char, c_int, c_void, CStr};
+use std::marker::PhantomData;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 // SAFETY: glibc's own prototype. No arguments, no failure, no memory touched,
 // so there is nothing for a caller to get wrong.
@@ -138,6 +140,37 @@ pub(crate) unsafe fn fn_from_address<F: Copy>(address: *const c_void) -> Option<
     Some(unsafe { std::mem::transmute_copy::<*const c_void, F>(&address) })
 }
 
+/// Where an interposed function finds the host's own to forward to. Empty until
+/// the engine has asked for the function by name.
+pub(crate) struct HostFn<F>(AtomicUsize, PhantomData<F>);
+
+impl<F: Copy> HostFn<F> {
+    pub(crate) const fn new() -> Self {
+        HostFn(AtomicUsize::new(0), PhantomData)
+    }
+
+    /// # Safety
+    /// `address`, if not null, must be a function whose C signature is `F`.
+    pub(crate) unsafe fn set(&self, address: *const c_void) {
+        self.0.store(address as usize, Ordering::Relaxed);
+    }
+
+    /// Keep `host`, and answer with `ours` to be called in its place.
+    ///
+    /// # Safety
+    /// As [`HostFn::set`], and `ours` must have the signature `F` too.
+    pub(crate) unsafe fn hook(&self, host: *const c_void, ours: *const ()) -> *mut c_void {
+        // SAFETY: the caller's contract.
+        unsafe { self.set(host) };
+        ours as *mut c_void
+    }
+
+    pub(crate) fn get(&self) -> Option<F> {
+        // SAFETY: only `set` writes the address, and its caller vouched for it.
+        unsafe { fn_from_address(self.0.load(Ordering::Relaxed) as *const c_void) }
+    }
+}
+
 extern "C" {
     fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
@@ -242,6 +275,21 @@ mod tests {
         assert!(!write_response(bytes, std::ptr::null_mut(), 8));
         let mut out = vec![0u8; 8];
         assert!(!write_response(bytes, out.as_mut_ptr() as *mut c_char, 0));
+    }
+
+    #[test]
+    fn a_host_function_is_called_through_its_slot_and_null_empties_it() {
+        extern "C" fn twice(n: i32) -> i32 {
+            n * 2
+        }
+        static SLOT: HostFn<extern "C" fn(i32) -> i32> = HostFn::new();
+        assert!(SLOT.get().is_none());
+        // SAFETY: `twice` has the slot's signature, and null is always allowed.
+        unsafe { SLOT.set(twice as *const c_void) };
+        assert_eq!(SLOT.get().map(|f| f(21)), Some(42));
+        // SAFETY: as above.
+        unsafe { SLOT.set(std::ptr::null()) };
+        assert!(SLOT.get().is_none());
     }
 
     #[test]
