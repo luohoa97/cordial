@@ -383,7 +383,7 @@ pub fn build(
     let profile_action = profile_action(profile_button);
     let fullscreen_action = fullscreen_action(&window);
     let (launch_action, home_action, launch_vr_action) = launch_actions(&window, &toasts, &config, &join, &lifecycle);
-    let join_action = join_action(&window, &toasts, &join);
+    let join_action = join_action(&window, &toasts, &config, &join);
     let report_action = report_action(&window, &config);
     let about_action = about_action(&window, &config);
 
@@ -671,7 +671,12 @@ fn launch_actions(
     (launch_action, home_action, launch_vr_action)
 }
 
-fn join_action(window: &adw::Window, toasts: &adw::ToastOverlay, join: &PendingJoin) -> gtk::gio::SimpleAction {
+fn join_action(
+    window: &adw::Window,
+    toasts: &adw::ToastOverlay,
+    config: &Rc<RefCell<ShellConfig>>,
+    join: &PendingJoin,
+) -> gtk::gio::SimpleAction {
     // Join what was pasted into the bar: parsed by `deep_link::from_pasted`,
     // queued and started through `win.launch`, the same path as a desktop link.
     // The log names the place and whether a server code rode along, never the
@@ -682,6 +687,7 @@ fn join_action(window: &adw::Window, toasts: &adw::ToastOverlay, join: &PendingJ
     {
         let window = window.clone();
         let toasts = toasts.clone();
+        let config = config.clone();
         let join = join.clone();
         join_action.connect_activate(move |_, text| {
             let text = text.and_then(|t| t.str()).unwrap_or_default();
@@ -696,7 +702,16 @@ fn join_action(window: &adw::Window, toasts: &adw::ToastOverlay, join: &PendingJ
                         None => tracing::debug!(target: "launch", "join box: a Roblox link"),
                     }
                     join.queue(pasted.url);
-                    let _ = WidgetExt::activate_action(&window, "win.launch", None);
+                    // A private server is where it is, and a `roblox:` link may
+                    // name its server, so neither is looked for (ADR-098).
+                    let place = pasted.place_id.filter(|_| !pasted.private_server);
+                    let countries = config.borrow().server_countries.clone();
+                    match place.filter(|_| !countries.is_empty()) {
+                        Some(place) => join.find_server(&window, &config, place, countries),
+                        None => {
+                            let _ = WidgetExt::activate_action(&window, "win.launch", None);
+                        }
+                    }
                 }
                 Err(why) => {
                     tracing::warn!(target: "launch", "join box refused: {why}");

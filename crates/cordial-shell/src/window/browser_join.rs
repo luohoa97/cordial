@@ -10,6 +10,7 @@ use std::sync::Arc;
 use super::browser_sign_in;
 use crate::browser_account::{self, LaunchTicket, Offer, ProfileMatch, Resolved};
 use crate::deep_link;
+use crate::server_choice::{self, Failed};
 use crate::shell_config::ShellConfig;
 use cordial_shell::profile;
 use cordial_shell::secrets::Store;
@@ -20,7 +21,8 @@ use cordial_shell::secrets::Store;
 pub struct PendingJoin {
     url: Rc<RefCell<Option<Rc<String>>>>,
     profile_match: Rc<RefCell<Option<ProfileMatch>>>,
-    /// The question whether to sign the browser's account in, while it is asked.
+    /// The question about the link, while it is asked: whether to sign the browser's
+    /// account in, or to join in another country.
     question: Rc<RefCell<Option<adw::AlertDialog>>>,
     banner: adw::Banner,
 }
@@ -155,6 +157,101 @@ impl PendingJoin {
         }
     }
 }
+
+impl PendingJoin {
+    /// Start the waiting game on a server in one of `countries`, or ask first
+    /// when there is none (ADR-098). Play meanwhile joins any server.
+    pub(super) fn find_server(
+        &self,
+        window: &adw::Window,
+        config: &Rc<RefCell<ShellConfig>>,
+        place: u64,
+        countries: Vec<String>,
+    ) {
+        let (profile, wanted) = (config.borrow().profile.clone(), countries.clone());
+        self.find_server_with(window, config, &countries, move || {
+            let dir = profile::dir(&profile).map_err(|_| Failed::SignedOut)?;
+            server_choice::find(&dir, place, &wanted)
+        });
+    }
+
+    fn find_server_with(
+        &self,
+        window: &adw::Window,
+        config: &Rc<RefCell<ShellConfig>>,
+        countries: &[String],
+        find: impl FnOnce() -> Result<Option<String>, Failed> + Send + 'static,
+    ) {
+        let Some(request) = self.url.borrow().clone() else { return };
+        let countries = server_choice::names(countries);
+        self.banner.set_title(&format!("Looking for a server in {countries}…"));
+        let (join, window, config) = (self.clone(), window.downgrade(), config.clone());
+        let chosen = config.borrow().profile.clone();
+        glib::spawn_future_local(async move {
+            let found = gio::spawn_blocking(find).await.unwrap_or(Err(Failed::NoAnswer));
+            let Some(window) = window.upgrade().filter(|_| join.is_waiting(&request)) else { return };
+            // It was looked for as another account.
+            if config.borrow().profile != chosen {
+                join.banner.set_title(&banner_line(&request));
+                return;
+            }
+            match found {
+                Ok(Some(server)) => join.queue(format!("{request}&gameInstanceId={server}")),
+                Ok(None) => {
+                    let heading = format!("No server found in {countries}");
+                    let body = "The servers there may be full, or this game has none there now.";
+                    if !join.ask_to_join_anywhere(&window, &request, &heading, body).await {
+                        return;
+                    }
+                }
+                Err(why) => {
+                    let heading = format!("Could not look for a server in {countries}");
+                    let body = match why {
+                        Failed::Vpn => "This profile requires a VPN, and its check did not pass.",
+                        Failed::SignedOut => {
+                            "Roblox only says where its servers are to somebody signed in, and this profile has no \
+                             saved sign-in that works."
+                        }
+                        Failed::TooMany => "Roblox has had too many requests from here. Try again in a minute.",
+                        Failed::NoAnswer => "Roblox did not say where its servers are.",
+                    };
+                    if !join.ask_to_join_anywhere(&window, &request, &heading, body).await {
+                        return;
+                    }
+                }
+            }
+            let _ = window.activate_action("win.launch", None);
+        });
+    }
+
+    /// Whether to join `request` anywhere. A no drops the link, unless another
+    /// has taken its place.
+    async fn ask_to_join_anywhere(
+        &self,
+        window: &adw::Window,
+        request: &Rc<String>,
+        heading: &str,
+        body: &str,
+    ) -> bool {
+        let question = adw::AlertDialog::builder().heading(heading).body(body).build();
+        question.add_responses(&[("cancel", "Cancel"), (ANYWHERE, "Join Anywhere")]);
+        question.set_default_response(Some(ANYWHERE));
+        question.set_close_response("cancel");
+        self.question.replace(Some(question.clone()));
+        let answer = question.choose_future(Some(window)).await;
+        if !self.is_waiting(request) {
+            return false;
+        }
+        self.question.take();
+        if answer != ANYWHERE {
+            self.clear();
+        }
+        answer == ANYWHERE
+    }
+}
+
+/// The answer that joins a server in any country.
+const ANYWHERE: &str = "anywhere";
 
 /// What the banner says about a waiting link. `AdwBanner`'s title is Pango
 /// markup and this text came from a browser, so it is escaped.

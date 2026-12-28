@@ -168,6 +168,113 @@ fn avatar_3d_at(cookie: &SessionCookie, user: u64, endpoint: &str) -> Option<Vec
     response.body_mut().with_config().limit(64 * 1024).read_to_vec().ok()
 }
 
+/// Why Roblox said nothing about its servers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// The saved login is not good any more.
+    SignedOut,
+    TooMany,
+    NoAnswer,
+}
+
+/// A running server with room in it, out of Roblox's list.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Server {
+    pub(crate) id: String,
+    /// In a signed-in answer this is how far the server's site is from whoever
+    /// asks, the same number for all servers there (ADR-098).
+    #[serde(default)]
+    pub(crate) ping: Option<u64>,
+    #[serde(default)]
+    pub(crate) playing: u64,
+    #[serde(default)]
+    pub(crate) max_players: u64,
+}
+
+/// What Roblox's join API is asked, over one connection. The answers hold join
+/// tickets and the player's own address, so nothing here logs one.
+pub(crate) struct JoinApi {
+    cookie: SessionCookie,
+    agent: ureq::Agent,
+    games: String,
+    join: String,
+}
+
+impl JoinApi {
+    pub(super) fn new(cookie: SessionCookie) -> JoinApi {
+        JoinApi::at(cookie, "https://games.roblox.com", "https://gamejoin.roblox.com")
+    }
+
+    fn at(cookie: SessionCookie, games: &str, join: &str) -> JoinApi {
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(5)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build()
+            .into();
+        JoinApi { cookie, agent, games: games.into(), join: join.into() }
+    }
+
+    /// Up to a hundred of `place`'s servers, from all over the world.
+    pub(crate) fn servers(&self, place: u64) -> Result<Vec<Server>, Refused> {
+        #[derive(serde::Deserialize)]
+        struct List {
+            data: Vec<Server>,
+        }
+        let url = format!("{}/v2/games/{place}/servers/Public?limit=100&excludeFullGames=true", self.games);
+        let request = self.agent.get(url).header("User-Agent", JOIN_AGENT).header("Cookie", &self.cookie.0);
+        let mut list: List = answer(request.call())?;
+        // An id goes into the link that the client is started with.
+        let plain = |id: &str| {
+            (1..=64).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        };
+        list.data.retain(|server| plain(&server.id));
+        Ok(list.data)
+    }
+
+    /// The address of a server that can be joined now. `None` for one that is
+    /// full, closed or not for this account.
+    pub(crate) fn address(&self, place: u64, server: &str) -> Result<Option<String>, Refused> {
+        let body = serde_json::json!({
+            "placeId": place,
+            "gameId": server,
+            "gameJoinAttemptId": libadwaita::glib::uuid_string_random().as_str(),
+        });
+        let request = self
+            .agent
+            .post(format!("{}/v1/join-game-instance", self.join))
+            .header("User-Agent", JOIN_AGENT)
+            .header("Cookie", &self.cookie.0)
+            .header("Content-Type", "application/json");
+        let answer: serde_json::Value = answer(request.send(body.to_string()))?;
+        // 2 is "ready". `MachineAddress` is a private address behind these.
+        let ready = answer["status"] == 2;
+        let address = answer["joinScript"]["UdmuxEndpoints"][0]["Address"].as_str();
+        Ok(address.filter(|_| ready).map(str::to_owned))
+    }
+}
+
+/// Cordial's own name with the word that the join API wants to see: without
+/// "Roblox" in it, it refuses every server (ADR-098).
+const JOIN_AGENT: &str = concat!("Cordial/", env!("CARGO_PKG_VERSION"), " (Linux) RobloxApp");
+
+fn answer<T: serde::de::DeserializeOwned>(
+    response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<T, Refused> {
+    let mut response = response.map_err(|_| Refused::NoAnswer)?;
+    let status = response.status().as_u16();
+    let text = response.body_mut().with_config().limit(1024 * 1024).read_to_string().map_err(|_| Refused::NoAnswer)?;
+    match status {
+        200 => serde_json::from_str(&text).map_err(|_| Refused::NoAnswer),
+        401 => Err(Refused::SignedOut),
+        // "Guest users are not allowed."
+        400 if text.contains("Guest") => Err(Refused::SignedOut),
+        429 => Err(Refused::TooMany),
+        _ => Err(Refused::NoAnswer),
+    }
+}
+
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build().into()
 }

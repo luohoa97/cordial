@@ -248,7 +248,7 @@ pub fn build_preferences_window(
     let general = build_general_page(config.clone(), config_path.clone());
     add_appearance_groups(&general, config.clone(), config_path.clone());
     window.add(&general);
-    window.add(&build_roblox_page(parent, config.clone()));
+    window.add(&build_roblox_page(parent, config.clone(), &config_path));
     window.add(&crate::updater::build_update_page(config.clone(), config_path.clone()));
     // Beside Updates, because the question it answers -- which build, and can I
     // go back -- is the one somebody an update just broke arrives with.

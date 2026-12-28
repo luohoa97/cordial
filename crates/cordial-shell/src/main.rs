@@ -39,6 +39,7 @@ mod roblox_versions;
 mod root_warning;
 mod runtime_update;
 mod runtime_versions;
+mod server_choice;
 mod settings;
 mod shell_config;
 mod sleigh;

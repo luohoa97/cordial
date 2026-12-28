@@ -45,6 +45,19 @@ fn place(range: u8) -> Option<&'static str> {
     PLACES.iter().find(|(_, ranges)| ranges.contains(&range)).map(|(place, _)| *place)
 }
 
+/// The countries [`PLACES`] has servers in, by name.
+pub const COUNTRIES: &[(&str, &str)] = &[
+    ("AU", "Australia"),
+    ("BR", "Brazil"),
+    ("FR", "France"),
+    ("DE", "Germany"),
+    ("JP", "Japan"),
+    ("NL", "Netherlands"),
+    ("SG", "Singapore"),
+    ("GB", "United Kingdom"),
+    ("US", "United States"),
+];
+
 /// The two-letter code of the country `address` is in, when the table has it.
 pub fn country(address: &str) -> Option<&'static str> {
     range(address).and_then(place).map(code)
@@ -108,10 +121,13 @@ mod tests {
     }
 
     #[test]
-    fn every_listed_place_has_a_two_letter_country() {
-        for (place, _) in PLACES {
-            assert_eq!(code(place).len(), 2, "{place}");
-        }
+    fn the_countries_are_those_of_the_listed_places() {
+        let mut codes: Vec<_> = PLACES.iter().map(|(place, _)| code(place)).collect();
+        codes.sort_unstable();
+        codes.dedup();
+        let mut listed: Vec<_> = COUNTRIES.iter().map(|(code, _)| *code).collect();
+        listed.sort_unstable();
+        assert_eq!(codes, listed);
         assert_eq!(country("128.116.5.1"), Some("DE"));
         assert_eq!(country("128.116.50.1"), Some("SG"));
         assert_eq!(country("10.0.0.1"), None);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Answers the "test first" questions of issue #555 about Roblox's join API.
+"""Asks Roblox's join API what the server country setting depends on (ADR-098).
 
     tools/probe-join-countries.py PLACE_ID [--lookups N] [--user-agent UA]
 
@@ -68,7 +68,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("place", type=int)
     parser.add_argument("--lookups", type=int, default=3)
-    parser.add_argument("--user-agent", default="Roblox/WinInet")
+    parser.add_argument("--user-agent", default="Cordial/0 (Linux) RobloxApp")
     args = parser.parse_args()
 
     games = "https://games.roblox.com"
@@ -92,20 +92,17 @@ def main():
     for server in (nearest or {}).get("data", [])[:10]:
         print("   ", {k: server.get(k) for k in ("id", "ping", "playing")})
 
-    for version in ("v1", "v2"):
-        for n, server in enumerate(servers[: args.lookups], 1):
-            status, answer, headers = call(
-                f"https://gamejoin.roblox.com/{version}/join-game-instance",
-                cookie,
-                {"placeId": args.place, "gameId": server, "gameJoinAttemptId": str(uuid.uuid4())},
-                args.user_agent,
-            )
-            print(f"{version} lookup {n}: HTTP {status} {json.dumps(summary(answer))}")
-            if status == 429:
-                print("    retry-after:", headers.get("retry-after"))
-                return
-            if status != 200:
-                break
+    for n, server in enumerate(servers[: args.lookups], 1):
+        status, answer, headers = call(
+            "https://gamejoin.roblox.com/v1/join-game-instance",
+            cookie,
+            {"placeId": args.place, "gameId": server, "gameJoinAttemptId": str(uuid.uuid4())},
+            args.user_agent,
+        )
+        print(f"lookup {n}: HTTP {status} {json.dumps(summary(answer))}")
+        if status != 200:
+            print("    retry-after:", headers.get("retry-after"))
+            return
 
     print("For the exact-server question, join this with --join-url and read the join log:")
     print(f"  roblox://experiences/start?placeId={args.place}&gameInstanceId={servers[0]}")

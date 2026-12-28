@@ -247,6 +247,13 @@ pub const SETTINGS: &[Setting] = &[
         rosemary_cannot: None,
     },
     Setting {
+        key: "server_countries",
+        applies: Applies::Shell,
+        why: "the launcher picks the server before it starts the game",
+        env: None,
+        rosemary_cannot: None,
+    },
+    Setting {
         key: "game_runtime",
         applies: Applies::NextLaunch,
         why: "decides which client Play starts",

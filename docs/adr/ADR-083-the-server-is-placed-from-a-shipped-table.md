@@ -16,7 +16,7 @@ plays, and nothing said how well the last one ran.
 
 1. **A table is compiled in and nobody is asked.** Roblox (AS22697) announces
    each `128.116.x.0/24` separately and each is one site, so it is one entry per
-   range (`crates/cordial-runtime/src/server_place.rs`).
+   range (`crates/cordial-host-core/src/server_place.rs`).
 2. **The places are DB-IP City Lite's** (2026-12), CC BY 4.0, which allows
    shipping them with credit. The credit is in `NOTICE` and
    `THIRD-PARTY-NOTICES.md`. Places are named by region where that is the name

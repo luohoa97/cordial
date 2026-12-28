@@ -4,7 +4,7 @@
 //!
 //! Deliberately absent: **username and display name** (only the numeric id is logged; a name would
 //! need a request to `users.roblox.com` on the player's behalf); **a server location** (the
-//! launcher's table, `cordial_runtime::server_place`, ADR-083, is partial and goes stale, so
+//! launcher's table, `cordial_host_core::server_place`, ADR-083, is partial and goes stale, so
 //! plugins get [`SessionState::server_address`] and no guess); and **anything the engine did not
 //! say** (frame rate, memory, player list), which needs introspection ADR-001 and ADR-003 rule
 //! out.

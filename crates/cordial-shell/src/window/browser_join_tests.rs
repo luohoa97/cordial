@@ -256,3 +256,63 @@ fn disabled_routing_preserves_original_manual_launch() {
     assert_eq!(launches.get(), 0);
     shell.window.close();
 }
+
+/// What the launcher starts after a lookup that ends in `found`, and the question
+/// it asks first, answered with `answer`.
+fn started_after(
+    found: Result<Option<String>, Failed>,
+    answer: Option<&'static str>,
+) -> (Option<String>, Option<String>) {
+    let (window, join) = (adw::Window::new(), PendingJoin::new());
+    window.set_content(Some(join.banner()));
+    let config = Rc::new(RefCell::new(ShellConfig::default()));
+    let started = Rc::new(RefCell::new(None));
+    let launch = gio::SimpleAction::new("launch", None);
+    {
+        let (join, started) = (join.clone(), started.clone());
+        launch.connect_activate(move |_, _| *started.borrow_mut() = join.peek());
+    }
+    let actions = gio::SimpleActionGroup::new();
+    actions.add_action(&launch);
+    window.insert_action_group("win", Some(&actions));
+    window.present();
+
+    join.queue("roblox://experiences/start?placeId=1818".into());
+    join.find_server_with(&window, &config, &["DE".into(), "NL".into()], move || found);
+    let mut asked = None;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < until && started.borrow().is_none() {
+        glib::MainContext::default().iteration(false);
+        let question = join.question.borrow().clone();
+        if let Some(question) = question.filter(|question| asked.is_none() && question.is_mapped()) {
+            asked = question.heading().map(String::from);
+            match answer {
+                Some(answer) => question.emit_by_name::<()>("response", &[&answer]),
+                None => {
+                    question.close();
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(started.borrow().is_some() || join.peek().is_none(), "a no drops the link");
+    window.destroy();
+    let started = started.take();
+    (started, asked)
+}
+
+#[test]
+#[ignore = "requires a GTK display; run alone"]
+fn a_server_in_a_chosen_country_is_joined_and_another_country_is_asked_about() {
+    adw::init().unwrap();
+    let anywhere = Some("roblox://experiences/start?placeId=1818".to_string());
+    let (started, asked) = started_after(Ok(Some("aa-1".into())), None);
+    assert_eq!(started.as_deref(), Some("roblox://experiences/start?placeId=1818&gameInstanceId=aa-1"));
+    assert_eq!(asked, None);
+
+    let none = Some("No server found in Germany or Netherlands".to_string());
+    assert_eq!(started_after(Ok(None), Some(ANYWHERE)), (anywhere.clone(), none.clone()));
+    assert_eq!(started_after(Ok(None), None), (None, none));
+    let failed = Some("Could not look for a server in Germany or Netherlands".to_string());
+    assert_eq!(started_after(Err(Failed::SignedOut), Some(ANYWHERE)), (anywhere, failed));
+}
