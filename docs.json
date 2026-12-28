@@ -28,6 +28,7 @@
           "asset-overrides",
           "shaders",
           "mangohud",
+          "frame-generation",
           "launch-wrapper",
           "title-bar",
           "join-box",
