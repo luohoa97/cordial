@@ -386,11 +386,17 @@ fn delete_current(parent: &gtk::Window, switcher: &Switcher) {
     if !offered().contains(&name) {
         return;
     }
-    let bytes = profile::dir(&name).map(|d| profile::engine_data_bytes(&d)).unwrap_or(0);
-    let dialog = adw::AlertDialog::builder()
-        .heading(format!("Delete profile {name:?}?"))
-        .body(delete_body(&name, bytes))
-        .build();
+    let dialog =
+        adw::AlertDialog::builder().heading(format!("Delete profile {name:?}?")).body(delete_body(&name, 0)).build();
+    if let Ok(dir) = profile::dir(&name) {
+        let (dialog, name) = (dialog.clone(), name.clone());
+        // Off the GTK thread: a played profile holds tens of thousands of files.
+        gtk::glib::spawn_future_local(async move {
+            if let Ok(bytes) = gtk::gio::spawn_blocking(move || profile::engine_data_bytes(&dir)).await {
+                dialog.set_body(&delete_body(&name, bytes));
+            }
+        });
+    }
     dialog.add_response("cancel", "Cancel");
     dialog.add_response("delete", "Delete");
     dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);

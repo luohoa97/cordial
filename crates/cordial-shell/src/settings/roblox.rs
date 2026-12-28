@@ -376,29 +376,41 @@ pub(super) fn build_roblox_page(
     page
 }
 
+fn stored_subtitle(profile_name: &str, bytes: u64) -> String {
+    match bytes {
+        0 => format!("Nothing stored for the {profile_name} profile yet."),
+        _ => format!(
+            "{} for the {profile_name} profile. It is downloaded again as you use Roblox.",
+            cordial_shell::profile::human_bytes(bytes)
+        ),
+    }
+}
+
 /// Deletes the profile's engine data, unless a client has the profile open.
 fn clear_data_row(window: &gtk::Window, profile_name: &str, profile_dir: Option<&Path>) -> adw::ActionRow {
-    let bytes = profile_dir.map(cordial_shell::profile::engine_data_bytes).unwrap_or(0);
-
     let clear_row = adw::ActionRow::builder()
         .title("Clear Roblox's stored data")
         // A failed clear names the folder.
         .use_markup(false)
-        .subtitle(if bytes == 0 {
-            format!("Nothing stored for the {profile_name} profile yet.")
-        } else {
-            format!(
-                "{} for the {profile_name} profile. It is downloaded again as you use Roblox.",
-                cordial_shell::profile::human_bytes(bytes)
-            )
-        })
+        .subtitle("Counting…")
         .build();
 
     let clear = suffix_button(&clear_row, "Clear");
     clear.add_css_class("destructive-action");
     // Nothing to clear is not a reason to draw a button that cannot work, the
     // same rule the plugin gear and the remove-dialog checkbox already follow.
-    clear.set_sensitive(bytes > 0 && profile_dir.is_some());
+    clear.set_sensitive(false);
+    {
+        let (row, clear) = (clear_row.clone(), clear.clone());
+        let (name, dir) = (profile_name.to_string(), profile_dir.map(Path::to_path_buf));
+        glib::spawn_future_local(async move {
+            // Off the GTK thread: a played profile holds tens of thousands of files.
+            let count = move || dir.map_or(0, |dir| cordial_shell::profile::engine_data_bytes(&dir));
+            let bytes = gtk::gio::spawn_blocking(count).await.unwrap_or(0);
+            row.set_subtitle(&stored_subtitle(&name, bytes));
+            clear.set_sensitive(bytes > 0);
+        });
+    }
     {
         let window = window.clone();
         let name = profile_name.to_string();
@@ -434,21 +446,33 @@ You stay signed in, and your plugins and what you allowed them to do are untouch
             let clear_btn = clear_btn.clone();
             let name = name.clone();
             dialog.connect_response(None, move |_, response| {
-                if response == "clear" {
-                    match cordial_shell::profile::clear_engine_data(&name) {
-                        Ok(freed) => {
-                            row.set_subtitle(&format!(
-                                "Cleared {}. Nothing stored for the {name} profile now.",
-                                cordial_shell::profile::human_bytes(freed)
-                            ));
-                            clear_btn.set_sensitive(false);
-                        }
+                if response != "clear" {
+                    return;
+                }
+                row.set_subtitle("Clearing…");
+                clear_btn.set_sensitive(false);
+                let (row, clear_btn, name) = (row.clone(), clear_btn.clone(), name.clone());
+                // Closing the window must not end the process halfway through.
+                let hold = gtk::gio::Application::default().map(|app| app.hold());
+                glib::spawn_future_local(async move {
+                    let profile = name.clone();
+                    let cleared =
+                        gtk::gio::spawn_blocking(move || cordial_shell::profile::clear_engine_data(&profile)).await;
+                    match cleared.unwrap_or_else(|_| Err("it stopped unexpectedly".to_string())) {
+                        Ok(freed) => row.set_subtitle(&format!(
+                            "Cleared {}. Nothing stored for the {name} profile now.",
+                            cordial_shell::profile::human_bytes(freed)
+                        )),
                         // Said on the row rather than only to stderr: this is a
                         // destructive control and "did it work" is the only
                         // question the person pressing it has.
-                        Err(e) => row.set_subtitle(&format!("Could not clear it: {e}")),
+                        Err(e) => {
+                            row.set_subtitle(&format!("Could not clear it: {e}"));
+                            clear_btn.set_sensitive(true);
+                        }
                     }
-                }
+                    drop(hold);
+                });
             });
             dialog.present(Some(&window));
         });
@@ -559,5 +583,21 @@ mod tests {
             row.set_subtitle("Could not: /R&D said <no>");
             assert!(crate::shows(&row, "Could not: /R&D said <no>"), "{}", row.title());
         }
+    }
+
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn the_stored_data_is_counted_after_the_row_is_there() {
+        adw::init().unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        std::fs::create_dir(profile.path().join("data")).unwrap();
+        std::fs::write(profile.path().join("data/asset"), [0; 4200]).unwrap();
+        let row = clear_data_row(&gtk::Window::new(), "default", Some(profile.path()));
+        assert_eq!(row.subtitle().unwrap(), "Counting…");
+        let context = glib::MainContext::default();
+        while row.subtitle().unwrap() == "Counting…" {
+            context.iteration(true);
+        }
+        assert_eq!(row.subtitle().unwrap(), stored_subtitle("default", 4200));
     }
 }
