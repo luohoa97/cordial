@@ -112,8 +112,7 @@ fn session() -> String {
 
 /// The Roblox build the chosen profile runs and how Cordial came to know it,
 /// read from the store as a launch does (ADR-054). `CORDIAL_APK` is said when
-/// set, since the store then
-/// says nothing about what runs.
+/// set, since the store then says nothing about what runs.
 fn roblox() -> String {
     if let Some(apk) = crate::install::override_apk() {
         let engine = roblox_in(&crate::install::engine_cache());
