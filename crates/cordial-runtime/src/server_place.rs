@@ -45,6 +45,19 @@ fn place(range: u8) -> Option<&'static str> {
     PLACES.iter().find(|(_, ranges)| ranges.contains(&range)).map(|(place, _)| *place)
 }
 
+/// The two-letter code of the country `address` is in, when the table has it.
+pub fn country(address: &str) -> Option<&'static str> {
+    range(address).and_then(place).map(code)
+}
+
+/// Every place ends in its code, except the city state, which is named alone.
+fn code(place: &'static str) -> &'static str {
+    match place.rsplit(", ").next() {
+        Some("Singapore") | None => "SG",
+        Some(code) => code,
+    }
+}
+
 /// How long a connection to the server's site takes, by its own range or, when
 /// that does not answer, by another at the same place.
 fn distance(range: u8) -> Option<Duration> {
@@ -92,6 +105,16 @@ mod tests {
         };
         assert_eq!(quickest([Some(ms(30)), Some(ms(20)), None]), Some(ms(20)));
         assert_eq!(quickest([None, Some(ms(20)), Some(ms(20))]), None, "a silent range is asked once");
+    }
+
+    #[test]
+    fn every_listed_place_has_a_two_letter_country() {
+        for (place, _) in PLACES {
+            assert_eq!(code(place).len(), 2, "{place}");
+        }
+        assert_eq!(country("128.116.5.1"), Some("DE"));
+        assert_eq!(country("128.116.50.1"), Some("SG"));
+        assert_eq!(country("10.0.0.1"), None);
     }
 
     #[test]
