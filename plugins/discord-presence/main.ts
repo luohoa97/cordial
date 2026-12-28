@@ -49,8 +49,11 @@ let fromGame: {
 } = { filled: [] };
 
 // The user's own wording, blank for Cordial's, and the switches for the game's
-// button and Cordial's. Read once, at the handshake.
+// button and Cordial's. Read at the handshake and again before every send, so an
+// edit on the settings page shows without a relaunch.
 const templates = { details: "", state: "", small_text: "" };
+// Wording for one place, keyed by place id. A blank part keeps the line above.
+const games = new Map<number, Partial<typeof templates>>();
 let gameButton = true;
 let cordialButton = true;
 const labels = { join_label: "", page_label: "", cordial_label: "" };
@@ -65,6 +68,8 @@ function fill(template: string): string | undefined {
       ? fromGame.experience
       : name === "creator"
       ? fromGame.creator
+      : name === "elapsed"
+      ? elapsed()
       : undefined;
     if (!value) missing = true;
     return value ?? "";
@@ -72,6 +77,15 @@ function fill(template: string): string | undefined {
   const chars = [...text.trim()];
   if (missing || chars.length < 2) return undefined;
   return chars.slice(0, 128).join("");
+}
+
+// Time on the same clock as the status's own counter, as of this send.
+function elapsed(): string | undefined {
+  const start = fromGame.start ?? startedAt;
+  if (start === null) return undefined;
+  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - start) / 60));
+  const hours = Math.floor(minutes / 60);
+  return (hours ? `${hours}h ` : "") + `${minutes % 60}m`;
 }
 
 // The user's button texts, blank for Cordial's. Discord takes 32 characters, which
@@ -90,7 +104,8 @@ function line(key: keyof typeof templates) {
   const ours = fromGame[key] === undefined || fromGame.filled.includes(key);
   // A tooltip with no picture to hover over would be published for nothing.
   const usable = key !== "small_text" || !!fromGame.small_image_key;
-  const value = (ours && usable ? fill(templates[key]) : undefined) ??
+  const template = games.get(fromGame.place_id ?? -1)?.[key] || templates[key];
+  const value = (ours && usable ? fill(template) : undefined) ??
     fromGame[key];
   return value === undefined ? {} : { [key]: value };
 }
@@ -113,7 +128,26 @@ function usableClientId(value: unknown): value is string {
 
 let clientId = DEFAULT_CLIENT_ID;
 
-// Called once, from the handshake. A blank answer is the documented way to say
+// One line of the list is `place id | first line | second line | tooltip`. The
+// first line for a place wins.
+function adoptGames(lines: unknown) {
+  games.clear();
+  for (const entry of Array.isArray(lines) ? lines : []) {
+    const [id, details, state, small_text] = String(entry).split("|")
+      .map((part) => part.trim());
+    const place = /^[0-9]+$/.test(id) ? Number(id) : undefined;
+    if (place === undefined) {
+      log(`ignoring a game template that does not start with a place ID: ${JSON.stringify(entry)}`);
+    } else if (!games.has(place)) {
+      games.set(place, { details, state, small_text });
+    }
+  }
+}
+
+// What the last read said, so an unchanged page is not parsed or logged again.
+let adopted = "";
+
+// Called with the handshake's answers and every later read. A blank answer is the documented way to say
 // "use Cordial's", so it is not a complaint; anything non-blank that cannot
 // work is, because a user who typed an id and silently kept appearing as
 // Cordial would have no way to tell it had been ignored.
@@ -122,6 +156,10 @@ function adoptPreferences(preferences: Record<string, unknown> | null) {
   // Nothing to say about it: refusing the capability is a legitimate choice and
   // the default still works.
   if (preferences === null || preferences === undefined) return;
+  const read = JSON.stringify(preferences);
+  if (read === adopted) return;
+  adopted = read;
+  adoptGames(preferences["games"]);
   for (const key of ["details", "state", "small_text"] as const) {
     templates[key] = String(preferences[`${key}_template`] ?? "");
   }
@@ -130,6 +168,7 @@ function adoptPreferences(preferences: Record<string, unknown> | null) {
   }
   gameButton = preferences["game_button"] !== false;
   cordialButton = preferences["cordial_button"] !== false;
+  clientId = DEFAULT_CLIENT_ID;
   const chosen = preferences["client_id"];
   if (chosen === undefined || chosen === "") return;
   if (usableClientId(chosen)) {
@@ -269,6 +308,14 @@ async function startSession(reason: string) {
 
 async function pushPresence(reason: string) {
   if (!running || startedAt === null) return;
+  // Only when the handshake carried answers: without `settings.read` every ask
+  // would be a refusal for the user's denial list.
+  if (adopted) {
+    const read = await call("preferences.get");
+    if (read.status === "ok") adoptPreferences(read.result);
+    // Shutdown may have arrived while waiting, and must not be followed by a send.
+    if (!running) return;
+  }
   // **No `details` and no `state`, deliberately.**
   //
   // These used to be "Using Cordial" and "Starting up"/"In session", and it
