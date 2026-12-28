@@ -67,7 +67,10 @@ async fn ask(parent: &adw::ComboRow, current: Option<&str>) -> Option<String> {
     let most: f64 = MOST.parse().unwrap_or_default();
     let spin = gtk::SpinButton::with_range(10.0, most, 1.0);
     spin.set_value(current.and_then(|c| c.parse().ok()).unwrap_or(240.0));
-    spin.set_activates_default(true);
+    // The spin button's own switch for this needs a newer GTK than the oldest Cordial builds with.
+    if let Some(text) = spin.delegate().and_downcast::<gtk::Text>() {
+        text.set_activates_default(true);
+    }
     spin.update_property(&[gtk::accessible::Property::Label("Frames a second")]);
     let dialog = adw::AlertDialog::builder()
         .heading("Custom frame rate")
