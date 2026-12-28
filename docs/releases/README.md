@@ -6,6 +6,11 @@ See any recent one for the shape; `AGENTS.md` has the rules that govern the
 prose, including the one that matters most: **release notes say what is
 broken**, about a third of the way down.
 
+Wrap the notes like any other file here. GitHub shows every newline in a release
+body as a line break, so `attach-to-release.yml` joins the lines with
+`.github/scripts/unwrap_notes.py` when it creates the page. If you create or edit
+a release page by hand, run the notes through that script first.
+
 This page is the other half — the mechanical part, which until v0.15.1 was
 written down nowhere.
 
