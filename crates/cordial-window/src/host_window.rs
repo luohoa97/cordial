@@ -681,7 +681,7 @@ impl HostWindow {
             let toolbar_for_fs = host.toolbar.clone();
             let choice = host.title_bar.clone();
             host.window.connect_fullscreened_notify(move |w| {
-                toolbar_for_fs.set_reveal_top_bars(reveals_own_bar(server_side, choice.get(), w.is_fullscreen()));
+                reveal_at_once(&toolbar_for_fs, reveals_own_bar(server_side, choice.get(), w.is_fullscreen()));
                 // GSK can judge a fullscreen-transition frame undamaged and skip
                 // the commit, leaving the bar missing. Redraw from idle.
                 let w = w.clone();
@@ -1738,7 +1738,7 @@ impl HostWindow {
     /// asked to see is not revealed under a fullscreen game.
     pub fn set_title_bar(&self, choice: crate::title_bar::TitleBar) {
         self.title_bar.set(choice);
-        self.toolbar.set_reveal_top_bars(reveals_own_bar(self.server_side, choice, self.window.is_fullscreen()));
+        reveal_at_once(&self.toolbar, reveals_own_bar(self.server_side, choice, self.window.is_fullscreen()));
         // Not gated on fullscreen: the compositor drops its own bar there.
         self.window.set_decorated(!self.server_side || choice.revealed(false));
         self.compact_css.load_from_string(if choice == crate::title_bar::TitleBar::Compact {
@@ -1905,6 +1905,17 @@ fn compositor_offers(global: &str) -> bool {
     gtk::gdk::Display::default()
         .and_then(|d| d.downcast::<gdk4_wayland::WaylandDisplay>().ok())
         .is_some_and(|d| d.query_registry(global))
+}
+
+/// Show or hide the header bar without sliding it. The canvas gets the bar's room,
+/// so every step of a slide is a resize the engine rebuilds its frame buffers for:
+/// about 26 of them for each change at 180 Hz.
+fn reveal_at_once(toolbar: &adw::ToolbarView, reveal: bool) {
+    let settings = toolbar.settings();
+    settings.set_gtk_enable_animations(false);
+    toolbar.set_reveal_top_bars(reveal);
+    // Back to the desktop's own choice.
+    settings.reset_property("gtk-enable-animations");
 }
 
 /// Whether Cordial's own header bar shows. Never when the compositor draws one.
