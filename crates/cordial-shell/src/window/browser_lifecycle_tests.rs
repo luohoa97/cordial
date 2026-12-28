@@ -4,30 +4,65 @@ use std::os::unix::fs::PermissionsExt;
 
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Draw every visible window before a test that opened one returns. GTK
-/// rasterises icons on unjoined worker threads, and exiting under one segfaults
-/// after "ok" (#205). Not `gtk::test_widget_wait_for_draw`, which never returns
-/// for a window that closes meanwhile (#542).
+/// Draw every visible window and hide it, before a test that opened one returns.
+/// GTK rasterises icons on unjoined worker threads, and exiting under one
+/// segfaults after "ok" (#205). Hidden, because Weston sends no frames to a
+/// covered window and "Set up Roblox" can open under its larger parent: waiting
+/// for it there, as `gtk::test_widget_wait_for_draw` does, never ended (#542).
 pub(super) fn draw_windows() {
     let context = glib::MainContext::default();
     // Or the last wait below could sleep past its limit.
     let wake = glib::timeout_add_local(Duration::from_millis(100), || glib::ControlFlow::Continue);
-    for window in gtk::Window::list_toplevels() {
-        let drawn = Rc::new(Cell::new(false));
-        window.add_tick_callback({
-            let drawn = drawn.clone();
-            move |_, _| {
-                drawn.set(true);
-                glib::ControlFlow::Break
+    let limit = std::time::Instant::now() + Duration::from_secs(20);
+    let mut waiting: Vec<_> = gtk::Window::list_toplevels()
+        .into_iter()
+        .map(|window| {
+            let drawn = Rc::new(Cell::new(false));
+            window.add_tick_callback({
+                let drawn = drawn.clone();
+                move |_, _| {
+                    drawn.set(true);
+                    glib::ControlFlow::Break
+                }
+            });
+            (window, drawn)
+        })
+        .collect();
+    loop {
+        waiting.retain(|(window, drawn)| {
+            if drawn.get() {
+                window.set_visible(false);
             }
+            window.is_visible()
         });
-        let limit = std::time::Instant::now() + Duration::from_secs(20);
-        while window.is_visible() && !drawn.get() {
-            assert!(std::time::Instant::now() < limit, "{window:?} was not drawn in 20 s");
-            context.iteration(true);
+        if waiting.is_empty() {
+            break;
         }
+        assert!(std::time::Instant::now() < limit, "not drawn in 20 s: {waiting:?}");
+        context.iteration(true);
     }
     wake.remove();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run alone"]
+fn a_window_under_another_is_drawn_too() {
+    // Given a moving window that another one covers, so that its next frame never comes.
+    adw::init().unwrap();
+    let wait = |ms| glib::MainContext::default().block_on(glib::timeout_future(Duration::from_millis(ms)));
+    let covered = gtk::Window::new();
+    covered.add_tick_callback(|window, _| {
+        window.queue_draw();
+        glib::ControlFlow::Continue
+    });
+    covered.present();
+    wait(500);
+    let cover = gtk::Window::new();
+    cover.fullscreen();
+    cover.present();
+    wait(500);
+    // When the windows are drawn, then that ends.
+    draw_windows();
 }
 
 #[test]
