@@ -77,6 +77,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.37.6" date="2026-12-28">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.6</url>
+      <description>
+        <p>
+          Recommended for everyone: the signature on Roblox downloads is checked more strictly. Keyboard and mouse no longer wait while Cordial saves your sign-in, the frame rate can go up to 480, and the Settings button in the update window works. Roblox's "press and hold" check may still not let you through.
+        </p>
+      </description>
+    </release>
     <release version="0.37.5" date="2026-12-27">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.5</url>
       <description>
