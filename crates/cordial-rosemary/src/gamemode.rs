@@ -1,7 +1,7 @@
 //! Feral GameMode for Cordial (rosemary), requested through `gdbus` because this
 //! crate links no D-Bus and has no unsafe code (ADR-036). A refusal is reported,
-//! not fatal. The `rosemary run` process is registered; that gamemoded's tuning
-//! reaches its children is **INFERRED**.
+//! not fatal. The `rosemary run` process is registered, which is the game itself;
+//! what it starts later inherits the CPU limit.
 
 use std::process::Command;
 
@@ -11,8 +11,8 @@ pub fn enabled(env: Option<&str>) -> bool {
 }
 
 /// The `gdbus` arguments for `RegisterGame` or `UnregisterGame` of `pid`. In a
-/// Flatpak the pid is the sandbox's, which the host's gamemoded refuses, so the
-/// request goes through the portal, which translates it.
+/// Flatpak the pid is the sandbox's, which to gamemoded names some other process
+/// on the host, so the request goes through the portal, which translates it.
 pub fn arguments(register: bool, pid: u32, sandboxed: bool) -> Vec<String> {
     let method = if register { "RegisterGame" } else { "UnregisterGame" };
     let (dest, object, interface) = if sandboxed {
@@ -36,37 +36,22 @@ pub fn accepted(stdout: &str) -> bool {
     stdout.trim() == "(0,)"
 }
 
-/// How a request reached gamemoded, so the unregister goes the same way and the
-/// log says which one worked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Route {
-    Portal,
-    Direct,
-}
-
-impl Route {
-    pub fn label(self) -> &'static str {
-        match self {
-            Route::Portal => "the desktop portal",
-            Route::Direct => "gamemoded directly",
-        }
-    }
-}
-
-/// The routes to try for a register, in order. A sandbox falls back from the
-/// portal, which can fail on its own terms, to a direct call, which works when
-/// the pid is the one the host sees.
-pub fn routes(sandboxed: bool) -> Vec<Route> {
+/// How this process reaches gamemoded, for the log.
+fn route(sandboxed: bool) -> &'static str {
     if sandboxed {
-        vec![Route::Portal, Route::Direct]
+        "the desktop portal"
     } else {
-        vec![Route::Direct]
+        "gamemoded directly"
     }
 }
 
-fn call(route: Route, register: bool, pid: u32) -> Result<(), String> {
+fn sandboxed() -> bool {
+    std::path::Path::new("/.flatpak-info").exists()
+}
+
+fn call(register: bool, pid: u32) -> Result<(), String> {
     let out = Command::new("gdbus")
-        .args(arguments(register, pid, route == Route::Portal))
+        .args(arguments(register, pid, sandboxed()))
         .output()
         .map_err(|e| format!("gdbus did not run: {e}"))?;
     if !out.status.success() {
@@ -76,22 +61,17 @@ fn call(route: Route, register: bool, pid: u32) -> Result<(), String> {
     accepted(&text).then_some(()).ok_or_else(|| format!("gamemoded answered {}", text.trim()))
 }
 
-/// Register `pid`, trying each route. `Ok` names the one that worked; `Err`
-/// lists what each said.
-pub fn register(pid: u32) -> Result<Route, String> {
-    let mut why = Vec::new();
-    for route in routes(std::path::Path::new("/.flatpak-info").exists()) {
-        match call(route, true, pid) {
-            Ok(()) => return Ok(route),
-            Err(e) => why.push(format!("{}: {e}", route.label())),
-        }
-    }
-    Err(why.join("; "))
+/// Register `pid`. `Ok` and `Err` both name the route. A refused portal is not
+/// retried directly: gamemoded accepts the sandbox's pid and tunes whatever
+/// process has that number on the host (ADR-071).
+pub fn register(pid: u32) -> Result<&'static str, String> {
+    let route = route(sandboxed());
+    call(true, pid).map(|()| route).map_err(|e| format!("{route}: {e}"))
 }
 
-/// Give the registration back through the route that took it.
-pub fn unregister(route: Route, pid: u32) {
-    let _ = call(route, false, pid);
+/// Give the registration back.
+pub fn unregister(pid: u32) {
+    let _ = call(false, pid);
 }
 
 #[cfg(test)]
@@ -114,14 +94,9 @@ mod tests {
     }
 
     #[test]
-    fn a_sandbox_tries_the_portal_then_gamemoded_and_a_host_only_gamemoded() {
-        assert_eq!(routes(true), vec![Route::Portal, Route::Direct]);
-        assert_eq!(routes(false), vec![Route::Direct]);
-    }
-
-    #[test]
-    fn a_sandbox_goes_through_the_portal_which_maps_the_pid() {
+    fn a_sandbox_only_ever_asks_the_portal_which_maps_the_pid() {
         let a = arguments(true, 7, true);
+        assert!(!a.iter().any(|x| x.contains("feralinteractive")));
         assert!(a.contains(&"--dest=org.freedesktop.portal.Desktop".to_string()));
         assert!(a.contains(&"org.freedesktop.portal.GameMode.RegisterGame".to_string()));
     }

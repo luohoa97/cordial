@@ -108,16 +108,16 @@ fn main() {
     let gamemode = if cordial_rosemary::gamemode::enabled(std::env::var("CORDIAL_GAMEMODE").ok().as_deref()) {
         match cordial_rosemary::gamemode::register(child.id()) {
             Ok(route) => {
-                tracing::info!(target: "gamemode", "registered pid {} through {}", child.id(), route.label());
-                Some(route)
+                tracing::info!(target: "gamemode", "registered pid {} through {}", child.id(), route);
+                true
             }
             Err(why) => {
                 tracing::info!(target: "gamemode", "not registered: {why}");
-                None
+                false
             }
         }
     } else {
-        None
+        false
     };
 
     let server = Arc::new(server);
@@ -167,8 +167,8 @@ fn main() {
     };
     // The client's window closing ends `rosemary run`, but its server keeps
     // running and holds the profile lock; end it too.
-    if let Some(route) = gamemode {
-        cordial_rosemary::gamemode::unregister(route, child.id());
+    if gamemode {
+        cordial_rosemary::gamemode::unregister(child.id());
     }
     sweep(&prefix);
     // Swept first, since the server holds the same pipes and the pumps would wait
