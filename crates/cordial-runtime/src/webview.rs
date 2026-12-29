@@ -435,7 +435,7 @@ fn synthetic_open_window_request(url: String) -> OpenWindowRequest {
     // ways (#83).
     let screen = cordial_linker_sys::game_activity::last_app_ready();
     let native_bridge = std::env::var_os("CORDIAL_WEBVIEW_TEST_NATIVE").is_some_and(|v| v != "0")
-        || screen_needs_native_bridge(screen.as_deref());
+        || needs_native_bridge(screen.as_deref(), &url);
     tracing::info!(
         target: "webview",
         "synthetic openWindow: engine screen {}, native bridge {native_bridge}",
@@ -462,10 +462,16 @@ fn synthetic_open_window_request(url: String) -> OpenWindowRequest {
 /// so it says what the window is for without guessing from the address (#83).
 pub const CHALLENGE_SCREEN: &str = "ChallengeHybridWebView";
 
-/// Whether a window the engine opens while `screen` is up must run with the
+/// Whether a window the engine opens on `url` while `screen` is up must run with the
 /// native bridge.
-pub fn screen_needs_native_bridge(screen: Option<&str>) -> bool {
+///
+/// The screen alone misses a check that is not part of a sign-in: one that Roblox
+/// asks for when joining a game opens under `RootSwitchNavigator`, the signed-in
+/// app's own screen, and only its address says what it is (ADR-063).
+pub fn needs_native_bridge(screen: Option<&str>, url: &str) -> bool {
     screen == Some(CHALLENGE_SCREEN)
+        || (cordial_window::webview_policy::evaluate(url).privileged_bridge_allowed
+            && cordial_window::webview_policy::loggable_path(url).starts_with("/challenge/"))
 }
 
 /// The User-Agent that makes roblox.com run its hybrid layer natively.
@@ -730,7 +736,7 @@ extern "C" fn on_open_window(json: *const c_char) {
             CAPTCHA_OPEN.store(false, Ordering::Release);
             let mut request = request;
             let screen = cordial_linker_sys::game_activity::last_app_ready();
-            request.native_bridge = screen_needs_native_bridge(screen.as_deref());
+            request.native_bridge = needs_native_bridge(screen.as_deref(), &request.url);
             let verdict = cordial_window::webview_policy::evaluate(&request.url);
             tracing::info!(
                 target: "webview",
@@ -1606,16 +1612,26 @@ mod tests {
     const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) \
         Version/60.5 Safari/605.1.15";
 
-    /// The window the engine opens for a sign-in challenge is the one that must
-    /// reach the app, and nothing else is changed by it: Join works under the
-    /// desktop identity (#40) and is not to be put at risk by a fix for sign-in.
+    /// Only a check must reach the app, whichever screen it opens under. Join works
+    /// under the desktop identity (#40), so nothing else is changed.
     #[test]
-    fn only_the_challenge_screen_asks_for_the_native_bridge() {
-        assert!(screen_needs_native_bridge(Some("ChallengeHybridWebView")));
-        for other in ["Login", "Home", "Landing", "Startup", "", "challengehybridwebview"] {
-            assert!(!screen_needs_native_bridge(Some(other)), "{other:?}");
+    fn only_a_check_asks_for_the_native_bridge() {
+        let check = "https://www.roblox.com/challenge/cdn/hybrid?challengeId=x";
+        let game = "https://www.roblox.com/games/1/x?next=/challenge/cdn/hybrid";
+        assert!(needs_native_bridge(Some("ChallengeHybridWebView"), game), "the screen says so");
+        assert!(needs_native_bridge(Some("RootSwitchNavigator"), check), "asked for by a join");
+        assert!(needs_native_bridge(None, check), "no screen reported yet");
+        for other in ["Login", "Home", "Landing", "Startup", "RootSwitchNavigator", "", "challengehybridwebview"] {
+            assert!(!needs_native_bridge(Some(other), game), "{other:?}");
         }
-        assert!(!screen_needs_native_bridge(None), "no screen reported yet");
+        for url in [
+            "https://example.com/challenge/cdn/hybrid",
+            "http://www.roblox.com/challenge/cdn/hybrid",
+            "https://www.roblox.com/challenges",
+            "https://www.roblox.com/my/account",
+        ] {
+            assert!(!needs_native_bridge(Some("RootSwitchNavigator"), url), "{url}");
+        }
     }
 
     /// Measured on 2026-10-16 against roblox.com: this string and mocktail's
