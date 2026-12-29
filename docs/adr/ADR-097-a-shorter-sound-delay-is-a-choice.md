@@ -12,12 +12,27 @@ passes the choice as `CORDIAL_AUDIO_LATENCY`, in frames, and nothing for Normal.
 | Position | PipeWire playback streams | PulseAudio `minreq` |
 |---|---|---|
 | Normal (default) | no `node.latency` | 1024 frames |
-| Low | `512/48000` | 512 |
-| Lowest | `256/48000` | 256 |
+| Low | `512/44100` | 512 |
+| Lowest | `256/44100` | 256 |
 
 It is a request. PipeWire runs a device at the shortest block any stream on it asks for,
 within the user's `clock.min-quantum` and `clock.max-quantum`, and `PIPEWIRE_LATENCY`
 replaces it. Cordial never forces a quantum. The microphone, ALSA and OSS are unchanged.
+
+The fraction is over 44100 because PipeWire converts it to the graph's rate and rounds
+down to a power of two. Null sink, private PipeWire 1.6.12, `clock.force-rate`:
+
+| Graph | Low, over 48000 | Low, over 44100 | Lowest, over 48000 | Lowest, over 44100 |
+|---|---|---|---|---|
+| 44100 | 256 | 512 | 128 | 256 |
+| 48000 | 512 | 512 | 256 | 256 |
+| 88200 | 512 | 1024 | 256 | 512 |
+| 96000 | 1024 | 1024 | 512 | 512 |
+
+Normal runs at 512 on a 44100 Hz graph, so Low changes nothing there.
+
+`pipewire-pulse` makes its own fraction, so the PulseAudio backend still ran at 128 on a
+44100 Hz graph for both positions.
 
 ## What it gains
 

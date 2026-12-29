@@ -194,7 +194,9 @@ struct LiveStream {
 /// environment replaces this (ADR-097).
 void request_latency(pw_properties* props) {
     if (const uint32_t frames = output_latency_frames()) {
-        g_lib.properties_setf(props, PW_KEY_NODE_LATENCY, "%u/48000", frames);
+        // Against 44100, the lowest usual rate: PipeWire rounds the block down to a power
+        // of two, which made 512/48000 only 256 frames on a 44100 Hz graph.
+        g_lib.properties_setf(props, PW_KEY_NODE_LATENCY, "%u/44100", frames);
     }
 }
 

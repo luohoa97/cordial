@@ -61,7 +61,7 @@ struct DeviceInfo {
 /// "no devices" rather than a plausible substitute.
 std::vector<DeviceInfo> enumerate_devices();
 
-/// The block a playback stream should ask its server for, in frames at 48 kHz:
+/// The block a playback stream should ask its server for, in frames:
 /// `CORDIAL_AUDIO_LATENCY`, which the launcher sets from its Sound delay row.
 /// Zero, ask for nothing, where that is absent or not a number of frames
 /// (ADR-097).
