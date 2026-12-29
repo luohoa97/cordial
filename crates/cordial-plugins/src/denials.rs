@@ -58,7 +58,7 @@ fn save(path: &Path, record: &BTreeMap<String, BTreeSet<Capability>>) -> std::io
 
 /// Held while the record is read, changed and written, on the folder it is in: plugins are refused
 /// on threads of their own, and Settings clears in another process.
-fn lock(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn lock(path: &Path) -> std::io::Result<std::fs::File> {
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let dir = std::fs::File::open(dir)?;

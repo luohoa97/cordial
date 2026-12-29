@@ -861,6 +861,9 @@ impl Readback {
             signal_semaphores: std::ptr::null(),
         };
         if (f.queue_submit)(queue, 1, &submit, self.fence) != VK_SUCCESS {
+            // Reset above and now never signalled, so the next write makes its own.
+            (f.destroy_fence)(device, self.fence, std::ptr::null());
+            self.fence = 0;
             return Err("vkQueueSubmit failed".into());
         }
         Ok(true)
