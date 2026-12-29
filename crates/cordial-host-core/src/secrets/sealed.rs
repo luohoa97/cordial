@@ -286,7 +286,11 @@ pub(super) fn without_key(why: &str, request: Ask, keyring: &dyn Fn(Ask) -> Answ
     }
     let closed = || Err(format!("this profile's encrypted file cannot be opened: {why}"));
     match request {
-        Ask::Read(_) => keyring(request)?.map_or_else(closed, |body| Ok(Some(body))),
+        // A signed-out jar says nothing: a launch without the key saves one there.
+        Ask::Read(attrs) => match keyring(Ask::Read(attrs.clone()))? {
+            Some(body) if !signed_out_jar(&known(attrs), &body) => Ok(Some(body)),
+            _ => closed(),
+        },
         Ask::Remove(_) => keyring(request).and_then(|_| closed()),
         Ask::List(_) => closed(),
         Ask::Usable | Ask::Move(_) | Ask::Write { .. } => keyring(request),

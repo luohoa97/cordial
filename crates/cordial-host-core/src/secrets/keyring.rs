@@ -350,9 +350,12 @@ impl Keyring {
 
     fn remove(&self, attrs: &HashMap<String, String>) -> Result<(), String> {
         for item in self.search(attrs)? {
-            let _prompt: OwnedObjectPath =
+            let prompt: OwnedObjectPath =
                 cordial_bus::call(&self.conn, SERVICE, item.as_str(), IFACE_ITEM, "Delete", &())
                     .map_err(|e| format!("a stored session could not be removed ({e})"))?;
+            if prompt.as_str() != "/" {
+                return Err("removing a stored session would have needed a prompt".to_string());
+            }
         }
         Ok(())
     }
