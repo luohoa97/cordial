@@ -228,15 +228,6 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
                     linked.store(true, std::sync::atomic::Ordering::SeqCst);
                     let est = l.established();
                     tracing::info!(target: "session", "linked to {} {} over {}", est.runtime.id, est.runtime.version, est.protocol);
-                    // What was said before this connection existed arrives as
-                    // the snapshot, not as events.
-                    let snap = l.snapshot();
-                    if let Some(v) = snap.engine_version {
-                        if let Some(server) = &server {
-                            server.publish_engine_version(v.version.clone());
-                        }
-                        host::publish_core(core::ENGINE_VERSION, json!({ "version": v.version }));
-                    }
                     if est.caps.is_empty() {
                         tracing::info!(target: "session", "the runtime offers no capabilities");
                     }
