@@ -692,7 +692,8 @@ pub fn tick() {
 }
 
 /// The `Game.launch` payload a `roblox://experiences/start` link stands for, with
-/// server keys under `StartGameParams`' names (deep-links.md §5). A key with no
+/// server keys under the engine's own names (deep-links.md §5). An unknown one makes
+/// the engine ignore the whole message, `gameId` included. A key with no
 /// such field refuses the payload, since joining the wrong server is worse than
 /// not joining. Any other path is refused too, and published as
 /// `Linking.detectURL` instead.
@@ -718,7 +719,7 @@ fn game_launch_payload(url: &str) -> Result<String, String> {
             "joinattemptid" => "joinAttemptId",
             "joinattemptorigin" => "joinAttemptOrigin",
             "launchdata" => "launchData",
-            "gameinstanceid" => "gameId",
+            "gameinstanceid" => "gameInstanceId",
             _ => return Err(format!("the link carries {key}, which Game.launch has no field for")),
         };
         fields.push((name, value));
@@ -1129,7 +1130,7 @@ mod tests {
         )
         .unwrap();
         let v: serde_json::Value = serde_json::from_str(&p).unwrap();
-        assert_eq!(v["gameId"], "abc-123");
+        assert_eq!(v["gameInstanceId"], "abc-123");
         assert_eq!(v["accessCode"], "xyz");
         assert_eq!(v["joinAttemptId"], "j1", "a carried attempt id is not replaced");
     }
