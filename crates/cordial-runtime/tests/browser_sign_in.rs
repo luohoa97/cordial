@@ -2,13 +2,16 @@
 //! the client, which shares no code for the two formats. This reads what the one
 //! wrote with the other's own reader.
 
+#![allow(unsafe_code)] // Tests set the environment, see ADR-036.
+
 use cordial_host_core::secrets::{sign_in, signed_out, Login, Store};
 use cordial_runtime::{cookies, identity, webview};
 
 /// One test, because the client settles on a store once for the whole process.
 #[test]
 fn the_client_reads_back_the_login_the_launcher_kept() {
-    std::env::set_var("CORDIAL_SECRET_STORE", "file");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("CORDIAL_SECRET_STORE", "file") };
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("browser-sign-in");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

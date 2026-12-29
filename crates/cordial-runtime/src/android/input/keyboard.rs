@@ -422,7 +422,7 @@ mod tests {
         // Deliberately not a list of scripts, which would pass while an unlisted
         // one stayed broken: whatever the library can name, this function must
         // return.
-        extern "C" {
+        unsafe extern "C" {
             fn dlopen(filename: *const std::ffi::c_char, flag: std::ffi::c_int) -> *mut std::ffi::c_void;
             fn dlsym(handle: *mut std::ffi::c_void, symbol: *const std::ffi::c_char) -> *mut std::ffi::c_void;
         }

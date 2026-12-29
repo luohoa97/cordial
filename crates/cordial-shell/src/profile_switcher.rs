@@ -538,7 +538,8 @@ mod tests {
         let p = std::env::temp_dir().join(format!("cordial-switcher-test-{tag}"));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
-        std::env::set_var("CORDIAL_PROFILE_ROOT", &p);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("CORDIAL_PROFILE_ROOT", &p) };
         (p, guard)
     }
 

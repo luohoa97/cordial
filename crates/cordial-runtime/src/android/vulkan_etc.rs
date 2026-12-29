@@ -2160,7 +2160,7 @@ extern "C" fn free_command_buffers(device: *mut c_void, pool: u64, count: u32, c
 
 fn cmds_of_pool(pool: u64, forget: bool) -> Vec<usize> {
     let mut cmd_pool = state().cmd_pool.lock().unwrap_or_else(|e| e.into_inner());
-    let list: Vec<usize> = cmd_pool.iter().filter(|(_, &p)| p == pool).map(|(&c, _)| c).collect();
+    let list: Vec<usize> = cmd_pool.iter().filter(|&(_, &p)| p == pool).map(|(&c, _)| c).collect();
     if forget {
         for c in &list {
             cmd_pool.remove(c);

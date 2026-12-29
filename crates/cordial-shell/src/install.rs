@@ -471,20 +471,26 @@ mod tests {
     #[test]
     fn sober_and_a_saved_apk_are_not_launch_sources() {
         let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var(APK_OVERRIDE);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var(APK_OVERRIDE) };
         let dir = scratch("not-sources");
         let (data, home) = (dir.join("data"), dir.join("home"));
         let sober = sober_apk_under(&home);
         std::fs::create_dir_all(sober.parent().unwrap()).unwrap();
         std::fs::write(&sober, b"sober's base.apk").unwrap();
         let previous = (std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"));
-        std::env::set_var("XDG_DATA_HOME", &data);
-        std::env::set_var("HOME", &home);
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("XDG_DATA_HOME", &data);
+            std::env::set_var("HOME", &home);
+        }
         let outcome = resolve(&data.join("cordial/profiles/default"));
         for (k, v) in [("XDG_DATA_HOME", previous.0), ("HOME", previous.1)] {
             match v {
-                Some(v) => std::env::set_var(k, v),
-                None => std::env::remove_var(k),
+                // SAFETY: test only, see ADR-036.
+                Some(v) => unsafe { std::env::set_var(k, v) },
+                // SAFETY: test only, see ADR-036.
+                None => unsafe { std::env::remove_var(k) },
             }
         }
         assert!(matches!(outcome, Err(NotFound::NoBuild)), "{outcome:?}");
@@ -494,12 +500,15 @@ mod tests {
     #[test]
     fn only_the_environment_override_turns_updates_off() {
         let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var(APK_OVERRIDE);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var(APK_OVERRIDE) };
         assert!(updates_blocked().is_none());
-        std::env::set_var(APK_OVERRIDE, "/from/env/base.apk");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var(APK_OVERRIDE, "/from/env/base.apk") };
         let why = updates_blocked();
         let installed = installed_version();
-        std::env::remove_var(APK_OVERRIDE);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var(APK_OVERRIDE) };
         assert!(why.unwrap().contains("CORDIAL_APK"));
         assert_eq!(installed, None, "the store says nothing about what an override runs");
     }
@@ -567,10 +576,12 @@ mod tests {
         // Without the `is_current` call in `locate_verified` the second
         // assertion fails.
         let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var(APK_OVERRIDE);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var(APK_OVERRIDE) };
         let dir = scratch("restamp");
         let previous = std::env::var_os("XDG_CACHE_HOME");
-        std::env::set_var("XDG_CACHE_HOME", dir.join("cache"));
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("XDG_CACHE_HOME", dir.join("cache")) };
 
         let apk = dir.join("base.apk");
         std::fs::write(&apk, apk_holding(b"the old engine")).unwrap();
@@ -582,8 +593,10 @@ mod tests {
         let got = std::fs::read(second.lib_dir.join(LIBRARY)).unwrap();
 
         match previous {
-            Some(v) => std::env::set_var("XDG_CACHE_HOME", v),
-            None => std::env::remove_var("XDG_CACHE_HOME"),
+            // SAFETY: test only, see ADR-036.
+            Some(v) => unsafe { std::env::set_var("XDG_CACHE_HOME", v) },
+            // SAFETY: test only, see ADR-036.
+            None => unsafe { std::env::remove_var("XDG_CACHE_HOME") },
         }
         assert_eq!(got, b"the new engine, which is longer", "the cache must follow the APK it was extracted from");
     }
@@ -593,10 +606,12 @@ mod tests {
         // The control for the test above. Re-extracting every launch would be
         // 115 MB of pointless work.
         let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var(APK_OVERRIDE);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var(APK_OVERRIDE) };
         let dir = scratch("unchanged");
         let previous = std::env::var_os("XDG_CACHE_HOME");
-        std::env::set_var("XDG_CACHE_HOME", dir.join("cache"));
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("XDG_CACHE_HOME", dir.join("cache")) };
 
         let apk = dir.join("base.apk");
         std::fs::write(&apk, apk_holding(b"the engine")).unwrap();
@@ -608,8 +623,10 @@ mod tests {
         let got = std::fs::read(again.lib_dir.join(LIBRARY)).unwrap();
 
         match previous {
-            Some(v) => std::env::set_var("XDG_CACHE_HOME", v),
-            None => std::env::remove_var("XDG_CACHE_HOME"),
+            // SAFETY: test only, see ADR-036.
+            Some(v) => unsafe { std::env::set_var("XDG_CACHE_HOME", v) },
+            // SAFETY: test only, see ADR-036.
+            None => unsafe { std::env::remove_var("XDG_CACHE_HOME") },
         }
         assert_eq!(got, b"left alone", "an unchanged APK must not re-extract");
     }
@@ -620,12 +637,16 @@ mod tests {
     #[test]
     fn the_override_extracts_beside_the_store_and_files_nothing() {
         let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var(APK_OVERRIDE);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var(APK_OVERRIDE) };
         let dir = scratch("override-unfiled");
         let (cache, data) = (dir.join("cache"), dir.join("data"));
         let previous = (std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("XDG_DATA_HOME"));
-        std::env::set_var("XDG_CACHE_HOME", &cache);
-        std::env::set_var("XDG_DATA_HOME", &data);
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("XDG_CACHE_HOME", &cache);
+            std::env::set_var("XDG_DATA_HOME", &data);
+        }
 
         let root = store::root();
         let entry = kept(&root, "2.738.0.1397", true, true);
@@ -640,8 +661,10 @@ mod tests {
         let slot_is_link = std::fs::symlink_metadata(engine_cache()).unwrap().file_type().is_symlink();
         for (k, v) in [("XDG_CACHE_HOME", previous.0), ("XDG_DATA_HOME", previous.1)] {
             match v {
-                Some(v) => std::env::set_var(k, v),
-                None => std::env::remove_var(k),
+                // SAFETY: test only, see ADR-036.
+                Some(v) => unsafe { std::env::set_var(k, v) },
+                // SAFETY: test only, see ADR-036.
+                None => unsafe { std::env::remove_var(k) },
             }
         }
         assert_eq!(std::fs::read(build.lib_dir.join(LIBRARY)).unwrap(), b"an engine for this run only");
@@ -664,18 +687,22 @@ mod tests {
     #[test]
     fn an_unsigned_override_is_refused_by_the_real_entry_point() {
         let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var(APK_OVERRIDE);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var(APK_OVERRIDE) };
         let dir = scratch("unsigned");
         let previous = std::env::var_os("XDG_CACHE_HOME");
-        std::env::set_var("XDG_CACHE_HOME", dir.join("cache"));
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("XDG_CACHE_HOME", dir.join("cache")) };
 
         let apk = dir.join("base.apk");
         std::fs::write(&apk, apk_holding(b"an engine nobody signed")).unwrap();
         let refused = locate_override(&apk);
 
         match previous {
-            Some(v) => std::env::set_var("XDG_CACHE_HOME", v),
-            None => std::env::remove_var("XDG_CACHE_HOME"),
+            // SAFETY: test only, see ADR-036.
+            Some(v) => unsafe { std::env::set_var("XDG_CACHE_HOME", v) },
+            // SAFETY: test only, see ADR-036.
+            None => unsafe { std::env::remove_var("XDG_CACHE_HOME") },
         }
         match refused {
             Err(NotFound::Unusable(msg)) => assert!(msg.contains("no APK signing block"), "{msg}"),

@@ -807,8 +807,11 @@ pub(crate) mod tests {
         let root = std::env::temp_dir().join(format!("cordial-flags-test-{tag}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        std::env::remove_var("CORDIAL_FLAGS");
-        std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::remove_var("CORDIAL_FLAGS");
+            std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
+        }
         (root, guard)
     }
 
@@ -870,7 +873,8 @@ pub(crate) mod tests {
         let root = std::env::temp_dir().join(format!("cordial-flags-plugin-write-test-{tag}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        std::env::set_var("CORDIAL_PLUGIN_DIR", &root);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("CORDIAL_PLUGIN_DIR", &root) };
         (root, guard)
     }
 
@@ -1069,16 +1073,22 @@ mod display_refresh_tests {
     #[test]
     fn the_removed_environment_variable_is_ignored() {
         let (root, _g) = super::tests::scratch("display-refresh-ignores-env");
-        std::env::set_var("CORDIAL_PROFILE_ROOT", &root);
-        std::env::set_var("CORDIAL_FRAME_RATE_LIMIT", "30");
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("CORDIAL_PROFILE_ROOT", &root);
+            std::env::set_var("CORDIAL_FRAME_RATE_LIMIT", "30");
+        }
         let resolved = resolve(collect());
         assert_ne!(
             resolved.get("DFIntTaskSchedulerTargetFps").map(|r| r.value.as_str()),
             Some("30"),
             "an old launcher's variable must not cap the engine"
         );
-        std::env::remove_var("CORDIAL_FRAME_RATE_LIMIT");
-        std::env::remove_var("CORDIAL_PROFILE_ROOT");
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::remove_var("CORDIAL_FRAME_RATE_LIMIT");
+            std::env::remove_var("CORDIAL_PROFILE_ROOT");
+        }
     }
 
     #[test]

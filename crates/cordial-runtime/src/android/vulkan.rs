@@ -204,7 +204,7 @@ fn host() -> Option<&'static HostVulkan> {
     HOST.get_or_init(load_host).as_ref()
 }
 
-extern "C" {
+unsafe extern "C" {
     // The host loader, not the bionic `dlopen` that this module exists to
     // answer.
     fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;

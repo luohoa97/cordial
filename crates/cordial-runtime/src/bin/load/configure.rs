@@ -183,7 +183,9 @@ pub(crate) fn read_engine_version(opt: &Options) -> String {
     // Read by `build_user_agent` in native/init_params.cpp, which has no other
     // route to it.
     if !engine_ver.is_empty() {
-        std::env::set_var("CORDIAL_ENGINE_VERSION", &engine_ver);
+        // SAFETY: not proven. The engine has threads by now, and one calling
+        // `getenv` at this moment would race (docs/analysis/startup-order.md).
+        unsafe { std::env::set_var("CORDIAL_ENGINE_VERSION", &engine_ver) };
     }
     if engine_ver.is_empty() {
         tracing::warn!(target: "startup", "engine version not readable from libroblox.so; not setting one");

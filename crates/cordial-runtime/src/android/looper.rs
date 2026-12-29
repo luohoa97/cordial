@@ -226,7 +226,7 @@ struct Timespec {
     tv_nsec: i64,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> c_int;
 }
 
@@ -269,7 +269,7 @@ struct EpollEvent {
     data: u64,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn epoll_create1(flags: c_int) -> c_int;
     fn epoll_ctl(epfd: c_int, op: c_int, fd: c_int, event: *mut EpollEvent) -> c_int;
     fn epoll_wait(epfd: c_int, events: *mut EpollEvent, maxevents: c_int, timeout: c_int) -> c_int;
@@ -449,7 +449,7 @@ static SIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 const SIGINT: c_int = 2;
 const SIGTERM: c_int = 15;
 
-extern "C" {
+unsafe extern "C" {
     fn signal(signum: c_int, handler: usize) -> usize;
     #[link_name = "_exit"]
     fn libc_exit(status: c_int) -> !;
@@ -1150,7 +1150,7 @@ fn teardown(handle: i64) {
                      Cookies were saved before it started.",
                     limit.as_secs()
                 );
-                extern "C" {
+                unsafe extern "C" {
                     fn _exit(status: c_int) -> !;
                 }
                 // SAFETY: `_exit` runs no handlers and touches no memory;

@@ -20,7 +20,7 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 mod ffi {
     use std::ffi::{c_char, c_int, c_void};
 
-    extern "C" {
+    unsafe extern "C" {
         pub fn cordial_linker_init();
         pub fn cordial_linker_load_library(
             name: *const c_char,

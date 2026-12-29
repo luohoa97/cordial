@@ -64,7 +64,7 @@ struct BionicSem {
 
 // glibc's implementations. These resolve to the host's libc at link time; our
 // own wrappers are never exported, so there is no recursion.
-extern "C" {
+unsafe extern "C" {
     fn pthread_cond_init(cond: *mut c_void, attr: *const c_void) -> c_int;
     fn pthread_cond_destroy(cond: *mut c_void) -> c_int;
     fn pthread_cond_wait(cond: *mut c_void, mutex: *mut c_void) -> c_int;
@@ -82,7 +82,7 @@ extern "C" {
 // Needed only on aarch64 (module doc). On x86_64 `overrides()` never registers
 // these, so the host's own keep resolving directly.
 #[cfg(target_arch = "aarch64")]
-extern "C" {
+unsafe extern "C" {
     fn pthread_mutex_init(mutex: *mut c_void, attr: *const c_void) -> c_int;
     fn pthread_mutex_destroy(mutex: *mut c_void) -> c_int;
     fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
@@ -878,7 +878,7 @@ fn getattr_np_on(a: &BionicAttr, thread: c_ulong) -> c_int {
 /// for `native/thread_trace.cpp`. A null `attr`, the common case, or one that
 /// cannot be resolved is returned unchanged.
 #[cfg(target_arch = "aarch64")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn cordial_pthread_attr_real(attr: *const c_void) -> *const c_void {
     // SAFETY: as `attr_backing` above: null, or a live 56-byte attr.
     match unsafe { overlay_ref::<BionicAttr>(attr) }.and_then(attr_backing) {
@@ -890,7 +890,7 @@ pub extern "C" fn cordial_pthread_attr_real(attr: *const c_void) -> *const c_voi
 // ------------------------------------------------- once, and thread-local keys
 
 // glibc's. Renamed so the forwarding wrappers below can carry bionic's names.
-extern "C" {
+unsafe extern "C" {
     #[link_name = "pthread_once"]
     fn host_pthread_once(control: *mut c_int, init_routine: Option<extern "C" fn()>) -> c_int;
     #[link_name = "pthread_key_create"]
@@ -1120,7 +1120,7 @@ mod tests {
         }
         #[cfg(not(target_arch = "aarch64"))]
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
             }
             unsafe { pthread_mutex_lock(m) }
@@ -1134,7 +1134,7 @@ mod tests {
         }
         #[cfg(not(target_arch = "aarch64"))]
         {
-            extern "C" {
+            unsafe extern "C" {
                 fn pthread_mutex_unlock(mutex: *mut c_void) -> c_int;
             }
             unsafe { pthread_mutex_unlock(m) }
@@ -1187,7 +1187,7 @@ mod tests {
         use std::sync::mpsc;
         use std::time::Duration;
 
-        extern "C" {
+        unsafe extern "C" {
             fn pthread_mutex_lock(m: *mut c_void) -> c_int;
             fn pthread_mutex_unlock(m: *mut c_void) -> c_int;
         }
@@ -1535,7 +1535,7 @@ mod tests {
     /// Only behaviour shows that glibc agrees with `glibc_type`'s numbers.
     #[test]
     fn the_glibc_mutex_types_behave_as_their_names_say() {
-        extern "C" {
+        unsafe extern "C" {
             fn pthread_mutexattr_init(attr: *mut c_void) -> c_int;
             fn pthread_mutexattr_destroy(attr: *mut c_void) -> c_int;
             fn pthread_mutexattr_settype(attr: *mut c_void, kind: c_int) -> c_int;
@@ -1738,7 +1738,7 @@ mod tests {
         // The path the engine takes: `attr_init`/`setstacksize`, then
         // `cordial_pthread_create`, then the new thread reading its stack size
         // back through `getattr_np`.
-        extern "C" {
+        unsafe extern "C" {
             fn cordial_pthread_create(
                 thread: *mut c_ulong,
                 attr: *const c_void,
@@ -1805,7 +1805,7 @@ mod tests {
     #[cfg(target_arch = "aarch64")]
     #[test]
     fn a_stack_under_glibcs_minimum_still_starts_a_thread() {
-        extern "C" {
+        unsafe extern "C" {
             fn cordial_pthread_create(
                 thread: *mut c_ulong,
                 attr: *const c_void,

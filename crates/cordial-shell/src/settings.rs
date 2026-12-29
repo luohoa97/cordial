@@ -398,10 +398,13 @@ mod tests {
     #[ignore = "requires a GTK display; run alone"]
     fn a_flag_name_nothing_knows_is_pointed_out_and_still_saves() {
         let home = tempfile::tempdir().unwrap();
-        std::env::set_var("XDG_DATA_HOME", home.path().join("data"));
-        std::env::set_var("XDG_CACHE_HOME", home.path().join("cache"));
-        std::env::remove_var("CORDIAL_FLAGS");
-        std::env::remove_var("CORDIAL_APK");
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("XDG_DATA_HOME", home.path().join("data"));
+            std::env::set_var("XDG_CACHE_HOME", home.path().join("cache"));
+            std::env::remove_var("CORDIAL_FLAGS");
+            std::env::remove_var("CORDIAL_APK");
+        }
         let build = cordial_update::store::root().join("2.749.0.1427");
         std::fs::create_dir_all(&build).unwrap();
         std::fs::write(build.join("libroblox.so"), b"\0DebugDisplayFPS\0").unwrap();
@@ -455,10 +458,13 @@ mod tests {
     fn flags_page(used: &str, off: &str) -> FlagsPage {
         use cordial_plugins::flag_document as fd;
         let home = tempfile::tempdir().unwrap();
-        std::env::set_var("XDG_DATA_HOME", home.path().join("data"));
-        std::env::set_var("XDG_CACHE_HOME", home.path().join("cache"));
-        std::env::remove_var("CORDIAL_FLAGS");
-        std::env::remove_var("CORDIAL_APK");
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("XDG_DATA_HOME", home.path().join("data"));
+            std::env::set_var("XDG_CACHE_HOME", home.path().join("cache"));
+            std::env::remove_var("CORDIAL_FLAGS");
+            std::env::remove_var("CORDIAL_APK");
+        }
         let config = Rc::new(RefCell::new(ShellConfig::default()));
         let profile = cordial_shell::profile::dir(&config.borrow().profile).unwrap();
         std::fs::create_dir_all(&profile).unwrap();

@@ -161,7 +161,7 @@ impl Index {
 
     /// Every published version of `id`, oldest first. The id is copied into the iterator, so the
     /// caller does not tie a borrow of it to the borrow of the index.
-    pub fn offers<'a>(&'a self, id: &str) -> impl Iterator<Item = &'a Entry> + 'a {
+    pub fn offers<'a>(&'a self, id: &str) -> impl Iterator<Item = &'a Entry> + 'a + use<'a> {
         let id = id.to_string();
         self.entries.iter().filter(move |e| e.id == id)
     }

@@ -86,7 +86,7 @@ unsafe fn text<'a>(ptr: *const c_char, or: &'static str) -> std::borrow::Cow<'a,
 /// # Safety
 /// `target` and `message` must be NUL-terminated C strings valid for the
 /// call, or null.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cordial_log(level: c_int, target: *const c_char, message: *const c_char) {
     // SAFETY: the caller's contract.
     let (target, message) = unsafe { (text(target, "native"), text(message, "(null)")) };
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn cordial_log(level: c_int, target: *const c_char, messag
 ///
 /// # Safety
 /// As [`cordial_log`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cordial_log_enabled(level: c_int, target: *const c_char) -> bool {
     // SAFETY: the caller's contract.
     enabled(level, &unsafe { text(target, "native") })

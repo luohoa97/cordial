@@ -369,13 +369,15 @@ pub(crate) fn parse() -> Result<Options, String> {
         // The Quest build is a VR device's engine and runs here only behind
         // an OpenXR session; `InitParams.isVrDevice` says so (init_params.cpp).
         if std::env::var_os("CORDIAL_VR_DEVICE").is_none() {
-            std::env::set_var("CORDIAL_VR_DEVICE", "1");
+            // SAFETY: the command line is read before any thread exists.
+            unsafe { std::env::set_var("CORDIAL_VR_DEVICE", "1") };
         }
         // Presented as a headset too: with the PC identity's platform name beside
         // `isVrDevice`, games' `UserInputService.VREnabled` stayed false.
         // `CORDIAL_DEVICE_PROFILE=pc-windows-11` is the control.
         if std::env::var_os(cordial_runtime::flags::DEVICE_PROFILE_ENV).is_none() {
-            std::env::set_var(cordial_runtime::flags::DEVICE_PROFILE_ENV, "meta-quest");
+            // SAFETY: the command line is read before any thread exists.
+            unsafe { std::env::set_var(cordial_runtime::flags::DEVICE_PROFILE_ENV, "meta-quest") };
         }
         if !cfg!(target_arch = "x86_64") {
             return Err("--guest-arm64 needs the x86-64 build: dynarmic has no arm64 host backend".into());

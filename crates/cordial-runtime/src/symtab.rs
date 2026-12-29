@@ -432,7 +432,7 @@ impl Default for DlInfo {
 
 // The *host* dynamic loader, not the bionic one. Declared directly rather than
 // taking a dependency on the `libc` crate for two functions.
-extern "C" {
+unsafe extern "C" {
     #[link_name = "dlopen"]
     fn host_dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
     #[link_name = "dlsym"]

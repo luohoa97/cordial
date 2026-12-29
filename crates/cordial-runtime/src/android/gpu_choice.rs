@@ -66,14 +66,16 @@ pub fn apply() {
     match plan(&choice, |name| std::env::var_os(name).is_some(), &gpu::cards()) {
         Plan::Theirs(name) => {
             tracing::info!(target: "vulkan", "the graphics card choice ({choice}) is not applied: {name} is set");
-            std::env::remove_var(ENV);
+            // SAFETY: one thread, per the doc above.
+            unsafe { std::env::remove_var(ENV) };
         }
         Plan::NoAdapter => {
             tracing::warn!(target: "vulkan", "the graphics card chosen in Settings ({choice}) is not among this machine's display adapters, so OpenGL ES is left to the driver");
         }
         Plan::Driver(name, value) => {
             tracing::info!(target: "vulkan", "graphics card chosen in Settings: {choice} ({name}={value})");
-            std::env::set_var(name, value);
+            // SAFETY: one thread, per the doc above.
+            unsafe { std::env::set_var(name, value) };
         }
     }
 }

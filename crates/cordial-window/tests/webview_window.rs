@@ -1,5 +1,6 @@
 //! Needs a display, so `tools/display-tests.sh` runs it.
 #![cfg(feature = "webview")]
+#![allow(unsafe_code)] // Tests set the environment, see ADR-036.
 
 use libadwaita as adw;
 use libadwaita::glib;
@@ -61,7 +62,8 @@ impl tracing::Subscriber for Lines {
 #[test]
 #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
 fn web_windows_log_the_console_when_asked_to() {
-    std::env::set_var("CORDIAL_WEBVIEW_CONSOLE_LOG", "1");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("CORDIAL_WEBVIEW_CONSOLE_LOG", "1") };
     let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     tracing::subscriber::set_global_default(Lines(lines.clone())).expect("the only subscriber");
     adw::init().unwrap();
@@ -121,10 +123,14 @@ fn page_in(dialog: &adw::Dialog) -> webkit6::WebView {
 #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
 fn web_windows_name_the_language_of_the_desktop() {
     for name in ["LC_ALL", "LC_MESSAGES"] {
-        std::env::remove_var(name);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var(name) };
     }
-    std::env::set_var("LANG", "en_CA.UTF-8");
-    std::env::set_var("LANGUAGE", "fr_CA:en_CA");
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("LANG", "en_CA.UTF-8");
+        std::env::set_var("LANGUAGE", "fr_CA:en_CA");
+    }
     adw::init().unwrap();
     let window = gtk4::Window::new();
     window.present();

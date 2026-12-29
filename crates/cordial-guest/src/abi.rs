@@ -345,7 +345,7 @@ mod tests {
     /// The message is read out of a buffer nothing zeroes, so it is checked.
     #[test]
     fn a_host_exception_is_caught_and_quoted() {
-        extern "C-unwind" {
+        unsafe extern "C-unwind" {
             // libstdc++'s `std::__throw_runtime_error(const char*)`.
             #[link_name = "_ZSt21__throw_runtime_errorPKc"]
             fn throw_runtime_error(what: *const std::ffi::c_char) -> !;

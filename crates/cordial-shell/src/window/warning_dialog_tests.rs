@@ -98,7 +98,8 @@ fn launch_warnings_close_once_however_they_are_answered() {
     adw::init().unwrap();
     let root = tempfile::tempdir().unwrap();
     // Accepting the multi-instance warning saves this file.
-    std::env::set_var("CORDIAL_SHELL_CONFIG", root.path().join("shell.json"));
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("CORDIAL_SHELL_CONFIG", root.path().join("shell.json")) };
     for ending in [Ending::CloseUndrawn, Ending::Close, Ending::Escape, Ending::Cancel, Ending::Accept] {
         check(ending, "Launch Anyway", |window, go| root_warning::confirm(window, go));
         check(ending, "Accept", |window, go| {
@@ -106,7 +107,8 @@ fn launch_warnings_close_once_however_they_are_answered() {
             multi_instance_warning::confirm(window, &config, go)
         });
     }
-    std::env::remove_var("CORDIAL_SHELL_CONFIG");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::remove_var("CORDIAL_SHELL_CONFIG") };
 }
 
 /// They are windows and not dialogs, so nothing closes them on Escape for free.
@@ -114,7 +116,8 @@ fn launch_warnings_close_once_however_they_are_answered() {
 #[ignore = "requires a GTK display; run alone"]
 fn escape_closes_the_setup_crash_and_update_windows() {
     // The update window asks for the release notes as it opens.
-    std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:9");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:9") };
     adw::init().unwrap();
     let parent = gtk::Window::new();
     let config = || Rc::new(RefCell::new(crate::shell_config::ShellConfig::default()));

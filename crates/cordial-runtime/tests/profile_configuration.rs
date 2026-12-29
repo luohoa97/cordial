@@ -2,6 +2,8 @@
 //! (`Once`) and `profile::set_active` (`OnceLock`) are per-process, so this needs
 //! its own process and is one test.
 
+#![allow(unsafe_code)] // Tests set the environment, see ADR-036.
+
 use std::time::{Duration, Instant};
 
 fn wait_for(path: &std::path::Path, what: &str) {
@@ -31,10 +33,13 @@ fn a_launch_reads_its_flags_and_grants_from_the_profile_it_was_given() {
     std::fs::create_dir_all(config.join("cordial")).unwrap();
     std::fs::create_dir_all(plugins.join("profile-demo")).unwrap();
 
-    std::env::set_var("XDG_CONFIG_HOME", &config);
-    std::env::set_var("CORDIAL_PLUGIN_DIR", &plugins);
-    std::env::remove_var("CORDIAL_FLAGS");
-    std::env::remove_var("CORDIAL_PLUGIN_GRANTS");
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("XDG_CONFIG_HOME", &config);
+        std::env::set_var("CORDIAL_PLUGIN_DIR", &plugins);
+        std::env::remove_var("CORDIAL_FLAGS");
+        std::env::remove_var("CORDIAL_PLUGIN_GRANTS");
+    }
 
     // The profile arrives as one decision, the way `--profile` will hand it
     // over, and everything below is resolved from it.

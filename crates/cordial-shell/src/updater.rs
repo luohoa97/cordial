@@ -1706,9 +1706,11 @@ mod tests {
     #[test]
     fn installed_version_is_unknown_while_the_override_is_set() {
         let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::set_var(install::APK_OVERRIDE, "/from/env/base.apk");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var(install::APK_OVERRIDE, "/from/env/base.apk") };
         let overridden = installed_version();
-        std::env::remove_var(install::APK_OVERRIDE);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var(install::APK_OVERRIDE) };
         assert_eq!(overridden, None);
         assert_eq!(installed_version(), install::installed_version(), "otherwise the store's newest, in one place");
     }
@@ -1830,9 +1832,12 @@ mod tests {
         };
 
         let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        std::env::set_var("HTTPS_PROXY", format!("http://{}", proxy.local_addr().unwrap()));
-        std::env::remove_var("NO_PROXY");
-        std::env::remove_var(install::APK_OVERRIDE);
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("HTTPS_PROXY", format!("http://{}", proxy.local_addr().unwrap()));
+            std::env::remove_var("NO_PROXY");
+            std::env::remove_var(install::APK_OVERRIDE);
+        }
 
         adw::init().unwrap();
         present(
@@ -1878,8 +1883,11 @@ mod tests {
     fn a_download_url_is_shown_as_written() {
         use cordial_update::download::{HASH_ENV, URL_ENV};
         adw::init().unwrap();
-        std::env::set_var(URL_ENV, "https://example.invalid/base.apk?v=1&sig=2");
-        std::env::set_var(HASH_ENV, format!("sha256:{}", "ab".repeat(32)));
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var(URL_ENV, "https://example.invalid/base.apk?v=1&sig=2");
+            std::env::set_var(HASH_ENV, format!("sha256:{}", "ab".repeat(32)));
+        }
         let line = source_line(&Source::configured());
         assert!(line.contains("v=1&sig=2"), "{line}");
         let group = build_update_group(Rc::new(RefCell::new(ShellConfig::default())), Rc::new(PathBuf::new()));

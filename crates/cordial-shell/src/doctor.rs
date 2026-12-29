@@ -1180,9 +1180,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let icd = dir.path().join("test_icd.json");
         std::fs::write(&icd, "{}").unwrap();
-        std::env::set_var("VK_DRIVER_FILES", &icd);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("VK_DRIVER_FILES", &icd) };
         let found = vulkan_drivers();
-        std::env::remove_var("VK_DRIVER_FILES");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var("VK_DRIVER_FILES") };
         assert_eq!(found, vec!["test_icd.json".to_string()]);
     }
 

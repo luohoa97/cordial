@@ -416,11 +416,14 @@ mod history {
 
         #[test]
         fn dir_reads_the_env_switch() {
-            std::env::remove_var("CORDIAL_SETTINGS_HISTORY");
+            // SAFETY: test only, see ADR-036.
+            unsafe { std::env::remove_var("CORDIAL_SETTINGS_HISTORY") };
             assert_eq!(dir(), None);
-            std::env::set_var("CORDIAL_SETTINGS_HISTORY", "/tmp/somewhere");
+            // SAFETY: test only, see ADR-036.
+            unsafe { std::env::set_var("CORDIAL_SETTINGS_HISTORY", "/tmp/somewhere") };
             assert_eq!(dir(), Some(PathBuf::from("/tmp/somewhere")));
-            std::env::remove_var("CORDIAL_SETTINGS_HISTORY");
+            // SAFETY: test only, see ADR-036.
+            unsafe { std::env::remove_var("CORDIAL_SETTINGS_HISTORY") };
         }
 
         #[test]

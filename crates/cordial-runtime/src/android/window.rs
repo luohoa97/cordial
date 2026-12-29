@@ -1271,7 +1271,7 @@ fn x11_button_to_wheel(button: c_uint) -> Option<(f32, f32)> {
 
 // `*mut c_void` to match the `poll` declaration in `bionic`, or rustc warns
 // `clashing_extern_declarations`.
-extern "C" {
+unsafe extern "C" {
     fn poll(fds: *mut c_void, nfds: c_ulong, timeout_ms: c_int) -> c_int;
 }
 #[repr(C)]

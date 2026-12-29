@@ -1,5 +1,7 @@
 //! A process of its own, because the filter is the process's.
 
+#![allow(unsafe_code)] // Tests set the environment, see ADR-036.
+
 use tracing::{enabled, Level};
 
 /// One callsite asked again after each change, as `trace_mouse` is.
@@ -9,7 +11,8 @@ fn mouse() -> bool {
 
 #[test]
 fn a_running_process_can_be_asked_for_more_and_for_less() {
-    std::env::remove_var("CORDIAL_LOG");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::remove_var("CORDIAL_LOG") };
     assert!(cordial_log::set_filter("input=trace").is_err(), "nothing to change before init");
     cordial_log::init(false);
     assert!(!mouse());

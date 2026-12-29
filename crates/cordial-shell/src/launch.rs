@@ -1360,7 +1360,8 @@ mod tests {
         let root = std::env::temp_dir().join("cordial-launch-gate-test");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        std::env::set_var("CORDIAL_PROFILE_ROOT", &root);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("CORDIAL_PROFILE_ROOT", &root) };
 
         let claim = cordial_shell::profile::acquire("vpn-test").expect("a fresh profile is free");
         cordial_shell::network::save(
@@ -1378,7 +1379,8 @@ mod tests {
         let result =
             spawn(&build, claim, LaunchRequest { run_seconds: Some(1), join_url: None, secret_store: None, vr: None });
 
-        std::env::remove_var("CORDIAL_PROFILE_ROOT");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var("CORDIAL_PROFILE_ROOT") };
         let _ = std::fs::remove_dir_all(&root);
 
         // The message names the gap, proving the refusal came before `spawn`
@@ -1420,10 +1422,14 @@ mod tests {
 
         let profile_root = root.join("profiles");
         std::fs::create_dir_all(&profile_root).unwrap();
-        std::env::set_var("CORDIAL_PROFILE_ROOT", &profile_root);
-        std::env::set_var("XDG_DATA_DIRS", &root);
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("CORDIAL_PROFILE_ROOT", &profile_root);
+            std::env::set_var("XDG_DATA_DIRS", &root);
+        }
         let shell_config_path = root.join("shell.json");
-        std::env::set_var("CORDIAL_SHELL_CONFIG", &shell_config_path);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("CORDIAL_SHELL_CONFIG", &shell_config_path) };
         shell_config::save(
             &shell_config_path,
             &crate::shell_config::ShellConfig { vkbasalt: true, ..Default::default() },
@@ -1433,7 +1439,8 @@ mod tests {
         let old_path = std::env::var_os("PATH").unwrap_or_default();
         let mut dirs = vec![bin_dir.clone()];
         dirs.extend(std::env::split_paths(&old_path));
-        std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("PATH", std::env::join_paths(dirs).unwrap()) };
 
         let claim = cordial_shell::profile::acquire("vkbasalt-env-test").expect("a fresh profile is free");
         let build = Build { apk: PathBuf::from("/nonexistent.apk"), lib_dir: PathBuf::from("/nonexistent") };
@@ -1443,10 +1450,13 @@ mod tests {
         let mut instance = result.expect("the stub loader must be found and spawned");
         let _ = instance.child.wait();
 
-        std::env::set_var("PATH", &old_path);
-        std::env::remove_var("CORDIAL_PROFILE_ROOT");
-        std::env::remove_var("CORDIAL_SHELL_CONFIG");
-        std::env::remove_var("XDG_DATA_DIRS");
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("PATH", &old_path);
+            std::env::remove_var("CORDIAL_PROFILE_ROOT");
+            std::env::remove_var("CORDIAL_SHELL_CONFIG");
+            std::env::remove_var("XDG_DATA_DIRS");
+        }
 
         let captured = std::fs::read_to_string(&capture)
             .unwrap_or_else(|e| panic!("the stub never ran or never wrote {}: {e}", capture.display()));
@@ -1725,7 +1735,8 @@ mod tests {
                 let path = std::env::var_os("PATH").unwrap_or_default();
                 let mut dirs = vec![release.to_path_buf()];
                 dirs.extend(std::env::split_paths(&path));
-                std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
+                // SAFETY: test only, see ADR-036.
+                unsafe { std::env::set_var("PATH", std::env::join_paths(dirs).unwrap()) };
             }
         }
 
@@ -1737,7 +1748,8 @@ mod tests {
             .unwrap_or_else(std::env::temp_dir)
             .join("cordial-shell-launch-e2e");
         let _ = std::fs::remove_dir_all(&root);
-        std::env::set_var("CORDIAL_PROFILE_ROOT", &root);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("CORDIAL_PROFILE_ROOT", &root) };
 
         let build = match profile::dir("e2e").map_err(install::NotFound::Unusable).and_then(|d| install::resolve(&d)) {
             Ok(build) => build,

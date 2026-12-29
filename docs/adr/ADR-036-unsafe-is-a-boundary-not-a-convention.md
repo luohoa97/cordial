@@ -176,8 +176,9 @@ build-free approximation for a quick check between clippy runs.
 
 **`unsafe_op_in_unsafe_fn = "deny"`.** This lint requires every raw operation
 inside an `unsafe fn` body to sit in its own nested `unsafe { }` block, rather
-than treating the whole body as implicitly unsafe (edition 2024 makes that
-the default; edition 2021, which this workspace is on, does not). Set to
+than treating the whole body as implicitly unsafe (edition 2021, which this
+workspace was on when this was measured, allows it by default; edition 2024,
+which it is on now, warns). Set to
 `"deny"` and built before fixing anything, it found **16** real sites, all in
 `cordial-runtime` -- `cordial-linker-sys`, `cordial-shell`, `cordial-plugins`
 and `cordial-update` had none. That is a small, entirely mechanical diff, not
@@ -282,6 +283,15 @@ this ADR asks the rest of the crate to follow incrementally: see
 [issue #55](https://github.com/luohoa97/cordial/issues/55) for the rest of it.
 
 ## Consequences
+
+**Amendment, 2026-12-29: edition 2024.** `std::env::set_var` and `remove_var`
+are `unsafe` there. The unit tests of the two `forbid` crates pass values in
+instead. Other test files that set the environment carry a local
+`allow(unsafe_code)`. Their calls are not proven sound: Rust's own reads and
+writes share a lock, but C code reading the environment on another test thread
+does not take it. The tests ran that risk before, unmarked.
+`cordial-protocol` and `cordial-window-policy` stay on edition 2021, because
+they promise Rust 1.75.
 
 A crate outside the two (or, narrowly, three) named here that adds an
 `unsafe` block now fails to build, with an error naming exactly which lint

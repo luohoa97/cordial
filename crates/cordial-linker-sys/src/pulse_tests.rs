@@ -6,7 +6,7 @@ struct Symbol {
     address: *mut c_void,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn cordial_aaudio_symbols(count: *mut usize) -> *const Symbol;
     fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
@@ -58,7 +58,8 @@ fn a_playback_stream_asks_for_a_short_buffer() {
     // SAFETY: a NUL-terminated path to the library built above.
     let stub = unsafe { dlopen(path.as_ptr(), 2 | 0x100) };
     assert!(!stub.is_null());
-    std::env::set_var("CORDIAL_AUDIO_HOST", "pulse");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("CORDIAL_AUDIO_HOST", "pulse") };
 
     let mut count = 0;
     // SAFETY: the shim returns its static table and writes its length.

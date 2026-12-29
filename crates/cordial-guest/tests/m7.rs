@@ -3,6 +3,7 @@
 //! Each case is checked against what bionic's `pthread_key.cpp` returns for
 //! it, entered the way the engine enters them: through the translator.
 #![cfg(all(feature = "dynarmic", target_arch = "x86_64"))]
+#![allow(unsafe_code)] // libc's own functions are declared below, to compare with.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -114,7 +115,7 @@ fn m7_hints_complete_and_wfi_still_stops() {
     );
 }
 
-extern "C" {
+unsafe extern "C" {
     fn memcpy(d: *mut c_void, s: *const c_void, n: usize) -> *mut c_void;
     fn memmove(d: *mut c_void, s: *const c_void, n: usize) -> *mut c_void;
     fn memset(d: *mut c_void, c: i32, n: usize) -> *mut c_void;
@@ -213,7 +214,7 @@ fn m7_string_functions_match_libc() {
 #[allow(unsafe_code)]
 fn m7_clock_gettime_monotonic_from_the_counter() {
     use cordial_guest::{Ret, Ty};
-    extern "C" {
+    unsafe extern "C" {
         fn clock_gettime(clk: i32, ts: *mut [i64; 2]) -> i32;
     }
     let rt = Runtime::new(Options::default());
@@ -260,7 +261,7 @@ struct Aligned([u8; 256]);
 fn m7_strlen_matches_libc() {
     use cordial_guest::{Mapping, Ret, Ty};
     use std::ffi::c_char;
-    extern "C" {
+    unsafe extern "C" {
         fn strlen(s: *const c_char) -> usize;
         fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
     }

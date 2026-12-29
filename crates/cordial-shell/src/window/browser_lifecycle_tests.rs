@@ -86,7 +86,8 @@ fn a_window_closed_before_it_is_drawn_is_not_waited_for() {
 /// signed by a trusted certificate. Without it every launch ends at "no Roblox
 /// build" and a test expecting no client passes vacuously.
 fn file_a_build(root: &std::path::Path) {
-    std::env::set_var("XDG_DATA_HOME", root.join("data"));
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("XDG_DATA_HOME", root.join("data")) };
     let entry = cordial_update::store::entry_dir("2.700.0.1").unwrap();
     std::fs::create_dir_all(&entry).unwrap();
     std::fs::write(entry.join(install::LIBRARY), []).unwrap();
@@ -129,8 +130,11 @@ fn automatic_browser_launch_starts_and_last_clean_client_closes_hidden_launcher(
     file_a_build(root.path());
 
     let old_path = std::env::var_os("PATH");
-    std::env::set_var("PATH", root.path());
-    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("PATH", root.path());
+        std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    }
 
     let app = adw::Application::builder()
         .application_id("org.cordial.BrowserLifecycleTest")
@@ -172,10 +176,13 @@ fn automatic_browser_launch_starts_and_last_clean_client_closes_hidden_launcher(
         timeout.remove();
     }
     match old_path {
-        Some(path) => std::env::set_var("PATH", path),
-        None => std::env::remove_var("PATH"),
+        // SAFETY: test only, see ADR-036.
+        Some(path) => unsafe { std::env::set_var("PATH", path) },
+        // SAFETY: test only, see ADR-036.
+        None => unsafe { std::env::remove_var("PATH") },
     }
-    std::env::remove_var("CORDIAL_PROFILE_ROOT");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::remove_var("CORDIAL_PROFILE_ROOT") };
 
     // Then the join reached the child and its clean exit did not strand the shell.
     assert!(started.get());
@@ -201,7 +208,8 @@ fn a_waiting_link_is_joined_by_play_and_left_waiting_by_home() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let _profile_root = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
     // To read back what a screen reader is told.
-    std::env::set_var("GTK_A11Y", "test");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("GTK_A11Y", "test") };
     adw::init().unwrap();
     let root = tempfile::tempdir().unwrap();
     let loader = root.path().join("cordial-run");
@@ -211,8 +219,11 @@ fn a_waiting_link_is_joined_by_play_and_left_waiting_by_home() {
     std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755)).unwrap();
     file_a_build(root.path());
     let old_path = std::env::var_os("PATH");
-    std::env::set_var("PATH", root.path());
-    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("PATH", root.path());
+        std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    }
     let dir = profile::dir("layouts").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     // The check passes only during a press, which launches, so that nothing is ever
@@ -293,10 +304,13 @@ fn a_waiting_link_is_joined_by_play_and_left_waiting_by_home() {
     assert!(!home.is_mapped(), "still in the sidebar layout");
 
     match old_path {
-        Some(path) => std::env::set_var("PATH", path),
-        None => std::env::remove_var("PATH"),
+        // SAFETY: test only, see ADR-036.
+        Some(path) => unsafe { std::env::set_var("PATH", path) },
+        // SAFETY: test only, see ADR-036.
+        None => unsafe { std::env::remove_var("PATH") },
     }
-    std::env::remove_var("CORDIAL_PROFILE_ROOT");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::remove_var("CORDIAL_PROFILE_ROOT") };
     draw_windows();
     shell.window.close();
 }
@@ -309,7 +323,8 @@ fn manual_launch_entry_invalidates_lookup_without_consuming_join() {
     let _profile_root = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
     adw::init().unwrap();
     let root = tempfile::tempdir().unwrap();
-    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles")) };
     let app = adw::Application::builder()
         .application_id("org.cordial.ManualLaunchLifecycleTest")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
@@ -336,7 +351,8 @@ fn manual_launch_entry_invalidates_lookup_without_consuming_join() {
         draw_windows();
         shell.window.close();
     }
-    std::env::remove_var("CORDIAL_PROFILE_ROOT");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::remove_var("CORDIAL_PROFILE_ROOT") };
 }
 
 #[test]
@@ -359,8 +375,11 @@ fn changed_profile_after_account_resolution_falls_back_before_spawn() {
     std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755)).unwrap();
     file_a_build(root.path());
     let old_path = std::env::var_os("PATH");
-    std::env::set_var("PATH", root.path());
-    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("PATH", root.path());
+        std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    }
 
     let app = adw::Application::builder()
         .application_id("org.cordial.ProfileSnapshotTest")
@@ -420,10 +439,13 @@ fn changed_profile_after_account_resolution_falls_back_before_spawn() {
     assert_eq!(join.peek().as_deref(), Some("roblox-player:1+launchmode:play+placelauncherurl:x"));
     window.close();
     match old_path {
-        Some(path) => std::env::set_var("PATH", path),
-        None => std::env::remove_var("PATH"),
+        // SAFETY: test only, see ADR-036.
+        Some(path) => unsafe { std::env::set_var("PATH", path) },
+        // SAFETY: test only, see ADR-036.
+        None => unsafe { std::env::remove_var("PATH") },
     }
-    std::env::remove_var("CORDIAL_PROFILE_ROOT");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::remove_var("CORDIAL_PROFILE_ROOT") };
 }
 
 #[test]
@@ -439,8 +461,11 @@ fn a_launcher_reopened_during_a_game_outlives_that_game() {
     std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755)).unwrap();
     file_a_build(root.path());
     let old_path = std::env::var_os("PATH");
-    std::env::set_var("PATH", root.path());
-    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("PATH", root.path());
+        std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    }
     let app = adw::Application::builder()
         .application_id("org.cordial.ReopenLifecycleTest")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
@@ -474,10 +499,13 @@ fn a_launcher_reopened_during_a_game_outlives_that_game() {
     }
     app.run_with_args(&["cordial-reopen-lifecycle-test"]);
     match old_path {
-        Some(path) => std::env::set_var("PATH", path),
-        None => std::env::remove_var("PATH"),
+        // SAFETY: test only, see ADR-036.
+        Some(path) => unsafe { std::env::set_var("PATH", path) },
+        // SAFETY: test only, see ADR-036.
+        None => unsafe { std::env::remove_var("PATH") },
     }
-    std::env::remove_var("CORDIAL_PROFILE_ROOT");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::remove_var("CORDIAL_PROFILE_ROOT") };
 
     // Then the window is still the application's own, and still up.
     assert_eq!(kept.get(), Some(true), "None means the launcher quit with the reopened window on screen");
@@ -501,8 +529,11 @@ fn play_during_close_it_and_launch_asks_nothing_and_the_old_client_is_no_crash()
     std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755)).unwrap();
     file_a_build(root.path());
     let old_path = std::env::var_os("PATH");
-    std::env::set_var("PATH", root.path());
-    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("PATH", root.path());
+        std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    }
     let app = adw::Application::builder()
         .application_id("org.cordial.CloseAndLaunchTest")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
@@ -547,10 +578,13 @@ fn play_during_close_it_and_launch_asks_nothing_and_the_old_client_is_no_crash()
     draw_windows();
     shell.window.close();
     match old_path {
-        Some(path) => std::env::set_var("PATH", path),
-        None => std::env::remove_var("PATH"),
+        // SAFETY: test only, see ADR-036.
+        Some(path) => unsafe { std::env::set_var("PATH", path) },
+        // SAFETY: test only, see ADR-036.
+        None => unsafe { std::env::remove_var("PATH") },
     }
-    std::env::remove_var("CORDIAL_PROFILE_ROOT");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::remove_var("CORDIAL_PROFILE_ROOT") };
 }
 
 #[test]
@@ -566,8 +600,11 @@ fn a_link_looked_up_outlives_a_game_started_from_home() {
     std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755)).unwrap();
     file_a_build(root.path());
     let old_path = std::env::var_os("PATH");
-    std::env::set_var("PATH", root.path());
-    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("PATH", root.path());
+        std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    }
     let app = adw::Application::builder()
         .application_id("org.cordial.HomeLinkLifecycleTest")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
@@ -604,10 +641,13 @@ fn a_link_looked_up_outlives_a_game_started_from_home() {
         timeout.remove();
     }
     match old_path {
-        Some(path) => std::env::set_var("PATH", path),
-        None => std::env::remove_var("PATH"),
+        // SAFETY: test only, see ADR-036.
+        Some(path) => unsafe { std::env::set_var("PATH", path) },
+        // SAFETY: test only, see ADR-036.
+        None => unsafe { std::env::remove_var("PATH") },
     }
-    std::env::remove_var("CORDIAL_PROFILE_ROOT");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::remove_var("CORDIAL_PROFILE_ROOT") };
 
     // Then the launcher stayed for the answer and started the link.
     let starts = std::fs::read_to_string(starts).unwrap();
@@ -625,8 +665,11 @@ fn a_restart_after_a_freeze_leaves_a_newer_link_waiting() {
     std::fs::write(&loader, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755)).unwrap();
     let old_path = std::env::var_os("PATH");
-    std::env::set_var("PATH", root.path());
-    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("PATH", root.path());
+        std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    }
     let build = install::Build { apk: root.path().join("base.apk"), lib_dir: root.path().to_path_buf() };
 
     // Given a link clicked while the stuck client was still being stopped.
@@ -639,10 +682,13 @@ fn a_restart_after_a_freeze_leaves_a_newer_link_waiting() {
         start_attempt(&gtk::Window::new(), &join, &LaunchLifecycle::default(), "restart", build, None, restart);
 
     match old_path {
-        Some(path) => std::env::set_var("PATH", path),
-        None => std::env::remove_var("PATH"),
+        // SAFETY: test only, see ADR-036.
+        Some(path) => unsafe { std::env::set_var("PATH", path) },
+        // SAFETY: test only, see ADR-036.
+        None => unsafe { std::env::remove_var("PATH") },
     }
-    std::env::remove_var("CORDIAL_PROFILE_ROOT");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::remove_var("CORDIAL_PROFILE_ROOT") };
     // Then the newer one is still there.
     assert!(matches!(outcome, Outcome::Started));
     assert!(join.peek().is_some(), "the restart threw the newer link away");

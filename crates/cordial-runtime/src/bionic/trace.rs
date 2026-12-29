@@ -31,7 +31,7 @@ fn log(args: std::fmt::Arguments<'_>) {
 // `s` is `super::cstr`: two copies of the null-then-`CStr` conversion for
 // diagnostics, one here and one for `__assert`, are now one in `ffi_util`.
 
-extern "C" {
+unsafe extern "C" {
     fn open64(path: *const c_char, flags: c_int, ...) -> c_int;
     fn openat(dirfd: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
     fn access(path: *const c_char, mode: c_int) -> c_int;

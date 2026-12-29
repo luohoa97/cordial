@@ -17,7 +17,8 @@ pub(crate) fn enter_process() -> Result<(), ExitCode> {
     // Single-threaded here: enable RADV GPU ETC2 decoding before `--vulkan-probe`
     // or any worker threads spawn, unless a user/control env var opted out.
     if cordial_host_core::vulkan_probe::radv_gpu_etc2_wanted() {
-        std::env::set_var("vk_require_etc2", "true");
+        // SAFETY: no other thread exists yet, as above.
+        unsafe { std::env::set_var("vk_require_etc2", "true") };
     }
     // What `cordial_window::gtk_renderer` runs in a child of this binary, to ask
     // Vulkan for its devices without loading a driver into the client. Before the

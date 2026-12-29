@@ -1,6 +1,6 @@
 use super::*;
 
-extern "C" {
+unsafe extern "C" {
     fn cordial_textbox_focused(handle: i64, text: *const c_char, info: *const RawTextBoxInfo);
     fn cordial_textbox_blurred();
     #[allow(clippy::too_many_arguments)]
@@ -94,7 +94,7 @@ fn textbox_info_arrives_slot_for_slot() {
 /// values each matched the time from start to stop times a thousand.
 #[test]
 fn experience_stop_is_logged_in_seconds() {
-    extern "C" {
+    unsafe extern "C" {
         fn cordial_test_experience_stop(milliseconds: f64);
     }
     // SAFETY: the seam takes a plain number.
