@@ -328,8 +328,8 @@ pub fn command(sandbox: Sandbox, entry: &Path, reload: bool) -> Command {
 
 /// [`command`] with the interpreter's location supplied, so a test need not edit `PATH`.
 ///
-/// Severe on purpose: no network, no writable filesystem, no session bus, the entry read-only and
-/// `/tmp` a private tmpfs. Nothing of the user's home shows but the `deno` executable if it lives
+/// Severe on purpose: no network, no writable filesystem, no session bus, the entry's folder
+/// read-only and `/tmp` a private tmpfs. Nothing of the user's home shows but the `deno` executable if it lives
 /// there ([`interpreter_at`]). `--die-with-parent` stops a plugin outliving a crashed Cordial.
 fn command_with(sandbox: Sandbox, entry: &Path, reload: bool, interpreter: Option<(PathBuf, Vec<PathBuf>)>) -> Command {
     let mut deno_args: Vec<&str> = vec!["run", "--no-prompt", "--quiet"];
@@ -346,20 +346,15 @@ fn command_with(sandbox: Sandbox, entry: &Path, reload: bool, interpreter: Optio
             };
             let mut c = confined(&binds);
 
-            // The one thing from the user's world, read-only.
+            // The one thing from the user's world, read-only: the folder [`check_imports`] allows
+            // imports from, so what passes there loads here. A symlink in it is followed inside
+            // the sandbox, where what it names outside the folder does not exist.
+            // `manifest::Plugin::entry_path` keeps the folder itself inside the plugin.
             //
-            // When watching, the directory and not the file: a single-file bind follows the
-            // inode, and editors save by renaming over the original, so `--watch` would see
-            // nothing. It also lets a plugin have more than one module.
-            let inside = if reload {
-                let dir = entry.parent().unwrap_or(Path::new("/"));
-                let name = entry.file_name().and_then(|n| n.to_str()).unwrap_or("entry.ts").to_string();
-                c.args(["--ro-bind", &dir.display().to_string(), "/plugin"]);
-                format!("/plugin/{name}")
-            } else {
-                c.args(["--ro-bind", &entry.display().to_string(), "/plugin/entry.ts"]);
-                "/plugin/entry.ts".to_string()
-            };
+            // Not the entry alone: a plugin may have more than one module, and a single-file bind
+            // follows the inode, so `--watch` would miss an editor renaming over the original.
+            c.arg("--ro-bind").arg(entry.parent().unwrap_or(Path::new("/"))).arg("/plugin");
+            let inside = Path::new("/plugin").join(entry.file_name().unwrap_or_default());
             c.args(["--chdir", "/"]).arg(deno).args(&deno_args).arg(inside);
             c
         }
@@ -498,16 +493,17 @@ mod tests {
         assert!(args.contains(&"--die-with-parent".to_string()), "{args:?}");
         // The host's /tmp is not the plugin's /tmp.
         assert!(args.contains(&"--tmpfs".to_string()), "{args:?}");
-        // The entry module goes in read-only. A writable bind would let a
-        // plugin rewrite its own entry point.
-        let ro = args.windows(3).any(|w| w[0] == "--ro-bind" && w[2] == "/plugin/entry.ts");
-        assert!(ro, "the entry module is not bound read-only: {args:?}");
+        // The plugin's folder goes in read-only, and nothing else goes under it. A writable bind
+        // would let a plugin rewrite its own entry point.
+        let binds: Vec<_> = args.windows(3).filter(|w| w[0].contains("bind") && w[2].starts_with("/plugin")).collect();
+        assert_eq!(binds, [["--ro-bind", "/p", "/plugin"]], "{args:?}");
+        assert_eq!(args.last().unwrap(), "/plugin/main.ts");
     }
 
-    /// Reload binds the plugin's directory so an editor's rename-over is seen, and only when
-    /// reloading, because it widens what the plugin can read.
+    /// Developer mode shows a plugin what an installed one gets, so what works there works
+    /// installed. Only the watching differs.
     #[test]
-    fn reloading_binds_the_directory_and_watches() {
+    fn reloading_only_adds_the_watching() {
         let on: Vec<String> = command(Sandbox::Bubblewrap, Path::new("/p/main.ts"), true)
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -515,23 +511,13 @@ mod tests {
         assert!(on.contains(&"--watch".to_string()), "{on:?}");
         // Deno otherwise wipes the terminal Cordial is logging to.
         assert!(on.contains(&"--no-clear-screen".to_string()), "{on:?}");
-        assert!(
-            on.windows(3).any(|w| w[0] == "--ro-bind" && w[1] == "/p" && w[2] == "/plugin"),
-            "the plugin directory is not bound: {on:?}"
-        );
-        assert!(on.contains(&"/plugin/main.ts".to_string()), "{on:?}");
 
-        // And an installed plugin gets neither: watching one is a thread doing
-        // nothing, and the wider bind would be reach it has no use for.
         let off: Vec<String> = command(Sandbox::Bubblewrap, Path::new("/p/main.ts"), false)
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        assert!(!off.contains(&"--watch".to_string()), "{off:?}");
-        assert!(
-            !off.windows(3).any(|w| w[0] == "--ro-bind" && w[2] == "/plugin"),
-            "an installed plugin must not get the directory: {off:?}"
-        );
+        let unwatched: Vec<_> = on.into_iter().filter(|a| a != "--watch" && a != "--no-clear-screen").collect();
+        assert_eq!(unwatched, off);
     }
 
     #[test]

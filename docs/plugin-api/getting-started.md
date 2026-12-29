@@ -114,7 +114,7 @@ Only `id` is required.
 | Rule | What happens |
 |---|---|
 | `id` may contain only ASCII letters, digits, `-` and `_` | Refused with the id quoted back. The id names your installed directory, your settings directory and every key the broker uses. |
-| `entry` must be a relative path inside the plugin directory | An absolute path or one containing `..` parses, then fails at run: `entry "../../../etc/shadow" must be a path inside the plugin directory`. |
+| `entry` must be a relative path inside the plugin directory | An absolute path or one containing `..` parses, then fails at run: `entry "../../../etc/shadow" must be a path inside the plugin directory`. A linked folder that leads out of it is refused too. |
 | An unrecognised capability name | The whole manifest is refused: `unknown capability "process.spawn"`. A malformed `preferences` declaration is refused the same way. |
 | An unrecognised manifest key | Ignored. Do not rely on that. |
 

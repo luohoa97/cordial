@@ -151,12 +151,20 @@ impl Plugin {
 
     /// The entry module, resolved inside the plugin's own directory. The
     /// manifest arrives with the plugin and is hostile, so
-    /// `"../../../etc/shadow"` must not resolve.
+    /// `"../../../etc/shadow"` must not resolve, nor `"link/main.ts"` where `link` leads out: the
+    /// folder holding the entry is what [`crate::sandbox`] shows the plugin and lets it import from.
     pub fn entry_path(&self) -> Result<PathBuf, String> {
         if self.manifest.entry.is_empty() {
             return Err(format!("{:?} declares no entry module, so there is nothing to run", self.manifest.id));
         }
-        self.inside("entry", &self.manifest.entry)
+        let entry = self.inside("entry", &self.manifest.entry)?;
+        // One that does not resolve is not there to run, and fails as that.
+        if let (Some(Ok(folder)), Ok(dir)) = (entry.parent().map(Path::canonicalize), self.dir.canonicalize()) {
+            if !folder.starts_with(&dir) {
+                return Err(format!("entry {:?} leads out of the plugin directory", self.manifest.entry));
+            }
+        }
+        Ok(entry)
     }
 
     /// The preview file, resolved like [`Plugin::entry_path`] and for the same reason, or `None`
@@ -399,6 +407,31 @@ mod tests {
             .unwrap();
             assert!(p.entry_path().is_err(), "{bad} should have been refused");
         }
+    }
+
+    /// The folder holding the entry is bound into the sandbox, so neither a linked folder nor `.`,
+    /// whose parent is the folder of every plugin, may move it.
+    #[test]
+    fn an_entry_cannot_move_the_folder_the_sandbox_shows() {
+        let root = std::env::temp_dir().join(format!("cordial-entry-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("p");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(root.join("main.ts"), "").unwrap();
+        std::os::unix::fs::symlink(&root, dir.join("out")).unwrap();
+        std::os::unix::fs::symlink("src", dir.join("in")).unwrap();
+        // The plugin's own folder may be a link, which is how one is tested unpackaged.
+        std::os::unix::fs::symlink(&dir, root.join("linked")).unwrap();
+        for dir in [dir, root.join("linked")] {
+            let entry = |e: &str| parse(&format!(r#"{{"id":"x","entry":"{e}"}}"#), &dir).unwrap().entry_path();
+            for bad in ["out/main.ts", "."] {
+                assert!(entry(bad).is_err(), "{bad} should have been refused");
+            }
+            for good in ["main.ts", "src/main.ts", "in/main.ts"] {
+                assert_eq!(entry(good).unwrap(), dir.join(good));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

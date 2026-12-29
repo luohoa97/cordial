@@ -40,7 +40,8 @@ fn a_deno_inside_home_shows_the_plugin_nothing_else_there() {
     let secret = home.join(".local/share/cordial/profiles/default/secret");
     std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
     std::fs::write(&secret, SECRET).unwrap();
-    let entry = scratch.join("main.ts");
+    let entry = scratch.join("plugin/main.ts");
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
     std::fs::write(&entry, "console.log('plugin ran');\n").unwrap();
 
     let copy_to = |rel: &str| {
