@@ -69,6 +69,8 @@ fn choices(current: Option<&str>, vrr: Option<&str>) -> Vec<String> {
             rates.push(extra.to_string());
         }
     }
+    // A value that is no number goes last.
+    rates.sort_by_key(|rate| rate.parse::<u32>().unwrap_or(u32::MAX));
     rates
 }
 
@@ -214,7 +216,7 @@ mod tests {
     fn a_rate_typed_by_hand_is_offered_once() {
         assert_eq!(choices(None, None).len(), RATES.len());
         assert_eq!(choices(Some("240"), None).len(), RATES.len());
-        assert_eq!(choices(Some("75"), None).last().unwrap(), "75");
+        assert_eq!(choices(Some("75"), None)[2], "75", "between 60 and 90");
         // The VRR limit saved and on offer is one entry, not two.
         assert_eq!(choices(Some("171"), Some("171")).len(), RATES.len() + 1);
     }
