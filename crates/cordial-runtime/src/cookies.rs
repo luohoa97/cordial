@@ -264,14 +264,7 @@ fn save_to(store: Store, dir: &Path, records: &[(String, Jar)]) -> std::io::Resu
 /// nothing for an empty jar, and cannot replace the item in a keyring that has
 /// locked since launch. Marked dirty, so whatever the engine still holds is
 /// written back at the next poll. `signed_in` is whether somebody was.
-pub fn erase(dir: &Path, signed_in: bool) -> std::io::Result<()> {
-    if !enabled() {
-        return Ok(());
-    }
-    erase_from(secrets::active(), dir, signed_in)
-}
-
-fn erase_from(store: Store, dir: &Path, signed_in: bool) -> std::io::Result<()> {
+pub(crate) fn erase_from(store: Store, dir: &Path, signed_in: bool) -> std::io::Result<()> {
     ERASURES.fetch_add(1, Ordering::AcqRel);
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     // Signed in and out again before the first flush there is no file, which
