@@ -96,14 +96,13 @@ fn the_title_bar_can_change_while_the_game_window_is_up() {
     game.window().close();
 }
 
-/// With no header bar, one row must stay uncovered by the engine's rectangle
-/// (ADR-056), or a compositor that culls hidden surfaces sends the GTK surface no
-/// frame callbacks and the editor never shows. The content rectangle is what the
-/// engine is sized from. Launched with the default title bar, so every assertion
-/// is about a change.
+/// With no header bar the engine covers the whole window, except while GTK has to
+/// paint: a compositor that culls hidden surfaces sends it no frame callbacks, and
+/// the editor never shows (ADR-056). Launched with the default title bar, so every
+/// assertion is about a change.
 #[test]
 #[ignore = "requires a Wayland display; launch without CORDIAL_TITLE_BAR"]
-fn the_window_keeps_one_row_the_engine_does_not_cover_when_no_bar_shows() {
+fn one_row_is_uncovered_while_gtk_paints_when_no_bar_shows() {
     libadwaita::init().unwrap();
     assert_eq!(TitleBar::from_env(), TitleBar::Default, "launch this test without CORDIAL_TITLE_BAR");
     let game = HostWindow::with_canvas("Cordial visibility anchor fixture", 640, 480);
@@ -116,17 +115,30 @@ fn the_window_keeps_one_row_the_engine_does_not_cover_when_no_bar_shows() {
     assert!(bar > 0);
     let (_, _, _, h_bar) = game.content_rect().unwrap();
     assert_eq!(h_bar + bar, game.window().height(), "bar up: content plus bar is the window");
+    assert_eq!(game.uncovered_rows(true), 0, "bar up: a text box takes no row off the game");
 
-    // With it gone, one row is left over.
+    // With it gone the game gets every row, and gives one back for a text box.
     game.set_title_bar(TitleBar::Hidden);
     spin(800);
     let (_, _, _, h_hidden) = game.content_rect().unwrap();
-    assert_eq!(h_hidden + 1, game.window().height(), "bar hidden: content plus one row is the window");
+    assert_eq!(h_hidden, game.window().height(), "bar hidden: the content is the window");
+    assert_eq!(game.uncovered_rows(false), 0, "a quiet window is covered");
+    // And stays so: asking to hear of GTK's last frame must not cause another.
+    let ticks = std::rc::Rc::new(std::cell::Cell::new(0));
+    let clock = game.window().frame_clock().unwrap();
+    let (flushed, painted) = (ticks.clone(), ticks.clone());
+    let handlers = [
+        clock.connect_flush_events(move |_| flushed.set(flushed.get() + 1)),
+        clock.connect_after_paint(move |_| painted.set(painted.get() + 1)),
+    ];
+    spin(1000);
+    assert_eq!((ticks.get(), game.uncovered_rows(false)), (0, 0), "GTK's clock is still, the window covered");
+    handlers.into_iter().for_each(|h| clock.disconnect(h));
+    assert_eq!(game.uncovered_rows(true), 1, "a text box uncovers a row");
 
-    // And it goes again when the bar comes back, so the strip is not a
-    // permanent loss in the ordinary window.
     game.set_title_bar(TitleBar::Default);
     spin(800);
+    assert_eq!(game.uncovered_rows(true), 0, "bar back: the row is the game's again");
     let (_, _, _, h_back) = game.content_rect().unwrap();
     assert_eq!(h_back + bar, game.window().height(), "bar back: the strip is gone");
     println!(
@@ -179,8 +191,8 @@ fn the_bar_comes_and_goes_without_resizing_the_canvas_many_times() {
 }
 
 /// Where the compositor draws title bars, the game window lets it (ADR-074): no
-/// bar of its own, Hidden asks for none, and the ADR-056 row is there except
-/// under KWin's bar. The window height shows the *compositor* acted: KWin fits its
+/// bar of its own, Hidden asks for none, and a text box uncovers the ADR-056 row
+/// except under KWin's bar. The window height shows the *compositor* acted: KWin fits its
 /// bar inside the frame, so the surface grows when the bar goes. sway keeps its
 /// bar on a tiled window regardless.
 #[test]
@@ -210,7 +222,8 @@ fn the_compositor_draws_the_game_windows_bar_where_it_can() {
         assert!(!game.toolbar().reveals_top_bars(), "{when}: no second bar inside the window");
         let (x, y, w, h) = game.content_rect().unwrap();
         assert_eq!((x, y), (0, 0), "{when}: the canvas starts at the surface's own corner");
-        assert_eq!((w, h + row), (game.window().width(), game.window().height()), "{when}: uncovered rows");
+        assert_eq!((w, h), (game.window().width(), game.window().height()), "{when}: the canvas fills it");
+        assert_eq!(game.uncovered_rows(true), row, "{when}: rows a text box uncovers");
         game.window().height()
     };
     let with_bar = canvas_fills("default", under_bar);

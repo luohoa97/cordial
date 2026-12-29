@@ -336,6 +336,11 @@ pub struct HostWindow {
     server_side: bool,
     /// ADR-056's strip. See [`install_visibility_anchor`].
     anchor: gtk::Box,
+    /// Whether the strip lies under the engine's surface, which is shortened to
+    /// uncover it ([`row_on_demand`]), and not beside it.
+    row_on_demand: bool,
+    /// See [`watch_painting`].
+    painting: std::rc::Rc<std::cell::Cell<Painting>>,
     header: adw::HeaderBar,
     toolbar: adw::ToolbarView,
     /// The widget the content occupies. Its allocation — not the window's — is
@@ -643,6 +648,8 @@ impl HostWindow {
         let server_side = title_bar != crate::title_bar::TitleBar::Hidden && compositor_draws_the_bar();
         let chrome_height = if reveals_own_bar(server_side, title_bar, false) {
             header_height_hint()
+        } else if can_uncover_the_row() {
+            0
         } else {
             anchor_height(kwin_shows_its_bar(server_side, title_bar.revealed(false), false))
         };
@@ -784,9 +791,10 @@ impl HostWindow {
         let header = adw::HeaderBar::new();
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
-        let anchor = install_visibility_anchor(&toolbar);
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(content));
+        let row_on_demand = can_uncover_the_row();
+        let anchor = install_visibility_anchor(&toolbar, row_on_demand.then_some(&overlay));
         let text_layer = gtk::Fixed::new();
         // **Off unless an editor is up.** A `GtkFixed` is picked over its whole
         // allocation, so a targetable one would swallow every pointer event.
@@ -831,11 +839,14 @@ impl HostWindow {
         let canvas_rect = std::rc::Rc::new(std::cell::Cell::new(None));
         let opaque_unsized = std::rc::Rc::new(std::cell::Cell::new(false));
         claim_shrinks_at_once(&window, &toolbar, &canvas_rect, &opaque_unsized);
+        let painting = watch_painting(&window);
 
         HostWindow {
             window,
             server_side,
             anchor,
+            row_on_demand,
+            painting,
             header,
             toolbar,
             content: content.as_ref().clone(),
@@ -1511,6 +1522,22 @@ impl HostWindow {
         Some(((bounds.x() as f64 + dx).round() as i32, (bounds.y() as f64 + dy).round() as i32, w, h))
     }
 
+    /// Rows at the foot of the content area the engine's surface must leave
+    /// uncovered now, so that GTK gets frames (ADR-056). `lowering`: something wants
+    /// the engine's surface under the window.
+    pub fn uncovered_rows(&self, lowering: bool) -> i32 {
+        // Neither holds only under KWin's own bar, and KWin sends frames to a covered
+        // window. A revealed bar counts because it is asked for before GTK has laid
+        // it out, and until then the engine still covers everything.
+        let starved_if_covered = self.anchor.is_visible() || self.toolbar.reveals_top_bars();
+        let covered = starved_if_covered
+            && self
+                .content
+                .compute_bounds(&self.window)
+                .is_some_and(|b| b.height().round() as i32 >= self.window.height());
+        rows_to_uncover(self.row_on_demand, covered, lowering, self.painting.get().busy())
+    }
+
     /// Run whatever GTK has queued, without blocking. Bounded, because an animation
     /// can keep the context ready for ever and the engine's message pump calls this.
     pub fn pump(&self) {
@@ -1827,7 +1854,8 @@ fn input_region(surface: (i32, i32), content: Rect, editor: Option<Rect>, modal:
 }
 
 /// Height of the strip that keeps the host surface visible: one pixel when there
-/// is no header bar, else zero. With the engine covering the whole GTK surface the
+/// is no header bar, else zero. Whether the engine leaves it uncovered all the time
+/// or only on demand is [`row_on_demand`]. With the engine covering the whole GTK surface the
 /// compositor sends it no frame callbacks or presentation feedback, and
 /// [`cordial_host_core::stacking_gate`] waits for ever (ADR-056).
 pub const fn visibility_anchor_height(top_bars_revealed: bool) -> i32 {
@@ -1847,17 +1875,95 @@ fn anchor_height(top_bars_revealed: bool) -> i32 {
     }
 }
 
+/// Whether GTK is waiting for the compositor to answer a frame, and since when it
+/// is or is not.
+#[derive(Clone, Copy)]
+struct Painting {
+    waiting: bool,
+    since: Instant,
+}
+
+impl Painting {
+    fn busy(self) -> bool {
+        self.waiting || self.since.elapsed() < GTK_QUIET
+    }
+}
+
+/// Follow whether `window` has a frame in hand.
+///
+/// **This is what covers everything that is not a text box**: leaving fullscreen, a
+/// notice, a new scale. A quiet GTK can paint one frame, covered or not, and has to
+/// be answered before the next. So any change paints once, that uncovers the row,
+/// and it stays uncovered until GTK is done; no list of what may paint is kept.
+///
+/// A frozen frame clock delivers no phase at all, so one asked for after each paint
+/// comes when the compositor has answered. `GdkFrameTimings` cannot say it: a tick
+/// that paints nothing also counts as a frame, and need not ever be complete.
+fn watch_painting(window: &gtk::Window) -> std::rc::Rc<std::cell::Cell<Painting>> {
+    let painting = std::rc::Rc::new(std::cell::Cell::new(Painting { waiting: true, since: Instant::now() }));
+    let state = painting.clone();
+    window.connect_realize(move |w| {
+        let Some(clock) = w.frame_clock() else { return };
+        let (asked, answered) = (state.clone(), state.clone());
+        clock.connect_after_paint(move |clock| {
+            asked.set(Painting { waiting: true, since: Instant::now() });
+            // By itself this phase runs no paint, so it does not keep the clock going.
+            clock.request_phase(gtk::gdk::FrameClockPhase::FLUSH_EVENTS);
+        });
+        clock.connect_flush_events(move |_| {
+            if answered.get().waiting {
+                answered.set(Painting { waiting: false, since: Instant::now() });
+            }
+        });
+    });
+    painting
+}
+
+/// How long GTK must have been idle before the engine's surface covers the row
+/// again. Longer than a frame, so an animation does not make the row blink.
+const GTK_QUIET: Duration = Duration::from_millis(250);
+
+/// How much shorter than the content area the engine's surface is shown. A window
+/// that is never wholly covered gets no direct scanout and, on GNOME, no variable
+/// refresh rate, so the row is uncovered only while GTK has something to paint.
+const fn rows_to_uncover(on_demand: bool, covered: bool, lowering: bool, gtk_painting: bool) -> i32 {
+    (on_demand && covered && (lowering || gtk_painting)) as i32
+}
+
+/// Whether the row can be uncovered by shortening the engine's surface, which
+/// takes `wp_viewporter`. `CORDIAL_VISIBILITY_ANCHOR=always` keeps the permanent
+/// row, to compare the two on one binary.
+fn row_on_demand(setting: Option<&str>, can_shorten: bool) -> bool {
+    can_shorten && !matches!(setting, Some("off" | "0" | "always"))
+}
+
+fn can_uncover_the_row() -> bool {
+    row_on_demand(
+        std::env::var("CORDIAL_VISIBILITY_ANCHOR").ok().as_deref(),
+        // The runtime makes no viewport with this set (`no_canvas_clamp`).
+        std::env::var_os("CORDIAL_NO_CANVAS_CLAMP").is_none() && compositor_offers("wp_viewporter"),
+    )
+}
+
 /// The one-pixel strip at the foot of the window (see
-/// [`visibility_anchor_height`]). A bottom bar rather than a canvas margin, so
-/// the toolbar view stays the only source of `content_rect`. Black, because a
-/// white line under a game reads as a defect.
-fn install_visibility_anchor(toolbar: &adw::ToolbarView) -> gtk::Box {
+/// [`visibility_anchor_height`]). With `under`, it lies on that overlay beneath the
+/// engine's surface and takes no room; [`HostWindow::uncovered_rows`] says when to
+/// uncover it. Otherwise it is a bottom bar rather than a canvas margin, so the
+/// toolbar view stays the only source of `content_rect`. Black, because a white
+/// line under a game reads as a defect.
+fn install_visibility_anchor(toolbar: &adw::ToolbarView, under: Option<&gtk::Overlay>) -> gtk::Box {
     let anchor = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     anchor.add_css_class("cordial-visibility-anchor");
     anchor.set_height_request(visibility_anchor_height(false));
     anchor.set_can_target(false);
     anchor.set_visible(anchor_height(toolbar.reveals_top_bars()) > 0);
-    toolbar.add_bottom_bar(&anchor);
+    match under {
+        Some(overlay) => {
+            anchor.set_valign(gtk::Align::End);
+            overlay.add_overlay(&anchor);
+        }
+        None => toolbar.add_bottom_bar(&anchor),
+    }
     // Every writer of the reveal -- the fullscreen handler, the live
     // title-bar setting, `with_canvas` -- goes through the property, so one
     // notify keeps the strip right for all of them.
@@ -1870,8 +1976,8 @@ fn install_visibility_anchor(toolbar: &adw::ToolbarView) -> gtk::Box {
 
 /// Whether KWin is drawing a bar over the game window, when the strip is not
 /// needed: KWin still sends frames to a covered surface, sway does not. Asked by a
-/// protocol only KWin has. Not in fullscreen or with the bar hidden, where direct
-/// scan-out is unmeasured (ADR-056, ADR-074).
+/// protocol only KWin has. Not in fullscreen or with the bar hidden: what KWin sends
+/// during real direct scan-out is unmeasured (ADR-056, ADR-074).
 fn kwin_shows_its_bar(server_side: bool, decorated: bool, fullscreen: bool) -> bool {
     server_side && decorated && !fullscreen && compositor_offers("org_kde_kwin_server_decoration_palette_manager")
 }
@@ -2285,6 +2391,23 @@ mod tests {
         let on = (anchor_height(true), anchor_height(false));
         assert_eq!(off, (0, 0));
         assert_eq!(on, (0, 1));
+    }
+
+    #[test]
+    fn the_row_is_uncovered_only_while_gtk_needs_a_frame() {
+        assert_eq!(rows_to_uncover(true, true, false, false), 0, "a quiet game covers the window");
+        assert_eq!(rows_to_uncover(true, true, true, false), 1, "a text box or dialog");
+        assert_eq!(rows_to_uncover(true, true, false, true), 1, "leaving fullscreen, a notice");
+        assert_eq!(rows_to_uncover(true, false, true, true), 0, "a bar or notice is uncovered already");
+        assert_eq!(rows_to_uncover(false, true, true, true), 0, "off, or the permanent row");
+    }
+
+    #[test]
+    fn the_permanent_row_stays_where_the_engine_cannot_be_shortened() {
+        assert!(row_on_demand(None, true));
+        assert!(!row_on_demand(None, false));
+        assert!(!row_on_demand(Some("always"), true));
+        assert!(!row_on_demand(Some("off"), true));
     }
 
     #[test]
