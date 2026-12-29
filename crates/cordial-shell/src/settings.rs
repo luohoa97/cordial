@@ -310,11 +310,19 @@ mod tests {
         found
     }
 
+    /// Runs the main loop for `ms`, then until what was queued for idle has run: on a loaded
+    /// machine one frame can outlast `ms`, and idle work such as the flag list waits behind it.
     fn pump(ms: u64) {
         let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
         while std::time::Instant::now() < until {
             glib::MainContext::default().iteration(false);
             std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let done = Rc::new(std::cell::Cell::new(false));
+        let ran = done.clone();
+        glib::idle_add_local_once(move || ran.set(true));
+        while !done.get() {
+            glib::MainContext::default().iteration(true);
         }
     }
 
@@ -462,7 +470,14 @@ mod tests {
         dialog.present(Some(&window));
         dialog.set_visible_page_name("fastflags");
         pump(600);
-        FlagsPage { _home: home, window, config, dialog, off: fd::off_path(&flags), flags, presets }
+        let page = FlagsPage { _home: home, window, config, dialog, off: fd::off_path(&flags), flags, presets };
+        // The page is mapped by its first layout, which a loaded machine may not have reached
+        // yet. The flag list is queued from that map, so wait for it and then let it run.
+        while !page.find::<gtk::TextView>().first().is_some_and(|view| view.is_mapped()) {
+            glib::MainContext::default().iteration(true);
+        }
+        pump(0);
+        page
     }
 
     impl FlagsPage {
