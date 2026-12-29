@@ -172,7 +172,8 @@ in-game slider against a 120 Hz-plus output.
 ## Update, 2026-12-23: a Frame rate row again, as a view of the user's flag
 
 The premise above was wrong: the in-game Max Frame Rate setting is not there on
-the Android client 2.749.0.1427 on a 180 Hz desktop (one report), so Settings had
+the Android client 2.749.0.1427 on a 180 Hz desktop (one report; ADR-095 has the
+cause, and now turns it on), so Settings had
 no way to raise or lower the rate short of typing a flag. Settings → General →
 Graphics → Frame rate now writes `DFIntTaskSchedulerTargetFps` into the profile's
 `flags.json`, and Automatic removes it.
@@ -217,6 +218,21 @@ the fallback timer.
 
 The target held after all four refreshes, so no early apply was overwritten.
 Frames over 25 ms did not change: this removes a short dip, not a freeze.
+
+## Update, 2026-12-28: a limit for variable refresh rate is offered, not guessed
+
+Automatic asks for the screen's rate. On a variable refresh rate screen a limit
+at the top of the range leaves frames waiting for the refresh, so the usual
+advice is to sit just under it (`INFERRED` here: not measured). Automatic cannot
+do that itself. No core Wayland or `wayland-protocols` interface tells a client
+whether VRR is on for its surface, and GTK 4 reports only the mode's rate. What
+exists is compositor-specific settings interfaces (KWin's output device protocol,
+Mutter's D-Bus display configuration, wlroots' output management), which say what
+is configured, not whether this window is being shown that way.
+
+So the Frame rate row lists `hz - hz²/3600` for the screen it is on, marked
+"for VRR", and saves it as a number like any other. It does not follow a change
+of monitor.
 
 ## A second `nativeInitClientSettings` mid-run takes effect (2026-09-01)
 
