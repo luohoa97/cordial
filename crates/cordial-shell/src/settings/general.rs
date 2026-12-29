@@ -426,6 +426,30 @@ fn touchscreen_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>)
     row
 }
 
+/// The daily usage count (ADR-100), last on the page.
+fn usage_count_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::new();
+    let counted = crate::usage::counted_here();
+    let row = adw::SwitchRow::builder()
+        .name("usage_count")
+        .title("Anonymous usage count")
+        .subtitle("One message a day, to count Cordial's users.")
+        .active(counted && config.borrow().usage_count)
+        .build();
+    if counted {
+        row.add_suffix(&detail(
+            "Sends Cordial's version and basic system details to Aptabase, which also sees your region. Never your \
+             account or games.",
+        ));
+        save_switch(&row, config, config_path, |config, on| config.usage_count = on);
+    } else {
+        row.set_sensitive(false);
+        row.set_subtitle("Never sent here: this copy runs from a checkout, or DO_NOT_TRACK is set.");
+    }
+    group.add(&row);
+    group
+}
+
 /// "General": what most people come to change, with the rest folded away last.
 pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
@@ -438,7 +462,8 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
     page.add(&appearance_group(&config, &config_path));
     page.add(&input_group(&config, &config_path));
     page.add(&session_group(&config, &config_path));
-    page.add(&advanced_group(config, config_path));
+    page.add(&advanced_group(config.clone(), config_path.clone()));
+    page.add(&usage_count_group(&config, &config_path));
     page
 }
 

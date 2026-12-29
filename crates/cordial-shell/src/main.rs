@@ -44,6 +44,7 @@ mod shell_config;
 mod sleigh;
 mod snow;
 mod updater;
+mod usage;
 mod vr_settings;
 mod window;
 mod x11_notice;
@@ -470,6 +471,8 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
             }
         }
     }
+
+    usage::count(&config.borrow());
 
     // Applied before the window exists so the very first paint already
     // matches whatever the user last chose in Appearance, rather than

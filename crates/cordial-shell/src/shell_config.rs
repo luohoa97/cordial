@@ -493,6 +493,9 @@ pub struct ShellConfig {
     /// again.
     #[serde(default)]
     pub multi_instance_warning_seen: bool,
+    /// Whether the daily usage count is sent (ADR-100). No `#[serde(default)]`
+    /// here, for the reason at `gamepad`.
+    pub usage_count: bool,
 }
 
 fn default_fullscreen_accel() -> String {
@@ -535,6 +538,7 @@ impl Default for ShellConfig {
             logo_3d: true,
             launcher_layout: LauncherLayout::default(),
             multi_instance_warning_seen: false,
+            usage_count: true,
         }
     }
 }
@@ -558,12 +562,16 @@ pub fn load(path: &Path) -> ShellConfig {
 }
 
 fn load_file(path: &Path) -> ShellConfig {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return ShellConfig::default();
+    // A file that cannot be read may have said no to the usage count (ADR-100).
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) => {
+            return ShellConfig { usage_count: e.kind() == std::io::ErrorKind::NotFound, ..ShellConfig::default() }
+        }
     };
     parse(&text).unwrap_or_else(|e| {
         tracing::warn!(target: "settings", "{} is not usable ({e}); using defaults", path.display());
-        ShellConfig::default()
+        ShellConfig { usage_count: false, ..ShellConfig::default() }
     })
 }
 
@@ -726,6 +734,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         logo_3d: false,
         launcher_layout: LauncherLayout::PlayerCard,
         multi_instance_warning_seen: true,
+        usage_count: false,
     }
 }
 
@@ -867,6 +876,8 @@ mod tests {
         let typed = r#"{"appearance":"dark" "gamemode":false}"#;
         std::fs::write(&p, typed).unwrap();
 
+        assert!(!load(&p).usage_count, "the file may have said no");
+        assert!(load(&p.with_extension("absent")).usage_count, "nobody has said no yet");
         save(&p, &load(&p)).unwrap();
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), typed);
 
