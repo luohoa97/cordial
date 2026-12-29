@@ -17,7 +17,11 @@
 //! does not belong on the pump. **The early apply is confirmed once**, [`MIN_GAP`]
 //! later, in case the engine's own bookkeeping overwrites it.
 //!
-//! If the line is never seen, a timer re-applies every [`FALLBACK_AFTER`]; one
+//! **Nothing is sent until the engine has copied the launch document for its flag
+//! cache** ([`COPY_TIMEOUT`]). A second document during that copy frees the one being
+//! read (`INFERRED` from one crash, ADR-051).
+//!
+//! If the refresh line is never seen, a timer re-applies every [`FALLBACK_AFTER`]; one
 //! refresh line switches it off for good. A change to `flags.json` is a trigger
 //! of its own ([`watch`]). With nothing to keep, nothing happens.
 
@@ -36,6 +40,10 @@ pub const MIN_GAP: Duration = Duration::from_secs(2);
 /// re-applies. The refresh has been measured at 120.1 to 121.5 s apart across
 /// logs, so 150 s is past it with room to spare.
 pub const FALLBACK_AFTER: Duration = Duration::from_secs(150);
+
+/// How long to wait for the engine's flag cache line before sending anyway, for a
+/// build that words it differently. The copy came 1.0 to 7.6 s into 14 launches.
+pub const COPY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Whether the resolved flags include a Roblox flag some layer above the built-in
 /// default asked for.
@@ -83,6 +91,8 @@ pub struct Trigger {
     confirm_pending: bool,
     refreshes_seen: u64,
     last_applied: Option<Instant>,
+    /// Nothing is due before this, while the engine may be copying the launch document.
+    held_until: Option<Instant>,
 }
 
 impl Trigger {
@@ -100,7 +110,18 @@ impl Trigger {
             confirm_pending: false,
             refreshes_seen: 0,
             last_applied: None,
+            held_until: None,
         }
+    }
+
+    /// The launch document was just delivered, and the engine has yet to copy it.
+    pub fn hold(&mut self, until: Instant) {
+        self.held_until = Some(until);
+    }
+
+    /// The engine has its copy, so another document is safe.
+    pub fn release(&mut self) {
+        self.held_until = None;
     }
 
     /// The engine's log reported a finished refresh.
@@ -118,6 +139,9 @@ impl Trigger {
     /// once; the confirmation follows it only once the gap has passed, and a
     /// request or a newer refresh line takes the slot first.
     pub fn due(&self, now: Instant) -> Option<Reason> {
+        if self.held_until.is_some_and(|until| now < until) {
+            return None;
+        }
         if let Some(last) = self.last_applied {
             if now.saturating_duration_since(last) < self.min_gap {
                 return None;
@@ -153,7 +177,7 @@ impl Trigger {
     /// The next moment [`Trigger::due`] could change its answer, or `None` if
     /// only a new event can.
     pub fn next_deadline(&self) -> Option<Instant> {
-        let gap_end = self.last_applied.map(|l| l + self.min_gap);
+        let gap_end = self.last_applied.map(|l| l + self.min_gap).max(self.held_until);
         let later = |t: Instant| gap_end.map_or(t, |g| g.max(t));
         if self.requested {
             return Some(later(self.started));
@@ -209,6 +233,13 @@ pub fn note_engine_refresh() {
     s.wake.notify_all();
 }
 
+/// Called from the pump when the engine's log says it has copied the launch document.
+pub fn note_flag_cache_copied() {
+    let s = shared();
+    s.trigger.lock().unwrap_or_else(|e| e.into_inner()).release();
+    s.wake.notify_all();
+}
+
 /// Asks for a re-apply now, because a live setting changed what is wanted.
 pub fn request_apply() {
     let s = shared();
@@ -226,7 +257,12 @@ pub fn start(hooks: Hooks) {
     }
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
-        shared().trigger.lock().unwrap_or_else(|e| e.into_inner()).begin(Instant::now());
+        {
+            let now = Instant::now();
+            let mut t = shared().trigger.lock().unwrap_or_else(|e| e.into_inner());
+            t.begin(now);
+            t.hold(now + COPY_TIMEOUT);
+        }
         std::thread::Builder::new()
             .name("flag-reapply".into())
             .spawn(move || worker(shared(), hooks))
@@ -549,6 +585,44 @@ mod tests {
         assert_eq!(t.next_deadline(), Some(at(t0, 3_250)), "the confirmation waits out the gap");
         t.request();
         assert_eq!(t.next_deadline(), Some(at(t0, 3_250)), "a request waits out the gap");
+    }
+
+    #[test]
+    fn nothing_is_sent_while_the_engine_may_be_copying_the_launch_document() {
+        let t0 = Instant::now();
+        let mut t = trigger(t0);
+        t.begin(t0);
+        t.hold(at(t0, 30_000));
+        t.request();
+        t.refresh_seen(at(t0, 3_000));
+        assert_eq!(t.due(at(t0, 5_000)), None, "past the gap, but the copy has not been seen");
+        assert_eq!(t.next_deadline(), Some(at(t0, 30_000)));
+        t.release();
+        assert_eq!(t.due(at(t0, 5_000)), Some(Reason::Requested), "kept, and sent once the copy is over");
+        assert_eq!(t.next_deadline(), Some(at(t0, 2_000)));
+    }
+
+    #[test]
+    fn a_copy_before_the_gap_ends_does_not_shorten_the_gap() {
+        let t0 = Instant::now();
+        let mut t = trigger(t0);
+        t.begin(t0);
+        t.hold(at(t0, 30_000));
+        t.request();
+        t.release();
+        assert_eq!(t.due(at(t0, 1_999)), None);
+        assert_eq!(t.due(at(t0, 2_000)), Some(Reason::Requested));
+    }
+
+    #[test]
+    fn a_build_that_never_reports_the_copy_is_sent_to_in_the_end() {
+        let t0 = Instant::now();
+        let mut t = trigger(t0);
+        t.begin(t0);
+        t.hold(at(t0, 30_000));
+        t.request();
+        assert_eq!(t.due(at(t0, 29_999)), None);
+        assert_eq!(t.due(at(t0, 30_000)), Some(Reason::Requested));
     }
 
     // ---- the worker's one apply ---------------------------------------------

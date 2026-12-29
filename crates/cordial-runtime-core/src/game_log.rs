@@ -29,6 +29,9 @@ pub enum Event {
     /// every `DF*` override, so `flag_reapply` puts them back. It runs about every
     /// two minutes. A failed fetch reverts nothing and is not this event.
     SettingsRefreshed,
+    /// The engine has taken its copy of the launch settings and is writing it to its
+    /// flag cache. `flag_reapply` sends nothing before this (ADR-051).
+    FlagCacheCopied,
 }
 
 /// One log line as an [`Event`], or `None`. Pure, and fields are found by name,
@@ -47,6 +50,10 @@ pub fn parse_line(line: &str) -> Option<Event> {
         && (line.contains("finished flag fetch") || line.contains("Skipping flag cache write"))
     {
         return Some(Event::SettingsRefreshed);
+    }
+    // Not `Writing pending flag cache to disk`, which comes before the copy.
+    if line.contains("[FlagCache] writeFlagCache: Writing flag cache file") {
+        return Some(Event::FlagCacheCopied);
     }
     if line.contains("[FLog::GameJoinLoadTime]") && line.contains("game_join_loadtime") {
         // All three or none. A join with one id and not the others is a line
