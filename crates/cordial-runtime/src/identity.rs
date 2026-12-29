@@ -183,10 +183,6 @@ fn save_to(store: Store, dir: &Path, id: &Identity) -> std::io::Result<()> {
 
 /// Remove the store. Absent is success. [`crate::secrets::erase`] also
 /// overwrites any plaintext fallback file, and may leave it empty.
-pub fn erase(dir: &Path) -> std::io::Result<()> {
-    erase_from(secrets::active(), dir)
-}
-
 fn erase_from(store: Store, dir: &Path) -> std::io::Result<()> {
     secrets::erase(store, dir, KIND)
 }
@@ -273,17 +269,27 @@ pub extern "C" fn observe_logout() {
     }
     let had = CURRENT.lock().map(|mut c| c.take().is_some()).unwrap_or(false);
     cordial_linker_sys::game_activity::identity_clear();
-    let dir = crate::profile::active();
-    match erase(&dir) {
-        Ok(()) if had => tracing::info!(target: "identity", "[identity] signed out; the saved identity is gone"),
-        Ok(()) => {}
-        Err(e) => tracing::warn!(target: "identity", "[identity] could not remove the saved identity: {e}"),
-    }
     if had {
         crate::web_cookies::forget();
     }
-    if let Err(e) = crate::cookies::erase(&dir, had) {
-        tracing::warn!(target: "identity", "[identity] could not remove the saved cookies: {e}");
+    forget_stored(had, crate::secrets::active(), &crate::profile::active());
+}
+
+/// The stored half of a sign-out. The engine also announces one when it starts with
+/// no login, which is what a locked keyring or a missing Secret portal gives it. What
+/// is stored then is only out of reach, and a marker would erase it at the next launch.
+fn forget_stored(had: bool, store: Store, dir: &Path) {
+    if !had {
+        return;
+    }
+    match erase_from(store, dir) {
+        Ok(()) => tracing::info!(target: "identity", "[identity] signed out; the saved identity is gone"),
+        Err(e) => tracing::warn!(target: "identity", "[identity] could not remove the saved identity: {e}"),
+    }
+    if crate::cookies::enabled() {
+        if let Err(e) = crate::cookies::erase_from(store, dir, had) {
+            tracing::warn!(target: "identity", "[identity] could not remove the saved cookies: {e}");
+        }
     }
 }
 
@@ -384,6 +390,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn a_logout_with_nobody_signed_in_leaves_no_sign_out_behind() {
+        let dir = scratch("nobody-out");
+        forget_stored(false, Store::None, &dir);
+        assert!(!dir.join(FILE).exists() && !dir.join("cookies").exists());
+        forget_stored(true, Store::None, &dir);
+        assert!(dir.join(FILE).exists() && dir.join("cookies").exists());
     }
 
     #[test]

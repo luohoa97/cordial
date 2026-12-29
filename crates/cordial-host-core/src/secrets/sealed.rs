@@ -179,17 +179,25 @@ fn left_behind(dir: &str, keyring: &dyn Fn(Ask) -> Answer) -> Result<Items, Stri
     Ok(listed.into_iter().map(|(attrs, body)| (known(attrs), body)).collect())
 }
 
-/// Whether this is a signed-out cookie jar. An older Cordial that did not see the
-/// encrypted login leaves one, and it must not replace that login.
+/// Whether this is a jar saved with nobody signed in. An older Cordial, or a launch
+/// that could not open the encrypted file, leaves one in the keyring, and it must not
+/// replace what somebody signed in left there.
 fn signed_out_jar(attrs: &BTreeMap<String, String>, stored: &str) -> bool {
     let body = decode_keyring(stored).unwrap_or_else(|| stored.to_string());
-    attrs.get("store").is_some_and(|kind| kind == Kind::Cookies.name()) && !holds_session(Kind::Cookies, &body)
+    let kind = attrs.get("store").map(String::as_str);
+    if kind == Some(Kind::Cookies.name()) {
+        return !holds_session(Kind::Cookies, &body);
+    }
+    // The web windows' jar says whose it is.
+    kind == Some(Kind::WebCookies.name())
+        && serde_json::from_str::<serde_json::Value>(&body)
+            .is_ok_and(|jar| jar.get("account").is_some_and(serde_json::Value::is_null))
 }
 
 fn merge(items: &mut Items, left: &Items) {
     for (attrs, body) in left {
-        let login = items.get(attrs).is_some_and(|held| !signed_out_jar(attrs, held));
-        if !(login && signed_out_jar(attrs, body)) {
+        let theirs = items.get(attrs).is_some_and(|held| !signed_out_jar(attrs, held));
+        if !(theirs && signed_out_jar(attrs, body)) {
             items.insert(attrs.clone(), body.clone());
         }
     }
