@@ -168,6 +168,11 @@ evidence of a commit; it fired on a frame with no attach behind it.
 
 ## Open: `docs/adr/ADR-019`'s nested-weston fullscreen claim did not reproduce headless, 2026-09-28
 
+**Closed 2026-12-28:** ADR-019 holds no such claim, and fullscreen has since been
+checked on headless sway, KWin and Mutter
+([ADR-056](../adr/ADR-056-the-host-window-keeps-one-pixel-the-engine-does-not-cover.md)).
+Weston was not run again.
+
 Told that nested sway does not engage GTK fullscreen but nested weston does,
 a `weston -B headless --renderer=gl -S <name> --fake-seat` instance was built
 to re-run the multi-line editor's fullscreen checks away from the

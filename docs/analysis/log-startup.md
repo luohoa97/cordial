@@ -1836,6 +1836,9 @@ not credit it if the freeze goes quiet for some other reason.
 
 ### A client can sit in `teardown` indefinitely
 
+**Bounded since 2026-09-30** (`a091a963`), with
+[one hang it did not catch](nvidia-support.md#reports-from-nvidia-users-of-cordial-itself).
+
 A leftover client ignored SIGTERM and stayed in `looper::teardown` ->
 `cordial_game_activity_lifecycle` for twenty minutes before needing SIGKILL.
 `teardown_returns_within_its_grace_period_with_no_native_handle` covers only the

@@ -803,6 +803,10 @@ by `recreated`), between the lower that works and the lower that does not.
 
 ### Mitigated behind a switch, UNVERIFIED against the live bug, 2026-09-18
 
+**Never committed:** neither switch below is in any commit. What changed the
+restack afterwards is
+[ADR-047](../adr/ADR-047-the-canvas-is-lowered-only-under-a-presented-frame.md).
+
 A dedicated investigation pass (own file, `$SCRATCHPAD/textbox-blank.md`,
 Diagnosis section) reproduced the mechanism 23 times across nested sway and
 host GNOME/Mutter -- held movement key, flooded pointer motion, both together
