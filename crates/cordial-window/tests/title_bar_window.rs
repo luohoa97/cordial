@@ -96,6 +96,33 @@ fn the_title_bar_can_change_while_the_game_window_is_up() {
     game.window().close();
 }
 
+/// Something that keeps GTK's clock ticking, as the wait for a text box or web page
+/// does, gets the display's rate. On GTK 4.14 it once got thousands of empty frames a
+/// second, and web pages stood still behind them.
+#[test]
+#[ignore = "requires a Wayland display; launch without CORDIAL_TITLE_BAR"]
+fn a_clock_kept_ticking_does_not_run_away() {
+    libadwaita::init().unwrap();
+    let game = HostWindow::with_canvas("Cordial frame clock fixture", 640, 480);
+    game.present();
+    game.wait_until_mapped(Duration::from_secs(5)).unwrap();
+    spin(600);
+
+    let clock = game.window().frame_clock().unwrap();
+    let before = clock.frame_counter();
+    clock.begin_updating();
+    let end = std::time::Instant::now() + Duration::from_secs(1);
+    while std::time::Instant::now() < end {
+        game.pump();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    clock.end_updating();
+    let frames = clock.frame_counter() - before;
+    println!("frame clock: {frames} frames in a second");
+    assert!((1..1000).contains(&frames), "{frames} frames in a second");
+    game.window().close();
+}
+
 /// With no header bar the engine covers the whole window, except while GTK has to
 /// paint: a compositor that culls hidden surfaces sends it no frame callbacks, and
 /// the editor never shows (ADR-056). Launched with the default title bar, so every

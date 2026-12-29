@@ -1899,16 +1899,31 @@ impl Painting {
 /// A frozen frame clock delivers no phase at all, so one asked for after each paint
 /// comes when the compositor has answered. `GdkFrameTimings` cannot say it: a tick
 /// that paints nothing also counts as a frame, and need not ever be complete.
+///
+/// **Never asked for from inside the paint.** GTK 4.14, which the AppImage carries,
+/// then starts the next cycle at once, and a clock something keeps ticking runs
+/// thousands of empty frames a second: [`HostWindow::pump`] spent its whole budget on
+/// them and web pages stood still.
 fn watch_painting(window: &gtk::Window) -> std::rc::Rc<std::cell::Cell<Painting>> {
     let painting = std::rc::Rc::new(std::cell::Cell::new(Painting { waiting: true, since: Instant::now() }));
     let state = painting.clone();
     window.connect_realize(move |w| {
         let Some(clock) = w.frame_clock() else { return };
         let (asked, answered) = (state.clone(), state.clone());
+        let ask_pending = std::rc::Rc::new(std::cell::Cell::new(false));
         clock.connect_after_paint(move |clock| {
             asked.set(Painting { waiting: true, since: Instant::now() });
-            // By itself this phase runs no paint, so it does not keep the clock going.
-            clock.request_phase(gtk::gdk::FrameClockPhase::FLUSH_EVENTS);
+            if ask_pending.replace(true) {
+                return;
+            }
+            let (clock, ask_pending) = (clock.downgrade(), ask_pending.clone());
+            glib::timeout_add_local_once(ASK_AFTER_PAINT, move || {
+                ask_pending.set(false);
+                // By itself this phase runs no paint, so it does not keep the clock going.
+                if let Some(clock) = clock.upgrade() {
+                    clock.request_phase(gtk::gdk::FrameClockPhase::FLUSH_EVENTS);
+                }
+            });
         });
         clock.connect_flush_events(move |_| {
             if answered.get().waiting {
@@ -1918,6 +1933,10 @@ fn watch_painting(window: &gtk::Window) -> std::rc::Rc<std::cell::Cell<Painting>
     });
     painting
 }
+
+/// How long after a paint to ask the clock whether it was answered. About a frame,
+/// and well under [`GTK_QUIET`], which it adds to.
+const ASK_AFTER_PAINT: Duration = Duration::from_millis(16);
 
 /// How long GTK must have been idle before the engine's surface covers the row
 /// again. Longer than a frame, so an animation does not make the row blink.
