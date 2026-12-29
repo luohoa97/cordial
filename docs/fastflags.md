@@ -169,7 +169,7 @@ The row saves `DFIntTaskSchedulerTargetFps` in this profile's flags, so it and t
 
 Roblox ignores anything above 240 in that flag, so for a higher limit, up to 1000, Cordial sets Roblox's own frame rate setting at launch instead. Tried signed out only: 360 gave 356 frames a second and 1000 about 780. Automatic stops at 240 on a faster monitor, so pick a number there. Why: [ADR-095](adr/ADR-095-limits-above-240-go-through-robloxs-own-setting.md).
 
-Roblox's Android client may not show a Max Frame Rate setting in its own menu: it was missing on 2.749.0.1427 on a 180 Hz desktop (one report, 2026-12-23).
+Cordial also turns on **Maximum Frame Rate** in Roblox's in-game settings, which Roblox hides on Android (`INFERRED`: not yet seen in a game). To use it, leave Cordial's **Frame rate** on **Automatic**: a number there, or from a plugin, wins over Roblox's own setting at launch. To hide it, set `FFlagGameBasicSettingsFramerateCap5` to `False` in the FastFlags editor.
 
 Drawing being pinned to your display's refresh is a separate lever: **Settings → General → Graphics → Frame pacing**. Mailbox is the default, and the FPS Flex plugin pulls the same one, so use one or the other. Frame pacing on FIFO caps you at your panel's rate whatever the target says, and applies at the next launch.
 

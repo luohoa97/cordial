@@ -367,18 +367,34 @@ fn performance_layer() -> Layer {
 /// `DFIntTaskSchedulerTargetFps` for a display above 60 Hz, and nothing otherwise.
 /// Passing the refresh rate to the engine (`refresh.rs`) does not move its
 /// scheduler target, so a 120 Hz output sat at 60 without this.
-pub fn display_refresh_flags(display_hz: Option<f32>) -> Vec<(String, String)> {
+///
+/// A rate chosen in Roblox's own settings is left in charge by a target of 0, not by
+/// leaving the target out: the engine can bring back the last launch's value.
+pub fn display_refresh_flags(display_hz: Option<f32>, chosen_in_roblox: bool) -> Vec<(String, String)> {
     match crate::refresh::target_fps_for(display_hz) {
-        Some(fps) => vec![("DFIntTaskSchedulerTargetFps".to_string(), fps.to_string())],
+        Some(fps) => {
+            let target = if chosen_in_roblox { 0 } else { fps };
+            vec![("DFIntTaskSchedulerTargetFps".to_string(), target.to_string())]
+        }
         None => Vec::new(),
     }
 }
 
 /// The layer [`display_refresh_flags`] contributes. See [`collect`] for where it
 /// sits: above Cordial's defaults, below plugins and the user's file.
-fn display_refresh_layer() -> Layer {
-    let values: BTreeMap<String, String> = display_refresh_flags(crate::refresh::announced()).into_iter().collect();
+/// `setting_shown` is [`roblox_setting_shown`].
+fn display_refresh_layer(setting_shown: bool) -> Layer {
+    let prefs = crate::profile::engine_data().join("files/appData/GlobalBasicSettings_13.xml");
+    let chosen = setting_shown && crate::frame_cap::chosen_in_roblox(&prefs);
+    let values = display_refresh_flags(crate::refresh::announced(), chosen).into_iter().collect();
     Layer { source: Source::DisplayRefresh, values }
+}
+
+/// Whether the engine follows the rate saved by Roblox's own setting. With the switch
+/// off it ignores that rate, so standing down for it would leave no target at all.
+fn roblox_setting_shown(layers: &[Layer]) -> bool {
+    let switch = layers.iter().rev().find_map(|layer| layer.values.get(crate::frame_cap::SWITCH));
+    switch.is_some_and(|value| value.eq_ignore_ascii_case("true"))
 }
 
 /// Physical cores, as distinct (package, core) pairs from `sysfs`, falling back to
@@ -406,7 +422,12 @@ pub fn physical_cores() -> usize {
 }
 
 fn builtin_layer() -> Layer {
-    Layer { source: Source::Builtin, values: BUILTIN.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
+    let mut values: BTreeMap<_, _> = BUILTIN.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    // Not in VR, where Roblox has no such setting (ADR-095).
+    if crate::profile::build() == crate::profile::Build::Phone {
+        values.insert(crate::frame_cap::SWITCH.into(), "True".into());
+    }
+    Layer { source: Source::Builtin, values }
 }
 
 /// Whether `dir`, whose id is already taken, is a plugin not yet reported. Only a
@@ -430,7 +451,7 @@ pub fn collect() -> Vec<Layer> {
         migrate_legacy_user_file(&crate::profile::active());
     });
 
-    let mut layers = vec![builtin_layer(), performance_layer(), display_refresh_layer()];
+    let mut layers = vec![builtin_layer(), performance_layer()];
 
     // System first, so a first-party id is claimed before the user directory is
     // read and a same-id user directory cannot take it. Sorted within each root
@@ -490,6 +511,9 @@ pub fn collect() -> Vec<Layer> {
     if let Some(layer) = read_layer(&user_path(), Source::User) {
         layers.push(layer);
     }
+    // Built last, since plugins and the user can turn the switch off, and put third.
+    let display = display_refresh_layer(roblox_setting_shown(&layers));
+    layers.insert(2, display);
     layers
 }
 
@@ -1017,16 +1041,30 @@ mod display_refresh_tests {
     #[test]
     fn at_or_below_60_hz_or_unknown_sets_nothing() {
         for hz in [None, Some(0.0), Some(50.0), Some(59.94), Some(60.0)] {
-            assert!(display_refresh_flags(hz).is_empty(), "{hz:?}");
+            assert!(display_refresh_flags(hz, false).is_empty(), "{hz:?}");
         }
     }
 
     #[test]
+    fn a_saved_rate_counts_only_while_robloxs_setting_is_on() {
+        let layer = |source, value: &str| Layer {
+            source,
+            values: BTreeMap::from([(crate::frame_cap::SWITCH.to_string(), value.to_string())]),
+        };
+        let on = || layer(Source::Builtin, "True");
+        assert!(roblox_setting_shown(&[on()]));
+        assert!(!roblox_setting_shown(&[on(), layer(Source::User, "False")]), "hidden by the user");
+        assert!(roblox_setting_shown(&[layer(Source::Plugin("p".into()), "False"), layer(Source::User, "true")]));
+        assert!(!roblox_setting_shown(&[]), "VR has no such setting");
+    }
+
+    #[test]
     fn above_60_hz_the_target_is_the_display_rate() {
-        let v = |hz| display_refresh_flags(Some(hz));
+        let v = |hz| display_refresh_flags(Some(hz), false);
         let want = |n: &str| vec![("DFIntTaskSchedulerTargetFps".to_string(), n.to_string())];
         assert_eq!(v(120.0), want("120"));
         assert_eq!(v(143.98), want("144"));
+        assert_eq!(display_refresh_flags(Some(180.0), true), want("0"), "Roblox's own setting is left in charge");
     }
 
     #[test]
