@@ -2,7 +2,8 @@
 name = "cordial-protocol"
 description = "The wire protocol between the Cordial launcher and a Roblox runtime: JSON-line framing, handshake, typed messages, runtime manifest and conformance vectors"
 version = "0.1.0"
-edition.workspace = true
+# The 2024 edition needs Rust 1.85.
+edition = "2021"
 # Its own, lower than the app's: others build against this crate.
 rust-version = "1.75"
 # Not `license.workspace = true`. The rest of Cordial is GPL-3.0-or-later; this
