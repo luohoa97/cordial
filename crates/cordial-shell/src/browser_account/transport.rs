@@ -1,5 +1,6 @@
 use super::LaunchTicket;
 use cordial_update::http::USER_AGENT;
+use std::cmp::Reverse;
 use std::time::Duration;
 
 struct Endpoints<'a> {
@@ -168,111 +169,55 @@ fn avatar_3d_at(cookie: &SessionCookie, user: u64, endpoint: &str) -> Option<Vec
     response.body_mut().with_config().limit(64 * 1024).read_to_vec().ok()
 }
 
-/// Why Roblox said nothing about its servers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Refused {
-    /// The saved login is not good any more.
-    SignedOut,
-    TooMany,
-    NoAnswer,
-}
-
 /// A running server with room in it, out of Roblox's list.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Server {
-    pub(crate) id: String,
-    /// In a signed-in answer this is how far the server's site is from whoever
-    /// asks, the same number for all servers there (ADR-098).
+struct Server {
+    id: String,
+    /// Roblox's estimate from whoever asks to the server's site, so it is the same
+    /// for every server there (ADR-098).
     #[serde(default)]
-    pub(crate) ping: Option<u64>,
+    ping: Option<u64>,
     #[serde(default)]
-    pub(crate) playing: u64,
+    playing: u64,
     #[serde(default)]
-    pub(crate) max_players: u64,
+    max_players: u64,
 }
 
-/// What Roblox's join API is asked, over one connection. The answers hold join
-/// tickets and the player's own address, so nothing here logs one.
-pub(crate) struct JoinApi {
-    cookie: SessionCookie,
-    agent: ureq::Agent,
-    games: String,
-    join: String,
+/// The id of `place`'s server with the lowest ping for this account, or `None`.
+pub(super) fn lowest_ping(cookie: &SessionCookie, place: u64) -> Option<String> {
+    lowest_ping_at(cookie, &format!("https://games.roblox.com/v2/games/{place}/servers/Public"))
 }
 
-impl JoinApi {
-    pub(super) fn new(cookie: SessionCookie) -> JoinApi {
-        JoinApi::at(cookie, "https://games.roblox.com", "https://gamejoin.roblox.com")
+fn lowest_ping_at(cookie: &SessionCookie, endpoint: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct List {
+        data: Vec<Server>,
     }
-
-    fn at(cookie: SessionCookie, games: &str, join: &str) -> JoinApi {
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(5)))
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .build()
-            .into();
-        JoinApi { cookie, agent, games: games.into(), join: join.into() }
+    let mut response = agent()
+        .get(format!("{endpoint}?limit=100&excludeFullGames=true&orderBy=BestLatency&sortOrder=Asc"))
+        .config()
+        // Somebody is waiting for the game.
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .header("User-Agent", USER_AGENT)
+        .header("Cookie", &cookie.0)
+        .call()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
     }
-
-    /// Up to a hundred of `place`'s servers, from all over the world.
-    pub(crate) fn servers(&self, place: u64) -> Result<Vec<Server>, Refused> {
-        #[derive(serde::Deserialize)]
-        struct List {
-            data: Vec<Server>,
-        }
-        let url = format!("{}/v2/games/{place}/servers/Public?limit=100&excludeFullGames=true", self.games);
-        let request = self.agent.get(url).header("User-Agent", JOIN_AGENT).header("Cookie", &self.cookie.0);
-        let mut list: List = answer(request.call())?;
-        // An id goes into the link that the client is started with.
-        let plain = |id: &str| {
-            (1..=64).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        };
-        list.data.retain(|server| plain(&server.id));
-        Ok(list.data)
-    }
-
-    /// The address of a server that can be joined now. `None` for one that is
-    /// full, closed or not for this account.
-    pub(crate) fn address(&self, place: u64, server: &str) -> Result<Option<String>, Refused> {
-        let body = serde_json::json!({
-            "placeId": place,
-            "gameId": server,
-            "gameJoinAttemptId": libadwaita::glib::uuid_string_random().as_str(),
-        });
-        let request = self
-            .agent
-            .post(format!("{}/v1/join-game-instance", self.join))
-            .header("User-Agent", JOIN_AGENT)
-            .header("Cookie", &self.cookie.0)
-            .header("Content-Type", "application/json");
-        let answer: serde_json::Value = answer(request.send(body.to_string()))?;
-        // 2 is "ready". `MachineAddress` is a private address behind these.
-        let ready = answer["status"] == 2;
-        let address = answer["joinScript"]["UdmuxEndpoints"][0]["Address"].as_str();
-        Ok(address.filter(|_| ready).map(str::to_owned))
-    }
-}
-
-/// Cordial's own name with the word that the join API wants to see: without
-/// "Roblox" in it, it refuses every server (ADR-098).
-const JOIN_AGENT: &str = concat!("Cordial/", env!("CARGO_PKG_VERSION"), " (Linux) RobloxApp");
-
-fn answer<T: serde::de::DeserializeOwned>(
-    response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-) -> Result<T, Refused> {
-    let mut response = response.map_err(|_| Refused::NoAnswer)?;
-    let status = response.status().as_u16();
-    let text = response.body_mut().with_config().limit(1024 * 1024).read_to_string().map_err(|_| Refused::NoAnswer)?;
-    match status {
-        200 => serde_json::from_str(&text).map_err(|_| Refused::NoAnswer),
-        401 => Err(Refused::SignedOut),
-        // "Guest users are not allowed."
-        400 if text.contains("Guest") => Err(Refused::SignedOut),
-        429 => Err(Refused::TooMany),
-        _ => Err(Refused::NoAnswer),
-    }
+    let text = response.body_mut().with_config().limit(1024 * 1024).read_to_string().ok()?;
+    let list: List = serde_json::from_str(&text).ok()?;
+    // The id goes into the link that the client is started with.
+    let plain =
+        |id: &str| (1..=64).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    // The most room among equals, so that it is not full by the time the game is up.
+    let servers = list.data.into_iter().filter(|server| plain(&server.id));
+    servers
+        .filter(|server| server.ping.is_some())
+        .min_by_key(|server| (server.ping, Reverse(server.max_players.saturating_sub(server.playing))))
+        .map(|server| server.id)
 }
 
 fn agent() -> ureq::Agent {

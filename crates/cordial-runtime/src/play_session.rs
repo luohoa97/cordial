@@ -8,9 +8,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use cordial_host_core::play_history::{self, Played};
-use cordial_host_core::server_place;
 
 use crate::android::frame_pacing;
+use crate::server_place;
 
 const EVERY: Duration = Duration::from_secs(60);
 

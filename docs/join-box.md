@@ -92,17 +92,14 @@ Why: [ADR-084](adr/ADR-084-the-logo-is-drawn-in-3d-with-the-players-character.md
 - Only the launcher can use this. Plugins have no way to reach it ([ADR-003](adr/ADR-003-plugin-isolation.md), [ADR-007](adr/ADR-007-host-resources-are-brokered.md)).
 - Whether a pasted private server link lands in that server rather than a public one is not checked here: it needs a signed-in account.
 
-## Choose the server's country
+## Lowest ping
 
-Go to Settings → Roblox → **Server country** and pick up to three countries, the one you like best first. From then on a search result, a pasted game link or place ID, or a game you played before joins a server in the first of those countries that has one. It is off until you pick a country.
+Turn on Settings → Roblox → **Lowest ping** to join the server that Roblox lists as closest to you. It is off by default, and then Roblox picks the server.
 
-- The search can take up to about 15 seconds. Press **Play** meanwhile to join any server, or **Discard** to stop.
-- If Cordial finds none, or cannot look, it asks before joining somewhere else.
-- The profile has to be signed in. Your saved login is sent to Roblox (`games.roblox.com` and `gamejoin.roblox.com`) to ask where up to 40 of the game's servers are. Nobody else is asked. A profile that requires a VPN asks only while its check passes.
-- Private server links, `roblox:` links, links you click in your browser and games you open inside Roblox are not covered.
-- In a busy game the server can fill up while Roblox starts. Join again if that happens.
-- The countries are those Cordial can recognise: Australia, Brazil, France, Germany, Japan, the Netherlands, Singapore, the United Kingdom and the United States.
-- Not yet checked in a running game: that you land in the chosen server, in Cordial (android) or Cordial (rosemary). The launcher's **Jump back in** says where the last server was.
-- Roblox does not document any of this, so it can stop working.
+- It covers games you start from the launcher: a search result, a pasted game link or place ID, and a game you played before. Private server links, `roblox:` links, links you click in your browser and games you open inside Roblox are not covered.
+- The ping is Roblox's estimate, not a measurement from your computer, so another server near you can be a few milliseconds faster.
+- The profile has to be signed in. Your saved login is sent to `games.roblox.com` for the list of servers. A profile that requires a VPN asks only while its check passes.
+- If Roblox gives no list within a few seconds, the game starts as usual and Roblox picks the server.
+- Not checked yet: that the game lands on that server, in Cordial (android) or Cordial (rosemary).
 
-Why: [ADR-098](adr/ADR-098-the-launcher-picks-the-server-country.md).
+There is no choice of country or region. Why: [ADR-098](adr/ADR-098-the-launcher-can-join-the-lowest-ping-server.md).

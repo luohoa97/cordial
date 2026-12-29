@@ -13,7 +13,7 @@ pub(crate) use offer::Offer;
 pub(crate) use profile::ProfileMatch;
 pub use ticket::LaunchTicket;
 use transport::AccountId;
-pub(crate) use transport::{JoinApi, Playability, Refused, Server};
+pub(crate) use transport::Playability;
 
 /// An unreadable profile cannot establish an account match. Duplicate accounts
 /// deliberately leave the choice to the user instead of choosing by directory order.
@@ -72,10 +72,11 @@ pub(crate) fn avatar_3d(profile_dir: &Path, user: u64) -> Option<Vec<u8>> {
     transport::avatar_3d(&profile::session(profile_dir, store())?, user)
 }
 
-/// Roblox's join API as this profile's account, or `None` when nobody is signed
-/// in. Blocking, and the caller checks the profile's VPN first (ADR-016).
-pub(crate) fn join_api(profile_dir: &Path) -> Option<JoinApi> {
-    profile::session(profile_dir, store()).map(JoinApi::new)
+/// The server of `place` with the lowest ping for this profile's account, or
+/// `None`: signed out, or Roblox did not say. Blocking, and the caller checks the
+/// profile's VPN first (ADR-016).
+pub(crate) fn lowest_ping(profile_dir: &Path, place: u64) -> Option<String> {
+    transport::lowest_ping(&profile::session(profile_dir, store())?, place)
 }
 
 /// Where this launcher's profiles keep their sign-ins. Asked every time: Settings

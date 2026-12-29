@@ -247,7 +247,7 @@ pub const SETTINGS: &[Setting] = &[
         rosemary_cannot: None,
     },
     Setting {
-        key: "server_countries",
+        key: "lowest_ping",
         applies: Applies::Shell,
         why: "the launcher picks the server before it starts the game",
         env: None,

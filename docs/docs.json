@@ -226,7 +226,7 @@
           "adr/ADR-093-the-chosen-graphics-card-is-the-only-one-listed",
           "adr/ADR-094-ci-starts-roblox-signed-out",
           "adr/ADR-096-plugin-pages",
-          "adr/ADR-098-the-launcher-picks-the-server-country"
+          "adr/ADR-098-the-launcher-can-join-the-lowest-ping-server"
         ]
       }
     ]

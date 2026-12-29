@@ -15,9 +15,8 @@ use crate::install;
 use crate::shell_config::ShellConfig;
 use cordial_shell::profile;
 use cordial_shell::secrets::{self, Choice};
-use cordial_shell::server_place::COUNTRIES;
 
-use super::{choose_file, notice, offer_destructive, save_combo, suffix_button};
+use super::{choose_file, notice, offer_destructive, save_switch, suffix_button};
 
 /// The lines under "Roblox build": which build a profile on Latest runs and how
 /// it came to be in the store. `overridden` (`CORDIAL_APK`) replaces the store
@@ -355,6 +354,20 @@ pub(super) fn build_roblox_page(
     // list of builds live on the Version page now, inside the Cordial (android)
     // row, so there is one place for everything about a build.
 
+    let servers = adw::PreferencesGroup::builder().title("Servers").build();
+    let lowest_ping = adw::SwitchRow::builder()
+        .name("lowest_ping")
+        .title("Lowest ping")
+        .subtitle(
+            "Joins the server Roblox lists as closest to you. For games you start from the launcher, \
+             while you are signed in.",
+        )
+        .active(config.borrow().lowest_ping)
+        .build();
+    save_switch(&lowest_ping, &config, config_path, |config, on| config.lowest_ping = on);
+    servers.add(&lowest_ping);
+    page.add(&servers);
+
     // ---- stored data --------------------------------------------------------
     // Here rather than in General because it is Roblox's data, not Cordial's.
     let data_group = adw::PreferencesGroup::builder()
@@ -373,46 +386,9 @@ pub(super) fn build_roblox_page(
     if let Some(dir) = profile_dir {
         data_group.add(&history_row(parent.as_ref(), dir, &profile_name));
     }
-    page.add(&servers_group(&config, config_path));
     page.add(&data_group);
 
     page
-}
-
-/// Which countries to join servers in (ADR-098): a first, second and third choice.
-fn servers_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder()
-        .title("Server country")
-        .description(
-            "For games you start from the launcher: a search result, a pasted link or one you played before. \
-             Cordial asks Roblox where its servers are, with your saved sign-in, and asks you before joining \
-             anywhere else. Games you open inside Roblox are not covered.",
-        )
-        .build();
-    let mut labels = vec!["Any"];
-    labels.extend(COUNTRIES.iter().map(|(_, name)| *name));
-    let rows = ["First choice", "Second choice", "Third choice"].map(|title| {
-        adw::ComboRow::builder().name("server_countries").title(title).model(&gtk::StringList::new(&labels)).build()
-    });
-    for (row, code) in rows.iter().zip(&config.borrow().server_countries) {
-        let at = COUNTRIES.iter().position(|(listed, _)| listed.eq_ignore_ascii_case(code));
-        row.set_selected(at.map_or(0, |at| at as u32 + 1));
-    }
-    for row in &rows {
-        let all = rows.each_ref().map(|row| row.downgrade());
-        save_combo(row, config, config_path, move |config, _| {
-            let mut chosen: Vec<String> = Vec::new();
-            for row in all.iter().filter_map(|row| row.upgrade()) {
-                let code = (row.selected() as usize).checked_sub(1).and_then(|at| COUNTRIES.get(at));
-                if let Some((code, _)) = code.filter(|(code, _)| !chosen.iter().any(|other| other == code)) {
-                    chosen.push((*code).to_owned());
-                }
-            }
-            config.server_countries = chosen;
-        });
-        group.add(row);
-    }
-    group
 }
 
 fn stored_subtitle(profile_name: &str, bytes: u64) -> String {

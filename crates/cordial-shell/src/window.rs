@@ -702,12 +702,11 @@ fn join_action(
                         None => tracing::debug!(target: "launch", "join box: a Roblox link"),
                     }
                     join.queue(pasted.url);
-                    // A private server is where it is, and a `roblox:` link may
-                    // name its server, so neither is looked for (ADR-098).
-                    let place = pasted.place_id.filter(|_| !pasted.private_server);
-                    let countries = config.borrow().server_countries.clone();
-                    match place.filter(|_| !countries.is_empty()) {
-                        Some(place) => join.find_server(&window, &config, place, countries),
+                    // A private server is the only one of its kind, and a `roblox:`
+                    // link may name its server.
+                    let place = pasted.place_id.filter(|_| !pasted.private_server && config.borrow().lowest_ping);
+                    match place {
+                        Some(place) => join.find_lowest_ping(&window, &config, place),
                         None => {
                             let _ = WidgetExt::activate_action(&window, "win.launch", None);
                         }

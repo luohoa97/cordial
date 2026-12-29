@@ -479,9 +479,9 @@ pub struct ShellConfig {
     /// `active_runtime.json` (ADR-053).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vr_openxr_runtime: Option<String>,
-    /// The countries to join servers in, as two-letter codes, the first choice
-    /// first (ADR-098). Empty leaves the server to Roblox.
-    pub server_countries: Vec<String>,
+    /// Join the server with the lowest ping for a game started from the launcher
+    /// (ADR-098). Off leaves the server to Roblox.
+    pub lowest_ping: bool,
     /// Which runtime Play starts: absent or `android` for the built-in one,
     /// `rosemary` for Cordial (rosemary) (ADR-066). Machine-wide, applied at the
     /// next Play. Anything else falls back to Android.
@@ -540,7 +540,7 @@ impl Default for ShellConfig {
             fullscreen_accel: default_fullscreen_accel(),
             marketplace_index_dir: None,
             vr_openxr_runtime: None,
-            server_countries: Vec::new(),
+            lowest_ping: false,
             game_runtime: None,
             rosemary_build: None,
             marketplace_public_key: None,
@@ -731,7 +731,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         fullscreen_accel: "F10".into(),
         marketplace_index_dir: Some("/index".into()),
         vr_openxr_runtime: Some("wivrn".into()),
-        server_countries: vec!["DE".into(), "NL".into()],
+        lowest_ping: true,
         game_runtime: Some("rosemary".into()),
         rosemary_build: Some("version-0123".into()),
         marketplace_public_key: Some("key".into()),

@@ -182,73 +182,40 @@ fn accept(listener: &TcpListener) -> std::net::TcpStream {
     }
 }
 
-/// Answers one request after another with these statuses and bodies, and returns
-/// what was asked: the request line, headers and body of each.
-fn join_api(answers: &'static [(u16, &'static str)]) -> (JoinApi, std::thread::JoinHandle<Vec<String>>) {
+/// What `lowest_ping_at` makes of one answer, and the request it sent.
+fn lowest_ping_in(status: u16, body: &'static str) -> (Option<String>, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
+    let endpoint = format!("http://{}/servers", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
-        let answer = |(status, body): &(u16, &str)| {
-            let mut socket = accept(&listener);
-            let mut reader = BufReader::new(socket.try_clone().unwrap());
-            let mut request = String::new();
-            while !request.ends_with("\r\n\r\n") {
-                assert!(reader.read_line(&mut request).unwrap() > 0);
-            }
-            let length =
-                request.to_lowercase().lines().find_map(|line| line.strip_prefix("content-length: ")?.parse().ok());
-            let mut sent = vec![0; length.unwrap_or(0)];
-            reader.read_exact(&mut sent).unwrap();
-            let length = body.len();
-            write!(socket, "HTTP/1.1 {status} X\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")
-                .unwrap();
-            request + std::str::from_utf8(&sent).unwrap()
-        };
-        answers.iter().map(answer).collect()
+        let mut socket = accept(&listener);
+        let lines = BufReader::new(socket.try_clone().unwrap()).lines().map(Result::unwrap);
+        let request: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+        let length = body.len();
+        write!(socket, "HTTP/1.1 {status} X\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}").unwrap();
+        request.join("\n")
     });
-    (JoinApi::at(SessionCookie::from_value("FAKE-SAVED-SESSION").unwrap(), &base, &base), server)
+    let cookie = SessionCookie::from_value("FAKE-SAVED-SESSION").unwrap();
+    (lowest_ping_at(&cookie, &endpoint), server.join().unwrap())
 }
 
 #[test]
-fn the_join_api_is_asked_as_cordial_and_only_a_ready_server_has_an_address() {
-    let (api, server) = join_api(&[
-        (
-            200,
-            r#"{"data": [{"id": "aa-1", "ping": 33, "playing": 2, "maxPlayers": 30, "fps": 60.0}, {"id": "b&x=1"}]}"#,
-        ),
-        (
-            200,
-            r#"{"status": 2, "joinScript": {"MachineAddress": "10.0.0.1", "UdmuxEndpoints": [{"Address": "128.116.5.33"}]}}"#,
-        ),
-        (200, r#"{"status": 22, "joinScript": null}"#),
-    ]);
-    let servers = api.servers(1818).unwrap();
-    assert_eq!(servers, [Server { id: "aa-1".into(), ping: Some(33), playing: 2, max_players: 30 }]);
-    assert_eq!(api.address(1818, "aa-1"), Ok(Some("128.116.5.33".into())));
-    assert_eq!(api.address(1818, "aa-1"), Ok(None), "full");
-
-    let requests = server.join().unwrap();
-    assert!(requests[0].starts_with("GET /v2/games/1818/servers/Public?"), "{}", requests[0]);
-    assert!(requests[1].contains(r#""gameId":"aa-1""#) && requests[1].contains(r#""placeId":1818"#), "{}", requests[1]);
-    for request in &requests {
-        assert!(request.contains("Cordial/") && request.contains("RobloxApp"), "{request}");
-        assert!(request.contains(".ROBLOSECURITY=FAKE-SAVED-SESSION"));
-    }
+fn the_lowest_ping_wins_and_then_the_most_room() {
+    let (server, request) = lowest_ping_in(
+        200,
+        r#"{"data": [
+            {"id": "far", "ping": 95, "playing": 1, "maxPlayers": 30, "fps": 60.0},
+            {"id": "near-nearly-full", "ping": 33, "playing": 29, "maxPlayers": 30},
+            {"id": "near", "ping": 33, "playing": 20, "maxPlayers": 30},
+            {"id": "a&placeId=1", "ping": 1, "playing": 0, "maxPlayers": 30},
+            {"id": "no-ping", "playing": 0, "maxPlayers": 30}
+        ]}"#,
+    );
+    assert_eq!(server.as_deref(), Some("near"));
+    assert!(request.contains("orderBy=BestLatency") && request.contains(".ROBLOSECURITY=FAKE-SAVED-SESSION"));
 }
 
 #[test]
-fn a_refusal_of_the_join_api_says_which() {
-    let (api, server) = join_api(&[
-        (400, r#"{"errors": [{"message": "Guest users are not allowed."}]}"#),
-        (400, r#"{"errors": [{"message": "The place is invalid."}]}"#),
-        (401, "{}"),
-        (429, ""),
-        (302, ""),
-    ]);
-    assert_eq!(api.servers(1), Err(Refused::SignedOut));
-    assert_eq!(api.servers(1), Err(Refused::NoAnswer));
-    assert_eq!(api.address(1, "a"), Err(Refused::SignedOut));
-    assert_eq!(api.address(1, "a"), Err(Refused::TooMany));
-    assert_eq!(api.address(1, "a"), Err(Refused::NoAnswer));
-    server.join().unwrap();
+fn no_server_is_made_up_when_roblox_names_none() {
+    assert_eq!(lowest_ping_in(200, r#"{"data": []}"#).0, None);
+    assert_eq!(lowest_ping_in(400, r#"{"errors": [{"message": "Guest users are not allowed."}]}"#).0, None);
 }

@@ -28,7 +28,6 @@ pub mod nvidia;
 pub mod play_history;
 pub mod profile;
 pub mod secrets;
-pub mod server_place;
 pub mod stacking_gate;
 pub mod startup_watch;
 pub mod title_bar;

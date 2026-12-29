@@ -45,32 +45,6 @@ fn place(range: u8) -> Option<&'static str> {
     PLACES.iter().find(|(_, ranges)| ranges.contains(&range)).map(|(place, _)| *place)
 }
 
-/// The countries [`PLACES`] has servers in, by name.
-pub const COUNTRIES: &[(&str, &str)] = &[
-    ("AU", "Australia"),
-    ("BR", "Brazil"),
-    ("FR", "France"),
-    ("DE", "Germany"),
-    ("JP", "Japan"),
-    ("NL", "Netherlands"),
-    ("SG", "Singapore"),
-    ("GB", "United Kingdom"),
-    ("US", "United States"),
-];
-
-/// The two-letter code of the country `address` is in, when the table has it.
-pub fn country(address: &str) -> Option<&'static str> {
-    range(address).and_then(place).map(code)
-}
-
-/// Every place ends in its code, except the city state, which is named alone.
-fn code(place: &'static str) -> &'static str {
-    match place.rsplit(", ").next() {
-        Some("Singapore") | None => "SG",
-        Some(code) => code,
-    }
-}
-
 /// How long a connection to the server's site takes, by its own range or, when
 /// that does not answer, by another at the same place.
 fn distance(range: u8) -> Option<Duration> {
@@ -118,19 +92,6 @@ mod tests {
         };
         assert_eq!(quickest([Some(ms(30)), Some(ms(20)), None]), Some(ms(20)));
         assert_eq!(quickest([None, Some(ms(20)), Some(ms(20))]), None, "a silent range is asked once");
-    }
-
-    #[test]
-    fn the_countries_are_those_of_the_listed_places() {
-        let mut codes: Vec<_> = PLACES.iter().map(|(place, _)| code(place)).collect();
-        codes.sort_unstable();
-        codes.dedup();
-        let mut listed: Vec<_> = COUNTRIES.iter().map(|(code, _)| *code).collect();
-        listed.sort_unstable();
-        assert_eq!(codes, listed);
-        assert_eq!(country("128.116.5.1"), Some("DE"));
-        assert_eq!(country("128.116.50.1"), Some("SG"));
-        assert_eq!(country("10.0.0.1"), None);
     }
 
     #[test]

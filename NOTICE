@@ -91,5 +91,5 @@ IP Geolocation by DB-IP
 Licensed under the Creative Commons Attribution 4.0 International License.
 https://db-ip.com
 
-crates/cordial-host-core/src/server_place.rs names the places of Roblox's address
+crates/cordial-runtime/src/server_place.rs names the places of Roblox's address
 ranges from it, with changes. THIRD-PARTY-NOTICES.md says which.
