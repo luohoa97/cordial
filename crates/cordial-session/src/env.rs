@@ -15,12 +15,13 @@ const MAX_PLUGIN_FLAGS_BYTES: usize = 256 * 1024;
 
 pub struct SessionEnv {
     profile: PathBuf,
+    plugin_root: PathBuf,
     tracker: Arc<Tracker>,
 }
 
 impl SessionEnv {
-    pub fn new(profile: PathBuf, tracker: Arc<Tracker>) -> Self {
-        SessionEnv { profile, tracker }
+    pub fn new(profile: PathBuf, plugin_root: PathBuf, tracker: Arc<Tracker>) -> Self {
+        SessionEnv { profile, plugin_root, tracker }
     }
 }
 
@@ -29,15 +30,15 @@ impl HostEnv for SessionEnv {
         self.profile.clone()
     }
 
-    fn plugin_dirs(&self) -> Vec<PathBuf> {
-        vec![manifest::system_plugin_root(), manifest::plugin_root()]
+    fn plugin_dirs(&self) -> [PathBuf; 2] {
+        [manifest::system_plugin_root(), self.plugin_root.clone()]
     }
 
     /// The plugin layers then the user's file, later winning. Unlike
     /// `cordial-runtime`, no built-in or performance layers: they are tuned for
     /// the Android engine and unmeasured on macOS.
     fn resolved_flags(&self) -> Vec<FlagEntry> {
-        mac_stage::resolve_flags(&self.profile)
+        mac_stage::resolve_flags(&self.profile, &self.plugin_dirs())
             .into_iter()
             .map(|r| FlagEntry { key: r.key, value: r.value, source: r.source })
             .collect()
@@ -51,7 +52,7 @@ impl HostEnv for SessionEnv {
         if text.len() > MAX_PLUGIN_FLAGS_BYTES {
             return Err(format!("{} bytes of flags is more than the {MAX_PLUGIN_FLAGS_BYTES} byte limit", text.len()));
         }
-        let dir = manifest::plugin_root().join(id);
+        let dir = self.plugin_root.join(id);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let path = dir.join("flags.json");
         let tmp = path.with_extension("json.new");
@@ -81,7 +82,7 @@ mod tests {
 
     #[test]
     fn an_asset_overlay_is_refused_rather_than_accepted_and_dropped() {
-        let env = SessionEnv::new(PathBuf::new(), Arc::new(Tracker::default()));
+        let env = SessionEnv::new(PathBuf::new(), PathBuf::new(), Arc::new(Tracker::default()));
         let why = env.register_overlay("themer", PathBuf::from("overlay")).expect_err("nothing would serve it");
         assert!(why.contains("nothing was registered"), "{why}");
     }

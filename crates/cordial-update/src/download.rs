@@ -54,6 +54,14 @@ pub const SPLIT_HASH_ENV: &str = "CORDIAL_ROBLOX_SPLIT_APK_SHA256";
 pub const DEPLOY_HISTORY: &str = "https://setup.rbxcdn.com/DeployHistory.txt";
 pub const ANDROID_DEPLOY_HISTORY: &str = "https://setup.rbxcdn.com/android/DeployHistory.txt";
 
+/// Reads one variable. Passed in, so a test can say what is set without touching the environment,
+/// which is process-wide.
+type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+fn from_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
 impl Source {
     /// A source, if the URL is one this will act on.
     pub fn new(url: impl Into<String>, hash: Sha256Hash) -> Result<Self, Refusal> {
@@ -78,16 +86,20 @@ impl Source {
 
     /// What the environment says, or [`Source::official`] if it says nothing.
     pub fn configured() -> Result<Self, Refusal> {
-        Source::from_env(URL_ENV, HASH_ENV).unwrap_or_else(Source::official)
+        Source::configured_by(&from_env)
     }
 
-    /// One URL-and-hash pair out of the environment, or `None` if neither half is set.
+    fn configured_by(var: Lookup) -> Result<Self, Refusal> {
+        Source::from_pair(var, URL_ENV, HASH_ENV).unwrap_or_else(Source::official)
+    }
+
+    /// One URL-and-hash pair out of the variables, or `None` if neither half is set.
     ///
     /// Unset and refused differ: an unset split pair is the ordinary case, half a pair is a
     /// mistake to report. These messages name the variable, since the reader set one.
-    pub fn from_env(url_env: &str, hash_env: &str) -> Option<Result<Self, Refusal>> {
-        let url = std::env::var(url_env).ok().filter(|s| !s.trim().is_empty());
-        let hash = std::env::var(hash_env).ok().filter(|s| !s.trim().is_empty());
+    fn from_pair(var: Lookup, url_env: &str, hash_env: &str) -> Option<Result<Self, Refusal>> {
+        let url = var(url_env).filter(|s| !s.trim().is_empty());
+        let hash = var(hash_env).filter(|s| !s.trim().is_empty());
         match (url, hash) {
             (None, None) => None,
             (Some(_), None) => Some(Err(Refusal::NoSource(format!(
@@ -144,11 +156,15 @@ impl Parts {
     /// What the environment says, or [`Parts::official`] if it says nothing. An unset split pair
     /// is not an error; a half-set one says which variable is missing.
     pub fn configured() -> Result<Self, Refusal> {
-        let Some(base) = Source::from_env(URL_ENV, HASH_ENV) else {
+        Parts::configured_by(&from_env)
+    }
+
+    fn configured_by(var: Lookup) -> Result<Self, Refusal> {
+        let Some(base) = Source::from_pair(var, URL_ENV, HASH_ENV) else {
             return Parts::official();
         };
         let base = base?;
-        let split = Source::from_env(SPLIT_URL_ENV, SPLIT_HASH_ENV).transpose()?;
+        let split = Source::from_pair(var, SPLIT_URL_ENV, SPLIT_HASH_ENV).transpose()?;
         Ok(Parts { base, split })
     }
 }
@@ -406,15 +422,9 @@ mod tests {
         |_, _| {}
     }
 
-    /// The environment is process-wide, so every test that sets a variable takes this. One mutex at
-    /// module scope: a `static` inside each test would exclude nobody.
-    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    /// Every variable this module reads, cleared.
-    fn clear_env() {
-        for var in [URL_ENV, HASH_ENV, SPLIT_URL_ENV, SPLIT_HASH_ENV] {
-            std::env::remove_var(var);
-        }
+    /// An environment in which only `set` is set.
+    fn only<'a>(set: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| set.iter().find(|(n, _)| *n == name).map(|(_, value)| value.to_string())
     }
 
     #[test]
@@ -506,16 +516,13 @@ mod tests {
     fn a_split_url_without_its_hash_is_refused_and_names_the_variable() {
         // The half-configured case for the second pair. Unlike the message
         // above, this one names the variable: whoever reads it set one of them.
-        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        clear_env();
-        std::env::set_var(URL_ENV, "https://example.invalid/base.apk");
-        std::env::set_var(HASH_ENV, Sha256Hash::of(b"").to_string());
-        std::env::set_var(SPLIT_URL_ENV, "https://example.invalid/split.apk");
-        std::env::remove_var(SPLIT_HASH_ENV);
-        let e = Parts::configured().unwrap_err();
-        for var in [URL_ENV, HASH_ENV, SPLIT_URL_ENV] {
-            std::env::remove_var(var);
-        }
+        let hash = Sha256Hash::of(b"").to_string();
+        let e = Parts::configured_by(&only(&[
+            (URL_ENV, "https://example.invalid/base.apk"),
+            (HASH_ENV, &hash),
+            (SPLIT_URL_ENV, "https://example.invalid/split.apk"),
+        ]))
+        .unwrap_err();
         assert!(e.to_string().contains(SPLIT_HASH_ENV), "{e}");
     }
 
@@ -523,16 +530,9 @@ mod tests {
     fn an_unset_split_pair_is_a_universal_build_rather_than_an_error() {
         // The ordinary case for somebody who has one archive with everything in
         // it. `None` and a refusal have to stay different answers.
-        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        clear_env();
-        std::env::set_var(URL_ENV, "https://example.invalid/base.apk");
-        std::env::set_var(HASH_ENV, Sha256Hash::of(b"").to_string());
-        std::env::remove_var(SPLIT_URL_ENV);
-        std::env::remove_var(SPLIT_HASH_ENV);
-        let parts = Parts::configured().unwrap();
-        for var in [URL_ENV, HASH_ENV] {
-            std::env::remove_var(var);
-        }
+        let hash = Sha256Hash::of(b"").to_string();
+        let parts =
+            Parts::configured_by(&only(&[(URL_ENV, "https://example.invalid/base.apk"), (HASH_ENV, &hash)])).unwrap();
         assert_eq!(parts.split, None);
         assert_eq!(parts.named().len(), 1);
     }
@@ -542,17 +542,14 @@ mod tests {
         // The two-APK trap, at the level this module can state it: whatever the
         // distribution URLs are called, the pair is base and split in that
         // order. `install` is where the engine's actual location is checked.
-        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        clear_env();
         let hash = Sha256Hash::of(b"").to_string();
-        std::env::set_var(URL_ENV, "https://example.invalid/download?id=1");
-        std::env::set_var(HASH_ENV, &hash);
-        std::env::set_var(SPLIT_URL_ENV, "https://example.invalid/download?id=2");
-        std::env::set_var(SPLIT_HASH_ENV, &hash);
-        let parts = Parts::configured().unwrap();
-        for var in [URL_ENV, HASH_ENV, SPLIT_URL_ENV, SPLIT_HASH_ENV] {
-            std::env::remove_var(var);
-        }
+        let parts = Parts::configured_by(&only(&[
+            (URL_ENV, "https://example.invalid/download?id=1"),
+            (HASH_ENV, &hash),
+            (SPLIT_URL_ENV, "https://example.invalid/download?id=2"),
+            (SPLIT_HASH_ENV, &hash),
+        ]))
+        .unwrap();
         let named: Vec<&str> = parts.named().iter().map(|(name, _)| *name).collect();
         assert_eq!(named, vec![crate::install::BASE_APK, crate::install::SPLIT_APK]);
     }
@@ -568,15 +565,8 @@ mod tests {
 
     #[test]
     fn a_configured_url_without_a_hash_is_refused() {
-        // Half-configuring this must not silently fetch. The variables are
-        // process-wide, so this test sets and clears them under the same guard
-        // the rest of the workspace uses for env.
-        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        clear_env();
-        std::env::set_var(URL_ENV, "https://example.invalid/base.apk");
-        std::env::remove_var(HASH_ENV);
-        let e = Source::configured().unwrap_err();
-        std::env::remove_var(URL_ENV);
+        // Half-configuring this must not silently fetch.
+        let e = Source::configured_by(&only(&[(URL_ENV, "https://example.invalid/base.apk")])).unwrap_err();
         assert!(matches!(e, Refusal::NoSource(_)), "{e}");
         assert!(e.to_string().contains(HASH_ENV), "{e}");
     }

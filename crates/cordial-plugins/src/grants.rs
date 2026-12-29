@@ -19,14 +19,17 @@
 
 use crate::capability::Capability;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// This profile's grants file. `CORDIAL_PLUGIN_GRANTS` overrides it for tests and development; it
 /// makes one file serve every profile, so it is not a supported configuration.
 pub fn path_in(profile_dir: &Path) -> PathBuf {
-    std::env::var_os("CORDIAL_PLUGIN_GRANTS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| profile_dir.join("plugin-grants.json"))
+    path_or(std::env::var_os("CORDIAL_PLUGIN_GRANTS"), profile_dir)
+}
+
+fn path_or(everywhere: Option<OsString>, profile_dir: &Path) -> PathBuf {
+    everywhere.map(PathBuf::from).unwrap_or_else(|| profile_dir.join("plugin-grants.json"))
 }
 
 /// Where grants lived before they were per profile.
@@ -44,13 +47,15 @@ pub fn legacy_path() -> PathBuf {
 /// **Moved, not copied**, or every profile would rebuild the global allow-list: one gets the
 /// grants and the rest start at default deny.
 pub fn migrate_legacy_into(profile_dir: &Path) -> Option<PathBuf> {
-    let legacy = legacy_path();
-    let target = path_in(profile_dir);
+    migrate(&legacy_path(), path_in(profile_dir), profile_dir)
+}
+
+fn migrate(legacy: &Path, target: PathBuf, profile_dir: &Path) -> Option<PathBuf> {
     if !legacy.is_file() || target.exists() {
         return None;
     }
     std::fs::create_dir_all(profile_dir).ok()?;
-    match std::fs::rename(&legacy, &target) {
+    match std::fs::rename(legacy, &target) {
         Ok(()) => {
             tracing::info!(
                 target: "plugins",
@@ -159,20 +164,23 @@ pub fn set(path: &Path, plugin: &str, cap: Capability, on: bool) -> std::io::Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
-    /// `XDG_CONFIG_HOME` and `CORDIAL_PLUGIN_GRANTS` are process-wide and tests run in parallel
-    /// threads.
-    static ENV: Mutex<()> = Mutex::new(());
+    use crate::scratch;
 
-    fn scratch(tag: &str) -> (PathBuf, std::sync::MutexGuard<'static, ()>) {
-        let guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let root = crate::scratch(tag);
-        // The override would otherwise point every profile at one file, which
-        // is the arrangement these tests exist to prove is gone.
-        std::env::remove_var("CORDIAL_PLUGIN_GRANTS");
-        std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-        (root, guard)
+    /// A profile's own file, whatever `CORDIAL_PLUGIN_GRANTS` says here: the override points every
+    /// profile at one file, which is the arrangement these tests exist to prove is gone.
+    fn path_in(profile_dir: &Path) -> PathBuf {
+        path_or(None, profile_dir)
+    }
+
+    fn migrate_into(profile_dir: &Path, legacy: &Path) -> Option<PathBuf> {
+        migrate(legacy, path_in(profile_dir), profile_dir)
+    }
+
+    #[test]
+    fn the_override_is_one_file_for_every_profile() {
+        let everywhere = || Some("/x/grants.json".into());
+        assert_eq!(path_or(everywhere(), Path::new("/a")), path_or(everywhere(), Path::new("/b")));
     }
 
     #[test]
@@ -206,7 +214,7 @@ mod tests {
     #[test]
     fn approving_a_plugin_in_one_profile_grants_it_nothing_in_another() {
         // A grant in a throwaway profile must not hold in the one someone plays on.
-        let (root, _g) = scratch("isolation");
+        let root = scratch("isolation");
         let throwaway = root.join("throwaway");
         let main = root.join("main");
         std::fs::create_dir_all(&throwaway).unwrap();
@@ -222,14 +230,14 @@ mod tests {
         // Ignoring it instead would present as every plugin having silently
         // lost its permissions, with the old file still sitting there looking
         // correct.
-        let (root, _g) = scratch("migrate");
+        let root = scratch("migrate");
         let profile = root.join("profiles/default");
         std::fs::create_dir_all(&profile).unwrap();
-        let legacy = legacy_path();
+        let legacy = root.join("config/cordial/plugin-grants.json");
         std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         std::fs::write(&legacy, r#"{"flag-inspector":["flags.read","log"]}"#).unwrap();
 
-        let moved = migrate_legacy_into(&profile).expect("the legacy file should have moved");
+        let moved = migrate_into(&profile, &legacy).expect("the legacy file should have moved");
         assert_eq!(moved, path_in(&profile));
         assert!(!legacy.exists(), "the old file should be gone, not copied");
         assert!(load(&moved).contains_key("flag-inspector"));
@@ -240,16 +248,16 @@ mod tests {
         // Approvals made here are the user's most recent decision about this
         // profile; a stale global file must not be able to widen or replace
         // them.
-        let (root, _g) = scratch("migrate-existing");
+        let root = scratch("migrate-existing");
         let profile = root.join("profiles/alt");
         std::fs::create_dir_all(&profile).unwrap();
         std::fs::write(path_in(&profile), r#"{"flag-inspector":["log"]}"#).unwrap();
 
-        let legacy = legacy_path();
+        let legacy = root.join("config/cordial/plugin-grants.json");
         std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         std::fs::write(&legacy, r#"{"flag-inspector":["flags.read","flags.write","log"]}"#).unwrap();
 
-        assert!(migrate_legacy_into(&profile).is_none());
+        assert!(migrate_into(&profile, &legacy).is_none());
         let held = load(&path_in(&profile));
         assert_eq!(held["flag-inspector"].len(), 1, "the profile's own grants must win");
         assert!(legacy.exists(), "and the old file is left where it was, untouched");
@@ -259,24 +267,24 @@ mod tests {
     fn migration_moves_into_one_profile_rather_than_seeding_every_one() {
         // Copying would faithfully rebuild the global allow-list this change
         // exists to remove: the second profile has to come up at default deny.
-        let (root, _g) = scratch("migrate-once");
+        let root = scratch("migrate-once");
         let first = root.join("profiles/default");
         let second = root.join("profiles/alt");
         std::fs::create_dir_all(&first).unwrap();
         std::fs::create_dir_all(&second).unwrap();
-        let legacy = legacy_path();
+        let legacy = root.join("config/cordial/plugin-grants.json");
         std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         std::fs::write(&legacy, r#"{"sketchy-plugin":["url.open"]}"#).unwrap();
 
-        assert!(migrate_legacy_into(&first).is_some());
-        assert!(migrate_legacy_into(&second).is_none());
+        assert!(migrate_into(&first, &legacy).is_some());
+        assert!(migrate_into(&second, &legacy).is_none());
         assert!(load(&path_in(&second)).is_empty());
     }
 
     #[test]
     fn granting_one_capability_persists_and_leaves_the_rest_of_the_file_alone() {
         // The call a settings UI wants: flip one checkbox, touch nothing else.
-        let (root, _g) = scratch("set-grant");
+        let root = scratch("set-grant");
         let dir = root.join("profile");
         std::fs::create_dir_all(&dir).unwrap();
         let path = path_in(&dir);
@@ -291,7 +299,7 @@ mod tests {
 
     #[test]
     fn revoking_one_capability_leaves_its_siblings_granted() {
-        let (root, _g) = scratch("set-revoke");
+        let root = scratch("set-revoke");
         let dir = root.join("profile");
         std::fs::create_dir_all(&dir).unwrap();
         let path = path_in(&dir);
@@ -307,7 +315,7 @@ mod tests {
     #[test]
     fn revoking_the_last_capability_drops_the_plugin_from_the_file_rather_than_leaving_an_empty_list() {
         // A fully revoked plugin leaves no `"id": []` behind.
-        let (root, _g) = scratch("set-revoke-last");
+        let root = scratch("set-revoke-last");
         let dir = root.join("profile");
         std::fs::create_dir_all(&dir).unwrap();
         let path = path_in(&dir);
@@ -322,7 +330,7 @@ mod tests {
 
     #[test]
     fn granting_a_capability_to_a_plugin_nobody_has_approved_yet_creates_its_entry() {
-        let (root, _g) = scratch("set-new");
+        let root = scratch("set-new");
         let dir = root.join("profile");
         std::fs::create_dir_all(&dir).unwrap();
         let path = path_in(&dir);
@@ -336,7 +344,7 @@ mod tests {
     #[test]
     fn a_capability_granted_in_one_profile_is_not_granted_in_another() {
         // The ADR-013 isolation again, through the write path.
-        let (root, _g) = scratch("set-isolation");
+        let root = scratch("set-isolation");
         let throwaway = root.join("throwaway");
         let main = root.join("main");
         std::fs::create_dir_all(&throwaway).unwrap();
@@ -350,7 +358,7 @@ mod tests {
 
     #[test]
     fn saving_replaces_the_whole_document() {
-        let (root, _g) = scratch("save-whole");
+        let root = scratch("save-whole");
         let dir = root.join("profile");
         std::fs::create_dir_all(&dir).unwrap();
         let path = path_in(&dir);

@@ -17,7 +17,7 @@ impl HostEnv for AndroidEnv {
         crate::profile::active()
     }
 
-    fn plugin_dirs(&self) -> Vec<PathBuf> {
+    fn plugin_dirs(&self) -> [PathBuf; 2] {
         crate::flags::plugin_dirs()
     }
 

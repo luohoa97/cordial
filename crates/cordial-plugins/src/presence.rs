@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -273,11 +273,7 @@ const OP_FRAME: u32 = 1;
 /// Every path Discord's IPC socket might be at, in search order: `discord-ipc-0` to `-9` (the
 /// suffix rises when one is taken), and under a Flatpak Discord's app-id directory, since Flatpak
 /// rewrites `XDG_RUNTIME_DIR` per app.
-fn candidate_sockets() -> Vec<PathBuf> {
-    let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
-        return Vec::new();
-    };
-    let runtime_dir = PathBuf::from(runtime_dir);
+fn candidate_sockets(runtime_dir: &Path) -> Vec<PathBuf> {
     let mut candidates = Vec::with_capacity(20);
     for slot in 0..10 {
         candidates.push(runtime_dir.join(format!("discord-ipc-{slot}")));
@@ -327,11 +323,17 @@ pub struct DiscordPresence {
     /// "Discord is not running" is the normal case, so it is logged once per stretch of
     /// unavailability. The call still fails every time.
     unavailable_logged: bool,
+    /// `XDG_RUNTIME_DIR`, under which Discord puts its socket.
+    runtime_dir: Option<PathBuf>,
 }
 
 impl DiscordPresence {
     pub fn new() -> Self {
-        DiscordPresence { connected: None, unavailable_logged: false }
+        DiscordPresence::under(std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from))
+    }
+
+    fn under(runtime_dir: Option<PathBuf>) -> Self {
+        DiscordPresence { connected: None, unavailable_logged: false, runtime_dir }
     }
 
     fn log_unavailable_once(&mut self, why: &str) {
@@ -353,14 +355,13 @@ impl DiscordPresence {
             // time in practice and a stale handle left open would leak.
             self.connected = None;
         }
-        let candidates = candidate_sockets();
-        if candidates.is_empty() {
+        let Some(runtime_dir) = &self.runtime_dir else {
             self.log_unavailable_once(
                 "XDG_RUNTIME_DIR is not set, so there is nowhere to look for Discord's IPC socket",
             );
             return Err("Discord is not running".into());
-        }
-        for path in &candidates {
+        };
+        for path in &candidate_sockets(runtime_dir) {
             let Ok(mut stream) = UnixStream::connect(path) else {
                 continue;
             };
@@ -689,21 +690,15 @@ mod tests {
         rx
     }
 
-    // XDG_RUNTIME_DIR is process-wide and tests run in parallel, so every test that sets it holds
-    // this.
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn presence_set_speaks_discords_framing_to_a_local_socket() {
-        let _guard = ENV_LOCK.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("cordial-discord-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("XDG_RUNTIME_DIR", &dir);
         let socket_path = dir.join("discord-ipc-0");
 
         let rx = spawn_fake_discord(socket_path.clone());
 
-        let mut presence = DiscordPresence::new();
+        let mut presence = DiscordPresence::under(Some(dir.clone()));
         let payload = PresencePayload::parse(&json!({
             "client_id": snowflake(),
             "details": "Playing Baseplate",
@@ -755,14 +750,12 @@ mod tests {
     /// Discord refuses an activity with a well-formed reply, which must not read as success.
     #[test]
     fn a_refused_activity_is_reported_as_a_failure() {
-        let _guard = ENV_LOCK.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("cordial-discord-refuse-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("XDG_RUNTIME_DIR", &dir);
 
         let rx = spawn_refusing_discord(dir.join("discord-ipc-0"));
 
-        let mut presence = DiscordPresence::new();
+        let mut presence = DiscordPresence::under(Some(dir.clone()));
         let payload = PresencePayload::parse(&json!({"client_id": snowflake()})).unwrap();
         let err = presence.set(&payload).expect_err("Discord said ERROR, so this must not report success");
 
@@ -783,12 +776,10 @@ mod tests {
     fn presence_set_fails_cleanly_when_nothing_is_listening() {
         // The normal case: Discord is not running. This must return an
         // error promptly, not hang and not panic.
-        let _guard = ENV_LOCK.lock().unwrap();
         let dir = std::env::temp_dir().join(format!("cordial-discord-absent-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("XDG_RUNTIME_DIR", &dir);
 
-        let mut presence = DiscordPresence::new();
+        let mut presence = DiscordPresence::under(Some(dir.clone()));
         let payload = PresencePayload::parse(&json!({"client_id": snowflake()})).unwrap();
         let err = presence.set(&payload).expect_err("nothing is listening on any candidate socket");
         assert!(err.contains("not running"), "{err}");

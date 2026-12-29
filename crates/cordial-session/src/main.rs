@@ -41,6 +41,7 @@ fn main() {
     }
     let cfg = cordial_session::Config {
         profile,
+        plugin_root: cordial_plugins::manifest::plugin_root(),
         command,
         expect_id,
         exit_record,

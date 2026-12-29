@@ -537,12 +537,12 @@ pub fn effective_runtime(stored: Option<&str>) -> Option<&str> {
 /// there is nothing to lay (ADR-071). If staging fails the unstaged build plays
 /// without the flags.
 fn stage_client_files(app: &Path, profile_dir: &Path) -> PathBuf {
-    use cordial_plugins::mac_stage;
+    use cordial_plugins::{mac_stage, manifest};
     if std::env::var_os("CORDIAL_ROSEMARY_STAGE").is_some_and(|v| v == "0") {
         tracing::info!(target: "launch", "CORDIAL_ROSEMARY_STAGE=0, so FastFlags and asset overlays are not applied");
         return app.to_path_buf();
     }
-    let flags = mac_stage::resolve_flags(profile_dir);
+    let flags = mac_stage::resolve_flags(profile_dir, &[manifest::system_plugin_root(), manifest::plugin_root()]);
     let stage_root = profile_dir.join("rosemary").join("stage");
     match mac_stage::stage(app, profile_dir, &stage_root, &flags, &mac_stage::overlay_root()) {
         Ok(s) => {
