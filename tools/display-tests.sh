@@ -90,8 +90,12 @@ EOF
         fi
     done <"$work/tests"
     echo "$ran run, $((ran - ok)) failed"
-    # None at all means a rename broke the selection above, not that all is well.
-    [ "$ran" -ge 20 ] && [ "$ok" -eq "$ran" ]
+    # Too few means a rename broke the selection above, not that all is well.
+    case " $* " in
+        *' --workspace '*) least=20 ;;
+        *) least=5 ;;
+    esac
+    [ "$ran" -ge "$least" ] && [ "$ok" -eq "$ran" ]
     exit
 fi
 

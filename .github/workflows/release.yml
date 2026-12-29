@@ -399,7 +399,7 @@ jobs:
             git ca-certificates curl build-essential clang cmake pkg-config \
             binutils libboost-dev libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
             libpipewire-0.3-dev libpulse-dev libasound2-dev zlib1g-dev \
-            desktop-file-utils
+            desktop-file-utils weston dbus-daemon libegl1 libgl1-mesa-dri fonts-dejavu-core
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --profile minimal --default-toolchain stable
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -438,6 +438,14 @@ jobs:
         # changes no line in this repository, so it needs a check rather than a
         # habit.
         run: ./packaging/check-glibc-floor.sh target/release/cordial-run target/release/cordial-shell
+      - name: Test the windows on this GTK
+        # test.yml's Fedora has a newer GTK than the 4.14 here, which is also the one
+        # in the AppImage. 0.37.7 froze web pages on 4.14 only, and nothing ran on it.
+        if: matrix.arch == 'x86_64'
+        env:
+          CC: clang
+          CXX: clang++
+        run: tools/display-tests.sh --release --locked -p cordial-window --features cordial-window/webview --test title_bar_window
       - name: Upload the .deb
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
