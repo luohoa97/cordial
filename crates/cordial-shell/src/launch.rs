@@ -619,8 +619,9 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
 
     let session = session_dir(&profile_dir);
 
-    // The profile's saved sign-in, so the macOS client starts signed in as the
-    // Android one does. Only the outcome is printed, never the value.
+    // Hand over the profile's saved sign-in only when the Rosemary prefix is
+    // first made; once it exists, Rosemary keeps its own login (ADR-066). Only
+    // the outcome is printed, never the value.
     match cordial_shell::rosemary_login::seed(&profile_dir, &cordial_shell::rosemary_login::prefix_for(&profile_dir)) {
         cordial_shell::rosemary_login::Seeded::Written => {
             tracing::debug!(target: "launch", "handed the profile's saved sign-in to the macOS client")

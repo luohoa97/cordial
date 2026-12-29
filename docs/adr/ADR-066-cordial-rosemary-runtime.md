@@ -59,6 +59,20 @@ uses even when `$USER` differs; any other leaves two homes. A client seeded this
 way into an existing prefix, on a real account, reached Home signed in and
 joined two games.
 
+**Amended 2026-12-29: the saved sign-in is handed over only when the prefix is
+first made.** Rosemary keeps its own login and does not write it back to
+Cordial's secret store. On Flatpak 0.37.6 an expired Android session was written
+over a newer sign-in made in Rosemary on every launch. Roblox answered `401
+Unauthorized`.
+
+Once `rosemary/prefix` exists the launcher leaves it alone, even when its cookie
+file is empty or missing ([ADR-089](ADR-089-sign-in-with-your-browser.md)). How
+the macOS client records a sign-out is **INFERRED**.
+
+A later Android sign-in is not carried over, including when the keyring was
+locked on the first launch. Sign in inside Rosemary instead. Clearing stored
+data removes the prefix, so the next launch can hand over a saved sign-in again.
+
 **Amended 2026-12-24: Cordial updates the macOS client, and Roblox's own updater
 is taken out.** The bundle carries `RobloxPlayerInstaller.app`. An old client uses it
 to download the new build into the prefix while you play, and the next start hands
