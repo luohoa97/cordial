@@ -64,6 +64,14 @@ A change applies at the next launch. It works in Cordial (android) on Wayland; o
 X11 it does nothing. However high you set it, Cordial draws at most 8192 pixels
 across, or your screen's own width if that is more.
 
+## If the picture sometimes goes soft
+
+With Roblox's graphics quality on Automatic, the 3D world can go soft for a few
+seconds: Roblox draws it at a lower resolution, even when the graphics card has room
+to spare. To avoid that, set graphics quality to 10 in Roblox's own menu inside a
+game. This costs frame rate on a slow graphics card, and does not lift the 80% limit
+described above. Seen in Cordial (android).
+
 ## Frame rate
 
 **Settings → Graphics → Frame rate** sets how many frames a second
