@@ -118,10 +118,14 @@ pub struct WaylandWindow {
     /// The version 5 seat the frame-watching pointer comes from, or null off
     /// Hyprland. See [`WaylandWindow::bind_pointer`].
     watch_seat: *mut c_void,
+    /// The version 8 seat the wheel-counting pointer comes from, or null where
+    /// the compositor or libwayland is older.
+    wheel_seat: *mut c_void,
     /// Cordial's own `wl_pointer`, and `wl_keyboard` below. Null while the seat
     /// has none, and atomics for the reason `touch` is one.
     pointer: AtomicPtr<c_void>,
     watch_pointer: AtomicPtr<c_void>,
+    wheel_pointer: AtomicPtr<c_void>,
     keyboard: AtomicPtr<c_void>,
     /// The seat's `wl_touch`, or null. Atomic because `open::seat_capabilities`
     /// can bind it after `open`, when `WaylandWindow` is immutable. Pump thread
