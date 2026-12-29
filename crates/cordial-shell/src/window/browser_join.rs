@@ -173,10 +173,16 @@ impl PendingJoin {
         config: &Rc<RefCell<ShellConfig>>,
         find: impl FnOnce() -> Option<String> + Send + 'static,
     ) {
+        // The link already says which server.
+        if self.peek().is_some_and(|url| url.contains("&gameInstanceId=")) {
+            let _ = window.activate_action("win.launch", None);
+            return;
+        }
         let Some(request) = self.url.borrow().clone() else { return };
         self.banner.set_title("Looking for the server with the lowest ping…");
         let (join, window, config) = (self.clone(), window.downgrade(), config.clone());
         let chosen = config.borrow().profile.clone();
+        join.banner.set_title(&format!("{} Press Play to start without it.", join.banner.title()));
         glib::spawn_future_local(async move {
             let found = gio::spawn_blocking(find).await.ok().flatten();
             let Some(window) = window.upgrade().filter(|_| join.is_waiting(&request)) else { return };
@@ -185,12 +191,31 @@ impl PendingJoin {
                 join.banner.set_title(&banner_line(&request));
                 return;
             }
+            match &found {
+                // To compare with the server that the game's log says it joined.
+                Some(server) => tracing::info!(target: "launch", "asking for server {server}"),
+                None => join.say_any_server(),
+            }
             match found {
                 Some(server) => join.queue(format!("{request}&gameInstanceId={server}")),
                 None => tracing::warn!(target: "launch", "no lowest ping server found; Roblox picks the server"),
             }
             let _ = window.activate_action("win.launch", None);
+            // Still waiting, so it did not start. By the next try that server can be
+            // full or gone.
+            if join.peek().is_some_and(|url| url != *request) {
+                join.queue(request.to_string());
+            }
         });
+    }
+
+    fn say_any_server(&self) {
+        let toasts = self.banner.ancestor(adw::ToastOverlay::static_type());
+        let Some(toasts) = toasts.and_downcast::<adw::ToastOverlay>() else { return };
+        let toast = adw::Toast::new("Roblox picks the server: no list came back. Is this profile signed in?");
+        // The window that says Roblox is starting covers it for the first seconds.
+        toast.set_timeout(10);
+        toasts.add_toast(toast);
     }
 }
 

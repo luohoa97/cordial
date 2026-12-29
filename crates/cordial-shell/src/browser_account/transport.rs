@@ -205,10 +205,12 @@ fn lowest_ping_at(cookie: &SessionCookie, endpoint: &str) -> Option<String> {
         .call()
         .ok()?;
     if !response.status().is_success() {
+        tracing::warn!(target: "launch", "Roblox refused the list of servers: {}", response.status());
         return None;
     }
     let text = response.body_mut().with_config().limit(1024 * 1024).read_to_string().ok()?;
     let list: List = serde_json::from_str(&text).ok()?;
+    tracing::debug!(target: "launch", "Roblox listed {} servers", list.data.len());
     // The id goes into the link that the client is started with.
     let plain =
         |id: &str| (1..=64).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');

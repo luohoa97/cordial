@@ -101,5 +101,7 @@ Turn on Settings → Roblox → **Lowest ping** to join the server that Roblox l
 - The profile has to be signed in. Your saved login is sent to `games.roblox.com` for the list of servers. A profile that requires a VPN asks only while its check passes.
 - If Roblox gives no list within a few seconds, the game starts as usual and Roblox picks the server.
 - Not checked yet: that the game lands on that server, in Cordial (android) or Cordial (rosemary).
+- The wait is at most about 5 seconds, and up to 10 more for a profile's VPN check. Press **Play** to start without waiting.
+- A link that names its server keeps it. If the game could not start, **Play** tries again on a server Roblox picks; click the game again to look for one.
 
 There is no choice of country or region. Why: [ADR-098](adr/ADR-098-the-launcher-can-join-the-lowest-ping-server.md).

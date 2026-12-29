@@ -25,6 +25,8 @@ Canada. What people want from a country is a low ping, and Roblox lists that.
 4. **Without an answer the game starts as usual**, with a line in the log: Roblox
    picking the server is what happens with the switch off. A profile whose VPN
    check fails sends nothing (ADR-016), and its launch is refused anyway.
+5. **A link that names its server keeps it**, and a server found for a launch that
+   did not start is forgotten, since it can be full or gone by the next try.
 
 ## What `ping` is
 
