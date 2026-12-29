@@ -418,6 +418,10 @@ fn apply_client_settings(command: &mut Command, config: &shell_config::ShellConf
     // the client spells that.
     pass(command, "touchscreen", config.touchscreen.as_env());
 
+    // Not on Normal, which is what the client does without it, so that a
+    // `CORDIAL_AUDIO_LATENCY` Cordial itself was started with still counts.
+    pass(command, "sound_delay", config.sound_delay.as_env());
+
     // Not at 100%, which is what the client does without it, so that a
     // `CORDIAL_RENDER_SCALE` Cordial itself was started with still counts.
     pass(command, "render_scale", (config.render_scale != 100).then(|| format!("{}%", config.render_scale)));

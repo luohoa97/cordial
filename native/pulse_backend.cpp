@@ -320,7 +320,8 @@ bool PulseStream::connect_stream() {
     // `pipewire-pulse`, 0.1 s with these. `PULSE_LATENCY_MSEC` overrides.
     pa_buffer_attr want{};
     want.maxlength = want.prebuf = want.fragsize = static_cast<uint32_t>(-1);
-    want.minreq = 1024 * frame_bytes_;
+    const uint32_t frames = output_latency_frames();
+    want.minreq = (frames ? frames : 1024) * frame_bytes_;
     want.tlength = 3 * want.minreq;
     return pa->stream_connect_playback(stream_, sink, &want, PA_STREAM_ADJUST_LATENCY, nullptr,
                                        nullptr) >= 0;

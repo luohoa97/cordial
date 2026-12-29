@@ -456,10 +456,31 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     });
     group.add(&accel);
 
+    group.add(&sound_delay_row(&config, &config_path));
     group.add(&mangohud_row(&config, &config_path));
     group.add(&vkbasalt_row(&config, &config_path));
 
     group
+}
+
+fn sound_delay_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::ComboRow {
+    use crate::shell_config::SoundDelay;
+    let current = config.borrow().sound_delay;
+    let row = adw::ComboRow::builder()
+        .name("sound_delay")
+        .title("Sound delay")
+        .subtitle("Low and Lowest make sounds arrive sooner, but may crackle on a slower PC.")
+        .model(&gtk::StringList::new(&SoundDelay::ALL.map(|(_, label)| label)))
+        .selected(SoundDelay::ALL.iter().position(|(choice, _)| *choice == current).unwrap_or(0) as u32)
+        .build();
+    next_launch(&row);
+    row.add_suffix(&detail(
+        "Normal leaves it to your sound server. Low and Lowest ask it for shorter blocks of \
+         sound. If sound crackles, go back to Normal.\n\nYour sound server has the last word: \
+         if it is set up with a longer minimum, every choice sounds the same.",
+    ));
+    save_combo(&row, config, config_path, |c, i| c.sound_delay = SoundDelay::ALL[i as usize].0);
+    row
 }
 
 /// "Running now": what the open game declared in `settings.get` (ADR-044,
