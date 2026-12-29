@@ -9,7 +9,7 @@ under **Marketplace**.
 
 | Tab | What is on it |
 |---|---|
-| General | Appearance, input and sound, the session, and **Advanced**: a launch wrapper, environment variables and the reported device |
+| General | Appearance, input and sound, the session, and **Advanced**: a launch wrapper, environment variables and the reported device. Last is the [usage count](/usage-count) |
 | Graphics | Frame rate, render scale, frame pacing, renderer, graphics card, overlays |
 | Roblox | Which server you join, the saved sign-in and stored data |
 | Version | The game runtime, the builds kept for each, and updates |
@@ -63,6 +63,14 @@ on an unscaled screen, 200% gives the world about three times the pixels, not fo
 A change applies at the next launch. It works in Cordial (android) on Wayland; on
 X11 it does nothing. However high you set it, Cordial draws at most 8192 pixels
 across, or your screen's own width if that is more.
+
+## If the picture sometimes goes soft
+
+With Roblox's graphics quality on Automatic, the 3D world can go soft for a few
+seconds: Roblox draws it at a lower resolution, even when the graphics card has room
+to spare. To avoid that, set graphics quality to 10 in Roblox's own menu inside a
+game. This costs frame rate on a slow graphics card, and does not lift the 80% limit
+described above. Seen in Cordial (android).
 
 ## Frame rate
 
