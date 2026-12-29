@@ -383,6 +383,9 @@ none. Every shipping package installs them, so this is a developer-environment
 trap rather than a user-facing bug, which is exactly why it will keep being
 rediscovered.
 
+**That trap was closed on 2026-08-31** (`2c8e7368`): `just dev` and `just client`
+load the built-ins from `plugins/`. The web view one below still holds.
+
 **The plain host build has no web view at all, and it fails silently in the
 shape this file keeps warning about.** `just client` and `just dev` on the bare
 host build without `--features cordial-shell/webview,cordial-runtime/webview`,
@@ -821,6 +824,9 @@ complete and readable in the file `tee` wrote before that process needed to exit
 
 ## The plugin surface has two hosts, and the tests are on the wrong one, 2026-08-28
 
+**Closed 2026-12-24:** `bdc5c111` deleted `Session`. The client's host is
+`crates/cordial-plugin-host`, which has its own tests.
+
 **Anything you verify against `crates/cordial-plugins/src/host.rs` says nothing
 about what a user gets.** That file holds `Session`, `Plugin` and `Pump` -- a
 complete plugin host with a bounded per-plugin queue, drop counting, core-event
@@ -1093,6 +1099,10 @@ neither ever opens a `WebView`.
 
 **Still untested: private servers.** None was reachable from the signed-in
 test account without a purchase or a subscription, both out of scope here.
+
+**Confirmed 2026-09-30:** a user on 0.22.0 joined private servers from the
+Servers list, their own and somebody else's
+([#40](https://github.com/luohoa97/cordial/issues/40)).
 
 ## 3. Plugins: running, but with three methods
 
