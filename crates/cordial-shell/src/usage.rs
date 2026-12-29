@@ -10,6 +10,7 @@ use crate::shell_config::ShellConfig;
 use cordial_shell::{gpu, network, profile, session_log};
 use libadwaita::glib;
 use serde_json::{json, Value};
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -45,6 +46,9 @@ pub fn count(config: &ShellConfig) {
 
 fn count_today(profile: &str) -> Result<bool, String> {
     let state = state_path().ok_or("neither XDG_STATE_HOME nor HOME is set")?;
+    let Some(_claim) = claim(&state).map_err(|e| format!("could not use {}: {e}", state.display()))? else {
+        return Ok(false);
+    };
     let before = std::fs::read_to_string(&state).unwrap_or_default();
     let now = glib::DateTime::now_utc().map_err(|e| e.to_string())?;
     let today = periods(&now)?;
@@ -60,9 +64,9 @@ fn count_today(profile: &str) -> Result<bool, String> {
     let event = event(&now, first, &Machine::here())?;
     // Before sending, so that a file that cannot be written means no event
     // rather than one at every start.
-    write(&state, &today).map_err(|e| format!("could not write {}: {e}", state.display()))?;
+    std::fs::write(&state, &today).map_err(|e| format!("could not write {}: {e}", state.display()))?;
     send(&event).inspect_err(|_| {
-        let _ = write(&state, &before);
+        let _ = std::fs::write(&state, &before);
     })?;
     Ok(true)
 }
@@ -71,11 +75,18 @@ fn state_path() -> Option<PathBuf> {
     Some(session_log::logs_dir()?.with_file_name("usage-count"))
 }
 
-fn write(path: &Path, text: &str) -> std::io::Result<()> {
+/// The state file, locked until dropped, or `None` while another launcher has it.
+/// Several games started at once (ADR-058) are one user, not one each.
+fn claim(path: &Path) -> std::io::Result<Option<File>> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, text)
+    let file = File::options().create(true).append(true).open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(why)) => Err(why),
+    }
 }
 
 /// The day, ISO week and month of `now`: `2026-12-28 2026-W53 2026-12`.
@@ -316,6 +327,18 @@ mod tests {
         let dropped = r#"{"error":"Application not found. Events are not being recorded."}"#;
         assert!(recorded(200, dropped).unwrap_err().contains("not found"));
         assert!(recorded(400, "Event is too old.").is_err());
+    }
+
+    #[test]
+    fn launchers_started_together_are_counted_once() {
+        let dir = std::env::temp_dir().join(format!("cordial-usage-claim-{}", std::process::id()));
+        let state = dir.join("not-there-yet/usage-count");
+        let first = claim(&state).unwrap();
+        assert!(first.is_some());
+        assert!(claim(&state).unwrap().is_none(), "a second launcher while the first is sending");
+        drop(first);
+        assert!(claim(&state).unwrap().is_some(), "a later start");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

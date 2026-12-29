@@ -30,7 +30,8 @@ COPY --chmod=755 entrypoint.sh /usr/local/bin/cordial-container
 
 # `ubuntu` in the base image. A number, so that a host can match it.
 USER 1000:1000
-ENV HOME=/data LANG=C.UTF-8 CORDIAL_SECRET_STORE=file
+# DO_NOT_TRACK, because the usage count is of people (ADR-100).
+ENV HOME=/data LANG=C.UTF-8 CORDIAL_SECRET_STORE=file DO_NOT_TRACK=1
 VOLUME /data
 EXPOSE 5900
 

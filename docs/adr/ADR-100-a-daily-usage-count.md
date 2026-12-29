@@ -28,9 +28,13 @@ address changes daily. The launcher keeps the last day, week and month it was co
 and says whether this is the first in the week and the month. Weekly users are the
 events with `first_this_week`, monthly users those with `first_this_month`.
 
-**Not sent** by a checkout, with `DO_NOT_TRACK` set, or for a `vpn-required` profile
-whose check fails. A copy outside a build tree but built in debug mode marks its
-events as debug, which Aptabase shows separately.
+**Not sent** by a checkout, with `DO_NOT_TRACK` set (the container image sets it, as it
+has nobody at it), when `shell.json` is damaged and may have said no, or for a
+`vpn-required` profile whose check fails. A copy outside a build tree but built in debug
+mode marks its events as debug, which Aptabase shows separately.
+
+Games started together ([ADR-058](ADR-058-partydeck-and-gamescope.md)) send one between
+them: the state file is locked while one is sent.
 
 **A new field** means changing the user page and this ADR.
 
@@ -40,7 +44,8 @@ events as debug, which Aptabase shows separately.
   description, so two PCs with the same distribution behind one address are one user.
 - Machines that are offline or have it turned off are missing.
 - The app key is in the source, so anybody can add false events, and a fork that keeps
-  it is counted as Cordial.
+  it is counted as Cordial. A GitHub secret would not hide it, since every published
+  binary holds it, and packages built from source (AUR, Nix) would have no key.
 - `arch cordial` is both the AUR's source package and the `.pkg.tar.zst` of a release.
 - Aptabase's free plan takes 20,000 events a month, about 650 users a day. Past that
   it stops counting until the next month.

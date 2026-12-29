@@ -426,7 +426,6 @@ fn touchscreen_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>)
     row
 }
 
-/// "General": what most people come to change, with the rest folded away last.
 /// The daily usage count (ADR-100), last on the page.
 fn usage_count_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
@@ -451,6 +450,7 @@ fn usage_count_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf
     group
 }
 
+/// "General": what most people come to change, with the rest folded away last.
 pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .title("General")
