@@ -1,5 +1,7 @@
 name: Roblox updated and something broke
 description: A new Roblox build fails to load, or needs symbols Cordial does not provide
+labels:
+  - roblox-update
 body:
   - type: markdown
     attributes:

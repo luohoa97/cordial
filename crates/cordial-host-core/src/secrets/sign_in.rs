@@ -42,7 +42,7 @@ pub fn signed_out(store: Store, dir: &Path) -> bool {
 /// `files_wanted` is whether files are the choice rather than the fallback.
 pub(super) fn signed_out_with(store: Store, files_wanted: bool, dir: &Path, ask: &dyn Fn(Ask) -> Answer) -> bool {
     // The macOS client keeps its own login in here, which nothing below can see,
-    // and its next launch would put a saved one over it (`rosemary_login::seed`).
+    // and which the launcher leaves alone once it is there (`rosemary_login::seed`).
     if dir.join("rosemary/prefix").exists() {
         return false;
     }

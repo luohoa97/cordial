@@ -449,7 +449,7 @@ fn clear_data_row(window: &gtk::Window, profile_name: &str, profile_dir: Option<
                 .body(
                     "Its downloaded assets, caches and local storage for this profile are deleted, and downloaded again as you use Roblox.
 
-You stay signed in, and your plugins and what you allowed them to do are untouched.",
+Your saved sign-in, your plugins and what you allowed them to do are untouched. A sign-in made inside Cordial (rosemary) is deleted.",
                 )
                 .build();
             offer_destructive(&dialog, "clear", "Clear");

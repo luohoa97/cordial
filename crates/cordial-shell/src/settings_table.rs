@@ -108,6 +108,13 @@ pub const SETTINGS: &[Setting] = &[
         rosemary_cannot: Some("Only the Android client is told about one."),
     },
     Setting {
+        key: "sound_delay",
+        applies: Applies::NextLaunch,
+        why: "Roblox sizes its own sound buffer from the block it is given when it opens its stream",
+        env: Some("CORDIAL_AUDIO_LATENCY"),
+        rosemary_cannot: Some("Cordial (rosemary) plays sound its own way."),
+    },
+    Setting {
         key: "render_scale",
         applies: Applies::NextLaunch,
         why: "Roblox reads its interface density once, while it starts, and the two have to move together",

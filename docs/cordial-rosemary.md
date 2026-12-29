@@ -36,6 +36,17 @@ for your CPU is fetched (only x86_64 builds are published today); the previous o
 replace a newer copy with an older release. `CORDIAL_ROSEMARY_REPO=owner/name`
 points Cordial at a different repository.
 
+## Signing in
+
+The first time you press Play on a profile, Cordial hands its saved sign-in to the
+macOS client. After that the client keeps its own, so signing in or out on Cordial
+(android) does not change it: sign in inside Cordial (rosemary) instead. Do the same
+if the first start opens signed out, for example because the keyring was locked.
+
+**Settings → Roblox → Clear Roblox's stored data** deletes the macOS client's sign-in,
+and the next Play hands over the saved one again. Why:
+[ADR-066](adr/ADR-066-cordial-rosemary-runtime.md).
+
 ## Roblox builds
 
 Cordial keeps the macOS builds it downloads. On the Version page, pick a kept

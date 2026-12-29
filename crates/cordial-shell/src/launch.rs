@@ -418,6 +418,10 @@ fn apply_client_settings(command: &mut Command, config: &shell_config::ShellConf
     // the client spells that.
     pass(command, "touchscreen", config.touchscreen.as_env());
 
+    // Not on Normal, which is what the client does without it, so that a
+    // `CORDIAL_AUDIO_LATENCY` Cordial itself was started with still counts.
+    pass(command, "sound_delay", config.sound_delay.as_env());
+
     // Not at 100%, which is what the client does without it, so that a
     // `CORDIAL_RENDER_SCALE` Cordial itself was started with still counts.
     pass(command, "render_scale", (config.render_scale != 100).then(|| format!("{}%", config.render_scale)));
@@ -619,8 +623,9 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
 
     let session = session_dir(&profile_dir);
 
-    // The profile's saved sign-in, so the macOS client starts signed in as the
-    // Android one does. Only the outcome is printed, never the value.
+    // Hand over the profile's saved sign-in only when the Rosemary prefix is
+    // first made; once it exists, Rosemary keeps its own login (ADR-066). Only
+    // the outcome is printed, never the value.
     match cordial_shell::rosemary_login::seed(&profile_dir, &cordial_shell::rosemary_login::prefix_for(&profile_dir)) {
         cordial_shell::rosemary_login::Seeded::Written => {
             tracing::debug!(target: "launch", "handed the profile's saved sign-in to the macOS client")
@@ -628,7 +633,11 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         cordial_shell::rosemary_login::Seeded::Skipped(why) => {
             tracing::info!(target: "launch", "saved sign-in not handed to the macOS client: {why}")
         }
-        _ => {}
+        // Said because it is not tried again once Rosemary has made the prefix.
+        cordial_shell::rosemary_login::Seeded::NoSession => {
+            tracing::info!(target: "launch", "no saved sign-in could be read for the macOS client's first start, so sign in inside it")
+        }
+        cordial_shell::rosemary_login::Seeded::ExistingPrefix => {}
     }
 
     let mut command = rosemary_command(&extras, &runtime, app, &profile_dir, session.as_ref(), join_url);

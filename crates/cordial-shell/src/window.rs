@@ -1549,7 +1549,8 @@ fn start_rosemary(
         Err(e) => return Outcome::Failed(e.to_string()),
     };
     // Read, not taken, so a refusal does not cost the link. The routed account
-    // is not carried: `spawn_rosemary` hands over the profile's own sign-in.
+    // is not carried: `spawn_rosemary` hands over the profile's own sign-in
+    // when its prefix is first made.
     let url = join.peek();
     let instance = match launch::spawn_rosemary(app, claim, url.as_deref()) {
         Ok(instance) => instance,

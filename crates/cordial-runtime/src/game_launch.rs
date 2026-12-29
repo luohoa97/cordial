@@ -386,7 +386,9 @@ fn parse(json: &str) -> Result<(StartGame, Vec<String>, Vec<String>), String> {
     let mut dropped = Vec::new();
     for (k, val) in obj {
         let k = k.as_str();
-        if let Some(i) = STRING_KEYS.iter().position(|&s| s == k) {
+        // The payload and `StartGameParams` name the server differently.
+        let accessor = if k == "gameInstanceId" { "gameId" } else { k };
+        if let Some(i) = STRING_KEYS.iter().position(|&s| s == accessor) {
             let s = match val {
                 serde_json::Value::String(s) => s.clone(),
                 serde_json::Value::Number(n) => n.to_string(),
@@ -451,6 +453,13 @@ mod tests {
         assert_eq!(f.join_attempt_id, "00000000-0000-0000-0000-000000000000");
         assert_eq!(f.join_request_type, 0);
         assert_eq!(carried.len(), 3);
+        assert!(dropped.is_empty());
+    }
+
+    #[test]
+    fn the_server_a_link_names_is_carried() {
+        let (f, _, dropped) = parse(r#"{"placeId":1818,"gameInstanceId":"abc-123"}"#).unwrap();
+        assert_eq!(f.game_id, "abc-123");
         assert!(dropped.is_empty());
     }
 

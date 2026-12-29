@@ -454,6 +454,10 @@ is enough.
   this document had; the gaps below that a signed-in account would close are
   closed by it specifically for this path, not for `--join-url`,
   `roblox-player://` or the `gameinfo` ticket question, which remain open.
+- **A cold start with `--join-url` lands on the server the link names**, signed
+  in, 9 of 9 across two public games by the engine's own join log (2026-12-28).
+  The key has to be `gameInstanceId`: with `gameId` the engine logged
+  `Unexpected key in JSON for LAUNCH_GAME` and joined nothing (one attempt).
 
 **Inferred, not verified:**
 
