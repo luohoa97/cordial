@@ -44,3 +44,11 @@ What was checked, signed out: roblox.com still calls the client an app on a desk
 One thing changes that nobody asked for. When the engine registers its device (`browser-tracker-api/device/initialize`), Roblox sets `RBXEventTrackerV2` and `GuestData` for every identity, and a third cookie, `RBXAppDeviceIdentifier`, only for `pc-windows-11` (two new profiles with it, one each of `roblox-app` and `android-tablet` without). What Roblox uses it for is unknown. A profile that already has one keeps it.
 
 **Not established.** Nobody has played a game under the new default for this change, so the frame rate, the in-game layout and what an experience reads as its platform (`getPlatformName` now answers `Android`) are unmeasured. That the contradiction is why HUMAN's "press and hold" check refuses people is `INFERRED` at most: mocktail also defaults to `pc-windows-11` beside an Android window, and no check has been attempted here without the contradiction.
+
+## 2026-12-29: a check asked for by a join
+
+A check is not always part of a sign-in. A 0.37.7 log shows `gamejoin.roblox.com/v1/join-game` answered 403 (`challengedByGcs`) for a signed-in user, and `/challenge/cdn/hybrid` opened under `RootSwitchNavigator`. The rule above gave that window no bridge, in five of five openings, so a passed check could not have told the engine: `challengeCompleted` is one of the messages that go over it (`webview-surface.md` section 12).
+
+A window on a `/challenge/` page of roblox.com now gets the bridge whatever the screen. "Why not every window" still holds, since a check page starts no game.
+
+**Not established.** That a join goes on after such a check: nobody has passed one with this change. It is also not why a hold is refused with "Please try again". That happened with the bridge as well.
