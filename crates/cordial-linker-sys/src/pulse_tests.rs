@@ -77,6 +77,7 @@ fn a_playback_stream_asks_for_a_short_buffer() {
         std::mem::transmute::<*mut c_void, Make>(symbol("AAudio_createStreamBuilder"))(&mut builder);
         let open = std::mem::transmute::<*mut c_void, Open>(symbol("AAudioStreamBuilder_openStream"));
         assert_eq!(open(builder, &mut stream), 0, "the stream did not open");
+        check_wait_for_state_change(stream, symbol);
         std::mem::transmute::<*mut c_void, Free>(symbol("AAudioStream_close"))(stream);
         std::mem::transmute::<*mut c_void, Free>(symbol("AAudioStreamBuilder_delete"))(builder);
     }
@@ -88,4 +89,43 @@ fn a_playback_stream_asks_for_a_short_buffer() {
     let _ = std::fs::remove_dir_all(dir);
     // 100 ms of 48 kHz stereo float.
     assert!(tlength <= 48_000 * 8 / 10, "asked for a tlength of {tlength} bytes");
+}
+
+/// `AAudio.h`: returns when the state is not the one given, or times out.
+///
+/// # Safety
+/// `stream` is an open output stream and `symbol` resolves Cordial's table.
+unsafe fn check_wait_for_state_change(stream: *mut c_void, symbol: impl Fn(&str) -> *mut c_void) {
+    // SAFETY: the caller's, and the signatures are AAudio's.
+    unsafe {
+        type Wait = unsafe extern "C" fn(*mut c_void, i32, *mut i32, i64) -> i32;
+        type Request = unsafe extern "C" fn(*mut c_void) -> i32;
+        const TIMEOUT: i32 = -885;
+        const OPEN: i32 = 2;
+        const STARTING: i32 = 3;
+        const STARTED: i32 = 4;
+        const STOPPED: i32 = 10;
+        let wait = std::mem::transmute::<*mut c_void, Wait>(symbol("AAudioStream_waitForStateChange"));
+        let start = std::mem::transmute::<*mut c_void, Request>(symbol("AAudioStream_requestStart"));
+        let stop = std::mem::transmute::<*mut c_void, Request>(symbol("AAudioStream_requestStop"));
+
+        let mut next = 0;
+        assert_eq!((wait(stream, STARTING, &mut next, 0), next), (0, OPEN));
+        let began = std::time::Instant::now();
+        assert_eq!((wait(stream, OPEN, &mut next, 20_000_000), next), (TIMEOUT, OPEN));
+        assert!(began.elapsed().as_millis() >= 20);
+        assert_eq!(wait(stream, OPEN, std::ptr::null_mut(), -1), TIMEOUT);
+
+        assert_eq!(start(stream), 0);
+        assert_eq!((wait(stream, OPEN, &mut next, 0), next), (0, STARTED));
+
+        // A change from another thread ends the wait, however long the timeout.
+        let address = stream as usize;
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            stop(address as *mut c_void)
+        });
+        assert_eq!((wait(stream, STARTED, &mut next, i64::MAX), next), (0, STOPPED));
+        assert_eq!(stopper.join().unwrap(), 0);
+    }
 }

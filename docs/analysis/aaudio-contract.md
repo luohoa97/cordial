@@ -18,7 +18,10 @@ the callback model is the same shape as PipeWire's own `process()`, so there is
 no cross-thread mutex to get wrong, and the class of bug `c7215eb` fixed
 becomes structurally impossible rather than avoided by discipline.
 
-## The 25 symbols, and what is *not* there
+## The 26 symbols, and what is *not* there
+
+`AAudioStream_waitForStateChange` is the 26th, not in the 2.734.0.917 table:
+2.749.0.1427 has the name and `FFlagFmodAAudioWaitForStateChange` set to True.
 
     AAudio_createStreamBuilder
     AAudioStreamBuilder_delete            AAudioStreamBuilder_openStream
@@ -34,6 +37,7 @@ becomes structurally impossible rather than avoided by discipline.
     AAudioStream_getXRunCount             AAudioStream_read
     AAudioStream_requestPause             AAudioStream_requestStart
     AAudioStream_requestStop              AAudioStream_setBufferSizeInFrames
+    AAudioStream_waitForStateChange
 
 **The absences carry more design information than the presences.**
 

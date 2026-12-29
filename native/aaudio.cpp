@@ -10,7 +10,7 @@
 // ES. `supportsAAudio()` therefore checks the host backend first, and
 // `CORDIAL_AUDIO=java` is the rollback.
 //
-// The engine's 25 `AAudio*` names are in docs/analysis/aaudio-contract.md. It
+// The engine's 26 `AAudio*` names are in docs/analysis/aaudio-contract.md. It
 // has no `_write` (playback is callback-driven), no `setSampleRate` or
 // `setChannelCount` (nothing is constrained, so nothing resamples) and no
 // `setDeviceId` (this path selects no output).
@@ -71,6 +71,7 @@ constexpr aaudio_result_t AAUDIO_ERROR_UNIMPLEMENTED = -890;
 constexpr aaudio_result_t AAUDIO_ERROR_UNAVAILABLE = -889;
 constexpr aaudio_result_t AAUDIO_ERROR_NO_MEMORY = -887;
 constexpr aaudio_result_t AAUDIO_ERROR_NULL = -886;
+constexpr aaudio_result_t AAUDIO_ERROR_TIMEOUT = -885;
 
 constexpr aaudio_direction_t AAUDIO_DIRECTION_OUTPUT = 0;
 constexpr aaudio_direction_t AAUDIO_DIRECTION_INPUT = 1;
@@ -926,6 +927,34 @@ static aaudio_stream_state_t AAudioStream_getState(AAudioStream* stream) {
     return reinterpret_cast<Stream*>(stream)->state.load(std::memory_order_relaxed);
 }
 
+/// Returns once the state is not `inputState`, or with `AAUDIO_ERROR_TIMEOUT`.
+/// Transitions here are immediate, so a wait on a transient state (STARTING,
+/// STOPPING) returns at once. A poll, so that the `request*` calls stay one
+/// atomic store. As on Android, closing the stream during a wait is not allowed.
+static aaudio_result_t AAudioStream_waitForStateChange(AAudioStream* stream,
+                                                        aaudio_stream_state_t inputState,
+                                                        aaudio_stream_state_t* nextState,
+                                                        int64_t timeoutNanoseconds) {
+    if (!stream) return AAUDIO_ERROR_NULL;
+    auto* s = reinterpret_cast<Stream*>(stream);
+    const auto start = std::chrono::steady_clock::now();
+    for (;;) {
+        const aaudio_stream_state_t state = s->state.load(std::memory_order_relaxed);
+        // Elapsed rather than a deadline, which a huge timeout would overflow.
+        const int64_t left =
+            timeoutNanoseconds <= 0
+                ? 0
+                : timeoutNanoseconds - std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                           std::chrono::steady_clock::now() - start)
+                                           .count();
+        if (state != inputState || left <= 0) {
+            if (nextState) *nextState = state;
+            return state != inputState ? AAUDIO_OK : AAUDIO_ERROR_TIMEOUT;
+        }
+        sleep_ns(left < 1000000 ? left : 1000000);
+    }
+}
+
 static int32_t AAudioStream_getSampleRate(AAudioStream* stream) {
     if (!stream) return 0;
     auto* s = reinterpret_cast<Stream*>(stream);
@@ -1124,6 +1153,8 @@ static const CordialAAudioSymbol kSymbols[] = {
     {"AAudioStream_requestStop", reinterpret_cast<void*>(&AAudioStream_requestStop)},
     {"AAudioStream_setBufferSizeInFrames",
      reinterpret_cast<void*>(&AAudioStream_setBufferSizeInFrames)},
+    {"AAudioStream_waitForStateChange",
+     reinterpret_cast<void*>(&AAudioStream_waitForStateChange)},
 };
 
 const CordialAAudioSymbol* cordial_aaudio_symbols(size_t* count) {
