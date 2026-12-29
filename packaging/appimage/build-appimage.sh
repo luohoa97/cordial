@@ -229,8 +229,7 @@ ln -sf cordial-shell "$appdir/usr/bin/cordial"
 for plugin in plugins/*/; do
     id=$(basename "$plugin")
     [ -f "$plugin/plugin.json" ] || continue
-    install -Dm644 "$plugin/plugin.json" "$appdir/usr/share/cordial/plugins/$id/plugin.json"
-    install -Dm644 "$plugin/main.ts"     "$appdir/usr/share/cordial/plugins/$id/main.ts"
+    install -Dm644 -t "$appdir/usr/share/cordial/plugins/$id" "$plugin"*
 done
 
 install -Dm755 "$target_dir/release/cordial-run"   "$appdir/usr/bin/cordial-run"

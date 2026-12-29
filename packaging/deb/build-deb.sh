@@ -129,8 +129,7 @@ install -Dm644 packaging/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.
 for plugin in plugins/*/; do
     id=$(basename "$plugin")
     [ -f "$plugin/plugin.json" ] || continue
-    install -Dm644 "$plugin/plugin.json" "$root/usr/share/cordial/plugins/$id/plugin.json"
-    install -Dm644 "$plugin/main.ts"     "$root/usr/share/cordial/plugins/$id/main.ts"
+    install -Dm644 -t "$root/usr/share/cordial/plugins/$id" "$plugin"*
 done
 install -Dm644 packaging/io.github.luohoa97.Cordial.desktop \
     "$root/usr/share/applications/io.github.luohoa97.Cordial.desktop"

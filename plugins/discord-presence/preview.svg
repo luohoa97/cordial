@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 180">
+  <rect width="600" height="180" rx="12" fill="#232428"/>
+  <rect x="16" y="16" width="88" height="88" rx="10" fill="#4e5058"/>
+  <circle cx="98" cy="98" r="15" fill="#80848e" stroke="#232428" stroke-width="4"/>
+  <g font-family="sans-serif" fill="#dbdee1" font-size="17">
+    <text x="122" y="36" font-weight="bold" fill="#f2f3f5">Cordial</text>
+    <text x="122" y="59">{{details_template|Obby Tower}}</text>
+    <text x="122" y="82">{{state_template|by Example Studio}}</text>
+    <text x="122" y="104" fill="#3ba55c">12:00 elapsed</text>
+    <text x="16" y="126" font-size="13" fill="#949ba4">Small picture tooltip: {{small_text_template|Roblox}}</text>
+    <g opacity="{{game_button}}">
+      <rect x="16" y="136" width="276" height="30" rx="6" fill="#4e5058"/>
+      <text x="154" y="156" text-anchor="middle" font-size="14">{{join_label|Join server}}</text>
+    </g>
+    <g opacity="{{cordial_button}}">
+      <rect x="308" y="136" width="276" height="30" rx="6" fill="#4e5058"/>
+      <text x="446" y="156" text-anchor="middle" font-size="14">{{cordial_label|Cordial on GitHub}}</text>
+    </g>
+  </g>
+</svg>

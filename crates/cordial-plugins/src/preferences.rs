@@ -84,6 +84,10 @@ pub struct Preview {
     pub file: String,
     /// What the picture shows, for somebody who cannot see it.
     pub description: String,
+    /// Example values for `{name}` written inside a text answer, for a plugin that fills such names
+    /// in itself. Empty, braces are drawn as typed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub samples: BTreeMap<String, String>,
 }
 
 /// The five shapes a field can have, and the row each becomes. Adding one changes this enum and
@@ -357,20 +361,38 @@ pub fn shown<'a>(fields: &'a [Declaration], values: &BTreeMap<String, serde_json
     out
 }
 
-/// A preview file with every `{{key}}` replaced by that answer.
+/// A preview file with every `{{key}}` replaced by that answer, and `{{key|other}}` by `other` while
+/// the answer is empty.
 ///
 /// Answers are escaped, so what somebody typed cannot add an element, and never searched for more
-/// placeholders. A switch is `1` or `0`, to use as an `opacity`. A key nothing declares is left as
-/// written, so a typo shows in the picture.
-pub fn fill(template: &str, values: &BTreeMap<String, serde_json::Value>) -> String {
+/// `{{key}}`. With `samples`, a `{name}` in a text answer is replaced by its sample, and an answer
+/// naming something else counts as empty. A switch is `1` or `0`, to use as an `opacity`. A key
+/// nothing declares is left as written, so a typo shows in the picture.
+pub fn fill(
+    template: &str,
+    values: &BTreeMap<String, serde_json::Value>,
+    samples: &BTreeMap<String, String>,
+) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some((before, after)) = rest.split_once("{{") {
         out.push_str(before);
-        let found = after.split_once("}}").and_then(|(key, tail)| Some((values.get(key.trim())?, tail)));
+        let found = after.split_once("}}").and_then(|(inside, tail)| {
+            let (key, other) = inside.split_once('|').map_or((inside, None), |(k, o)| (k, Some(o)));
+            Some((values.get(key.trim())?, other, tail))
+        });
         match found {
-            Some((value, tail)) => {
-                escape_into(&mut out, value);
+            Some((value, other, tail)) => {
+                let sampled = value
+                    .as_str()
+                    .filter(|_| !samples.is_empty())
+                    .map(|text| serde_json::Value::from(sample(text, samples).unwrap_or_default()));
+                let value = sampled.as_ref().unwrap_or(value);
+                match other {
+                    // The fallback is the file's own text, so it is already XML.
+                    Some(other) if value.as_str() == Some("") => out.push_str(other),
+                    _ => escape_into(&mut out, value),
+                }
                 rest = tail;
             }
             None => {
@@ -381,6 +403,27 @@ pub fn fill(template: &str, values: &BTreeMap<String, serde_json::Value>) -> Str
     }
     out.push_str(rest);
     out
+}
+
+/// `text` with every `{name}` replaced by its sample, or `None` when one has no sample.
+fn sample(text: &str, samples: &BTreeMap<String, String>) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('{') {
+        out.push_str(before);
+        match after.split_once('}') {
+            Some((name, tail)) if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => {
+                out.push_str(samples.get(name)?);
+                rest = tail;
+            }
+            _ => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 fn escape_into(out: &mut String, value: &serde_json::Value) {
@@ -701,6 +744,22 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_falls_back_and_fills_samples_without_letting_an_answer_add_markup() {
+        let samples = BTreeMap::from([("who".to_string(), "Ann".to_string())]);
+        let shown = |answer: &str| {
+            let values = BTreeMap::from([("a".to_string(), serde_json::json!(answer))]);
+            fill("<t>{{a|none}}</t>", &values, &samples)
+        };
+        assert_eq!(shown(""), "<t>none</t>");
+        assert_eq!(shown("by {who}"), "<t>by Ann</t>");
+        assert_eq!(shown("by {whom}"), "<t>none</t>");
+        assert_eq!(shown("<{who}> { x"), "<t>&lt;Ann&gt; { x</t>");
+        // Without samples, braces are the answer's own.
+        let values = BTreeMap::from([("a".to_string(), serde_json::json!("{who}"))]);
+        assert_eq!(fill("{{a}} {{b|x}}", &values, &BTreeMap::new()), "{who} {{b|x}}");
+    }
+
+    #[test]
     fn keys_nothing_declares_are_dropped() {
         let fields = fabricated();
         let values = quietly(&fields, &serde_json::json!({"removed": "yesterday"}));
@@ -1011,12 +1070,15 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            fill("<g opacity=\"{{on}}\" r=\"{{ size }}\">{{names}}</g>", &values),
+            fill("<g opacity=\"{{on}}\" r=\"{{ size }}\">{{names}}</g>", &values, &BTreeMap::new()),
             "<g opacity=\"1\" r=\"7\">a, b</g>"
         );
-        assert_eq!(fill("<t a=\"{{note}}\"/>", &values), "<t a=\"&quot;/&gt;&lt;script/&gt;{{size}}\"/>");
+        assert_eq!(
+            fill("<t a=\"{{note}}\"/>", &values, &BTreeMap::new()),
+            "<t a=\"&quot;/&gt;&lt;script/&gt;{{size}}\"/>"
+        );
         for as_written in ["{{typo}} {{", "}} {{ {{"] {
-            assert_eq!(fill(as_written, &values), as_written);
+            assert_eq!(fill(as_written, &values, &BTreeMap::new()), as_written);
         }
     }
 

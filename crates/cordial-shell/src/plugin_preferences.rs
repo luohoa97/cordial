@@ -105,6 +105,7 @@ struct Live {
     values: RefCell<BTreeMap<String, Value>>,
     groups: RefCell<Vec<(glib::WeakRef<adw::PreferencesGroup>, Vec<(String, glib::WeakRef<gtk::Widget>)>)>>,
     preview: Option<(String, glib::WeakRef<gtk::Picture>)>,
+    samples: BTreeMap<String, String>,
     /// Whether the preview is already due to be redrawn.
     due: Cell<bool>,
 }
@@ -145,7 +146,7 @@ impl Live {
     fn draw(&self) {
         let Some((template, picture)) = &self.preview else { return };
         let Some(picture) = picture.upgrade() else { return };
-        picture.set_paintable(render(&preferences::fill(template, &self.values.borrow())).as_ref());
+        picture.set_paintable(render(&preferences::fill(template, &self.values.borrow(), &self.samples)).as_ref());
     }
 }
 
@@ -223,6 +224,7 @@ fn build_page(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Opt
         }
     };
 
+    let samples = plugin.manifest.preview.as_ref().map(|p| p.samples.clone()).unwrap_or_default();
     let preview = read_preview(plugin).and_then(|file| {
         let group = adw::PreferencesGroup::builder().title("Preview").build();
         page.add(&group);
@@ -233,7 +235,7 @@ fn build_page(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Opt
             group.add(&row);
         };
         let template = file.inspect_err(|why| failed(why)).ok()?;
-        let Some(drawn) = render(&preferences::fill(&template, &values)) else {
+        let Some(drawn) = render(&preferences::fill(&template, &values, &samples)) else {
             failed("Its file is not an SVG picture, or this system cannot draw them.");
             return None;
         };
@@ -249,6 +251,7 @@ fn build_page(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Opt
         values: RefCell::new(values.clone()),
         groups: RefCell::default(),
         preview,
+        samples,
         due: Cell::new(false),
     });
 
@@ -615,6 +618,7 @@ mod tests {
             values: RefCell::default(),
             groups: RefCell::default(),
             preview: None,
+            samples: BTreeMap::new(),
             due: Cell::new(false),
         })
     }

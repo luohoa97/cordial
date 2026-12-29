@@ -120,8 +120,7 @@ rustPlatform.buildRustPackage.override { stdenv = clangStdenv; } (finalAttrs: {
     for plugin in plugins/*/; do
       id=$(basename "$plugin")
       [ -f "$plugin/plugin.json" ] || continue
-      install -Dm644 "$plugin/plugin.json" "$out/share/cordial/plugins/$id/plugin.json"
-      install -Dm644 "$plugin/main.ts" "$out/share/cordial/plugins/$id/main.ts"
+      install -Dm644 -t "$out/share/cordial/plugins/$id" "$plugin"*
     done
 
     install -Dm644 packaging/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.svg \

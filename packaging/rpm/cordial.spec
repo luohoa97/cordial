@@ -265,8 +265,7 @@ install -Dpm 0644 packaging/icons/hicolor/scalable/apps/io.github.luohoa97.Cordi
 for plugin in plugins/*/; do
     id=$(basename "$plugin")
     [ -f "$plugin/plugin.json" ] || continue
-    install -Dpm 0644 "$plugin/plugin.json" %{buildroot}%{_datadir}/cordial/plugins/$id/plugin.json
-    install -Dpm 0644 "$plugin/main.ts"     %{buildroot}%{_datadir}/cordial/plugins/$id/main.ts
+    install -Dpm 0644 -t %{buildroot}%{_datadir}/cordial/plugins/$id "$plugin"*
 done
 install -Dpm 0644 packaging/io.github.luohoa97.Cordial.desktop \
     %{buildroot}%{_datadir}/applications/io.github.luohoa97.Cordial.desktop
