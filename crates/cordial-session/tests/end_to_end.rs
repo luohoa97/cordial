@@ -162,6 +162,101 @@ fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// What a runtime said before the session attached is only in its `state.get`
+/// reply, and still has to reach the launcher and the plugins.
+#[test]
+fn what_was_said_before_the_session_attached_reaches_the_launcher_and_plugins() {
+    use cordial_runtime_link::{Link, OpenOptions};
+    let root = std::env::temp_dir().join(format!("cordial-session-late-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let profile = root.join("profile");
+    let outer = profile.join("runtime").join(cordial_protocol::socket::session_id());
+    std::fs::create_dir_all(&profile).unwrap();
+
+    let inner_root = profile.join("session");
+    let staging = root.join("staging");
+    let runtime = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let dir = loop {
+            let found =
+                std::fs::read_dir(&inner_root).ok().and_then(|mut d| d.next()).and_then(|e| e.ok()).map(|e| e.path());
+            if let Some(d) = found {
+                break d;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let server = cordial_runtime_core::serve_in(&staging, Arc::new(cordial_rosemary::Rosemary::default())).unwrap();
+        // Another controller takes the events, so none is still queued when the
+        // session arrives, and only then is the socket put where it looks.
+        let mut o = OpenOptions::new("y");
+        o.expect_id = Some(cordial_rosemary::RUNTIME_ID.into());
+        let other = Link::open(&staging, o).unwrap();
+        server.publish_engine_version("0.700.1".into());
+        server.publish_game_joined(GameJoined { place_id: 42, universe_id: None, job_id: None, at: 5000 });
+        server.publish_session_state(cordial_protocol::msg::SessionState { signed_in: true, user_id: Some(7) });
+        server.publish_game_presence(GamePresence { details: Some("Obby".into()), ..Default::default() });
+        while other.snapshot().game_presence.is_none() {
+            assert!(Instant::now() < deadline, "the events never left the runtime");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(other);
+        std::fs::rename(staging.join("ctl.sock"), dir.join("ctl.sock")).unwrap();
+    });
+
+    let launcher_dir = outer.clone();
+    let launcher = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let link = loop {
+            let mut o = OpenOptions::new("x");
+            o.expect_id = Some(cordial_rosemary::RUNTIME_ID.into());
+            match Link::open(&launcher_dir, o) {
+                Ok(l) => break l,
+                Err(e) => {
+                    assert!(Instant::now() < deadline, "launcher never connected: {e}");
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        };
+        // Stopped whether or not it all arrives, so a failure does not sit out
+        // the runtime's sleep.
+        let heard_by = Instant::now() + Duration::from_secs(5);
+        let snap = loop {
+            let s = link.snapshot();
+            let all = s.engine_version.is_some()
+                && s.game_joined.is_some()
+                && s.session_state.is_some()
+                && s.game_presence.is_some();
+            if all || Instant::now() > heard_by {
+                break s;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        link.stop(Duration::from_secs(1)).expect("the session should accept a stop");
+        snap
+    });
+
+    let summary = run(Config {
+        profile,
+        plugin_root: root.join("plugins"),
+        command: vec!["sleep".into(), "60".into()],
+        expect_id: Some(cordial_rosemary::RUNTIME_ID.into()),
+        exit_record: None,
+        connect_within: Duration::from_secs(10),
+        outer_dir: Some(outer),
+    })
+    .unwrap();
+    let snap = launcher.join().unwrap();
+    runtime.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(snap.engine_version.map(|v| v.version).as_deref(), Some("0.700.1"));
+    assert_eq!(snap.game_joined.map(|j| j.place_id), Some(42), "the join");
+    assert_eq!(snap.session_state.and_then(|s| s.user_id), Some(7), "who is signed in");
+    assert_eq!(snap.game_presence.and_then(|p| p.details).as_deref(), Some("Obby"), "the presence");
+    // engine.version and game.presence are the two plugins get an event for.
+    assert_eq!(summary.forwarded, 2, "{summary:?}");
+}
+
 #[test]
 fn a_runtime_that_ends_before_it_listens_ends_the_session_promptly() {
     let root = std::env::temp_dir().join(format!("cordial-session-early-exit-{}", std::process::id()));

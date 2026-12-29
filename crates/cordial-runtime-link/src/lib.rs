@@ -160,7 +160,9 @@ pub struct OpenOptions {
     pub expect_id: Option<String>,
     /// What this side can serve.
     pub offer: Capabilities,
-    /// Called on the reader thread for every event that passed validation.
+    /// Called for every event that passed validation, on the reader thread, and
+    /// from `open` for what `state.get` reported that no event had. Never two
+    /// calls at once.
     pub on_event: Arc<dyn Fn(&Event) + Send + Sync>,
     /// Called once, on the reader thread, when the connection ends for any
     /// reason, so the owner can look at [`Link::alive`] without polling.
@@ -188,6 +190,9 @@ struct Inner {
     superseded: AtomicBool,
     bye: Mutex<Option<String>>,
     snapshot: Mutex<msg::StateSnapshot>,
+    /// Held while an event is folded and given to `on_event`, so that what
+    /// `state.get` reported cannot interleave with it.
+    said: Mutex<Said>,
     last_n: AtomicU64,
     /// Events whose numbers skipped: sent while no controller was attached, or
     /// dropped by the runtime's queue. The snapshot, not the stream, is the
@@ -198,6 +203,54 @@ struct Inner {
     /// Frames and events thrown away for breaking a bound or a rule.
     rejected: AtomicU64,
     events: AtomicU64,
+}
+
+/// Which parts of the state events have spoken for, which the `state.get` reply
+/// may predate, and what was passed on from the reply and not yet repeated.
+#[derive(Default)]
+struct Said {
+    engine_version: bool,
+    session_state: bool,
+    game_joined: bool,
+    game_left: bool,
+    game_presence: bool,
+    replayed: msg::StateSnapshot,
+}
+
+impl Said {
+    /// Note an event. `false` for one that only repeats the reply: the runtime
+    /// can write an event after a reply that already holds it.
+    fn note(&mut self, ev: &Event) -> bool {
+        let was = &mut self.replayed;
+        let repeat = match ev.ev.as_str() {
+            names::ENGINE_VERSION => {
+                self.engine_version = true;
+                was.engine_version.take().is_some_and(|v| ev.payload().ok() == Some(v))
+            }
+            names::SESSION_STATE => {
+                self.session_state = true;
+                was.session_state.take().is_some_and(|v| ev.payload().ok() == Some(v))
+            }
+            names::GAME_JOINED => {
+                self.game_joined = true;
+                was.game_joined.take().is_some_and(|v| ev.payload().ok() == Some(v))
+            }
+            names::GAME_PRESENCE => {
+                self.game_presence = true;
+                was.game_presence.take().is_some_and(|v| ev.payload().ok() == Some(v))
+            }
+            names::GAME_LEFT => {
+                self.game_left = true;
+                false
+            }
+            _ => return true,
+        };
+        // Repeats are older than anything new, so after something new there are none.
+        if !repeat {
+            self.replayed = Default::default();
+        }
+        !repeat
+    }
 }
 
 /// One persistent connection to one runtime.
@@ -288,6 +341,7 @@ impl Link {
             superseded: AtomicBool::new(false),
             bye: Mutex::new(None),
             snapshot: Mutex::new(msg::StateSnapshot::default()),
+            said: Mutex::default(),
             last_n: AtomicU64::new(0),
             missed: AtomicU64::new(0),
             reported_dropped: AtomicU64::new(0),
@@ -329,7 +383,7 @@ impl Link {
         if link.offers(names::STATE_GET) {
             if let Ok(p) = link.call(names::STATE_GET, msg::empty()) {
                 if let Ok(snap) = msg::payload::<msg::StateSnapshot>(&p) {
-                    *link.inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = snap;
+                    adopt(&link.inner, snap, &*opts.on_event);
                 }
             }
         }
@@ -370,7 +424,8 @@ impl Link {
         self.inner.bye.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// The runtime's state as the events since the link opened have folded it.
+    /// What `state.get` reported, with the events since the link opened folded
+    /// over it.
     pub fn snapshot(&self) -> msg::StateSnapshot {
         self.inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -482,9 +537,11 @@ fn read_loop(inner: &Inner, mut lines: LineReader<UnixStream>, on_event: &(dyn F
                 }
             }
             Ok(Frame::Event(ev)) => {
-                if event_in(inner, &ev) {
+                let mut said = inner.said.lock().unwrap_or_else(|e| e.into_inner());
+                if event_in(inner, &ev) && said.note(&ev) {
                     on_event(&ev);
                 }
+                drop(said);
                 if ev.ev == names::BYE {
                     return;
                 }
@@ -500,6 +557,44 @@ fn read_loop(inner: &Inner, mut lines: LineReader<UnixStream>, on_event: &(dyn F
             }
             Err(_) => return,
         }
+    }
+}
+
+/// Take the `state.get` reply into the snapshot and give `on_event` what it
+/// alone says, as events numbered 0. A reply can be older than an event already
+/// heard, so the event wins. Leaving is not replayed, as it can end the game.
+fn adopt(inner: &Inner, mut reply: msg::StateSnapshot, on_event: &(dyn Fn(&Event) + Send + Sync)) {
+    let mut said = inner.said.lock().unwrap_or_else(|e| e.into_inner());
+    if said.engine_version {
+        reply.engine_version = None;
+    }
+    if said.session_state {
+        reply.session_state = None;
+    }
+    if said.game_joined || said.game_left {
+        (reply.game_joined, reply.game_left) = (None, None);
+    }
+    if said.game_presence || said.game_left {
+        reply.game_presence = None;
+    }
+    {
+        let mut snap = inner.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        snap.engine_version = snap.engine_version.take().or_else(|| reply.engine_version.clone());
+        snap.session_state = snap.session_state.take().or_else(|| reply.session_state.clone());
+        snap.game_joined = snap.game_joined.take().or_else(|| reply.game_joined.clone());
+        snap.game_left = snap.game_left.take().or_else(|| reply.game_left.clone());
+        snap.game_presence = snap.game_presence.take().or_else(|| reply.game_presence.clone());
+    }
+    said.replayed = reply.clone();
+    // The join goes before the presence, which takes its place from it.
+    let replay = [
+        reply.engine_version.map(|v| (names::ENGINE_VERSION, msg::to_value(&v))),
+        reply.game_joined.map(|v| (names::GAME_JOINED, msg::to_value(&v))),
+        reply.session_state.map(|v| (names::SESSION_STATE, msg::to_value(&v))),
+        reply.game_presence.map(|v| (names::GAME_PRESENCE, msg::to_value(&v))),
+    ];
+    for (name, p) in replay.into_iter().flatten() {
+        on_event(&Event::new(name, 0, p));
     }
 }
 
@@ -636,6 +731,128 @@ mod tests {
         format!(
             "{{\"id\":{id},\"ok\":true,\"p\":{{\"protocol\":{{\"major\":{major},\"minor\":0}},\"runtime\":{{\"id\":\"{runtime_id}\",\"version\":\"1\"}},\"client\":{{\"name\":\"x\",\"version\":\"1\",\"build\":\"1\"}},\"caps\":{{\"lifecycle\":1}}}}}}\n"
         )
+    }
+
+    /// A runtime that answers `state.get` with `state`, writing the events
+    /// `before` ahead of the reply and `after` once the next question has come,
+    /// which is after the launcher has taken the reply in.
+    fn reporting(
+        dir: &Path,
+        before: Vec<(&'static str, Value)>,
+        state: Value,
+        after: Vec<(&'static str, Value)>,
+    ) -> std::thread::JoinHandle<()> {
+        let listener: UnixListener = socket::bind(dir).unwrap();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let mut asked = |m: &str| match decode_line(&lines.next().unwrap().unwrap()).unwrap() {
+                Frame::Request(r) if r.m == m => r.id,
+                other => panic!("wanted {m}, got {other:?}"),
+            };
+            let send = |f: Frame| (&stream).write_all(encode_line(&f).as_bytes()).unwrap();
+            let mut n = 0;
+            let mut events = |list: Vec<(&str, Value)>| {
+                for (name, p) in list {
+                    n += 1;
+                    send(Frame::Event(Event::new(name, n, p)));
+                }
+            };
+            let id = asked(names::HELLO);
+            let caps = serde_json::json!({"lifecycle":1,"state":1,"settings":1,"events.core":1,"events.presence":1});
+            let hello = serde_json::json!({
+                "protocol": {"major":1,"minor":0},
+                "runtime": {"id": BUILTIN_RUNTIME_ID, "version": "1"},
+                "client": {"name":"x","version":"1","build":"1"},
+                "caps": caps,
+            });
+            send(Frame::Reply(Reply::ok(id, hello)));
+            let id = asked(names::STATE_GET);
+            events(before);
+            send(Frame::Reply(Reply::ok(id, state)));
+            let id = asked(names::SETTINGS_GET);
+            events(after);
+            send(Frame::Reply(Reply::ok(id, serde_json::json!({"values":{},"declared":{}}))));
+            // Held open until the launcher hangs up.
+            let _ = lines.next();
+        })
+    }
+
+    /// Open a link, keeping the name of every event `on_event` is given.
+    fn open_hearing(dir: &Path) -> (Link, Arc<Mutex<Vec<String>>>) {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mut o = OpenOptions::new("abcd1234");
+        let into = heard.clone();
+        o.on_event = Arc::new(move |ev| into.lock().unwrap().push(ev.ev.clone()));
+        (Link::open(dir, o).unwrap(), heard)
+    }
+
+    #[test]
+    fn an_event_heard_before_the_state_reply_is_not_undone_by_it() {
+        let dir = scratch("overtaken");
+        let before = vec![
+            (names::SESSION_STATE, serde_json::json!({"signed_in":true,"user_id":7})),
+            (names::GAME_LEFT, serde_json::json!({"at":2})),
+        ];
+        let older = serde_json::json!({
+            "session_state": {"signed_in":false},
+            "game_joined": {"place_id":1,"at":1},
+            "game_presence": {"details":"Obby"},
+            "engine_version": {"version":"1"},
+        });
+        let server = reporting(&dir, before, older, Vec::new());
+        let (link, _) = open_hearing(&dir);
+        let snap = link.snapshot();
+        assert_eq!(snap.session_state.and_then(|s| s.user_id), Some(7), "the event is the newer of the two");
+        assert!(snap.game_joined.is_none() && snap.game_presence.is_none(), "leaving is not undone");
+        assert_eq!(snap.engine_version.map(|v| v.version).as_deref(), Some("1"), "what no event said is taken");
+        drop(link);
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_only_the_state_reply_says_reaches_on_event_once_and_leaving_never() {
+        let dir = scratch("replay");
+        let join = serde_json::json!({"place_id":1,"at":1});
+        let user = serde_json::json!({"signed_in":true,"user_id":7});
+        let presence = serde_json::json!({"details":"Obby"});
+        let state = serde_json::json!({
+            "engine_version": {"version":"1"},
+            "game_joined": join,
+            "session_state": user,
+            "game_presence": presence,
+        });
+        // The runtime writing late what the reply already held, then something new.
+        let after = vec![
+            (names::GAME_JOINED, join),
+            (names::SESSION_STATE, user),
+            (names::GAME_PRESENCE, presence),
+            (names::GAME_PRESENCE, serde_json::json!({"details":"Lobby"})),
+        ];
+        let server = reporting(&dir, Vec::new(), state, after);
+        let (link, heard) = open_hearing(&dir);
+        let wanted = [
+            names::ENGINE_VERSION,
+            names::GAME_JOINED,
+            names::SESSION_STATE,
+            names::GAME_PRESENCE,
+            names::GAME_PRESENCE,
+        ];
+        assert_eq!(*heard.lock().unwrap(), wanted);
+        drop(link);
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // A `game.left` in the reply is state, not news: it can end the game.
+        let dir = scratch("replay-left");
+        let server = reporting(&dir, Vec::new(), serde_json::json!({"game_left":{"at":2}}), Vec::new());
+        let (link, heard) = open_hearing(&dir);
+        assert!(heard.lock().unwrap().is_empty(), "{:?}", heard.lock().unwrap());
+        assert!(link.snapshot().game_left.is_some());
+        drop(link);
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
