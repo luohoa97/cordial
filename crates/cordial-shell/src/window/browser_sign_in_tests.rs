@@ -12,8 +12,11 @@ const LINK: &str = "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncheru
 fn profiles() -> (tempfile::TempDir, std::sync::MutexGuard<'static, ()>) {
     let guard = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
     let root = tempfile::tempdir().unwrap();
-    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path());
-    std::env::set_var(cordial_shell::secrets::SETTING, "file");
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("CORDIAL_PROFILE_ROOT", root.path());
+        std::env::set_var(cordial_shell::secrets::SETTING, "file");
+    }
     (root, guard)
 }
 
@@ -173,10 +176,12 @@ fn the_bar_is_there_only_while_nobody_is_signed_in() {
     jar("last-used", "");
     bar.refresh();
     wait_for("the bar after a sign-out", shown);
-    std::env::set_var("CORDIAL_BROWSER_ACCOUNT_ROUTING", "0");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("CORDIAL_BROWSER_ACCOUNT_ROUTING", "0") };
     bar.refresh();
     wait_for("the bar going when this is turned off", || !shown());
-    std::env::remove_var("CORDIAL_BROWSER_ACCOUNT_ROUTING");
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::remove_var("CORDIAL_BROWSER_ACCOUNT_ROUTING") };
     shell.window.close();
 }
 

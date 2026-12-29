@@ -13,7 +13,7 @@ use crate::jit::{guest_call, Fault, Handler, Runtime};
 
 const EINVAL: u64 = 22;
 
-extern "C" {
+unsafe extern "C" {
     fn qsort_r(
         base: *mut c_void,
         n: usize,

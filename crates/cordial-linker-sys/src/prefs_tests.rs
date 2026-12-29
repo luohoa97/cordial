@@ -1,6 +1,6 @@
 use std::ffi::{c_char, c_int, CString};
 
-extern "C" {
+unsafe extern "C" {
     fn cordial_prefs_test_commit(name: *const c_char, key: *const c_char, value: *const c_char) -> c_int;
     fn cordial_prefs_test_length_on_disk(name: *const c_char, key: *const c_char) -> usize;
 }

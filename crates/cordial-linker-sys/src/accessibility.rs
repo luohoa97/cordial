@@ -89,7 +89,7 @@ pub mod state_bit {
     pub const VISIBLE_TO_USER: u32 = 1 << 10;
 }
 
-extern "C" {
+unsafe extern "C" {
     fn cordial_accessibility_set_bridge_connected(connected: c_int);
     fn cordial_accessibility_snapshot(out: *mut RawNode, max: usize) -> usize;
     fn cordial_accessibility_node_count() -> usize;

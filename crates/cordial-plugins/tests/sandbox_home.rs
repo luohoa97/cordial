@@ -4,6 +4,8 @@
 //! **One test in its own file, because it sets `HOME` and `PATH`** process-wide. Everything
 //! happens in a scratch home.
 
+#![allow(unsafe_code)] // Tests set the environment, see ADR-036.
+
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 use std::process::Command;
@@ -59,7 +61,8 @@ fn a_deno_inside_home_shows_the_plugin_nothing_else_there() {
     link("home/out/.local/bin/deno", &copy_to("opt/deno/bin/deno"));
     link("linked-home", &home);
 
-    std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("XDG_DATA_HOME", home.join(".local/share")) };
     let layouts = [
         ("home", "home/.local/bin"),
         ("home", "home/.deno/bin"),
@@ -74,8 +77,11 @@ fn a_deno_inside_home_shows_the_plugin_nothing_else_there() {
     // layout that leaks.
     let mut leaks = Vec::new();
     for (home_var, on_path) in layouts {
-        std::env::set_var("HOME", scratch.join(home_var));
-        std::env::set_var("PATH", format!("{}:/usr/bin", scratch.join(on_path).display()));
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("HOME", scratch.join(home_var));
+            std::env::set_var("PATH", format!("{}:/usr/bin", scratch.join(on_path).display()));
+        }
 
         // The login, and a neighbour of `bin`, where `~/.cargo` for one keeps a token.
         let neighbour = scratch.join(on_path).with_file_name("token");
@@ -106,8 +112,11 @@ fn a_deno_inside_home_shows_the_plugin_nothing_else_there() {
     // does not show. Refused out loud, not started and not given more.
     let shim = scratch.join("home/shims/deno");
     std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
-    std::env::set_var("HOME", &home);
-    std::env::set_var("PATH", format!("{}:/usr/bin", shim.parent().unwrap().display()));
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("HOME", &home);
+        std::env::set_var("PATH", format!("{}:/usr/bin", shim.parent().unwrap().display()));
+    }
     for script in ["#!/bin/sh\nexec asdf exec deno \"$@\"\n", "#!/bin/sh\necho 2026.1.0 linux-x64\n"] {
         std::fs::write(&shim, script).unwrap();
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();

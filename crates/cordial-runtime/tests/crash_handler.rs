@@ -112,7 +112,7 @@ fn crash_child() {
 
 /// Run `start` the way the engine starts its threads, and wait for it.
 fn in_engine_thread(start: extern "C" fn(*mut c_void) -> *mut c_void) {
-    extern "C" {
+    unsafe extern "C" {
         fn cordial_pthread_create(
             thread: *mut c_ulong,
             attr: *const c_void,

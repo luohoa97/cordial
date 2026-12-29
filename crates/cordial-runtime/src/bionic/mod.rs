@@ -94,14 +94,14 @@ pub fn function_overrides() -> Vec<(&'static str, *mut c_void)> {
     // The C++ wrappers keep their own bool rather than asking the filter on
     // every `stat`, so the answer is pushed in once here.
     if tracing::enabled!(target: "linker::paths", tracing::Level::TRACE) {
-        extern "C" {
+        unsafe extern "C" {
             fn cordial_set_path_trace(on: c_int);
         }
         // SAFETY: sets one bool in system_paths.cpp.
         unsafe { cordial_set_path_trace(1) };
     }
     if tracing::enabled!(target: "linker::threads", tracing::Level::TRACE) {
-        extern "C" {
+        unsafe extern "C" {
             fn cordial_set_thread_trace(on: c_int);
         }
         // SAFETY: sets one bool in thread_trace.cpp.
@@ -183,7 +183,7 @@ pub fn stack_chk_guard() -> u64 {
     STACK_CHK_GUARD as u64
 }
 
-extern "C" {
+unsafe extern "C" {
     fn __errno_location() -> *mut c_int;
     fn strlen(s: *const c_char) -> usize;
     fn strchr(s: *const c_char, c: c_int) -> *mut c_char;
@@ -485,7 +485,7 @@ fn property_reply(value: &str) -> Vec<u8> {
 
 pub mod sysconf_table;
 
-extern "C" {
+unsafe extern "C" {
     fn sysconf(name: c_int) -> i64;
 }
 
@@ -563,7 +563,7 @@ fn classify_sysconf(name: c_int) -> Sysconf {
 
 // --------------------------------------------------------------------- pathconf
 
-extern "C" {
+unsafe extern "C" {
     #[link_name = "pathconf"]
     fn host_pathconf(path: *const c_char, name: c_int) -> i64;
 }
@@ -904,7 +904,7 @@ fn symbol_table(fetch: SymbolFetch) -> Vec<(&'static str, *mut c_void)> {
 /// Android's `liblog`, in `native/liblog.cpp` (C++ because half of them are
 /// variadic). It carries the engine's own account of startup.
 pub fn liblog_overrides() -> Vec<(&'static str, *mut c_void)> {
-    extern "C" {
+    unsafe extern "C" {
         fn cordial_liblog_symbols(count: *mut usize) -> *const Symbol;
     }
     symbol_table(cordial_liblog_symbols)
@@ -918,7 +918,7 @@ pub fn liblog_overrides() -> Vec<(&'static str, *mut c_void)> {
 /// at load. Where PipeWire is unreachable, `slCreateEngine` reports failure
 /// rather than pretending.
 pub fn opensles_overrides() -> Vec<(&'static str, *mut c_void)> {
-    extern "C" {
+    unsafe extern "C" {
         fn cordial_opensles_symbols(count: *mut usize) -> *const Symbol;
     }
     symbol_table(cordial_opensles_symbols)
@@ -930,7 +930,7 @@ pub fn opensles_overrides() -> Vec<(&'static str, *mut c_void)> {
 /// `native/aaudio.cpp` so there is one parser: otherwise `libaaudio.so` could be
 /// registered while `supportsAAudio()` says false and nothing opens it.
 pub fn aaudio_selected() -> bool {
-    extern "C" {
+    unsafe extern "C" {
         fn cordial_audio_backend_is_aaudio() -> c_int;
     }
     // SAFETY: reads a process-wide `static` decided once in aaudio.cpp.
@@ -940,7 +940,7 @@ pub fn aaudio_selected() -> bool {
 /// Prints which audio backend is in force, so a switch that was ignored cannot
 /// look like one that did nothing.
 pub fn announce_audio_backend() {
-    extern "C" {
+    unsafe extern "C" {
         fn cordial_audio_backend_announce();
     }
     // SAFETY: no arguments, no return; writes one line to stderr.
@@ -954,7 +954,7 @@ pub fn announce_audio_backend() {
 /// is registered as a virtual library. `CORDIAL_AUDIO=java` selects FMOD's Java
 /// path instead.
 pub fn aaudio_overrides() -> Vec<(&'static str, *mut c_void)> {
-    extern "C" {
+    unsafe extern "C" {
         fn cordial_aaudio_symbols(count: *mut usize) -> *const Symbol;
     }
     symbol_table(cordial_aaudio_symbols)
@@ -1019,7 +1019,7 @@ mod aaudio_tests {
 /// `native/system_paths.cpp`. Without it a failed font lookup becomes an empty
 /// path and an unhandled exception at startup. C++ because `open` is variadic.
 pub fn system_path_overrides() -> Vec<(&'static str, *mut c_void)> {
-    extern "C" {
+    unsafe extern "C" {
         fn cordial_system_symbols(count: *mut usize) -> *const Symbol;
         fn cordial_set_overlay_resolver(
             resolve: unsafe extern "C" fn(*const c_char, c_int, *mut c_char, usize) -> c_int,
@@ -1034,7 +1034,7 @@ pub fn system_path_overrides() -> Vec<(&'static str, *mut c_void)> {
 /// `pthread_create`, in `native/thread_trace.cpp`: gives each thread an alternate
 /// signal stack (ADR-078); `linker::threads` also logs who created it.
 pub fn thread_overrides() -> Vec<(&'static str, *mut c_void)> {
-    extern "C" {
+    unsafe extern "C" {
         fn cordial_thread_symbols(count: *mut usize) -> *const Symbol;
     }
     symbol_table(cordial_thread_symbols)
@@ -1046,7 +1046,7 @@ pub fn thread_overrides() -> Vec<(&'static str, *mut c_void)> {
 /// Passed through, no hostname resolves (`AI_DEFAULT` is `EAI_BADFLAGS` to glibc)
 /// and `ai_addr`/`ai_canonname` come back transposed.
 pub fn netdb_overrides() -> Vec<(&'static str, *mut c_void)> {
-    extern "C" {
+    unsafe extern "C" {
         fn cordial_netdb_symbols(count: *mut usize) -> *const Symbol;
     }
     symbol_table(cordial_netdb_symbols)
@@ -1057,7 +1057,7 @@ pub fn netdb_overrides() -> Vec<(&'static str, *mut c_void)> {
 /// `vasprintf` and allocating `getcwd`, refused (`native/foreign_alloc.cpp`): the
 /// engine's own allocator cannot free a glibc block (ADR-040).
 pub fn alloc_overrides() -> Vec<(&'static str, *mut c_void)> {
-    extern "C" {
+    unsafe extern "C" {
         fn cordial_alloc_symbols(count: *mut usize) -> *const Symbol;
     }
     symbol_table(cordial_alloc_symbols)
@@ -1067,7 +1067,7 @@ pub fn alloc_overrides() -> Vec<(&'static str, *mut c_void)> {
 mod foreign_alloc_tests {
     use super::*;
 
-    extern "C" {
+    unsafe extern "C" {
         #[link_name = "__errno_location"]
         fn libc_errno() -> *mut c_int;
     }

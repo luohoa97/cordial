@@ -1,3 +1,5 @@
+#![allow(unsafe_code)] // Tests set the environment, see ADR-036.
+
 use super::*;
 
 fn call(method: &str, params: serde_json::Value) -> Request {
@@ -31,7 +33,8 @@ fn presence_set_fails_honestly_when_discord_is_not_running() {
     let _guard = ENV_LOCK.lock().unwrap();
     let dir = std::env::temp_dir().join(format!("cordial-plugin-host-no-discord-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::env::set_var("XDG_RUNTIME_DIR", &dir);
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("XDG_RUNTIME_DIR", &dir) };
 
     let store = scratch_store("presence-set");
     let mut presence = DiscordPresence::new();
@@ -53,7 +56,8 @@ fn presence_clear_is_a_quiet_no_op_when_nothing_was_ever_set() {
     let _guard = ENV_LOCK.lock().unwrap();
     let dir = std::env::temp_dir().join(format!("cordial-plugin-host-clear-noop-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::env::set_var("XDG_RUNTIME_DIR", &dir);
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("XDG_RUNTIME_DIR", &dir) };
 
     let store = scratch_store("presence-clear");
     let mut presence = DiscordPresence::new();

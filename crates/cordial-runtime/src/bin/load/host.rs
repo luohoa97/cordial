@@ -45,7 +45,8 @@ pub(crate) fn export_device_profile() {
     let env = std::env::var_os(flags::DEVICE_PROFILE_ENV);
     let resolved = flags::resolve(flags::collect());
     if let Some((profile, source)) = flags::device_profile_to_export(env.as_deref(), &resolved) {
-        std::env::set_var(flags::DEVICE_PROFILE_ENV, profile.label());
+        // SAFETY: no other thread exists yet, per the doc above.
+        unsafe { std::env::set_var(flags::DEVICE_PROFILE_ENV, profile.label()) };
         tracing::info!(target: "flags", "device profile {} from {}", profile.label(), source.describe());
     }
 }

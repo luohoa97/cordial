@@ -38,7 +38,7 @@ struct BionicSigaction {
     sa_restorer: *mut c_void,
 }
 
-extern "C" {
+unsafe extern "C" {
     // glibc's, operating on its own 128-byte sets.
     fn sigemptyset(set: *mut c_void) -> c_int;
     fn sigaddset(set: *mut c_void, sig: c_int) -> c_int;

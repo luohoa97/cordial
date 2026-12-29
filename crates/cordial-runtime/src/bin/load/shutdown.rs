@@ -19,7 +19,7 @@ pub(crate) fn note_not_started() {
     STATUS.store(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-extern "C" {
+unsafe extern "C" {
     #[link_name = "_exit"]
     fn libc_exit(status: std::ffi::c_int) -> !;
 }

@@ -95,7 +95,8 @@ fn main() -> libadwaita::glib::ExitCode {
     // clients would be relative.
     for name in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"] {
         if std::env::var_os(name).is_some_and(|value| value.is_empty()) {
-            std::env::remove_var(name);
+            // SAFETY: test only, see ADR-036.
+            unsafe { std::env::remove_var(name) };
         }
     }
     // Answered before the `GApplication` exists: a second invocation would be
@@ -257,14 +258,16 @@ fn apply_command_line(flags: &[String]) -> Result<bool, libadwaita::glib::ExitCo
     // because the launcher hands its environment on unchanged (`launch.rs` adds
     // to it and never clears it), and before any thread exists to race it.
     if command_line.fullscreen {
-        std::env::set_var("CORDIAL_FULLSCREEN", "1");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("CORDIAL_FULLSCREEN", "1") };
     }
     // Here for the same reason, and before anything asks which brand it is. The
     // variables in Settings reach the game only, and the joke is mostly here.
     let config = shell_config::load(&shell_config::path());
     let config = shell_config::with_overrides(&config, &command_line.settings).unwrap_or(config);
     if let Some(brand) = launch_wrapper::brand(&config) {
-        std::env::set_var(cordial_shell::branding::BRAND_ENV, brand);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var(cordial_shell::branding::BRAND_ENV, brand) };
     }
     // Only the 3D logo gains by it. A change of the switch counts from the next start.
     if config.logo_3d {

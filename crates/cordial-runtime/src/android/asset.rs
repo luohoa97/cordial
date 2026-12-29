@@ -623,7 +623,7 @@ pub fn resolve_asset_path(path: &str, write: bool) -> Option<PathBuf> {
 ///
 /// `path` is a NUL-terminated C string; `out` points at `out_len` writable
 /// bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cordial_overlay_resolve(
     path: *const c_char,
     for_write: c_int,
@@ -1604,7 +1604,8 @@ mod overlay_tests {
     /// happens to have in `~/.config/cordial/overlay`.
     fn isolate(tag: &str) -> PathBuf {
         let empty = scratch(&format!("{tag}-user"));
-        std::env::set_var("CORDIAL_OVERLAY", &empty);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("CORDIAL_OVERLAY", &empty) };
         if let Ok(mut stack) = PLUGIN_OVERLAYS.lock() {
             stack.clear();
         }
@@ -1769,13 +1770,17 @@ mod overlay_tests {
         // Watching a directory tree costs wakeups, and a texture pack nobody
         // is editing must not cost one. Reload is an explicit call by default.
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var("CORDIAL_OVERLAY_WATCH");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var("CORDIAL_OVERLAY_WATCH") };
         assert!(!watch_enabled());
-        std::env::set_var("CORDIAL_OVERLAY_WATCH", "1");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("CORDIAL_OVERLAY_WATCH", "1") };
         assert!(watch_enabled());
-        std::env::set_var("CORDIAL_OVERLAY_WATCH", "0");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("CORDIAL_OVERLAY_WATCH", "0") };
         assert!(!watch_enabled(), "an explicit 0 must mean off, not merely 'set'");
-        std::env::remove_var("CORDIAL_OVERLAY_WATCH");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var("CORDIAL_OVERLAY_WATCH") };
     }
 
     #[test]
@@ -1950,7 +1955,8 @@ mod overlay_tests {
     #[test]
     fn no_watcher_is_started_unless_asked_for() {
         let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var("CORDIAL_OVERLAY_WATCH");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var("CORDIAL_OVERLAY_WATCH") };
         assert!(!start_watcher(), "a texture pack nobody is editing must not cost a wakeup");
     }
 

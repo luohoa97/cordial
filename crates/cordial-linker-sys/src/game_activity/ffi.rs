@@ -1,6 +1,6 @@
 use super::*;
 
-extern "C" {
+unsafe extern "C" {
     pub(super) fn cordial_game_activity_init(
         f: *mut c_void,
         internal_path: *const c_char,
@@ -11,11 +11,11 @@ extern "C" {
     ) -> i64;
 }
 
-extern "C" {
+unsafe extern "C" {
     pub(super) fn cordial_set_bootstrap(f: Option<extern "C" fn()>);
 }
 
-extern "C" {
+unsafe extern "C" {
     pub(super) fn cordial_game_activity_start(
         handle: i64,
         width: c_int,
@@ -26,7 +26,7 @@ extern "C" {
     ) -> c_int;
 }
 
-extern "C" {
+unsafe extern "C" {
     pub(super) fn cordial_set_init_params(
         f: *mut c_void,
         assets: *const c_char,
@@ -37,7 +37,7 @@ extern "C" {
     ) -> c_int;
 }
 
-extern "C" {
+unsafe extern "C" {
     pub(super) fn cordial_asset_manager_init(f: *mut c_void, err: *mut c_char, n: usize) -> c_int;
     pub(super) fn cordial_storage_init(
         f: *mut c_void,
@@ -270,7 +270,7 @@ extern "C" {
     ) -> c_int;
 }
 
-extern "C" {
+unsafe extern "C" {
     pub(super) fn cordial_game_activity_touch(
         handle: i64,
         action: c_int,
@@ -322,7 +322,7 @@ extern "C" {
     ) -> c_int;
 }
 
-extern "C" {
+unsafe extern "C" {
     pub(super) fn cordial_game_activity_lifecycle(
         handle: i64,
         native_name: *const c_char,
@@ -507,7 +507,7 @@ extern "C" {
     pub(super) fn cordial_ime_state_selection(start: *mut c_int, end: *mut c_int);
 }
 
-extern "C" {
+unsafe extern "C" {
     pub(super) fn cordial_textbox_test_focus(
         handle: i64,
         text: *const c_char,

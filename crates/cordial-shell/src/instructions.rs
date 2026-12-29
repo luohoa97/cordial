@@ -483,8 +483,11 @@ mod tests {
 
         let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
         proxy.set_nonblocking(true).unwrap();
-        std::env::set_var("HTTPS_PROXY", format!("http://{}", proxy.local_addr().unwrap()));
-        std::env::remove_var("NO_PROXY");
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("HTTPS_PROXY", format!("http://{}", proxy.local_addr().unwrap()));
+            std::env::remove_var("NO_PROXY");
+        }
 
         adw::init().unwrap();
         present(&gtk::Window::new(), || false);

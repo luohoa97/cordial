@@ -2385,9 +2385,11 @@ mod tests {
     #[test]
     fn the_control_switch_removes_the_pixel_in_every_state() {
         // `set_var` is process-wide; every other test here leaves this one alone.
-        std::env::set_var("CORDIAL_VISIBILITY_ANCHOR", "off");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("CORDIAL_VISIBILITY_ANCHOR", "off") };
         let off = (anchor_height(true), anchor_height(false));
-        std::env::remove_var("CORDIAL_VISIBILITY_ANCHOR");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::remove_var("CORDIAL_VISIBILITY_ANCHOR") };
         let on = (anchor_height(true), anchor_height(false));
         assert_eq!(off, (0, 0));
         assert_eq!(on, (0, 1));

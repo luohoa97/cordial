@@ -3,7 +3,7 @@
 // Two entry points of native/local_storage.cpp and its neighbours, declared here
 // because only this binary calls them. They are in the `libcordial_jni_shim.a` that
 // `cordial-linker-sys` links.
-extern "C" {
+unsafe extern "C" {
     fn cordial_local_storage_set_platform_impl(
         f: *mut std::ffi::c_void,
         err: *mut std::os::raw::c_char,

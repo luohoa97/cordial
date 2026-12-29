@@ -85,14 +85,20 @@ mod pump_tests {
     #[test]
     fn a_pump_tick_frees_the_local_references_its_calls_made() {
         let socket = std::env::temp_dir().join(format!("cordial-pump-{}.sock", std::process::id()));
-        std::env::set_var("CORDIAL_DEV_CONTROL", "1");
-        std::env::set_var("CORDIAL_DEV_CONTROL_SOCKET", &socket);
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("CORDIAL_DEV_CONTROL", "1");
+            std::env::set_var("CORDIAL_DEV_CONTROL_SOCKET", &socket);
+        }
         cordial_runtime::devctl::start();
         // The tick reads the engine's newest log and saves play history, which
         // without these is the developer's own. Nothing is made under it.
         let profiles = std::env::temp_dir().join(format!("cordial-pump-{}", std::process::id()));
-        std::env::set_var("CORDIAL_PROFILE_ROOT", &profiles);
-        std::env::set_var("CORDIAL_FILES_DIR", &profiles);
+        // SAFETY: test only, see ADR-036.
+        unsafe {
+            std::env::set_var("CORDIAL_PROFILE_ROOT", &profiles);
+            std::env::set_var("CORDIAL_FILES_DIR", &profiles);
+        }
         let mut control = UnixStream::connect(&socket).expect("control socket");
 
         cordial_linker_sys::jni::create_vm().expect("JavaVM");

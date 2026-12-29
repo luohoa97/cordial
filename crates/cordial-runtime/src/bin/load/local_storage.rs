@@ -150,7 +150,7 @@ unsafe fn borrow_str<'a>(p: *const c_char) -> Option<&'a str> {
 
 /// `0` whether or not anything was found (`*found`, `*out_len` answer that); `-1`
 /// if the call itself could not be made.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn cordial_local_storage_get(
     user_id: c_longlong,
     key: *const c_char,
@@ -202,7 +202,7 @@ pub extern "C" fn cordial_local_storage_get(
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn cordial_local_storage_set(
     user_id: c_longlong,
     key: *const c_char,
@@ -231,7 +231,7 @@ pub extern "C" fn cordial_local_storage_set(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn cordial_local_storage_delete(user_id: c_longlong, key: *const c_char) -> c_int {
     // SAFETY: `key` is a NUL-terminated C string owned by the caller for
     // the duration of this call, per `borrow_str`'s own contract.
@@ -245,7 +245,7 @@ pub extern "C" fn cordial_local_storage_delete(user_id: c_longlong, key: *const 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn cordial_local_storage_delete_user(user_id: c_longlong) -> c_int {
     if delete_user(user_id) {
         0

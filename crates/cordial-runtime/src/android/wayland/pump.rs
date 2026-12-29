@@ -24,7 +24,7 @@ const POLLIN: i16 = 0x001;
 
 // `*mut c_void` as in `window.rs`, or two `poll` externs trip
 // `clashing_extern_declarations`.
-extern "C" {
+unsafe extern "C" {
     fn poll(fds: *mut c_void, nfds: u64, timeout_ms: c_int) -> c_int;
 }
 

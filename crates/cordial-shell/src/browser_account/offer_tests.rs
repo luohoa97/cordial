@@ -6,8 +6,11 @@ use cordial_shell::secrets::Store;
 fn profiles(have: &[(&str, Option<u64>, Option<&str>)]) -> (tempfile::TempDir, std::sync::MutexGuard<'static, ()>) {
     let guard = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
     let root = tempfile::tempdir().unwrap();
-    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path());
-    std::env::set_var(cordial_shell::secrets::SETTING, "file");
+    // SAFETY: test only, see ADR-036.
+    unsafe {
+        std::env::set_var("CORDIAL_PROFILE_ROOT", root.path());
+        std::env::set_var(cordial_shell::secrets::SETTING, "file");
+    }
     for (name, identity, session) in have {
         let dir = root.path().join(name);
         std::fs::create_dir(&dir).unwrap();

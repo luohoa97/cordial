@@ -5,6 +5,8 @@
 //! It shows the brokered path and the framing, not that a real Discord client renders the
 //! activity.
 
+#![allow(unsafe_code)] // Tests set the environment, see ADR-036.
+
 use cordial_plugins::broker::Broker;
 use cordial_plugins::core_events::{self, CoreEvent};
 use cordial_plugins::host::{authorise, Plugin};
@@ -71,7 +73,8 @@ fn discord_presence_follows_lifecycle_events_all_the_way_to_the_wire() {
 
     let dir = std::env::temp_dir().join(format!("cordial-discord-presence-plugin-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::env::set_var("XDG_RUNTIME_DIR", &dir);
+    // SAFETY: test only, see ADR-036.
+    unsafe { std::env::set_var("XDG_RUNTIME_DIR", &dir) };
     // Two frames expected: the "launch" presence.set and the "shutdown"
     // presence.clear (which sends activity: null through the same op).
     let rx = spawn_fake_discord(dir.join("discord-ipc-0"), 2);

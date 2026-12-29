@@ -6,14 +6,14 @@ thread_local! {
     pub(crate) static LAST: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 extern "C" fn cordial_log(_level: c_int, _target: *const c_char, message: *const c_char) {
     // SAFETY: the native side passes a NUL-terminated buffer of its own.
     let text = unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned();
     LAST.with_borrow_mut(|last| *last = text);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 extern "C" fn cordial_log_enabled(_level: c_int, _target: *const c_char) -> bool {
     true
 }

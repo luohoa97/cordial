@@ -812,7 +812,7 @@ extern "C" fn on_exception(user: *mut c_void, _jit: *mut CgJit, pc: u64, kind: u
 /// nothing it executes (design §7).
 fn cntvct() -> u64 {
     let mut ts = [0i64; 2];
-    extern "C" {
+    unsafe extern "C" {
         fn clock_gettime(clk: i32, ts: *mut [i64; 2]) -> i32;
     }
     // SAFETY: CLOCK_MONOTONIC into a local timespec.

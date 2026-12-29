@@ -198,8 +198,11 @@ fn opengl(gtk: (u32, u32)) -> &'static str {
 pub fn choose_for_launcher() {
     let gtk = (gtk4::major_version(), gtk4::minor_version());
     if user_choice().is_none() && opengl_is_better(gtk, crate::nvidia::host_driver_version().is_some()) {
-        std::env::set_var(ENV, opengl(gtk));
-        std::env::set_var(MARK, "1");
+        // SAFETY: no other thread exists yet, per the doc above.
+        unsafe {
+            std::env::set_var(ENV, opengl(gtk));
+            std::env::set_var(MARK, "1");
+        }
     }
 }
 

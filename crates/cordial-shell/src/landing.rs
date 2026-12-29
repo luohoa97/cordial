@@ -2093,7 +2093,8 @@ mod tests {
     #[ignore = "requires a GTK display; run alone"]
     fn signing_out_takes_the_character_off_the_logo() {
         // On a Frostbite day the solid logo stays, with nobody on it.
-        std::env::set_var(branding::BRAND_ENV, "cordial");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var(branding::BRAND_ENV, "cordial") };
         adw::init().unwrap();
         let page = Page::new(&gtk::Label::new(None), Rc::default());
         let dir = profile::dir(&page.config().borrow().profile).unwrap();
@@ -2234,7 +2235,8 @@ mod tests {
     fn the_open_bar_does_not_leave_the_chosen_game_to_be_read() {
         // To read back what a screen reader is told.
         use libadwaita::glib::translate::ToGlibPtr;
-        std::env::set_var("GTK_A11Y", "test");
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("GTK_A11Y", "test") };
         adw::init().unwrap();
         let (page, _, _window, _dir) = shown(LauncherLayout::Sidebar);
         let about = &page.parts().played.others().about;

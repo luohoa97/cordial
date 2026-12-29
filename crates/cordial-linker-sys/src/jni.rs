@@ -1,6 +1,6 @@
 use std::ffi::{c_char, c_int, c_void, CString};
 
-extern "C" {
+unsafe extern "C" {
     fn cordial_jni_create_vm() -> *mut c_void;
     fn cordial_jni_env() -> *mut c_void;
     fn cordial_jni_dump_classes(path: *const c_char) -> c_int;

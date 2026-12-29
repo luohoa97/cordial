@@ -650,9 +650,9 @@ fn poll_loop(conn: Connection, bus_name: &str, children: ChildIds) {
     let mut known: std::collections::HashMap<u32, Registered> = std::collections::HashMap::new();
     let mut last_generation = u32::MAX; // forces the first iteration to run.
     loop {
-        let gen = ffi::generation();
-        if gen != last_generation {
-            last_generation = gen;
+        let generation = ffi::generation();
+        if generation != last_generation {
+            last_generation = generation;
             let nodes = ffi::snapshot();
             zbus::block_on(publish(&conn, bus_name, &nodes, &mut known));
             *children.lock().expect("not poisoned") = nodes.iter().map(|n| n.id).collect();

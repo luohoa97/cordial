@@ -17,7 +17,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 
-extern "C" {
+unsafe extern "C" {
     fn flock(fd: c_int, operation: c_int) -> c_int;
     // Declared variadic because it is. Wrapping a variadic function in a
     // fixed-arity declaration is what makes `CORDIAL_TRACE=1` abort the engine,
@@ -262,7 +262,8 @@ fn adopt_handed_lock(dir: &Path) -> Option<File> {
     // Consumed rather than read. The client execs plugin sandboxes, and a
     // descriptor number is meaningless in a process that did not inherit it —
     // worse, it could name something else entirely by then.
-    std::env::remove_var(HANDED_LOCK);
+    // SAFETY: the client claims its profile before it starts a thread.
+    unsafe { std::env::remove_var(HANDED_LOCK) };
 
     let fd: c_int = raw.trim().parse().ok().filter(|fd| *fd >= 0)?;
     let expected = std::fs::canonicalize(dir.join(".lock")).ok()?;
@@ -1049,12 +1050,14 @@ mod tests {
     fn scratch(tag: &str) -> (PathBuf, std::sync::MutexGuard<'static, ()>) {
         let guard = crate::spawning();
         let p = crate::scratch(tag);
-        std::env::set_var("CORDIAL_PROFILE_ROOT", &p);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("CORDIAL_PROFILE_ROOT", &p) };
         // Beside it, since everything inside is a profile. Deleting one deletes
         // from the cache too, and that must not be the user's own.
         let cache = p.with_extension("cache");
         let _ = std::fs::remove_dir_all(&cache);
-        std::env::set_var("XDG_CACHE_HOME", &cache);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("XDG_CACHE_HOME", &cache) };
         (p, guard)
     }
 
@@ -1562,7 +1565,8 @@ mod tests {
         // A `CORDIAL_PROFILE_LOCK_FD` left in the environment must not make a
         // client announce a lock it does not hold.
         let (_root, _g) = scratch("stale");
-        std::env::set_var(HANDED_LOCK, "1"); // stdout: open, and not the lock.
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var(HANDED_LOCK, "1") }; // stdout: open, and not the lock.
         let claim = claim_for_instance("default").expect("a free profile is still claimable");
         assert_eq!(claim.profile_dir(), dir("default").unwrap());
         assert!(
@@ -1889,11 +1893,14 @@ mod tests {
         std::os::unix::fs::symlink(&disk, profile.join("data")).unwrap();
 
         let previous = std::env::var_os("ROSEMARY_PREFIX");
-        std::env::set_var("ROSEMARY_PREFIX", &shared);
+        // SAFETY: test only, see ADR-036.
+        unsafe { std::env::set_var("ROSEMARY_PREFIX", &shared) };
         let cleared = clear_engine_data("p");
         match previous {
-            Some(v) => std::env::set_var("ROSEMARY_PREFIX", v),
-            None => std::env::remove_var("ROSEMARY_PREFIX"),
+            // SAFETY: test only, see ADR-036.
+            Some(v) => unsafe { std::env::set_var("ROSEMARY_PREFIX", v) },
+            // SAFETY: test only, see ADR-036.
+            None => unsafe { std::env::remove_var("ROSEMARY_PREFIX") },
         }
 
         cleared.unwrap();

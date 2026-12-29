@@ -21,7 +21,7 @@ mod guest {
 }
 static IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/guest.bin"));
 
-extern "C" {
+unsafe extern "C" {
     fn strlen(s: *const c_char) -> usize;
     fn snprintf(buf: *mut c_char, n: usize, fmt: *const c_char, ...) -> c_int;
     fn qsort(base: *mut c_void, n: usize, size: usize, cmp: extern "C" fn(*const c_void, *const c_void) -> c_int);
