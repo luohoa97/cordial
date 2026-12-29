@@ -121,6 +121,8 @@ pub(crate) fn lift(overrides: &mut serde_json::Map<String, serde_json::Value>) {
 }
 
 fn point_at_preferences(overrides: &mut serde_json::Map<String, serde_json::Value>) {
+    // Also in VR, where the switch is not one of Cordial's own flags.
+    overrides.insert(SWITCH.into(), "True".into());
     let target = overrides.get(TARGET).and_then(|v| v.as_str()?.trim().parse::<u32>().ok());
     if target.is_some_and(|fps| fps > CEILING) {
         // 0 and not absent: the engine can bring back the last launch's value.
@@ -145,11 +147,11 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_gets_a_target_only_up_to_240() {
+    fn the_engine_gets_the_switch_and_a_target_only_up_to_240() {
         for (asked, told) in [("360", "0"), ("240", "240"), ("60", "60")] {
             let mut flags = serde_json::Map::from_iter([(TARGET.to_string(), asked.into())]);
             point_at_preferences(&mut flags);
-            assert_eq!(flags[TARGET], told, "{asked}");
+            assert_eq!((&flags[SWITCH], &flags[TARGET]), (&"True".into(), &told.into()), "{asked}");
         }
     }
 
