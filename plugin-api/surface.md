@@ -181,7 +181,8 @@ You declare fields in `plugin.json` and Cordial builds the page. There is no cap
       "show-when": { "key": "mode", "is": "fast" } },
     { "key": "words", "type": "list", "title": "Words", "default": ["one", "two"] }
   ],
-  "preview": { "file": "preview.svg", "description": "What the picture shows" }
+  "preview": { "file": "preview.svg", "description": "What the picture shows",
+               "samples": { "name": "Example" } }
 }
 ```
 
@@ -197,7 +198,7 @@ Every field takes `key` and `title`, and optionally `description`, `group` and `
 
 **`show-when`** puts a row on the page only while an earlier row has the answer in `is`. A hidden row keeps its answer and you still receive it, so check the other key as well.
 
-**`preview`** is an SVG file in your plugin's folder, drawn at the top of the page and again whenever an answer changes. `{{key}}` in the file becomes that answer: a switch is `1` or `0` (use it as an `opacity`), a list is joined with commas, and anything typed is escaped. It is a picture, so links, scripts and files it refers to do nothing. The finished example is [`tests/fixtures/page`](https://github.com/luohoa97/cordial/blob/main/crates/cordial-plugins/tests/fixtures/page/plugin.json).
+**`preview`** is an SVG file in your plugin's folder, drawn at the top of the page and again whenever an answer changes. `{{key}}` in the file becomes that answer: a switch is `1` or `0` (use it as an `opacity`), a list is joined with commas, and anything typed is escaped. `{{key|other}}` draws `other` while the answer is empty. `samples` is optional, for a plugin that fills `{name}` in text answers itself: with it, `{name}` is drawn as its sample, and an answer naming anything else counts as empty. It is a picture, so links, scripts and files it refers to do nothing. The finished example is [`tests/fixtures/page`](https://github.com/luohoa97/cordial/blob/main/crates/cordial-plugins/tests/fixtures/page/plugin.json).
 
 Cordial puts a line above every plugin's page saying which plugin it belongs to, and never to enter a password there.
 

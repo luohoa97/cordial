@@ -124,7 +124,8 @@ showing: with `CORDIAL_VISIBILITY_ANCHOR=off` GTK went on presenting and the
 text editor appeared, 2 of 2 windowed and 2 of 2 fullscreen focuses, where sway
 and Mutter fail (ADR-056). The row stays in fullscreen and Hidden, where KWin
 may scan the game out directly, which a virtual output cannot show, and it stays
-on every other compositor.
+on every other compositor. Since 2026-12-25 it is uncovered only while GTK has to
+paint, there as everywhere (ADR-056).
 
 ## Not known
 
