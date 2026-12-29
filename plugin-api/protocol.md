@@ -92,7 +92,7 @@ A plugin gets **no** Deno permissions. Cordial runs `deno run --no-prompt --quie
 | Layer | When it applies |
 |---|---|
 | Deno with no permissions | Always. |
-| `bwrap` | Host installs with `bwrap` present. `--unshare-all --die-with-parent --new-session`, read-only `/usr`, `/lib`, `/lib64`, `/bin` and `/etc/ssl`, a private empty `/tmp`, `HOME` and `DENO_DIR` inside that tmpfs, and your entry module only (not the plugin directory) bound read-only at `/plugin/entry.ts`. No network namespace to reach anything through. |
+| `bwrap` | Host installs with `bwrap` present. `--unshare-all --die-with-parent --new-session`, read-only `/usr`, `/lib`, `/lib64`, `/bin` and `/etc/ssl`, a private empty `/tmp`, `HOME` and `DENO_DIR` inside that tmpfs, and the folder holding your entry module, bound read-only at `/plugin`. No network namespace to reach anything through. |
 | Broker | Always. Every call is checked against the profile's grants. |
 
 Cordial prints which layers you actually got, at spawn, every time:
@@ -109,6 +109,8 @@ A Flatpak install deliberately gets no OS layer. Reaching `flatpak-spawn --sandb
 The sandbox binds `deno` and, outside your home directory, the prefix holding its libraries, read-only: the parent of `Cellar` for Homebrew, otherwise the parent of the `bin` directory the binary sits in. Of your home directory (and `XDG_DATA_HOME`) it binds only the `deno` program itself, so a version manager shim or a Homebrew inside your home directory does not start and says so. Use your distribution's package or the binary from [deno.com](https://deno.com). Why: [ADR-018](/adr/ADR-018-plugin-sub-sandboxing).
 
 </Note>
+
+A plugin may be several files. On every install, and in Developer mode, it can import what is in the folder holding its entry module, and in folders below that. Name the file in the source (`import "./lib.ts"`): Deno asks for the read permission, which no plugin has, for an address computed as the plugin runs, for a `Worker` and for `Deno.readTextFile`, on the plugin's own files too. An import from anywhere else, through a symlink included, stops the plugin from starting: `it imports a file that is outside its own folder or cannot be loaded`.
 
 `deno` must be on `PATH` and Cordial packages none. A missing interpreter shows as `plugin hello: could not start (…)` and the client carries on without you.
 
