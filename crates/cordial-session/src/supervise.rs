@@ -24,6 +24,8 @@ const TAIL_LINES: usize = 200;
 
 pub struct Config {
     pub profile: PathBuf,
+    /// Where the user's plugins are installed.
+    pub plugin_root: PathBuf,
     /// The runtime's command line, program first.
     pub command: Vec<std::ffi::OsString>,
     /// The runtime's manifest `id`, which the handshake must match. `None`
@@ -120,7 +122,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     // The launcher's locks are for the runtime, not for the plugins started here.
     let handed = cordial_host_core::profile::Handed::keep();
     let tracker = Arc::new(Tracker::default());
-    host::install(Box::new(SessionEnv::new(cfg.profile.clone(), tracker.clone())));
+    host::install(Box::new(SessionEnv::new(cfg.profile.clone(), cfg.plugin_root.clone(), tracker.clone())));
 
     // Plugins first, so the first thing the runtime says finds subscribers.
     let plugins_started = host::start_all();

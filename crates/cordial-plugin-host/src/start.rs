@@ -6,9 +6,10 @@ pub fn start_all() -> usize {
     // Both roots, the system one first, so that a directory in a writable
     // location cannot take a first-party id. `flags::collect` reads them in the
     // same order (`flags::tests::a_user_plugin_cannot_shadow_a_first_party_id`).
-    let mut found = manifest::discover(&manifest::system_plugin_root());
+    let [system_root, user_root] = env().plugin_dirs();
+    let mut found = manifest::discover(&system_root);
     let builtin = found.len();
-    for plugin in manifest::discover(&manifest::plugin_root()) {
+    for plugin in manifest::discover(&user_root) {
         let id = plugin.manifest.id.clone();
         if found.iter().any(|p| p.manifest.id == id) {
             tracing::info!(

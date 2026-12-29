@@ -1,6 +1,7 @@
 //! A real `cordial-runtime-core` server standing in for the runtime, with a
 //! `sleep` as its process: what is under test is the session's link, mapping,
-//! shutdown and exit record, not any engine.
+//! shutdown and exit record, not any engine. Every `plugin_root` is a directory
+//! that does not exist: a plugin would need a runtime of its own to start.
 
 use cordial_protocol::msg::{GameJoined, GamePresence};
 use cordial_session::{run, Config};
@@ -13,10 +14,6 @@ fn a_session_links_forwards_and_writes_an_exit_record() {
     let _ = std::fs::remove_dir_all(&root);
     let profile = root.join("profile");
     std::fs::create_dir_all(&profile).unwrap();
-    // No plugins anywhere: the point is the link, and a plugin would need a
-    // runtime of its own to start.
-    std::env::set_var("XDG_DATA_HOME", root.join("data"));
-    std::env::set_var("CORDIAL_PLUGIN_DIR", root.join("plugins"));
 
     // The runtime: wait for the session to make its directory, then serve in it.
     let runtime_dir = profile.join("session");
@@ -54,6 +51,7 @@ fn a_session_links_forwards_and_writes_an_exit_record() {
 
     let summary = run(Config {
         profile: profile.clone(),
+        plugin_root: root.join("plugins"),
         command: vec!["sleep".into(), "2".into()],
         expect_id: Some(cordial_rosemary::RUNTIME_ID.into()),
         exit_record: None,
@@ -85,8 +83,6 @@ fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
     let profile = root.join("profile");
     let outer = profile.join("runtime").join(cordial_protocol::socket::session_id());
     std::fs::create_dir_all(&profile).unwrap();
-    std::env::set_var("XDG_DATA_HOME", root.join("data"));
-    std::env::set_var("CORDIAL_PLUGIN_DIR", root.join("plugins"));
 
     let inner_root = profile.join("session");
     let runtime = std::thread::spawn(move || {
@@ -148,6 +144,7 @@ fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
     let started = Instant::now();
     let summary = run(Config {
         profile: profile.clone(),
+        plugin_root: root.join("plugins"),
         command: vec!["sleep".into(), "60".into()],
         expect_id: Some(cordial_rosemary::RUNTIME_ID.into()),
         exit_record: None,
@@ -171,12 +168,11 @@ fn a_runtime_that_ends_before_it_listens_ends_the_session_promptly() {
     let _ = std::fs::remove_dir_all(&root);
     let profile = root.join("profile");
     std::fs::create_dir_all(&profile).unwrap();
-    std::env::set_var("XDG_DATA_HOME", root.join("data"));
-    std::env::set_var("CORDIAL_PLUGIN_DIR", root.join("plugins"));
 
     let started = Instant::now();
     let summary = run(Config {
         profile,
+        plugin_root: root.join("plugins"),
         command: vec!["true".into()],
         expect_id: None,
         exit_record: None,
@@ -199,12 +195,11 @@ fn a_helper_that_outlives_the_runtime_does_not_hold_the_session_open() {
     let _ = std::fs::remove_dir_all(&root);
     let profile = root.join("profile");
     std::fs::create_dir_all(&profile).unwrap();
-    std::env::set_var("XDG_DATA_HOME", root.join("data"));
-    std::env::set_var("CORDIAL_PLUGIN_DIR", root.join("plugins"));
 
     let started = Instant::now();
     let summary = run(Config {
         profile,
+        plugin_root: root.join("plugins"),
         command: ["sh", "-c", "sleep 20 & echo last words; exit 7"].map(Into::into).to_vec(),
         expect_id: None,
         exit_record: None,
@@ -229,8 +224,6 @@ fn without_a_link_the_runtime_gets_a_signal() {
     let profile = root.join("profile");
     let outer = profile.join("runtime").join(cordial_protocol::socket::session_id());
     std::fs::create_dir_all(&profile).unwrap();
-    std::env::set_var("XDG_DATA_HOME", root.join("data"));
-    std::env::set_var("CORDIAL_PLUGIN_DIR", root.join("plugins"));
     let ready = root.join("ready");
 
     let (launcher_dir, up) = (outer.clone(), ready.clone());
@@ -253,6 +246,7 @@ fn without_a_link_the_runtime_gets_a_signal() {
     let script = format!("trap 'exit 7' TERM; : > '{}'; for i in $(seq 200); do sleep 0.1; done", ready.display());
     let summary = run(Config {
         profile,
+        plugin_root: root.join("plugins"),
         command: vec!["sh".into(), "-c".into(), script.into()],
         expect_id: Some(cordial_rosemary::RUNTIME_ID.into()),
         exit_record: None,
@@ -274,8 +268,7 @@ fn the_runtime_is_handed_the_launchers_lock() {
     let root = std::env::temp_dir().join(format!("cordial-session-lock-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    std::env::set_var("CORDIAL_PROFILE_ROOT", root.join("profiles"));
-    let claim = cordial_host_core::profile::acquire("default").unwrap();
+    let claim = cordial_host_core::profile::acquire_in(&root.join("profiles"), "default").unwrap();
     let held = root.join("held");
 
     let mut session = std::process::Command::new(env!("CARGO_BIN_EXE_cordial-session"));

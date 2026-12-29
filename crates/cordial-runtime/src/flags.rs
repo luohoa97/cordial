@@ -186,8 +186,8 @@ pub fn system_plugin_dir() -> PathBuf {
 /// Every directory plugins are discovered from, **system first**, against the
 /// usual XDG order: a user plugin shadowing a first-party id would be
 /// impersonation, so the system copy wins and [`collect`] reports the collision.
-pub fn plugin_dirs() -> Vec<PathBuf> {
-    vec![system_plugin_dir(), plugin_dir()]
+pub fn plugin_dirs() -> [PathBuf; 2] {
+    [system_plugin_dir(), plugin_dir()]
 }
 
 /// How large one plugin's own `flags.json` may grow, so a bug that keeps appending
