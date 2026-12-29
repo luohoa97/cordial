@@ -6,8 +6,10 @@ use std::time::Duration;
 
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
+use super::sealed::Key;
 use super::{
-    CALL_TIMEOUT, CONTENT_TYPE, ENCODED_PREFIX, IFACE_COLLECTION, IFACE_ITEM, IFACE_SERVICE, SERVICE, SERVICE_PATH,
+    portal, sealed, CALL_TIMEOUT, CONTENT_TYPE, ENCODED_PREFIX, IFACE_COLLECTION, IFACE_ITEM, IFACE_SERVICE, SERVICE,
+    SERVICE_PATH,
 };
 
 /// Set when a call times out, until the worker is out of it. Until then later
@@ -59,7 +61,7 @@ pub(super) fn encode_keyring(body: &str) -> String {
     encoded
 }
 
-fn decode_keyring(stored: &str) -> Option<String> {
+pub(super) fn decode_keyring(stored: &str) -> Option<String> {
     let hex = stored.strip_prefix(ENCODED_PREFIX)?;
     if hex.len() % 2 != 0 {
         return None;
@@ -95,6 +97,22 @@ pub(crate) enum Ask {
     /// Every unlocked item matching these attributes, as the JSON of
     /// `Vec<(attributes, body)>`. JSON so that [`Answer`] stays one shape.
     List(HashMap<String, String>),
+    /// Take everything of the profile in this directory out of the keyring, where
+    /// something else keeps its sign-in ([`sealed`]). Otherwise nothing.
+    Move(String),
+}
+
+impl Ask {
+    /// The directory of the profile it is about.
+    pub(super) fn profile(&self) -> Option<String> {
+        match self {
+            Ask::Usable => None,
+            Ask::Move(dir) => Some(dir.clone()),
+            Ask::Read(attrs) | Ask::Remove(attrs) | Ask::List(attrs) | Ask::Write { attrs, .. } => {
+                attrs.get("profile").cloned()
+            }
+        }
+    }
 }
 
 /// `Ok(Some(body))` for a read that found something, `Ok(None)` for one that did
@@ -189,6 +207,9 @@ struct Keyring {
     conn: Connection,
     session: OwnedObjectPath,
     collection: OwnedObjectPath,
+    /// The Secret portal's answer, once it was needed. A refusal is kept too, as
+    /// asking again would take its time again.
+    key: OnceLock<Result<Key, String>>,
 }
 
 impl Keyring {
@@ -216,7 +237,7 @@ impl Keyring {
             return Err("the secret service has no default collection".to_string());
         }
 
-        Ok(Keyring { conn, session, collection })
+        Ok(Keyring { conn, session, collection, key: OnceLock::new() })
     }
 
     /// The unlocked items matching these attributes.
@@ -258,8 +279,26 @@ impl Keyring {
 
     fn handle(&self, request: Ask) -> Answer {
         self.open()?;
+        // The probe has less time than the portal may take.
+        if matches!(request, Ask::Usable) || !portal::wanted() {
+            return self.service(request);
+        }
+        let key = self.key.get_or_init(|| {
+            let key = portal::key(&self.conn);
+            if let Err(why) = &key {
+                tracing::info!(target: "secrets", "sign-ins stay in the keyring itself: {why}");
+            }
+            key
+        });
+        match key {
+            Ok(key) => sealed::handle(key, request, &|request| self.service(request)),
+            Err(why) => sealed::without_key(why, request, &|request| self.service(request)),
+        }
+    }
+
+    fn service(&self, request: Ask) -> Answer {
         match request {
-            Ask::Usable => Ok(None),
+            Ask::Usable | Ask::Move(_) => Ok(None),
             Ask::Read(attrs) => self.read(&attrs),
             Ask::Write { attrs, label, body } => self.write(&attrs, &label, body).map(|()| None),
             Ask::Remove(attrs) => self.remove(&attrs).map(|()| None),

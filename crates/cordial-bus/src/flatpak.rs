@@ -8,7 +8,7 @@
 //! a line at a time and hands zbus the socket afterwards.
 //! [ADR-087](../../../docs/adr/ADR-087-dbus-login-from-a-flatpak.md)
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, IoSlice, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -41,9 +41,9 @@ pub(crate) fn proxy_socket(address: &Address) -> Option<&Path> {
 /// zbus learns it only from a `Hello` of its own, and only a bus may set it.
 pub(crate) async fn connect(path: &Path) -> zbus::Result<(Connection, String)> {
     let stream = UnixStream::connect(path)?;
-    let guid = log_in(&stream)?;
+    let (guid, fds) = log_in(&stream)?;
     let stream = zruntime::net::unix::UnixStream::from_std(&SharedRuntime::current()?, stream)?;
-    let bus = Builder::authenticated_socket(LoggedIn(stream), guid.as_str()).build().await?;
+    let bus = Builder::authenticated_socket(LoggedIn(stream, fds), guid.as_str()).build().await?;
     // zbus says Hello only on a connection it logged in itself, and the bus
     // answers nothing else before it.
     const BUS: &str = "org.freedesktop.DBus";
@@ -52,30 +52,38 @@ pub(crate) async fn connect(path: &Path) -> zbus::Result<(Connection, String)> {
     Ok((bus, name))
 }
 
-/// The D-Bus login as this user, one line at a time. Returns the server's GUID.
-/// Passing file descriptors is not asked for, since nothing in Cordial does.
-fn log_in(mut stream: &UnixStream) -> io::Result<String> {
+/// The D-Bus login as this user, one line at a time. Returns the server's GUID, and
+/// whether it takes file descriptors, which the Secret portal needs.
+fn log_in(mut stream: &UnixStream) -> io::Result<(String, bool)> {
     let uid = rustix::process::geteuid().as_raw().to_string();
     let hex: String = uid.bytes().map(|b| format!("{b:02x}")).collect();
     stream.write_all(format!("\0AUTH EXTERNAL {hex}\r\n").as_bytes())?;
-    // Nothing is lost with the reader's buffer: the server is silent after this
-    // line until BEGIN. The limit is for a server that never ends it.
-    let mut answer = String::new();
-    BufReader::new(stream.take(4096)).read_line(&mut answer)?;
+    let answer = answer(stream)?;
     let Some(guid) = answer.strip_prefix("OK ") else {
         return Err(io::Error::other(format!("the bus refused the login: {:?}", answer.trim_end())));
     };
+    stream.write_all(b"NEGOTIATE_UNIX_FD\r\n")?;
+    let fds = self::answer(stream)?.starts_with("AGREE_UNIX_FD");
     stream.write_all(b"BEGIN\r\n")?;
-    Ok(guid.trim_end().to_string())
+    Ok((guid.trim_end().to_string(), fds))
+}
+
+/// One line from the server. Nothing is lost with the reader's buffer, as the
+/// server is silent after each answer. The limit is for one that never ends it.
+fn answer(stream: &UnixStream) -> io::Result<String> {
+    let mut line = String::new();
+    BufReader::new(stream.take(4096)).read_line(&mut line)?;
+    Ok(line)
 }
 
 type Stream = zruntime::net::unix::UnixStream<zruntime::Shared>;
 
+/// The socket, and whether file descriptors can go over it.
 #[derive(Debug)]
-struct LoggedIn(Stream);
+struct LoggedIn(Stream, bool);
 
 #[derive(Debug)]
-struct Half(Arc<Stream>);
+struct Half(Arc<Stream>, bool);
 
 impl Socket for LoggedIn {
     type ReadHalf = Half;
@@ -83,21 +91,27 @@ impl Socket for LoggedIn {
 
     fn split(self) -> Split<Half, Half> {
         let stream = Arc::new(self.0);
-        Split::new(Half(stream.clone()), Half(stream))
+        Split::new(Half(stream.clone(), self.1), Half(stream, self.1))
     }
 }
 
 #[async_trait]
 impl ReadHalf for Half {
+    /// Nothing sends Cordial a file descriptor. The kernel closes one that a plain
+    /// read leaves behind.
     async fn recvmsg(&mut self, buffer: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> {
         Ok((self.0.read_with(|mut s| s.read(buffer)).await?, Vec::new()))
+    }
+
+    fn can_pass_unix_fd(&self) -> bool {
+        self.1
     }
 }
 
 #[async_trait]
 impl WriteHalf for Half {
-    async fn sendmsg(&mut self, buffer: &[u8], _fds: &[BorrowedFd<'_>]) -> io::Result<usize> {
-        self.0.write_with(|mut s| s.write(buffer)).await
+    async fn sendmsg(&mut self, buffer: &[u8], fds: &[BorrowedFd<'_>]) -> io::Result<usize> {
+        self.0.write_with(|s| zocket::sendmsg(s, &[IoSlice::new(buffer)], fds)).await
     }
 
     async fn close(&mut self) -> io::Result<()> {
@@ -130,6 +144,14 @@ mod tests {
             return format!("pipelined: {auth:?}");
         }
         s.write_all(b"OK 0123456789abcdef0123456789abcdef\r\n").unwrap();
+        let mut negotiate = [0; 19];
+        s.read_exact(&mut negotiate).unwrap();
+        assert_eq!(&negotiate, b"NEGOTIATE_UNIX_FD\r\n");
+        std::thread::sleep(Duration::from_millis(100));
+        s.set_nonblocking(true).unwrap();
+        assert!(s.read(&mut buf).is_err(), "said more before it was answered");
+        s.set_nonblocking(false).unwrap();
+        s.write_all(b"AGREE_UNIX_FD\r\n").unwrap();
         // Hello may follow BEGIN at once: every proxy takes that.
         let mut begin = [0; 7];
         s.read_exact(&mut begin).unwrap();

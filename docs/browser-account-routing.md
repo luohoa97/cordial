@@ -28,7 +28,9 @@ launch it separately sends the candidate profile's saved session to the same
 authenticated-user endpoint and requires the same ID. A failed or mismatched
 check returns to manual profile selection and does not alter any saved profile.
 The scan is read-only: it does not unlock a keyring, migrate or delete a file, or
-write a keyring item. A plaintext file still takes precedence over an older
+write a keyring item. The one exception is the Flatpak, where the desktop makes the key
+for the [encrypted file](adr/ADR-099-a-flatpak-keeps-sign-ins-in-an-encrypted-file.md)
+the first time it is needed. A plaintext file still takes precedence over an older
 keyring value, matching what the runtime will adopt on launch. Identity snapshots
 are capped at 16 KiB and cookie snapshots at 1 MiB.
 The join loses its ticket before redemption starts, even when the request later
