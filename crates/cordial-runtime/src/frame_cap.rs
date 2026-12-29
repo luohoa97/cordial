@@ -61,9 +61,13 @@ pub fn prepare(prefs: &Path) {
 }
 
 /// Whether the player picked a rate in Roblox's own menu. The scheduler target wins
-/// over that rate, so Cordial's display default has to stand down for it.
+/// over that rate, so Cordial's display default has to stand down for it. A rate above
+/// [`CEILING`] is from [`prepare`], and must not outlive the limit it was written for.
 pub(crate) fn chosen_in_roblox(prefs: &Path) -> bool {
-    std::fs::read_to_string(prefs).ok().and_then(|xml| saved_cap(&xml)).is_some_and(|cap| cap > 0)
+    std::fs::read_to_string(prefs)
+        .ok()
+        .and_then(|xml| saved_cap(&xml))
+        .is_some_and(|cap| (1..=CEILING as i32).contains(&cap))
 }
 
 fn above_ceiling(resolved: &BTreeMap<String, Resolved>) -> Option<u32> {
@@ -175,6 +179,7 @@ mod tests {
             std::fs::write(&prefs, &start).unwrap();
             write(&prefs, Some(360)).unwrap();
             assert_eq!(read(), with(360));
+            assert!(!chosen_in_roblox(&prefs), "that one is Cordial's");
         }
         // Back to 240 or less: ours goes, and one Roblox could have saved stays.
         write(&prefs, None).unwrap();

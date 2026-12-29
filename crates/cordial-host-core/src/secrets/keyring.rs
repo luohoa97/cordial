@@ -1,12 +1,12 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
-use super::sealed::Key;
 use super::{
     portal, sealed, CALL_TIMEOUT, CONTENT_TYPE, ENCODED_PREFIX, IFACE_COLLECTION, IFACE_ITEM, IFACE_SERVICE, SERVICE,
     SERVICE_PATH,
@@ -207,9 +207,8 @@ struct Keyring {
     conn: Connection,
     session: OwnedObjectPath,
     collection: OwnedObjectPath,
-    /// The Secret portal's answer, once it was needed. A refusal is kept too, as
-    /// asking again would take its time again.
-    key: OnceLock<Result<Key, String>>,
+    /// The Secret portal's answer, once it was needed.
+    portal: RefCell<portal::Kept>,
 }
 
 impl Keyring {
@@ -237,7 +236,7 @@ impl Keyring {
             return Err("the secret service has no default collection".to_string());
         }
 
-        Ok(Keyring { conn, session, collection, key: OnceLock::new() })
+        Ok(Keyring { conn, session, collection, portal: RefCell::default() })
     }
 
     /// The unlocked items matching these attributes.
@@ -283,12 +282,14 @@ impl Keyring {
         if matches!(request, Ask::Usable) || !portal::wanted() {
             return self.service(request);
         }
-        let key = self.key.get_or_init(|| {
+        let mut kept = self.portal.borrow_mut();
+        let key = kept.key(Instant::now(), || {
+            let asked = Instant::now();
             let key = portal::key(&self.conn);
             if let Err(why) = &key {
                 tracing::info!(target: "secrets", "sign-ins stay in the keyring itself: {why}");
             }
-            key
+            (key, asked.elapsed())
         });
         match key {
             Ok(key) => sealed::handle(key, request, &|request| self.service(request)),

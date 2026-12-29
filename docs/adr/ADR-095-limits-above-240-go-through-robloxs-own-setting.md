@@ -21,7 +21,7 @@ Roblox treats `DFIntTaskSchedulerTargetFps`, the flag behind the Frame rate row,
 
 ## Limits
 
-- The engine reads both at startup. A client started with a limit above 240 follows a later one of 240 or less, but going higher, or back to Automatic, takes a new launch.
+- The engine reads both at startup. A client started with a limit above 240 follows a later one of 240 or less, but going higher takes a new launch. So does going back to Automatic on a display of 60 Hz or less, where Automatic sends no target. On a faster display it sends the display's rate, which the client should follow (`INFERRED`, not run).
 - **Automatic still stops at 240 on a faster monitor**: the refresh rate is not known yet when the file has to be written.
 - If Roblox raises the number in the switch's name, limits above 240 stop working until Cordial follows.
 
@@ -44,7 +44,7 @@ Not tried: a game, a signed-in client, or a monitor above 240 Hz.
 **Maximum Frame Rate** is in Roblox's in-game settings under Sober and was not under Cordial. The same switch decides it (`INFERRED` that Sober turns it on: it follows `FramerateCap`, which needs it). The menu adds the row when the engine reports the feature `GameBasicSettingsFramerateCap` and VR is off; the platform, the refresh rate and the current limit are not looked at. Roblox's published settings turn `FFlagGameBasicSettingsFramerateCap5` on for Windows, macOS and iOS and leave it out for Android.
 
 1. **The switch is one of Cordial's own flags**, for the phone build only. A user's or plugin's value beats it. In VR it is still sent with a limit above 240.
-2. **On Automatic, a rate saved by Roblox's setting is left in charge**: the display-refresh target becomes 0, since any other target wins over the file. With the switch off the engine ignores the file, so the display's rate is sent.
+2. **On Automatic, a rate saved by Roblox's setting is left in charge**: the display-refresh target becomes 0, since any other target wins over the file. A saved rate above 240 is Cordial's own and does not count. With the switch off the engine ignores the file, so the display's rate is sent.
 3. **A number in the Frame rate row, or from a plugin, still wins.**
 
 `MEASURED` on 2.749.0.1427, signed out, hidden 60 Hz KWin, input at 60 a second. The engine's answer for the feature was 0 without the switch and 1 with it. Presents a second in the first six-second window, one run each:
