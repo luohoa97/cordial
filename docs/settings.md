@@ -11,7 +11,7 @@ under **Marketplace**.
 |---|---|
 | General | Appearance, input and sound, the session, and **Advanced**: a launch wrapper, environment variables and the reported device |
 | Graphics | Frame rate, render scale, frame pacing, renderer, graphics card, overlays |
-| Roblox | The saved sign-in and stored data |
+| Roblox | Which server you join, the saved sign-in and stored data |
 | Version | The game runtime, the builds kept for each, and updates |
 | Plugins | Installed plugins, installing more, and developing one |
 | FastFlags | This profile's FastFlags |

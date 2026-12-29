@@ -25,7 +25,7 @@ use crate::multi_instance_warning;
 use crate::profile_switcher;
 use crate::root_warning;
 use crate::settings;
-use crate::shell_config::ShellConfig;
+use crate::shell_config::{ServerChoice, ShellConfig};
 use crate::updater;
 use crate::window_state;
 use cordial_shell::freeze_recovery;
@@ -389,7 +389,7 @@ pub fn build(
     let profile_action = profile_action(profile_button);
     let fullscreen_action = fullscreen_action(&window);
     let (launch_action, home_action, launch_vr_action) = launch_actions(&window, &toasts, &config, &join, &lifecycle);
-    let join_action = join_action(&window, &toasts, &join);
+    let join_action = join_action(&window, &toasts, &config, &join);
     let report_action = report_action(&window, &config);
     let about_action = about_action(&window, &config);
 
@@ -679,7 +679,12 @@ fn launch_actions(
     (launch_action, home_action, launch_vr_action)
 }
 
-fn join_action(window: &adw::Window, toasts: &adw::ToastOverlay, join: &PendingJoin) -> gtk::gio::SimpleAction {
+fn join_action(
+    window: &adw::Window,
+    toasts: &adw::ToastOverlay,
+    config: &Rc<RefCell<ShellConfig>>,
+    join: &PendingJoin,
+) -> gtk::gio::SimpleAction {
     // Join what was pasted into the bar: parsed by `deep_link::from_pasted`,
     // queued and started through `win.launch`, the same path as a desktop link.
     // The log names the place and whether a server code rode along, never the
@@ -690,6 +695,7 @@ fn join_action(window: &adw::Window, toasts: &adw::ToastOverlay, join: &PendingJ
     {
         let window = window.clone();
         let toasts = toasts.clone();
+        let config = config.clone();
         let join = join.clone();
         join_action.connect_activate(move |_, text| {
             let text = text.and_then(|t| t.str()).unwrap_or_default();
@@ -704,7 +710,17 @@ fn join_action(window: &adw::Window, toasts: &adw::ToastOverlay, join: &PendingJ
                         None => tracing::debug!(target: "launch", "join box: a Roblox link"),
                     }
                     join.queue(pasted.url);
-                    let _ = WidgetExt::activate_action(&window, "win.launch", None);
+                    // A private server is the only one of its kind, and a `roblox:`
+                    // link may name its server.
+                    let place = pasted
+                        .place_id
+                        .filter(|_| !pasted.private_server && config.borrow().server == ServerChoice::FewestPlayers);
+                    match place {
+                        Some(place) => join.find_emptiest(&window, &config, place),
+                        None => {
+                            let _ = WidgetExt::activate_action(&window, "win.launch", None);
+                        }
+                    }
                 }
                 Err(why) => {
                     tracing::warn!(target: "launch", "join box refused: {why}");

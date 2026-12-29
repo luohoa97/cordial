@@ -168,6 +168,50 @@ fn avatar_3d_at(cookie: &SessionCookie, user: u64, endpoint: &str) -> Option<Vec
     response.body_mut().with_config().limit(64 * 1024).read_to_vec().ok()
 }
 
+/// The id of `place`'s server with the fewest players, or `None`. Roblox tells
+/// guests, so no login is sent (ADR-098).
+pub(super) fn fewest_players(place: u64) -> Option<String> {
+    fewest_players_at(&format!("https://games.roblox.com/v1/games/{place}/servers/Public"))
+}
+
+fn fewest_players_at(endpoint: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Server {
+        id: String,
+        #[serde(default)]
+        playing: u64,
+    }
+    #[derive(serde::Deserialize)]
+    struct List {
+        data: Vec<Server>,
+    }
+    let mut response = agent()
+        .get(&format!("{endpoint}?limit=100&excludeFullGames=true&sortOrder=Asc"))
+        .config()
+        // Somebody is waiting for the game.
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .header("User-Agent", USER_AGENT)
+        .call()
+        .ok()?;
+    if !response.status().is_success() {
+        tracing::warn!(target: "launch", "Roblox refused the list of servers: {}", response.status());
+        return None;
+    }
+    let text = response.body_mut().with_config().limit(1024 * 1024).read_to_string().ok()?;
+    let list: List = serde_json::from_str(&text).ok()?;
+    tracing::debug!(target: "launch", "Roblox listed {} servers", list.data.len());
+    // The id goes into the link that the client is started with.
+    let plain =
+        |id: &str| (1..=64).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    list.data
+        .into_iter()
+        // One without anybody may be closing.
+        .filter(|server| server.playing > 0 && plain(&server.id))
+        .min_by_key(|server| server.playing)
+        .map(|server| server.id)
+}
+
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build().into()
 }

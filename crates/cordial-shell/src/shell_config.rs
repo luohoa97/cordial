@@ -196,6 +196,22 @@ impl Touchscreen {
     }
 }
 
+/// Which server a game started from the launcher joins (ADR-098).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServerChoice {
+    /// Roblox picks, as it does without Cordial.
+    #[default]
+    Roblox,
+    FewestPlayers,
+}
+
+impl ServerChoice {
+    /// In the order the row shows them.
+    pub const ALL: [(ServerChoice, &'static str); 2] =
+        [(ServerChoice::Roblox, "Roblox decides"), (ServerChoice::FewestPlayers, "Fewest players")];
+}
+
 /// How short a block of sound Cordial asks the sound server for (ADR-097).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -453,6 +469,7 @@ pub struct ShellConfig {
     /// `active_runtime.json` (ADR-053).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vr_openxr_runtime: Option<String>,
+    pub server: ServerChoice,
     /// Which runtime Play starts: absent or `android` for the built-in one,
     /// `rosemary` for Cordial (rosemary) (ADR-066). Machine-wide, applied at the
     /// next Play. Anything else falls back to Android.
@@ -511,6 +528,7 @@ impl Default for ShellConfig {
             fullscreen_accel: default_fullscreen_accel(),
             marketplace_index_dir: None,
             vr_openxr_runtime: None,
+            server: ServerChoice::default(),
             game_runtime: None,
             rosemary_build: None,
             marketplace_public_key: None,
@@ -701,6 +719,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         fullscreen_accel: "F10".into(),
         marketplace_index_dir: Some("/index".into()),
         vr_openxr_runtime: Some("wivrn".into()),
+        server: ServerChoice::FewestPlayers,
         game_runtime: Some("rosemary".into()),
         rosemary_build: Some("version-0123".into()),
         marketplace_public_key: Some("key".into()),

@@ -12,11 +12,11 @@ use libadwaita::prelude::*;
 
 use crate::download_progress::Meter;
 use crate::install;
-use crate::shell_config::ShellConfig;
+use crate::shell_config::{ServerChoice, ShellConfig};
 use cordial_shell::profile;
 use cordial_shell::secrets::{self, Choice};
 
-use super::{choose_file, notice, offer_destructive, suffix_button};
+use super::{choose_file, detail, notice, offer_destructive, save_combo, suffix_button};
 
 /// The lines under "Roblox build": which build a profile on Latest runs and how
 /// it came to be in the store. `overridden` (`CORDIAL_APK`) replaces the store
@@ -345,6 +345,7 @@ fn sign_in_row(window: &gtk::Window) -> adw::ComboRow {
 pub(super) fn build_roblox_page(
     parent: &impl IsA<gtk::Window>,
     config: Rc<RefCell<ShellConfig>>,
+    config_path: &Rc<PathBuf>,
 ) -> adw::PreferencesPage {
     let page =
         adw::PreferencesPage::builder().title("Roblox").name("roblox").icon_name("applications-games-symbolic").build();
@@ -352,6 +353,24 @@ pub(super) fn build_roblox_page(
     // The build rows (download, import from a file, import from Sober) and the
     // list of builds live on the Version page now, inside the Android
     // row, so there is one place for everything about a build.
+
+    let servers = adw::PreferencesGroup::builder().title("Servers").build();
+    let chosen = config.borrow().server;
+    let server = adw::ComboRow::builder()
+        .name("server")
+        .title("Server to join")
+        .subtitle("For games you start from the launcher.")
+        .model(&gtk::StringList::new(&ServerChoice::ALL.map(|(_, label)| label)))
+        .selected(ServerChoice::ALL.iter().position(|(choice, _)| *choice == chosen).unwrap_or(0) as u32)
+        .build();
+    server.add_suffix(&detail(
+        "Fewest players: the emptiest server Roblox lists. It can be far away.\n\n\
+         It does not change private server links, or games you open inside Roblox or from your \
+         browser. If no server is found, Roblox picks one as usual.",
+    ));
+    save_combo(&server, &config, config_path, |c, i| c.server = ServerChoice::ALL[i as usize].0);
+    servers.add(&server);
+    page.add(&servers);
 
     // ---- stored data --------------------------------------------------------
     // Here rather than in General because it is Roblox's data, not Cordial's.

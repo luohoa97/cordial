@@ -156,6 +156,70 @@ impl PendingJoin {
     }
 }
 
+impl PendingJoin {
+    /// Start the waiting game on the server with the fewest players, or on any when
+    /// none is found (ADR-098). Play meanwhile joins any.
+    pub(super) fn find_emptiest(&self, window: &adw::Window, config: &Rc<RefCell<ShellConfig>>, place: u64) {
+        let profile = config.borrow().profile.clone();
+        self.find_server(window, config, move || {
+            let dir = profile::dir(&profile).ok()?;
+            crate::game_search::may_ask(&dir).then(|| browser_account::emptiest_server(place))?
+        });
+    }
+
+    fn find_server(
+        &self,
+        window: &adw::Window,
+        config: &Rc<RefCell<ShellConfig>>,
+        find: impl FnOnce() -> Option<String> + Send + 'static,
+    ) {
+        // The link already says which server.
+        if self.peek().is_some_and(|url| url.contains("&gameInstanceId=")) {
+            let _ = window.activate_action("win.launch", None);
+            return;
+        }
+        let Some(request) = self.url.borrow().clone() else { return };
+        self.banner.set_title("Looking for a server… Press Play to start without it.");
+        let (join, window, config) = (self.clone(), window.downgrade(), config.clone());
+        let chosen = config.borrow().profile.clone();
+        glib::spawn_future_local(async move {
+            let found = gio::spawn_blocking(find).await.ok().flatten();
+            let Some(window) = window.upgrade().filter(|_| join.is_waiting(&request)) else { return };
+            // Another profile was picked meanwhile, whose VPN was not checked.
+            if config.borrow().profile != chosen {
+                join.banner.set_title(&banner_line(&request));
+                return;
+            }
+            match &found {
+                // To compare with the server that the game's log says it joined.
+                Some(server) => tracing::info!(target: "launch", "asking for server {server}"),
+                None => join.say_any_server(),
+            }
+            match found {
+                Some(server) => join.queue(format!("{request}&gameInstanceId={server}")),
+                None => {
+                    tracing::warn!(target: "launch", "no server found for the choice in Settings; Roblox picks one")
+                }
+            }
+            let _ = window.activate_action("win.launch", None);
+            // Still waiting, so it did not start. By the next try that server can be
+            // full or gone.
+            if join.peek().is_some_and(|url| url != *request) {
+                join.queue(request.to_string());
+            }
+        });
+    }
+
+    fn say_any_server(&self) {
+        let toasts = self.banner.ancestor(adw::ToastOverlay::static_type());
+        let Some(toasts) = toasts.and_downcast::<adw::ToastOverlay>() else { return };
+        let toast = adw::Toast::new("Roblox picks the server: none was found.");
+        // The window that says Roblox is starting covers it for the first seconds.
+        toast.set_timeout(10);
+        toasts.add_toast(toast);
+    }
+}
+
 /// What the banner says about a waiting link. `AdwBanner`'s title is Pango
 /// markup and this text came from a browser, so it is escaped.
 pub(super) fn banner_line(url: &str) -> String {
