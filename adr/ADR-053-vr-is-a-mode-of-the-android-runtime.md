@@ -201,7 +201,7 @@ the end. Seen once.
 - Sharing `flags.json` across engine versions is **INFERRED** harmless: the
   engine ignores a flag it does not know.
 - No frame rate has been measured on WiVRn. A person ran the onboarding
-  (Settings → VR → Get It from Your Quest) end to end with a real headset,
+  (Settings → VR → Get it from your Quest) end to end with a real headset,
   and played a game made for VR on a Quest 3 over WiVRn, reporting it mostly
   above 60 frames/s with occasional slight stutters; that is an observation,
   with no frame log taken.

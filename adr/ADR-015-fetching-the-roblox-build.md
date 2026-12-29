@@ -97,10 +97,12 @@ these were not one cached answer read twice.
 - **Never redistributes.** No mirror, no cache anyone else can read, no
   re-upload, no torrent, no "here is a copy" in an issue.
 - **Never fetches unasked in the sense that matters.** Checking is a version
-  query; downloading is governed by settings the user sets — *Auto update*, and
-  a switch each for Wi-Fi and metered connections, with the metered one off by
-  default. Both of NetworkManager's guesses count as metered, so an ordinary
-  desktop takes the metered switch's branch and waits to be asked.
+  query; downloading is governed by settings the user sets: *Roblox updates*, and
+  a switch for metered connections, off by default. NetworkManager's guess-yes
+  counts as metered and its guess-no does not.
+  *Amended 2026-12-28.* Both guesses used to count as metered. NetworkManager
+  answers guess-no for an ordinary link with no explicit setting, so the default,
+  background updating, only ever showed a badge there.
 - **Never pretends to be the official client.** Cordial identifies itself as
   Cordial and reports the platform truthfully (`Linux`, which is the engine's
   own vocabulary).
@@ -109,8 +111,8 @@ these were not one cached answer read twice.
 
 **The portal cannot stand in for NetworkManager.**
 `org.freedesktop.portal.NetworkMonitor` needs no Flatpak grant but reports
-`metered` as a boolean, and only an explicit `NO` may start a background
-download. `INFERRED` that GLib folds `NO`, `GUESS_NO` and `UNKNOWN` to
+`metered` as a boolean, and `UNKNOWN` must not start a background download
+while `NO` may. `INFERRED` that GLib folds `NO`, `GUESS_NO` and `UNKNOWN` to
 `false`: the machine tried reported `u 2` (`NO`) on 2026-08-05, so the two could
 not be told apart. The same machine had reported `u 4` (`GUESS_NO`) on
 2026-08-02.

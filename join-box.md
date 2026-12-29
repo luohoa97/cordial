@@ -45,7 +45,7 @@ Why: [ADR-083](/adr/ADR-083-the-server-is-placed-from-a-shipped-table).
 
 ## Layouts
 
-To arrange the launcher differently, go to Settings → General → Theme → **Launcher layout**. It changes when you close Settings.
+To arrange the launcher differently, go to Settings → General → Appearance → **Launcher layout**. The launcher changes at once.
 
 | Layout | What it looks like | Play |
 |---|---|---|
@@ -65,7 +65,7 @@ Why: [ADR-081](/adr/ADR-081-the-launcher-is-play-and-join).
 
 ## Your character on the logo
 
-When the profile is signed in, the launcher shows its logo in 3D and your Roblox character comes in and sits down on it. To turn it off, go to Settings → General → Theme → **3D logo**.
+When the profile is signed in, the launcher shows its logo in 3D and your Roblox character comes in and sits down on it. To turn it off, go to Settings → General → Appearance → **3D logo**.
 
 - Roblox only gives the character's 3D model to somebody signed in. So the launcher sends your saved login to one address, `thumbnails.roblox.com`, when it has no copy of your character yet or you changed it, at most once every ten minutes (up to four tries while Roblox prepares the model). The copy is kept in `~/.cache/cordial/character` and is deleted with the profile.
 - When it starts, the launcher also asks Roblox for the public picture of your character, without your account, to see whether it changed. A new look shows up the next time you start the launcher, another account as soon as you close the game you signed in with.

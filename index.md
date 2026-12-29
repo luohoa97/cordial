@@ -21,7 +21,7 @@ can change once it runs, and how to build on it.
     Search by name, paste a link or a place ID, or go back to a game you played.
   </Card>
   <Card title="Settings and profiles" href="/settings">
-    Mouse acceleration, games in the background, and one profile per account.
+    Raw mouse input, games in the background, and one profile per account.
   </Card>
   <Card title="Plugins" href="/plugins-overview">
     Small programs that add features to Cordial, such as Discord status or FastFlag presets.

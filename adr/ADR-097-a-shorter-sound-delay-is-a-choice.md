@@ -3,11 +3,11 @@ title: "ADR-097: A shorter sound delay is a choice, and Normal asks for nothing"
 ---
 **Status:** proposed, 2026-12-28.
 **Related:** [ADR-023](/adr/ADR-023-host-audio-backends) (the backends), [ADR-044](/adr/ADR-044-settings-reach-a-running-game) (why the row says "Applies at next launch")
-**User page:** [`docs/settings.md`](/settings#sound-delay)
+**User page:** [`docs/settings.md`](/settings#audio-latency)
 
 ## Decision
 
-**Settings > General > Performance > Sound delay** has three positions. The launcher
+**Settings > General > Audio latency** has three positions. The launcher
 passes the choice as `CORDIAL_AUDIO_LATENCY`, in frames, and nothing for Normal.
 
 | Position | PipeWire playback streams | PulseAudio `minreq` |

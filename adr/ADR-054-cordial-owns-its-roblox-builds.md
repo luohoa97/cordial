@@ -158,7 +158,7 @@ moved or written to, in any path.** The `roblox.apk` Settings field is cleared
 after its import and the release note says so.
 
 **Offline.** Launching never touches the network. Latest and pins resolve from
-disk. The Updates page and the Version page's list are the only network
+disk. The update checks and the Version page's list are the only network
 callers, as today. A pin whose entry is missing is refused with the existing
 message, and the Version page offers its download.
 
@@ -198,7 +198,8 @@ Play's route.
 
 **A Sober user's updates change hands.** They used to move when Sober's app
 updated. They now move when Cordial's Updates run, which under ADR-015 does not
-download unasked on a metered connection (the default for most desktops).
+download unasked on a metered connection (which was most desktops until
+2026-12-28, when NetworkManager's guess-no stopped counting as metered, ADR-015).
 Roblox refusing the old build then looks, to them, like Cordial breaking. The
 release notes must say this under "what will still bite", and the first launch
 after upgrade should offer Update once.

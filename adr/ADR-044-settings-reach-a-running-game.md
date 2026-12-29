@@ -73,7 +73,6 @@ did not answer and the check that no `shell.json` key was left undecided.
 | `pointer_acceleration` | live | read on every locked-pointer motion event |
 | `throttle` | live | the pump reads it each tick (it used to be read once) |
 | `close_on_leave` | live | consulted when the log reports leaving a game |
-| `carry_launch_ticket` | live | consulted each time a link is translated |
 | `gamepad` | live | the pump polls it each tick; switching off sends a disconnect for every announced pad |
 | `gamemode` | live | registration with gamemoded is per pid; the client registers or withdraws on the spot |
 | `graphics`, `graphics_optimization_mode` | next launch | settled before engine initialisation |
@@ -278,9 +277,6 @@ plugin may do, with nothing here to run it against. That is a change to
 ADR-038, not a setting.
 
 ## Consequences
-
-`carry_launch_ticket` is live and moves a credential, so flipping it applies to
-the next link the running client translates. That is what the row says.
 
 The Settings window does not refresh its rows when another process edits
 `shell.json`, and its next save writes its own stale copy back. That predates

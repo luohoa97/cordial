@@ -16,9 +16,9 @@ Before you try it:
 - **It adds input lag.** A real frame is held back so that an invented one can be shown first. That matters in anything where you aim or time jumps.
 - **It can make a weak graphics card worse**, because making the frames costs GPU time. If the game is slow, lower [Render scale](/settings#render-scale) first.
 - **The Roblox ban risk is unknown, not zero.** Each tool is third-party code loaded into the game's process. We know of no statement from Roblox either way. Do not try it on an account you would be upset to lose.
-- **It needs Vulkan.** These tools do nothing when Roblox is drawing with OpenGL ES. Leave **Settings → General → Graphics → Renderer** on **Automatic** or **Vulkan**.
+- **It needs Vulkan.** These tools do nothing when Roblox is drawing with OpenGL ES. Leave **Settings → Graphics → Renderer** on **Automatic** or **Vulkan**.
 
-The instructions are for Cordial (android). Set variables in **Settings → General → Launch command → Environment variables** ([how that row works](/launch-wrapper)); they apply at the next launch. They reach the whole game process, so Cordial's own title bar and web windows may be affected too (INFERRED).
+The instructions are for Cordial (android). Set variables in **Settings → General → Advanced → Environment variables** ([how that row works](/launch-wrapper)); they apply at the next launch. They reach the whole game process, so Cordial's own title bar and web windows may be affected too (INFERRED).
 
 Use one tool at a time.
 

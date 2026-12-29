@@ -5,7 +5,7 @@ icon: "gauge"
 ---
 Cordial can turn on [MangoHud](https://github.com/flightlessmango/MangoHud), an open-source Vulkan layer, to draw a frame rate, a frame-time graph and CPU and GPU load over the client. It is off by default because it draws over the game.
 
-Turn it on at **Settings → General → Performance → MangoHUD overlay**. It applies at the next launch.
+Turn it on at **Settings → Graphics → MangoHUD overlay**. It applies at the next launch.
 
 The switch is only offered once MangoHud's Vulkan layer is installed. Without the layer the row is greyed out and its subtitle says what to install. (`MANGOHUD=1` with no layer is not an error, so the client would start and nothing would appear, which looks like a broken setting.)
 
@@ -62,7 +62,7 @@ On Cordial (android) Cordial also draws its own title bar and web windows in sof
 
 ## Change what it shows
 
-Put your own `MANGOHUD_CONFIG` in **Settings → General → Launch command → Environment variables**, for example `MANGOHUD_CONFIG=gpu_temp,cpu_stats=0`, and leave the MangoHud switch on. It replaces Cordial's string ([Launch wrapper and environment variables](/launch-wrapper)). A `MANGOHUD_CONFIG` exported in your shell does not work: Cordial replaces it with its own.
+Put your own `MANGOHUD_CONFIG` in **Settings → General → Advanced → Environment variables**, for example `MANGOHUD_CONFIG=gpu_temp,cpu_stats=0`, and leave the MangoHud switch on. It replaces Cordial's string ([Launch wrapper and environment variables](/launch-wrapper)). A `MANGOHUD_CONFIG` exported in your shell does not work: Cordial replaces it with its own.
 
 **INFERRED** from MangoHud's source, not run: the frame rate, the frame-time graph and CPU and GPU load stay on even if your string does not name them. Turn one off with `=0`, as `cpu_stats=0` does above.
 

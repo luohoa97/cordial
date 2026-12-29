@@ -38,7 +38,7 @@ To load a folder in place, open **Settings → Plugins → Developing a plugin �
 - A folder whose id an installed or built-in plugin already has, and one that has gone missing, are listed with the reason they did not load.
 - Folders you put in `CORDIAL_UNPACKED_PLUGINS` yourself, outside Settings, are not shown on this page and cannot be removed from it.
 
-Switching **Use Plugins** off greys out everything on the page, development folders and installing included.
+Switching **Use plugins** off greys out everything on the page, development folders and installing included.
 
 ## What needs a restart
 

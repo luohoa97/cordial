@@ -174,8 +174,8 @@ in-game slider against a 120 Hz-plus output.
 The premise above was wrong: the in-game Max Frame Rate setting is not there on
 the Android client 2.749.0.1427 on a 180 Hz desktop (one report; ADR-095 has the
 cause, and now turns it on), so Settings had
-no way to raise or lower the rate short of typing a flag. Settings → General →
-Graphics → Frame rate now writes `DFIntTaskSchedulerTargetFps` into the profile's
+no way to raise or lower the rate short of typing a flag. Settings → Graphics →
+Frame rate now writes `DFIntTaskSchedulerTargetFps` into the profile's
 `flags.json`, and Automatic removes it.
 
 The old row's `shell.json` key, environment variable, wire key and flag layer stay

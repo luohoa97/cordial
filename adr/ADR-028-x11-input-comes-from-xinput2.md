@@ -91,19 +91,19 @@ deduce; on XI2 it is a field.
 
 ## What the user sees when XI2 is missing
 
-**The "Use system mouse acceleration settings" row is disabled, pinned to
+**The "Mouse acceleration" row is disabled, pinned to
 "Cursor and camera", and says why.** Not merely greyed out: pinned to the value
 that is actually in force.
 
-That row offers "Only the cursor" and "Cursor and camera", and what it really
+That row offers "Cursor only" and "Cursor and camera", and what it really
 decides is whether the desktop's pointer profile reaches the *camera*. On
 Wayland both are answerable, because `zwp_relative_pointer_v1` delivers the
 accelerated and unaccelerated delta side by side and the setting picks one. On
 X11 with XI2 the same is true of `raw_values` and `valuators`. Without XI2
-there is only the accelerated number, so "Only the cursor" cannot be honoured
+there is only the accelerated number, so "Cursor only" cannot be honoured
 and the camera follows the desktop profile whatever the row says.
 
-Greying the row while it still displayed "Only the cursor" would therefore
+Greying the row while it still displayed "Cursor only" would therefore
 state something false about the running system. Disabling it *and* moving it to
 "Cursor and camera" states the truth, and the subtitle carries the reason —
 that this X session offers no XInput2, so Cordial cannot separate the

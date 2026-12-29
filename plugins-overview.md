@@ -82,7 +82,7 @@ There is no plugin store yet. A plugin reaches you as a file someone shares, or 
 <Step title="Turn plugins on">
 
 
-Open **Settings → Plugins** and switch on **Use Plugins**. If Deno is not installed, the page offers a **Download** button (about 39 MB). A `deno` already on your system is used instead. See [Deno](/plugins#deno).
+Open **Settings → Plugins** and switch on **Use plugins**. If Deno is not installed, the page offers a **Download** button (about 39 MB). A `deno` already on your system is used instead. See [Deno](/plugins#deno).
 
 
 </Step>
