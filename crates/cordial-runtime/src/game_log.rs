@@ -318,6 +318,7 @@ pub fn poll() {
             // Not a game event. Handed to the worker that owns the re-apply,
             // which does the work off this thread; see `flag_reapply`.
             Event::SettingsRefreshed => crate::flag_reapply::note_engine_refresh(),
+            Event::FlagCacheCopied => crate::flag_reapply::note_flag_cache_copied(),
             Event::Joined { place_id, universe_id, user_id } => {
                 tracing::info!(
                     target: "game",
@@ -658,6 +659,7 @@ mod tests {
                 }
                 Some(Event::Rpc(_)) => rpc += 1,
                 Some(Event::SettingsRefreshed) => println!("settings refresh finished"),
+                Some(Event::FlagCacheCopied) => println!("flag cache copied"),
                 None => {}
             }
         }
@@ -731,6 +733,18 @@ mod tests {
         assert_eq!(parse_line(skipped), Some(Event::SettingsRefreshed), "another wording of the same refresh");
         assert_eq!(parse_line(failed), None);
         assert_eq!(parse_line(rollout), None);
+    }
+
+    /// The engine copies the launch settings between these two lines, so only the
+    /// second one says the copy is over.
+    #[test]
+    fn the_flag_cache_is_copied_once_the_file_is_being_written() {
+        let before = "2026-12-29T20:26:57.702Z,2.702354,b87f96c0,6,Info [DFLog::FlagCache] \
+             [FlagCache] Writing pending flag cache to disk";
+        let after = "2026-12-29T20:27:10.116Z,1.116400,c15ff6c0,6,Info [DFLog::FlagCache] \
+             [FlagCache] writeFlagCache: Writing flag cache file to : /data/cache/flag_cache.dat";
+        assert_eq!(parse_line(before), None);
+        assert_eq!(parse_line(after), Some(Event::FlagCacheCopied));
     }
 
     /// The same, through the tail: a watcher following a growing log reports
