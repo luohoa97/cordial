@@ -72,6 +72,7 @@ the macOS client records a sign-out is **INFERRED**.
 A later Android sign-in is not carried over, including when the keyring was
 locked on the first launch. Sign in inside Rosemary instead. Clearing stored
 data removes the prefix, so the next launch can hand over a saved sign-in again.
+Nothing is handed over when `rosemary` or `rosemary/prefix` is a symlink.
 
 **Amended 2026-12-24: Cordial updates the macOS client, and Roblox's own updater
 is taken out.** The bundle carries `RobloxPlayerInstaller.app`. An old client uses it

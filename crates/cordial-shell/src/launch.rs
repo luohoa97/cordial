@@ -629,7 +629,11 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         cordial_shell::rosemary_login::Seeded::Skipped(why) => {
             tracing::info!(target: "launch", "saved sign-in not handed to the macOS client: {why}")
         }
-        _ => {}
+        // Said because it is not tried again once Rosemary has made the prefix.
+        cordial_shell::rosemary_login::Seeded::NoSession => {
+            tracing::info!(target: "launch", "no saved sign-in could be read for the macOS client's first start, so sign in inside it")
+        }
+        cordial_shell::rosemary_login::Seeded::ExistingPrefix => {}
     }
 
     let mut command = rosemary_command(&extras, &runtime, app, &profile_dir, session.as_ref(), join_url);
