@@ -74,10 +74,14 @@ pub fn is_valid_name(name: &str) -> bool {
 }
 
 pub fn dir(name: &str) -> Result<PathBuf, String> {
+    dir_in(&root(), name)
+}
+
+fn dir_in(root: &Path, name: &str) -> Result<PathBuf, String> {
     if !is_valid_name(name) {
         return Err(format!("{name:?} is not a usable profile name; use letters, digits, - and _"));
     }
-    Ok(root().join(name))
+    Ok(root.join(name))
 }
 
 /// Where the launcher keeps the 3D character of the account signed in on this
@@ -192,7 +196,12 @@ impl Handed {
 /// if another instance holds it. The lock is advisory: it stops Cordial opening
 /// a profile twice by accident, not a process that never asks.
 pub fn acquire(name: &str) -> Result<Claim, Error> {
-    let dir = dir(name).map_err(Error::Unusable)?;
+    acquire_in(&root(), name)
+}
+
+/// [`acquire`] with the profiles somewhere other than [`root`].
+pub fn acquire_in(root: &Path, name: &str) -> Result<Claim, Error> {
+    let dir = dir_in(root, name).map_err(Error::Unusable)?;
     std::fs::create_dir_all(&dir).map_err(|e| Error::Unusable(format!("{}: {e}", dir.display())))?;
     restrict_to_owner(&dir);
 

@@ -14,8 +14,7 @@ pub fn start_reconciler() {
     // the loop fast.
     let interval_ms: u64 =
         std::env::var("CORDIAL_PLUGIN_RECONCILE_INTERVAL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1000);
-    let system_root = manifest::system_plugin_root();
-    let user_root = manifest::plugin_root();
+    let [system_root, user_root] = env().plugin_dirs();
     let profile = env().profile();
     let grants_path = grants::path_in(&profile);
     let health_path = cordial_plugins::health::path_in(&profile);

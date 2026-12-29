@@ -38,12 +38,12 @@ pub struct Resolved {
 /// Plugin layers (system plugins first, a user plugin cannot shadow one), then
 /// the user's own `flags.json`, later winning. Shared with the session's
 /// `resolved_flags` so a flag reads the same wherever it is asked about.
-pub fn resolve_flags(profile: &Path) -> Vec<Resolved> {
+pub fn resolve_flags(profile: &Path, plugin_dirs: &[PathBuf; 2]) -> Vec<Resolved> {
     let mut out: BTreeMap<String, Resolved> = BTreeMap::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut layers: Vec<(String, PathBuf)> = Vec::new();
-    for root in [manifest::system_plugin_root(), manifest::plugin_root()] {
-        for plugin in manifest::discover(&root) {
+    for root in plugin_dirs {
+        for plugin in manifest::discover(root) {
             let id = plugin.manifest.id.clone();
             if !seen.insert(id.clone()) || !enablement::is_enabled(profile, &id) {
                 continue;

@@ -150,8 +150,8 @@ impl HostEnv for Fake {
     fn profile(&self) -> PathBuf {
         std::env::temp_dir().join("cordial-plugin-host-test-profile")
     }
-    fn plugin_dirs(&self) -> Vec<PathBuf> {
-        Vec::new()
+    fn plugin_dirs(&self) -> [PathBuf; 2] {
+        Default::default()
     }
     fn resolved_flags(&self) -> Vec<FlagEntry> {
         vec![FlagEntry { key: "FFlagFoo".into(), value: "true".into(), source: "user".into() }]
@@ -189,7 +189,7 @@ fn fake() -> &'static Fake {
             fn profile(&self) -> PathBuf {
                 self.0.profile()
             }
-            fn plugin_dirs(&self) -> Vec<PathBuf> {
+            fn plugin_dirs(&self) -> [PathBuf; 2] {
                 self.0.plugin_dirs()
             }
             fn resolved_flags(&self) -> Vec<FlagEntry> {

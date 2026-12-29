@@ -19,8 +19,8 @@ pub struct FlagEntry {
 pub trait HostEnv: Send + Sync + 'static {
     /// The profile directory grants, settings and the health file live in.
     fn profile(&self) -> PathBuf;
-    /// Plugin roots in precedence order, system first.
-    fn plugin_dirs(&self) -> Vec<PathBuf>;
+    /// The two plugin roots in precedence order: the system one, then the user's.
+    fn plugin_dirs(&self) -> [PathBuf; 2];
     /// The flags in force, resolved across every layer.
     fn resolved_flags(&self) -> Vec<FlagEntry>;
     /// A plugin's contribution to its own `flags.json` (`flags.set`).
