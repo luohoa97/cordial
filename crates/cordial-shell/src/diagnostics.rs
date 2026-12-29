@@ -167,11 +167,11 @@ fn runtime() -> String {
 
 fn runtime_from(runtime: Option<&str>, pinned: Option<&str>, macos_root: &Path) -> String {
     if runtime != Some("rosemary") {
-        return "Cordial (android)".into();
+        return "Android".into();
     }
     match cordial_update::mac::install::playable(macos_root, pinned) {
-        Some(build) => format!("Cordial (rosemary), macOS build {build}"),
-        None => "Cordial (rosemary), no macOS build kept".into(),
+        Some(build) => format!("Rosemary, macOS build {build}"),
+        None => "Rosemary, no macOS build kept".into(),
     }
 }
 
@@ -264,16 +264,13 @@ mod tests {
     fn the_runtime_row_names_the_macos_build_that_would_run() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        assert_eq!(runtime_from(None, None, root), "Cordial (android)");
-        assert_eq!(runtime_from(Some("rosemary"), None, root), "Cordial (rosemary), no macOS build kept");
+        assert_eq!(runtime_from(None, None, root), "Android");
+        assert_eq!(runtime_from(Some("rosemary"), None, root), "Rosemary, no macOS build kept");
         let build = root.join("version-0123456789abcdef");
         std::fs::create_dir_all(build.join("RobloxPlayer.app/Contents/MacOS")).unwrap();
         std::fs::write(build.join("RobloxPlayer.app/Contents/MacOS/RobloxPlayer"), "").unwrap();
         std::fs::write(build.join("verified"), "").unwrap();
-        assert_eq!(
-            runtime_from(Some("rosemary"), None, root),
-            "Cordial (rosemary), macOS build version-0123456789abcdef"
-        );
+        assert_eq!(runtime_from(Some("rosemary"), None, root), "Rosemary, macOS build version-0123456789abcdef");
     }
 
     /// The block is pasted in public, so no line may carry a home directory.

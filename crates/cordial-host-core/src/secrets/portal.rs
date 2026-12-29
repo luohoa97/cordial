@@ -5,7 +5,7 @@ use std::io::{ErrorKind, Read as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zbus::{Connection, Fd, Variant};
 
@@ -17,6 +17,39 @@ use super::SERVICE;
 const LIMIT: Duration = Duration::from_millis(1500);
 /// Far more than any secret, for a backend that never stops writing.
 const MOST: u64 = 4096;
+/// How long a portal that was too slow is left alone. Doubled every time, since each
+/// try can hold up a game that is waiting for a stored value.
+const FIRST_WAIT: Duration = Duration::from_secs(5);
+
+/// The portal's answer. A refusal is kept for good. A late one is not: the launcher
+/// runs for days, and the portal may only have been starting.
+#[derive(Default)]
+pub(super) struct Kept {
+    answer: Option<Result<Key, String>>,
+    /// When to ask a late portal again, and how long that wait was.
+    again: Option<(Instant, Duration)>,
+}
+
+impl Kept {
+    /// `ask` also says how long it took.
+    pub(super) fn key(
+        &mut self,
+        now: Instant,
+        ask: impl FnOnce() -> (Result<Key, String>, Duration),
+    ) -> Result<&Key, &str> {
+        if self.answer.is_none() || self.again.is_some_and(|(at, _)| now >= at) {
+            let (key, took) = ask();
+            let wait = self.again.map_or(FIRST_WAIT, |(_, wait)| wait.saturating_mul(2));
+            self.again = (key.is_err() && took >= LIMIT).then(|| (now + took + wait, wait));
+            self.answer = Some(key);
+        }
+        match &self.answer {
+            Some(Ok(key)) => Ok(key),
+            Some(Err(why)) => Err(why),
+            None => Err("the Secret portal was not asked"),
+        }
+    }
+}
 
 /// Only a sandboxed application has an identity that the portal can keep a secret
 /// for, and only the Flatpak is to lose the keyring.
@@ -60,4 +93,27 @@ pub(super) fn key(bus: &Connection) -> Result<Key, String> {
         Err(e) if e.kind() != ErrorKind::WouldBlock => Err(failed(e)),
         _ => Key::new(secret),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_late_portal_is_asked_again_and_a_refusal_is_not() {
+    let start = Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+    let late = || (Err("late".to_string()), LIMIT);
+    let quick = |key| (key, Duration::ZERO);
+    let unasked = || -> (Result<Key, String>, Duration) { panic!("asked again") };
+
+    let mut kept = Kept::default();
+    assert_eq!(kept.key(start, late).err(), Some("late"));
+    assert_eq!(kept.key(after(6), unasked).err(), Some("late"));
+    // Late again, so the next wait is twice as long.
+    assert_eq!(kept.key(after(7), late).err(), Some("late"));
+    assert_eq!(kept.key(after(18), unasked).err(), Some("late"));
+    assert!(kept.key(after(19), || quick(Key::new(vec![7; 64]))).is_ok());
+    assert!(kept.key(after(9999), unasked).is_ok());
+
+    let mut kept = Kept::default();
+    assert_eq!(kept.key(start, || quick(Err("refused".to_string()))).err(), Some("refused"));
+    assert_eq!(kept.key(after(9999), unasked).err(), Some("refused"));
 }

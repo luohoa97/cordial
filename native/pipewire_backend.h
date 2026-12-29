@@ -62,7 +62,7 @@ struct DeviceInfo {
 std::vector<DeviceInfo> enumerate_devices();
 
 /// The block a playback stream should ask its server for, in frames:
-/// `CORDIAL_AUDIO_LATENCY`, which the launcher sets from its Sound delay row.
+/// `CORDIAL_AUDIO_LATENCY`, which the launcher sets from its Audio latency row.
 /// Zero, ask for nothing, where that is absent or not a number of frames
 /// (ADR-097).
 uint32_t output_latency_frames();

@@ -119,7 +119,7 @@ The plugin host, grants and broker, hot-swap ([ADR-038](adr/ADR-038-plugin-hot-s
 
 **Plugins never talk to a runtime.** The launcher maps events onto the existing plugin API: `game.joined` and `session.state` to `SessionState`, `game.presence` to `cordial/game.presence`, spawn and exit to `client.launch` and `client.shutdown`, `engine.version` to `cordial/engine.version`, `flags.apply` and `flags.live` behind the flag write grants, `assets.overlay` behind asset overrides. A plugin whose capability has no backing is marked limited.
 
-**Deep links.** The launcher accepts a `roblox-player:` link, validates it, strips the launch ticket unless the profile asked to carry it, and hands the runtime the result as `{join_url}`. Turning that into what the engine wants is the runtime's job (`cordial_runtime::deeplink::translate` today).
+**Deep links.** The launcher accepts a `roblox-player:` link, validates it, strips the launch ticket unless `CORDIAL_DEEPLINK_CARRY_TICKET=1` is set, and hands the runtime the result as `{join_url}`. Turning that into what the engine wants is the runtime's job (`cordial_runtime::deeplink::translate` today).
 
 ## 7. Hard limits
 
