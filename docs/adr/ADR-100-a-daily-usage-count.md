@@ -6,63 +6,52 @@
 
 ## Context
 
-Nobody knows how many people use Cordial. The AUR publishes votes only. GitHub counts
-downloads of release files, not of the Flatpak, apt, dnf and pacman repositories,
-which are on GitHub Pages, and a download is not a user.
+Nobody knows how many people use Cordial. The AUR publishes votes only, and GitHub does
+not count installs from the Flatpak, apt, dnf and pacman repositories.
 
 ## Decision
 
 On the first start of a UTC day the launcher sends one event to Aptabase's EU server.
-`event` in `crates/cordial-shell/src/usage.rs` is all of it, and a test compares it
-whole. The user page lists the fields.
+`event` in `crates/cordial-shell/src/usage.rs` is all of it. A new field means changing
+the user page and this ADR.
 
-**On by default, with a switch.** `usage_count` in `shell.json`, the last row of
-Settings > General. Nothing announces it in the launcher: the event holds little enough
-that a dialog at the first start was judged not worth its interruption. A dialog was
-built and removed. The cost is that the first event leaves before most people can know
-of it, so the README and the user page say so, and the notes of the release that brings
-it must too.
+**On by default**, with a switch last in Settings > General. A dialog at the first start
+was built and removed: the event holds too little to be worth the interruption. So the
+first event leaves before most people know of it, and the README, the user page and the
+release notes have to say so.
 
-**No identifier.** Aptabase cannot count monthly users, because its own hash of the IP
-address changes daily. The launcher keeps the last day, week and month it was counted
-and says whether this is the first in the week and the month. Weekly users are the
-events with `first_this_week`, monthly users those with `first_this_month`.
+**No identifier.** Aptabase's own hash of the IP address changes daily, so it cannot count
+monthly users. The launcher keeps the last day, week and month it was counted, and marks
+the first event of each: `first_this_week`, `first_this_month`.
 
-**Not sent** by a checkout, with `DO_NOT_TRACK` set (the container image sets it, as it
-has nobody at it), when `shell.json` is damaged and may have said no, or for a
-`vpn-required` profile whose check fails. A copy outside a build tree but built in debug
-mode marks its events as debug, which Aptabase shows separately.
-
-Games started together ([ADR-058](ADR-058-partydeck-and-gamescope.md)) send one between
-them: the state file is locked while one is sent.
-
-**A new field** means changing the user page and this ADR.
+**Not sent** by a checkout, with `DO_NOT_TRACK` set (as the container image does), when
+`shell.json` is damaged and may have said no, or for a `vpn-required` profile whose check
+fails. Games started together ([ADR-058](ADR-058-partydeck-and-gamescope.md)) send one
+between them, as the state file is locked meanwhile.
 
 ## Reading the numbers
 
-- Count events, not Aptabase's "users". Its hash is of the IP address and the system
-  description, so two PCs with the same distribution behind one address are one user.
+- Count events, not Aptabase's "users": two PCs with the same distribution behind one
+  address are one user to it.
 - Machines that are offline or have it turned off are missing.
-- The app key is in the source, so anybody can add false events, and a fork that keeps
-  it is counted as Cordial. A GitHub secret would not hide it, since every published
-  binary holds it, and packages built from source (AUR, Nix) would have no key.
+- The app key is public, so anybody can add false events, and a fork that keeps it counts
+  as Cordial. A GitHub secret would not hide it, since every binary holds it, and
+  packages built from source (AUR, Nix) would have none.
 - `arch cordial` is both the AUR's source package and the `.pkg.tar.zst` of a release.
-- Aptabase's free plan takes 20,000 events a month, about 650 users a day. Past that
-  it stops counting until the next month.
+- The free plan stops at 20,000 events a month, about 650 users a day.
 
 ## Alternatives
 
-- **TelemetryDeck.** 50,000 free events, but it expects an identifier that stays the
-  same for each user, and its server is not public.
-- **Counting downloads of a small release file.** No third party, but no distribution,
-  desktop or graphics card, and a poor use of releases.
-- **A server of our own.** Aptabase's is AGPL-3.0 and can be moved to later. Installed
+- **TelemetryDeck** expects an identifier that stays the same for each user, and its
+  server is not public.
+- **Counting downloads of a small release file** says nothing about the system.
+- **A server of our own** is possible later, as Aptabase's is AGPL-3.0, but installed
   copies keep sending to the address they were built with.
 
 ## Unverified
 
 - Whether EU law allows this without asking first. Nobody qualified has looked.
-- That the events are recorded: Aptabase answers 200 to one it drops, with the reason in
-  the body, which `recorded` reads. Its dashboard is the check.
-- That Aptabase does not store IP addresses is its own statement. Its public code
-  hashes them with a daily salt; what the hosted service runs has not been checked.
+- That Aptabase does not store IP addresses. It says so, and its public code hashes them
+  with a daily salt, but what the hosted service runs has not been checked.
+- That an accepted event is recorded. Aptabase answers 200 to one it drops, with the
+  reason in the body, which `recorded` reads. Its dashboard is the check.
