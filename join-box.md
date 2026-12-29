@@ -92,4 +92,20 @@ Why: [ADR-084](/adr/ADR-084-the-logo-is-drawn-in-3d-with-the-players-character).
 - Only the launcher can use this. Plugins have no way to reach it ([ADR-003](/adr/ADR-003-plugin-isolation), [ADR-007](/adr/ADR-007-host-resources-are-brokered)).
 - Whether a pasted private server link lands in that server rather than a public one is not checked here: it needs a signed-in account.
 
-A preferred-region option, also asked for in [#254](https://github.com/luohoa97/cordial/issues/254), is not built.
+## Choose the server
+
+Settings → Roblox → **Server to join** chooses which server a game starts on.
+
+| Choice | What you join |
+|---|---|
+| Roblox decides (default) | The server Roblox picks |
+| Fewest players | The emptiest one Roblox lists. It can be far away |
+
+- It covers games you start from the launcher: a search result, a pasted game link or place ID, and a game you played before. Private server links, `roblox:` links, links you click in your browser and games you open inside Roblox are not covered.
+- Cordial asks `games.roblox.com` for the list of servers, without your login. A profile that requires a VPN asks only while its check passes.
+- If Roblox gives no list within a few seconds, the game starts as usual and Roblox picks the server.
+- In Cordial (android), a game started on a chosen server landed there in 10 of 10 tries. Not checked: **Fewest players** itself in a real game, and Cordial (rosemary).
+- The wait is at most about 5 seconds, and up to 10 more for a profile's VPN check. Press **Play** to start without waiting.
+- A link that names its server keeps it. If the game could not start, **Play** tries again on a server Roblox picks; click the game again to look for one.
+
+There is no choice of country, region or lowest ping. Why: [ADR-098](/adr/ADR-098-the-launcher-can-join-the-emptiest-server).
