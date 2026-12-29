@@ -249,7 +249,7 @@ pub fn build_preferences_window(
     // rather than having a tab each.
     window.add(&build_general_page(config.clone(), config_path.clone()));
     window.add(&build_graphics_page(config.clone(), config_path.clone()));
-    window.add(&build_roblox_page(parent, config.clone()));
+    window.add(&build_roblox_page(parent, config.clone(), &config_path));
     // One page for which build runs, going back, and updating: somebody an
     // update just broke arrives with all three.
     window.add(&version::build_page(parent.as_ref(), config.clone(), config_path.clone()));

@@ -72,6 +72,12 @@ pub(crate) fn avatar_3d(profile_dir: &Path, user: u64) -> Option<Vec<u8>> {
     transport::avatar_3d(&profile::session(profile_dir, store())?, user)
 }
 
+/// The server of `place` with the fewest players, or `None` when Roblox names none.
+/// Blocking, and the caller checks the profile's VPN first (ADR-016).
+pub(crate) fn emptiest_server(place: u64) -> Option<String> {
+    transport::fewest_players(place)
+}
+
 /// Where this launcher's profiles keep their sign-ins. Asked every time: Settings
 /// can change the answer while this process runs.
 fn store() -> Store {

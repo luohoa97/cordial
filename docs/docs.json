@@ -227,6 +227,7 @@
           "adr/ADR-094-ci-starts-roblox-signed-out",
           "adr/ADR-096-plugin-pages",
           "adr/ADR-097-a-shorter-sound-delay-is-a-choice",
+          "adr/ADR-098-the-launcher-can-join-the-emptiest-server",
           "adr/ADR-099-a-flatpak-keeps-sign-ins-in-an-encrypted-file"
         ]
       }

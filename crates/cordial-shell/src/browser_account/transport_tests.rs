@@ -181,3 +181,39 @@ fn accept(listener: &TcpListener) -> std::net::TcpStream {
         }
     }
 }
+
+/// The server found in one answer, and the request that was sent.
+fn fewest_players_in(status: u16, body: &'static str) -> (Option<String>, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/servers", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let mut socket = accept(&listener);
+        let lines = BufReader::new(socket.try_clone().unwrap()).lines().map(Result::unwrap);
+        let request: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+        let length = body.len();
+        write!(socket, "HTTP/1.1 {status} X\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}").unwrap();
+        request.join("\n")
+    });
+    (fewest_players_at(&endpoint), server.join().unwrap())
+}
+
+#[test]
+fn the_fewest_players_are_found_without_a_login() {
+    let (server, request) = fewest_players_in(
+        200,
+        r#"{"data": [
+            {"id": "closing", "playing": 0, "maxPlayers": 30},
+            {"id": "two", "ping": 10, "playing": 2, "maxPlayers": 30, "fps": 60.0},
+            {"id": "a&placeId=1", "playing": 1, "maxPlayers": 30},
+            {"id": "one", "ping": 200, "playing": 1, "maxPlayers": 30}
+        ]}"#,
+    );
+    assert_eq!(server.as_deref(), Some("one"));
+    assert!(request.contains("sortOrder=Asc") && !request.to_lowercase().contains("cookie"), "{request}");
+}
+
+#[test]
+fn no_server_is_made_up_when_roblox_names_none() {
+    assert_eq!(fewest_players_in(200, r#"{"data": []}"#).0, None);
+    assert_eq!(fewest_players_in(429, r#"{"errors": [{"message": "Too many requests"}]}"#).0, None);
+}

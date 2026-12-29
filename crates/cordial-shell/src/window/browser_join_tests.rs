@@ -256,3 +256,82 @@ fn disabled_routing_preserves_original_manual_launch() {
     assert_eq!(launches.get(), 0);
     shell.window.close();
 }
+
+/// The links the launcher starts after a lookup that ends in `found`, with
+/// `meanwhile` done while it runs.
+fn started_after(found: Option<&str>, meanwhile: impl FnOnce(&PendingJoin)) -> Vec<String> {
+    let (window, join) = (adw::Window::new(), PendingJoin::new());
+    let started = Rc::new(RefCell::new(Vec::new()));
+    let launch = gio::SimpleAction::new("launch", None);
+    {
+        let (join, started) = (join.clone(), started.clone());
+        launch.connect_activate(move |_, _| started.borrow_mut().extend(join.peek()));
+    }
+    let actions = gio::SimpleActionGroup::new();
+    actions.add_action(&launch);
+    window.insert_action_group("win", Some(&actions));
+
+    join.queue("roblox://experiences/start?placeId=1818".into());
+    let found = found.map(String::from);
+    join.find_server(&window, &Rc::new(RefCell::new(ShellConfig::default())), move || found);
+    meanwhile(&join);
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while std::time::Instant::now() < until {
+        glib::MainContext::default().iteration(false);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    window.destroy();
+    started.take()
+}
+
+#[test]
+#[ignore = "requires a GTK display; run alone"]
+fn the_server_found_is_joined_and_any_server_when_none_is() {
+    adw::init().unwrap();
+    let any = "roblox://experiences/start?placeId=1818";
+    assert_eq!(started_after(Some("aa-1"), |_| {}), [format!("{any}&gameInstanceId=aa-1")]);
+    assert_eq!(started_after(None, |_| {}), [any]);
+    assert!(started_after(Some("aa-1"), PendingJoin::clear).is_empty(), "Discard ends it");
+}
+
+#[test]
+#[ignore = "requires a GTK display; run alone"]
+fn a_link_keeps_the_server_it_names_and_loses_one_that_did_not_start() {
+    adw::init().unwrap();
+    let mut kept = None;
+    started_after(Some("aa-1"), |join| kept = Some(join.clone()));
+    // Nothing took the link, as when the profile is busy.
+    assert_eq!(kept.unwrap().peek().as_deref(), Some("roblox://experiences/start?placeId=1818"));
+
+    let (window, join) = (adw::Window::new(), PendingJoin::new());
+    let named = crate::deep_link::from_pasted("roblox.com/games/start?placeId=1818&gameInstanceId=ab-12").unwrap();
+    join.queue(named.url.clone());
+    join.find_server(&window, &Rc::new(RefCell::new(ShellConfig::default())), || panic!("looked for another"));
+    assert_eq!(join.peek(), Some(named.url));
+    assert!(!join.banner().title().contains("Looking"));
+    window.destroy();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run alone"]
+fn a_toast_says_when_roblox_picks_the_server() {
+    fn says(widget: &adw::gtk::Widget, text: &str) -> bool {
+        widget.downcast_ref::<adw::gtk::Label>().is_some_and(|label| label.text().contains(text))
+            || std::iter::successors(widget.first_child(), |child| child.next_sibling()).any(|child| says(&child, text))
+    }
+    adw::init().unwrap();
+    let (window, join, toasts) = (adw::Window::new(), PendingJoin::new(), adw::ToastOverlay::new());
+    toasts.set_child(Some(join.banner()));
+    window.set_content(Some(&toasts));
+    window.present();
+    join.queue("roblox://experiences/start?placeId=1818".into());
+    join.find_server(&window, &Rc::new(RefCell::new(ShellConfig::default())), || None);
+    assert!(join.banner().title().ends_with("Press Play to start without it."));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !says(toasts.upcast_ref(), "Roblox picks the server") {
+        assert!(std::time::Instant::now() < until, "no toast");
+        glib::MainContext::default().iteration(false);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    window.destroy();
+}
