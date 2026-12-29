@@ -163,7 +163,11 @@ near white under a light theme.
    gone quiet can still paint one frame while covered. Leaving fullscreen, a notice
    or a new scale paints it, that uncovers the row, and the rest follows. The end of
    a fullscreen the compositor starts takes the same way, and GDK applies a
-   configure at once when its frame clock is stopped.
+   configure at once when its frame clock is stopped. The question whether GTK was
+   answered is put 16 ms after a paint, not from inside it. Asked inside (0.37.7),
+   GTK 4.14.5 ran its clock without a pause while a web page or text box waited for
+   its frame. In the 0.37.7 AppImage a web page then stood still for about 0.75 s of
+   every 1.77 s; 0.37.5, with the same GTK and WebKit files, did not.
 4. Without `wp_viewporter`, or with `CORDIAL_NO_CANVAS_CLAMP`, the row is permanent
    as before. `CORDIAL_VISIBILITY_ANCHOR=always` asks for that, `off` still removes
    the row altogether.
