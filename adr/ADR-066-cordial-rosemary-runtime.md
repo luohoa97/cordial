@@ -24,7 +24,8 @@ claims, not measured here (INFERRED).**
 ## Decision
 
 1. **Cordial (rosemary) is a runtime in this repository, named in Settings as
-   "Cordial (rosemary)", and the current one is "Cordial (android)".** It is
+   "Rosemary (experimental)", and the current one is "Android".** (Until
+   2026-12-28 they were "Cordial (rosemary)" and "Cordial (android)".) It is
    the crate `cordial-rosemary`, a separate program speaking `cordial.runtime/1`
    like `cordial-run`. It launches Rosemary as a child process and never links
    or copies it. The launcher half (profiles, flags, plugins, presence) is

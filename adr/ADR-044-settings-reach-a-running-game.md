@@ -44,7 +44,7 @@ Decision 2's socket, `<profile>/live/settings.sock` with its connect-per-request
 serves at `<profile>/runtime/<session>/ctl.sock`, in a `0700` directory the
 launcher makes (ADR-055, `docs/runtime-spec.md`). What did not change:
 
-- **The closed key set** is `cordial_protocol::settings::KEYS`, seven keys, and
+- **The closed key set** is `cordial_protocol::settings::KEYS`, six keys, and
   nothing runs, reads a file, or reaches the engine. An unknown key is named in
   the reply's `ignored` and the rest apply; a known key with a bad value refuses
   the whole message. The code that applies a key is `live_settings::apply`,
@@ -59,7 +59,7 @@ What changed: the launcher **asks first**. On connecting it reads `settings.get`
 and diffs against what the client says it is running, not against what the
 launch environment was assumed to have given it. And the client **declares** how
 each key reaches it. The table below is now that declaration for the built-in
-runtime, `cordial_runtime::control::declared_settings`: the seven wire keys `live`,
+runtime, `cordial_runtime::control::declared_settings`: the six wire keys `live`,
 and `graphics`, `graphics_optimization_mode`, `present_mode`, `mangohud`,
 `vkbasalt`, `unpacked_plugins`, `touchscreen`, `sound_delay` and `render_scale` `next-launch`. The launcher reports a changed
 next-launch key as applying at the next launch and does not send it; the
