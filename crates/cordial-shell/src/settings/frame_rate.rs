@@ -44,11 +44,33 @@ fn save(path: &Path, rate: Option<&str>) -> Result<(), String> {
     fd::save(path, &values)
 }
 
+/// The limit that keeps a variable refresh rate screen of `hz` inside its range:
+/// `hz - hz²/3600`, 171 on 180 Hz. Offered rather than made part of Automatic,
+/// because Wayland does not say whether VRR is on (ADR-051). `None` at 60 Hz and
+/// below, where Automatic sets nothing.
+fn vrr_rate(hz: f64) -> Option<String> {
+    let whole = hz.round();
+    (whole > 60.0 && whole <= 1000.0).then(|| (whole - whole * whole / 3600.0).round().to_string())
+}
+
+/// [`vrr_rate`] for the screen `row` is on.
+fn screen_vrr_rate(row: &adw::ComboRow) -> Option<String> {
+    let surface = row.native()?.surface()?;
+    let monitor = row.display().monitor_at_surface(&surface)?;
+    vrr_rate(f64::from(monitor.refresh_rate()) / 1000.0)
+}
+
 /// The rates to offer. A number typed on the FastFlags page joins the list, so the
 /// row never shows a value that is not the one in force.
-fn choices(current: Option<&str>) -> Vec<String> {
+fn choices(current: Option<&str>, vrr: Option<&str>) -> Vec<String> {
     let mut rates: Vec<String> = RATES.map(String::from).to_vec();
-    rates.extend(current.filter(|c| !RATES.contains(c)).map(String::from));
+    for extra in [vrr, current].into_iter().flatten() {
+        if !rates.iter().any(|r| r == extra) {
+            rates.push(extra.to_string());
+        }
+    }
+    // A value that is no number goes last.
+    rates.sort_by_key(|rate| rate.parse::<u32>().unwrap_or(u32::MAX));
     rates
 }
 
@@ -96,7 +118,8 @@ pub(super) fn build_row(profile_dir: Option<PathBuf>, greyed: impl Fn() -> bool 
     };
     row.add_suffix(&super::detail(
         "The most frames a second Roblox draws. A running game follows a change within seconds. A limit above 240 applies at the \
-         next launch.\n\nAbove your display's refresh rate you see no extra frames; the mouse may feel slightly quicker, for more heat and power.\n\nOn Automatic, \
+         next launch.\n\nAbove your display's refresh rate you see no extra frames; the mouse may feel slightly quicker, for more heat and power.\n\nWith variable refresh rate (FreeSync, G-Sync) turned on, pick the \
+         entry marked \"for VRR\", just under your screen's rate. It is listed for screens above 60 Hz.\n\nOn Automatic, \
          a plugin such as FPS Flex can set a cap instead. Saved for this profile as the FastFlag DFIntTaskSchedulerTargetFps.",
     ));
 
@@ -117,10 +140,14 @@ pub(super) fn build_row(profile_dir: Option<PathBuf>, greyed: impl Fn() -> bool 
                 });
             }
             let current = current.unwrap_or_default();
-            let offered = choices(current.as_deref());
+            let vrr = screen_vrr_rate(row);
+            let offered = choices(current.as_deref(), vrr.as_deref());
             let selected = current.and_then(|c| offered.iter().position(|r| *r == c)).map_or(0, |i| i as u32 + 1);
             let model = gtk::StringList::new(&["Automatic"]);
-            offered.iter().for_each(|rate| model.append(&format!("{rate} fps")));
+            for rate in &offered {
+                let note = if vrr.as_ref() == Some(rate) { " (for VRR)" } else { "" };
+                model.append(&format!("{rate} fps{note}"));
+            }
             model.append("Custom…");
             filling.set(true);
             *rates.borrow_mut() = offered;
@@ -187,9 +214,19 @@ mod tests {
 
     #[test]
     fn a_rate_typed_by_hand_is_offered_once() {
-        assert_eq!(choices(None).len(), RATES.len());
-        assert_eq!(choices(Some("240")).len(), RATES.len());
-        assert_eq!(choices(Some("75")).last().unwrap(), "75");
+        assert_eq!(choices(None, None).len(), RATES.len());
+        assert_eq!(choices(Some("240"), None).len(), RATES.len());
+        assert_eq!(choices(Some("75"), None)[2], "75", "between 60 and 90");
+        // The VRR limit saved and on offer is one entry, not two.
+        assert_eq!(choices(Some("171"), Some("171")).len(), RATES.len() + 1);
+    }
+
+    #[test]
+    fn the_vrr_limit_sits_just_under_the_screens_rate() {
+        for (hz, limit) in [(75.0, "73"), (144.0, "138"), (179.999, "171"), (240.0, "224")] {
+            assert_eq!(vrr_rate(hz).as_deref(), Some(limit), "{hz}");
+        }
+        assert_eq!([0.0, 59.94, 60.0].map(vrr_rate), [None, None, None]);
     }
 
     #[test]

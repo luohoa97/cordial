@@ -702,7 +702,7 @@ fn build_graphics_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<Path
         // in `shell_config::PresentMode`.
         .subtitle(
             "Mailbox is responsive and costs battery. FIFO matches your display and saves power, \
-             at the cost of a floatier mouse.",
+             at the cost of a floatier mouse. Immediate does not wait for the screen, so it can tear.",
         )
         .model(&present_model)
         .selected(config.borrow().present_mode.index())
