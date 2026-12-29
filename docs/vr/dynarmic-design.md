@@ -1475,7 +1475,8 @@ a playback stream, ran 560 callbacks in 3 s through the guest's stubs and
 counted 97,024 of 97,024 frames non-silent at -120 dBFS on the backend's own
 meter. Hearing a game in VR is still to be checked signed in.
 
-Not built, and not reached: `AAudioStream_waitForStateChange`; FMOD's
+`AAudioStream_waitForStateChange` was not built for these runs; `aaudio.cpp`
+has it since. Not built, and not reached: FMOD's
 `dlsym(libandroid.so, AAsset_read)` for its asset file system, which is null
 on the phone build too; the microphone, whose input stream FMOD only opened
 and closed.

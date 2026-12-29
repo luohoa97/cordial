@@ -180,6 +180,7 @@ impl WaylandWindow {
             }
             *last = (w, h);
         }
+        tracing::trace!(target: "wayland", "canvas shown at {w}x{h}");
         // SAFETY: `viewport` is a live proxy for the process's lifetime and
         // `set_destination` is "ii".
         unsafe { (self.wl.marshal_flags)(self.viewport, VIEWPORT_SET_DESTINATION, std::ptr::null(), 1, 0, w, h) };
@@ -197,6 +198,23 @@ impl WaylandWindow {
         }
     }
 
+    /// Show the canvas over the content area, less the row GTK needs uncovered at
+    /// the moment (ADR-056). The engine is not told of the row: it would be resized
+    /// for every text box.
+    fn fit_canvas(&self, (x, y, w, h): (i32, i32, i32, i32)) {
+        let shown = h - self.host.0.uncovered_rows(self.wants_below());
+        // Every time the geometry moves: GTK recomputes the parent's regions on
+        // a resize, and the canvas would silently stop taking clicks.
+        self.host.0.set_canvas_cutout(x, y, w, shown);
+        self.clamp_canvas_to_frame(w, shown);
+        CANVAS_COMMITS.settle(|| self.commit_canvas());
+    }
+
+    /// Whether an editor or a dialog needs the canvas out of the way.
+    fn wants_below(&self) -> bool {
+        self.text_overlay_visible.load(Ordering::SeqCst) || self.open_web_view_dialogs.load(Ordering::SeqCst) > 0
+    }
+
     /// Keep the canvas over the window's content area, from the content widget's
     /// allocation. Called every pump and a no-op unless something moved:
     /// `set_position` costs a parent repaint and `apply_resize` a surface-changed
@@ -210,11 +228,7 @@ impl WaylandWindow {
             }
             return;
         };
-        // Every time the geometry moves: GTK recomputes the parent's regions on
-        // a resize, and the canvas would silently stop taking clicks.
-        self.host.0.set_canvas_cutout(x, y, w, h);
-        self.clamp_canvas_to_frame(w, h);
-        CANVAS_COMMITS.settle(|| self.commit_canvas());
+        self.fit_canvas((x, y, w, h));
 
         // The other half of the same signal: a rectangle that came back after
         // there was none, and the size it came back with.
@@ -314,14 +328,17 @@ impl WaylandWindow {
     /// [`cordial_host_core::stacking_gate::Gate`].
     pub(super) fn reconcile_stacking(&self) {
         use cordial_host_core::stacking_gate::Step;
-        let want_below =
-            self.text_overlay_visible.load(Ordering::SeqCst) || self.open_web_view_dialogs.load(Ordering::SeqCst) > 0;
+        let want_below = self.wants_below();
         let mut gate = self.stacking_gate.lock().unwrap_or_else(|e| e.into_inner());
         let committed = gate.is_arming() && self.host.0.present_probe_committed(self.presentation_reported);
         let step = gate.poll(want_below, std::time::Instant::now(), committed);
         // Released before anything below runs. `set_engine_stacking` calls
         // back into GTK, which can run a callback that reaches this function.
         drop(gate);
+        // Before GTK is asked for a frame, which a covered window would not get.
+        if let (Step::Arm | Step::Lower, Some(content)) = (step, self.host.0.content_rect()) {
+            self.fit_canvas(content);
+        }
         match step {
             Step::Idle => {}
             Step::Arm => {

@@ -189,6 +189,11 @@ fn discord_presence_follows_lifecycle_events_all_the_way_to_the_wire() {
 /// Runs the shipped plugin with `answers` saved as its preferences, and returns what it asked
 /// `presence.set` for after each of `games`, each one a `cordial/game.presence` payload.
 fn presences(label: &str, answers: Value, games: &[Value]) -> Vec<Value> {
+    presences_edited(label, answers, Value::Null, games)
+}
+
+/// As [`presences`], with `edit` saved over the answers while the plugin runs, after its first send.
+fn presences_edited(label: &str, answers: Value, edit: Value, games: &[Value]) -> Vec<Value> {
     let found = manifest::discover(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins"));
     let plugin = found.iter().find(|p| p.manifest.id == "discord-presence").unwrap();
     let declared = &plugin.manifest.preferences;
@@ -216,6 +221,10 @@ fn presences(label: &str, answers: Value, games: &[Value]) -> Vec<Value> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while let Some(Ok(req)) = proc.next_request() {
         assert!(std::time::Instant::now() < deadline, "only {} presences in 60s: {sent:?}", sent.len());
+        if req.method == "preferences.get" {
+            proc.reply(&preferences::serve(Some(&saved), declared, "discord-presence", &req)).unwrap();
+            continue;
+        }
         proc.reply(&Response::Ok { id: req.id, result: Value::Null }).unwrap();
         match req.method.as_str() {
             "lifecycle.subscribe" => proc.push(&Push { event: launch.clone(), payload: Value::Null }).unwrap(),
@@ -223,6 +232,11 @@ fn presences(label: &str, answers: Value, games: &[Value]) -> Vec<Value> {
                 authorise(&mut broker, "discord-presence", &req).expect("the plugin holds presence.set");
                 PresencePayload::parse(&req.params).expect("the broker should accept what the plugin sends");
                 sent.push(req.params);
+                if sent.len() == 1 {
+                    for (key, value) in edit.as_object().into_iter().flatten() {
+                        saved.set("discord-presence", declared, key, value.clone()).unwrap();
+                    }
+                }
                 let Some(next) = games.next() else { break };
                 proc.push(&Push { event: game.clone(), payload: next.clone() }).unwrap();
             }
@@ -379,4 +393,43 @@ fn button_texts_are_filled_in_and_cut_to_what_discord_takes() {
     // No game, so no name to fill in: Cordial's own text is used.
     assert_eq!(labels[2], (Value::Null, own));
     assert!(sent.iter().all(|s| s.get("page_label").is_none()), "blank must send nothing: {sent:?}");
+}
+
+#[test]
+fn a_games_own_text_overrides_the_default_and_an_edit_shows_on_the_next_send() {
+    if std::process::Command::new("deno").arg("--version").output().is_err() {
+        eprintln!("skipping: deno is not installed");
+        return;
+    }
+    use serde_json::json;
+    let elsewhere = |mut event: Value| {
+        event["place_id"] = 8.into();
+        event
+    };
+    let games = [
+        in_game("Obby", "Ann", json!({})),
+        elsewhere(in_game("Obby", "Ann", json!({}))),
+        in_game("Obby", "Ann", json!({"details": "Lobby"})),
+    ];
+    let answers = json!({
+        "details_template": "Playing {experience}",
+        "state_template": "Default",
+        // The blank second part keeps the default; the second line for place 7 and the junk are ignored.
+        "games": ["7 | Climbing {experience} |", "7 | Later", "not a place"],
+    });
+    let sent = presences("games", answers, &games);
+    let got: Vec<_> = sent.iter().map(|s| (s["details"].clone(), s["state"].clone())).collect();
+    assert_eq!(got[0], ("Climbing Obby".into(), "Default".into()));
+    assert_eq!(got[1], ("Playing Obby".into(), "Default".into()));
+    // A game's own line wins over its template too.
+    assert_eq!(got[2], ("Lobby".into(), "Default".into()));
+
+    let sent = presences_edited(
+        "edited",
+        json!({"state_template": "Before"}),
+        json!({"state_template": "For {elapsed}"}),
+        &[in_game("Obby", "Ann", json!({"start": 100}))],
+    );
+    let state = sent[0]["state"].as_str().unwrap();
+    assert!(state.starts_with("For ") && state.ends_with('m') && state.contains("h "), "{state}");
 }

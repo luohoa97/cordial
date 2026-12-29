@@ -2,6 +2,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 
 use super::lock_state::LOCK;
 use super::protocol::{PointerListener, WL_POINTER_SET_CURSOR, WL_SEAT_GET_POINTER};
@@ -102,6 +103,11 @@ impl WaylandWindow {
         let interface = self.wl.pointer_interface;
         let pointer = self.bind_seat_device(self.seat, WL_SEAT_GET_POINTER, interface, 1, &POINTER_LISTENER);
         self.pointer.store(pointer, Ordering::Relaxed);
+        if !self.wheel_seat.is_null() {
+            let wheel =
+                self.bind_seat_device(self.wheel_seat, WL_SEAT_GET_POINTER, interface, 8, &WHEEL_POINTER_LISTENER);
+            self.wheel_pointer.store(wheel, Ordering::Relaxed);
+        }
         if self.watch_seat.is_null() {
             return;
         }
@@ -132,6 +138,8 @@ impl WaylandWindow {
         self.release_held_buttons();
         self.drop_seat_device(&self.pointer);
         self.drop_seat_device(&self.watch_pointer);
+        self.drop_seat_device(&self.wheel_pointer);
+        *wheel_frame() = WheelFrame::default();
     }
 
     pub(super) fn now_ms(&self) -> i64 {
@@ -257,12 +265,16 @@ impl WaylandWindow {
         }
     }
 
-    /// One `wl_pointer.axis` event, converted to detents and handed to the
+    /// One `wl_pointer.axis` event from the version 1 pointer, converted to detents and handed to the
     /// shared wheel path.
     fn dispatch_pointer_axis(&self, axis: u32, value: f32) {
         let Some((hscroll, vscroll)) = axis_to_notches(axis, value) else {
             return;
         };
+        self.send_wheel(hscroll, vscroll);
+    }
+
+    fn send_wheel(&self, hscroll: f32, vscroll: f32) {
         let (x, y) = self.pointer_position();
         let handle = self.active_handle.load(Ordering::Relaxed);
         super::input::wheel(handle, x, y, hscroll, vscroll, self.now_ms());
@@ -285,10 +297,82 @@ fn axis_to_notches(axis: u32, value: f32) -> Option<(f32, f32)> {
     }
 }
 
-/// `wl_pointer.axis` units per wheel detent. `INFERRED`: mutter and Weston use
-/// 10.0. Counted events need a newer `wl_pointer`, which would also change the
-/// keyboard's version. `CORDIAL_WHEEL_SCALE` corrects a compositor that differs.
+/// `wl_pointer.axis` units per wheel detent where the compositor does not count
+/// detents for us. Mutter sends 10 a click; KWin passes libinput's 15 degrees
+/// through, so there it counts a click as 1.5. [`WheelFrame`] is exact.
 const WHEEL_AXIS_STEP: f32 = 10.0;
+
+/// One `wl_pointer.frame`'s worth of scrolling, per axis (vertical, horizontal).
+#[derive(Default)]
+struct WheelFrame {
+    distance: [f32; 2],
+    value120: [i32; 2],
+}
+
+impl WheelFrame {
+    /// `(hscroll, vscroll)` as [`axis_to_notches`] reports them, and empties the
+    /// frame. A wheel is counted from `axis_value120`, 120 to a detent; a
+    /// touchpad sends none and is measured by distance.
+    fn take(&mut self) -> (f32, f32) {
+        let frame = std::mem::take(self);
+        let [v, h] = [0, 1].map(|axis| match frame.value120[axis] {
+            0 => frame.distance[axis] / WHEEL_AXIS_STEP,
+            counted => counted as f32 / 120.0,
+        });
+        (h, -v)
+    }
+}
+
+static WHEEL_FRAME: Mutex<WheelFrame> = Mutex::new(WheelFrame { distance: [0.0; 2], value120: [0; 2] });
+
+fn wheel_frame() -> std::sync::MutexGuard<'static, WheelFrame> {
+    WHEEL_FRAME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+unsafe extern "C" fn wheel_axis(_: *mut c_void, _: *mut c_void, _: u32, axis: u32, value: i32) {
+    if let Some(distance) = wheel_frame().distance.get_mut(axis as usize) {
+        *distance += fixed_to_f32(value);
+    }
+}
+unsafe extern "C" fn wheel_value120(_: *mut c_void, _: *mut c_void, axis: u32, value120: i32) {
+    if let Some(total) = wheel_frame().value120.get_mut(axis as usize) {
+        *total += value120;
+    }
+}
+/// Filtered as [`pointer_axis`] is. The frame is taken first, so scrolling over
+/// the header bar is not saved up for the canvas.
+unsafe extern "C" fn wheel_done(_: *mut c_void, _: *mut c_void) {
+    let (hscroll, vscroll) = wheel_frame().take();
+    if (hscroll == 0.0 && vscroll == 0.0) || !LOCK.owns_pointer() {
+        return;
+    }
+    if let Some(w) = current() {
+        if !dialog_in_front(w) {
+            w.send_wheel(hscroll, vscroll);
+        }
+    }
+}
+
+/// The wheel-counting pointer: its own `wl_seat` at version 8, the first with
+/// `axis_value120`, so that Cordial's seat keeps its version. Only the scroll
+/// events are read; everything else arrives on Cordial's own pointer.
+pub(super) static WHEEL_POINTER_LISTENER: PointerListener = PointerListener {
+    enter: unused_enter,
+    leave: unused_leave,
+    motion: unused_motion,
+    button: unused_button,
+    axis: wheel_axis,
+    frame: wheel_done,
+    axis_source: pointer_axis_source,
+    axis_stop: pointer_axis_stop,
+    axis_discrete: pointer_axis_discrete,
+    axis_value120: wheel_value120,
+    axis_relative_direction: pointer_axis_relative_direction,
+};
+unsafe extern "C" fn unused_enter(_: *mut c_void, _: *mut c_void, _: u32, _: *mut c_void, _: i32, _: i32) {}
+unsafe extern "C" fn unused_leave(_: *mut c_void, _: *mut c_void, _: u32, _: *mut c_void) {}
+unsafe extern "C" fn unused_motion(_: *mut c_void, _: *mut c_void, _: u32, _: i32, _: i32) {}
+unsafe extern "C" fn unused_button(_: *mut c_void, _: *mut c_void, _: u32, _: u32, _: u32, _: u32) {}
 
 /// Whether an event on Cordial's `wl_pointer` is the engine's.
 ///
@@ -441,7 +525,8 @@ unsafe extern "C" fn pointer_axis(_data: *mut c_void, _pointer: *mut c_void, _ti
         return;
     }
     if let Some(w) = current() {
-        if dialog_in_front(w) {
+        // The wheel pointer, where there is one, is sent the same scroll.
+        if dialog_in_front(w) || !w.wheel_pointer.load(Ordering::Relaxed).is_null() {
             return;
         }
         w.dispatch_pointer_axis(axis, fixed_to_f32(value));
@@ -568,6 +653,21 @@ impl WaylandWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_counted_wheel_click_is_one_detent_whatever_the_distance() {
+        // KWin's click: 15 units down, counted as 120.
+        let mut frame = WheelFrame { distance: [15.0, 0.0], value120: [120, 0] };
+        assert_eq!(frame.take(), (0.0, -1.0));
+        // Taken means gone.
+        assert_eq!(frame.take(), (0.0, 0.0));
+        // A quarter click of a high-resolution wheel, sideways.
+        let mut frame = WheelFrame { distance: [0.0, 3.75], value120: [0, 30] };
+        assert_eq!(frame.take(), (0.25, 0.0));
+        // A touchpad counts nothing and keeps the distance rule.
+        let mut frame = WheelFrame { distance: [-5.0, 0.0], value120: [0, 0] };
+        assert_eq!(frame.take(), (0.0, 0.5));
+    }
 
     #[test]
     fn a_confirmed_lock_makes_a_pointer_event_the_engines() {

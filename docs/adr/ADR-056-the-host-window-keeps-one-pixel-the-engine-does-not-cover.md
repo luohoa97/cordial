@@ -1,6 +1,7 @@
 # ADR-056: The host window keeps one pixel the engine does not cover
 
-**Status:** accepted
+**Status:** accepted. Amended 2026-12-25: the pixel is uncovered on demand and not
+all the time, see [the last section](#on-demand-2026-12-25).
 **Date:** 2026-10-08
 **Related:** [ADR-011](ADR-011-wayland-and-libadwaita.md), [ADR-047](ADR-047-the-canvas-is-lowered-only-under-a-presented-frame.md), issues #39, #53, #99
 
@@ -94,12 +95,8 @@ is not wholly covered gets neither direct scanout nor variable refresh rate, on
 sway (wlroots 0.20.3) no direct scanout, and on Hyprland 0.57.2 no direct scanout
 or tearing.
 
-If a real GNOME session confirms it, the pixel could be uncovered only while a
-text box is open or fullscreen is ending. `clamp_canvas_to_frame` already sets the
-engine surface's `wp_viewport` destination on every tick, and the subsurface is
-desynchronised, so a shorter one would take effect without a GTK frame. Not
-tried. `INFERRED`: the extra commit could land inside the driver's present, which
-under explicit sync can end the connection.
+So since 2026-12-25 the pixel is uncovered only while GTK needs it, see
+[the last section](#on-demand-2026-12-25).
 
 ## Decision
 
@@ -125,7 +122,8 @@ near white under a light theme.
   state that depends on what happened before the focus.
 - **Nudge the engine subsurface by a pixel while arming.** No lasting cost, but
   the subsurface is placed from `android/wayland.rs`, which another change owns,
-  and it moves the whole picture for the length of the wait.
+  and it moves the whole picture for the length of the wait. Superseded: the
+  viewport, which is newer than this ADR, shortens the surface without moving it.
 - **Declare a hole in the engine surface's opaque region.** A compositor
   ignores the region for a format with no alpha channel; the engine's is
   `XRGB8888`.
@@ -136,8 +134,8 @@ near white under a light theme.
 
 ## Not fixed, and not known
 
-- The game loses one row of pixels in fullscreen and with the bar hidden. At the
-  common sizes that is a black line at the bottom edge.
+- The game loses one row of pixels in fullscreen and with the bar hidden while the
+  pixel is uncovered. At the common sizes that is a black line at the bottom edge.
 - `INFERRED`: that Hyprland behaves like sway and Mutter here. #53's
   Hyprland report did not say whether the window was fullscreen or had its
   title bar hidden. KWin's grey screen in the same issue was a different cause
@@ -151,3 +149,71 @@ near white under a light theme.
 - Not measured: a real game with a real focused TextBox. The box was
   synthetic, so the measurement shows GTK can present and the canvas is
   lowered, not what a particular game's box looks like.
+
+## On demand (2026-12-25)
+
+1. The strip lies under the engine's surface and takes no room, so the engine is
+   sized to the whole window. While GTK needs frames the surface is *shown* one row
+   shorter, through its `wp_viewport` destination. The engine is not told, or every
+   text box would resize it. The picture is squeezed by one row for that time.
+2. The row is uncovered while a text box or dialog wants the engine lowered, and
+   from any paint of GTK's until 250 ms after the compositor has answered the last
+   one. `rows_to_uncover` is the decision and `watch_painting` the second signal.
+3. That second signal is why there is no list of what needs a frame. A GTK that has
+   gone quiet can still paint one frame while covered. Leaving fullscreen, a notice
+   or a new scale paints it, that uncovers the row, and the rest follows. The end of
+   a fullscreen the compositor starts takes the same way, and GDK applies a
+   configure at once when its frame clock is stopped.
+4. Without `wp_viewporter`, or with `CORDIAL_NO_CANVAS_CLAMP`, the row is permanent
+   as before. `CORDIAL_VISIBILITY_ANCHOR=always` asks for that, `off` still removes
+   the row altogether.
+5. The commit that applies the height goes through the gate that already keeps
+   Cordial's commits out of the driver's present
+   ([ADR-011](ADR-011-wayland-and-libadwaita.md)).
+
+**Measured**, signed out, Roblox 2.749.0.1427, synthetic text box, hidden 1280x800
+screens, the same binary in every row. Three launches per arm, two fullscreen
+visits in each.
+
+| Compositor | `CORDIAL_VISIBILITY_ANCHOR` | Fullscreen extent | Editor visible, fullscreen | Bar back after fullscreen |
+|---|---|---|---|---|
+| sway 1.12 | unset | 1280x800 | 6 of 6 | 6 of 6 |
+| sway 1.12 | `always` | 1280x799 | 6 of 6 | 0 of 6 |
+| sway 1.12 | `off` | 1280x800 | 0 of 6 | 0 of 6 |
+| Mutter 51.2 | unset | 1280x800 | 6 of 6 | 6 of 6 |
+| Mutter 51.2 | `always` | 1280x799 | 6 of 6 | 6 of 6 |
+| Mutter 51.2 | `off` | 1280x800 | 0 of 6 | 0 of 6 |
+| Hyprland 0.57.2, nested in KWin | unset | 1280x800 | 6 of 6 | 6 of 6 |
+
+- **Mutter no longer refuses the window.** Over 60 s of pointer motion in
+  fullscreen, three launches per arm, it logged "No fullscreen candidate" for every
+  frame with the permanent row (about 3,600 a launch) and for none by default.
+- **Pointer motion does not uncover the row.** Not in those frames, and on sway not
+  in 180 s, one run in fullscreen and one with the bar Hidden.
+- **The extra commits stay out of the driver's present.** gdb held the render thread
+  between the sync points and the buffer while boxes opened and closed: 200 boxes
+  on sway and 300 on Mutter, no error, one run each. Builds without the gate died of
+  "no buffer attached" under the same hold, before the first box opened.
+
+The permanent row no longer brings the bar back on sway; 0.37.2 fails the same way,
+4 of 4. The strip goes when the bar is asked for, before GTK has painted one. That
+is still so wherever the row is permanent.
+
+**Repeated 2026-12-28**, after the header bar stopped sliding (#598), without
+Roblox: an opaque shared-memory subsurface stood in for the engine, and the probe
+went through this gate. Three launches per arm and six fullscreen visits each, on
+hidden sway, Mutter and KWin. It got a presented frame in fullscreen 18 of 18
+times on each, by default and with `always`, and 0 of 18 with `off`. The bar came
+back in every visit of every arm, `always` on sway included, and also with the
+sliding bar restored (one launch per arm). So this stand-in does not show the sway
+bar failure above, and whether a real client still has it is not known. KWin
+failing with `off` here, unlike in ADR-074, is not explained.
+
+**Not known**
+
+- `INFERRED`: that this gives GNOME variable refresh rate and direct scanout back.
+  Not being refused is necessary for it, and a hidden screen cannot show the rest.
+- `INFERRED`: that the gate holds on NVIDIA's driver; only Mesa on AMD was run.
+- `INFERRED`: notices and web dialogs, which take the same two signals and were not
+  opened in a run.
+- Whether Hyprland needs the row at all: one launch with it off passed.

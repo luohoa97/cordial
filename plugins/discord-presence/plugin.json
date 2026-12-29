@@ -1,7 +1,7 @@
 {
   "id": "discord-presence",
   "name": "Discord Presence",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "entry": "main.ts",
   "capabilities": [
     "lifecycle.read",
@@ -9,6 +9,15 @@
     "settings.read",
     "log"
   ],
+  "preview": {
+    "file": "preview.svg",
+    "description": "An example of your status, using a made-up game. Per-game text is not shown here.",
+    "samples": {
+      "experience": "Obby Tower",
+      "creator": "Example Studio",
+      "elapsed": "12m"
+    }
+  },
   "preferences": [
     {
       "key": "client_id",
@@ -20,7 +29,7 @@
     {
       "key": "details_template",
       "title": "First line",
-      "description": "Your own text, blank for Cordial's. {experience} and {creator} are filled in; if one is not known, your text is not used. A game's own line wins. Applies from the next launch.",
+      "description": "Your own text, blank for Cordial's. {experience}, {creator} and {elapsed} are filled in; if one is not known, your text is not used. A game's own line wins.",
       "group": "Status text",
       "type": "text",
       "default": ""
@@ -42,23 +51,31 @@
       "default": ""
     },
     {
+      "key": "games",
+      "title": "Per-game text",
+      "description": "One line per game: place ID | first line | second line | tooltip. The place ID is the number in the game page's address. A blank part uses the text above.",
+      "group": "Status text",
+      "type": "list",
+      "default": []
+    },
+    {
       "key": "game_button",
       "title": "Button for the game",
-      "description": "\"Join server\" or \"See game page\" under your status. Applies from the next launch.",
+      "description": "\"Join server\" or \"See game page\" under your status.",
       "type": "bool",
       "default": true
     },
     {
       "key": "cordial_button",
       "title": "Cordial on GitHub button",
-      "description": "A link to Cordial's page under your status. Applies from the next launch.",
+      "description": "A link to Cordial's page under your status.",
       "type": "bool",
       "default": true
     },
     {
       "key": "join_label",
       "title": "Join server",
-      "description": "Your own text for this button, blank for Cordial's. {experience} and {creator} work here too. Cut at 32 characters. Applies from the next launch.",
+      "description": "Your own text for this button, blank for Cordial's. {experience}, {creator} and {elapsed} work here too. Cut at 32 characters.",
       "group": "Button text",
       "type": "text",
       "default": ""

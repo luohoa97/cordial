@@ -583,7 +583,7 @@ fn bind_text_input_manager(registry: &Registry) -> Option<*mut c_void> {
 
 /// Read what the seat said it has and make the objects `open` needs before the
 /// window exists: the capabilities, the frame-watching seat and the touchscreen.
-fn seat_devices(registry: &Registry, core: &Core) -> (u32, *mut c_void, *mut c_void) {
+fn seat_devices(registry: &Registry, core: &Core) -> (u32, *mut c_void, *mut c_void, *mut c_void) {
     let wl = registry.wl;
     let &Core { seat, seat_name, seat_ver, .. } = core;
 
@@ -612,6 +612,14 @@ fn seat_devices(registry: &Registry, core: &Core) -> (u32, *mut c_void, *mut c_v
     } else {
         std::ptr::null_mut()
     };
+    // For `axis_value120`. The host's libwayland must know the event too, or it
+    // cannot decode it.
+    // SAFETY: `seat_interface` is the host library's static interface table.
+    let wheel_seat = if seat_ver >= 8 && unsafe { (*wl.seat_interface).version } >= 8 {
+        registry.bind(seat_name, 8, seat_ver, unsafe { &*wl.seat_interface }, "wl_seat")
+    } else {
+        std::ptr::null_mut()
+    };
     // The touchscreen, checked against the capability for the same reason. Bound
     // here but listened to below, since `bind_touch` needs the published window.
     let touch = if caps & WL_SEAT_CAPABILITY_TOUCH != 0 && !super::input::no_touch() {
@@ -630,7 +638,7 @@ fn seat_devices(registry: &Registry, core: &Core) -> (u32, *mut c_void, *mut c_v
     let desk = WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD;
     super::input::report_touchscreen(caps & WL_SEAT_CAPABILITY_TOUCH != 0, caps & desk == desk);
 
-    (caps, watch_seat, touch)
+    (caps, watch_seat, wheel_seat, touch)
 }
 
 pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWindow, String> {
@@ -649,7 +657,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
 
     let canvas = create_canvas(&registry, &core, &toplevel)?;
 
-    let (caps, watch_seat, touch) = seat_devices(&registry, &core);
+    let (caps, watch_seat, wheel_seat, touch) = seat_devices(&registry, &core);
 
     let (relative_pointer_manager, pointer_constraints) = bind_pointer_capture(&registry);
 
@@ -675,8 +683,10 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         parent_surface: toplevel.parent_surface,
         seat: core.seat,
         watch_seat,
+        wheel_seat,
         pointer: AtomicPtr::new(std::ptr::null_mut()),
         watch_pointer: AtomicPtr::new(std::ptr::null_mut()),
+        wheel_pointer: AtomicPtr::new(std::ptr::null_mut()),
         keyboard: AtomicPtr::new(std::ptr::null_mut()),
         touch: AtomicPtr::new(touch),
         text_input: text_input.unwrap_or(std::ptr::null_mut()),

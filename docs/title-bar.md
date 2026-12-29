@@ -12,7 +12,7 @@
 | Hidden | No title bar and no window controls. A tiled window keeps its tile, because hiding does not request fullscreen. |
 
 - Entering and leaving fullscreen does not bring a hidden bar back.
-- With no bar showing, whether Hidden or fullscreen, the bottom row of the window is a black line and the game draws one row shorter. Without it some compositors treat the window as hidden behind the game and the text-box editor never appears. Why: [ADR-056](adr/ADR-056-the-host-window-keeps-one-pixel-the-engine-does-not-cover.md).
+- With no bar showing, whether Hidden or fullscreen, the bottom row of the window turns black for as long as a text box or web page is open, and for a moment when the window changes. Without it some compositors treat the window as hidden behind the game and the text-box editor never appears. The rest of the time the game covers the whole window. Why: [ADR-056](adr/ADR-056-the-host-window-keeps-one-pixel-the-engine-does-not-cover.md).
 - With the bar hidden, use your desktop's window shortcuts to move or close the game, and the Cordial launcher to change this setting.
 - A direct `cordial-run` launch takes `CORDIAL_TITLE_BAR=hidden` for the same mode.
 - To keep Cordial's header bar on KDE Plasma or sway, start Cordial with `CORDIAL_SERVER_DECORATIONS=off`.

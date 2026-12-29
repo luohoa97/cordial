@@ -405,8 +405,7 @@ modules:
         for plugin in plugins/*/; do
           id=$(basename "$plugin")
           [ -f "$plugin/plugin.json" ] || continue
-          install -Dm644 "$plugin/plugin.json" "/app/share/cordial/plugins/$id/plugin.json"
-          install -Dm644 "$plugin/main.ts" "/app/share/cordial/plugins/$id/main.ts"
+          install -Dm644 -t "/app/share/cordial/plugins/$id" "$plugin"*
         done
       - install -Dm755 target/release/cordial-shell /app/bin/cordial-shell
       # See packaging/deb/build-deb.sh for why this is a symlink and why
