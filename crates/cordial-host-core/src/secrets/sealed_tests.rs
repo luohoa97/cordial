@@ -283,3 +283,18 @@ fn the_real_portal_opens_the_file_again() {
     }
     println!("encrypted: {}", present(&dir));
 }
+
+#[test]
+fn web_windows_used_without_the_key_do_not_replace_the_stored_ones() {
+    const MINE: &str = r#"{"schema":1,"account":7,"cookies":["kept"]}"#;
+    const NOBODY: &str = r#"{"schema":1,"account":null,"cookies":[]}"#;
+    let dir = scratch("sealed-web-nobody");
+    let keyring = Keyring::holding(&dir, &[(Kind::WebCookies, MINE)]);
+    let key = key(1);
+    let ask = |request| handle(&key, request, &|request| keyring.ask(request));
+    let shut = |request| without_key("no portal", request, &|request| keyring.ask(request));
+    load_with(Store::Keyring, &dir, Kind::WebCookies, &ask);
+    save_with(Store::Keyring, &dir, Kind::WebCookies, NOBODY, &shut).unwrap();
+    assert_eq!(load_with(Store::Keyring, &dir, Kind::WebCookies, &ask).as_deref(), Some(MINE));
+    assert_eq!(keyring.len(), 0);
+}

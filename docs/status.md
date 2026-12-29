@@ -5,7 +5,7 @@
 
 Experimental, but playable: sign in, load a game, move around. Install it
 expecting rough edges. This page is current as of
-[0.37.6](releases/v0.37.6.md) (2026-12-28); what each version changed is on the
+[0.37.7](releases/v0.37.7.md) (2026-12-29); what each version changed is on the
 [releases page](https://github.com/luohoa97/cordial/releases).
 
 This page is about Cordial (android), the default backend. Cordial (rosemary),
@@ -67,7 +67,7 @@ rate** picks another target, up to 1000
 ## What is broken
 
 The bugs you are most likely to meet. The
-[0.37.6 notes](releases/v0.37.6.md#what-is-still-broken) start the full list, which
+[0.37.7 notes](releases/v0.37.7.md#what-is-still-broken) start the full list, which
 continues in the older notes they link.
 
 - **Roblox can crash while starting or when joining a game.** 0.37.1 removed one
@@ -91,7 +91,7 @@ continues in the older notes they link.
   [Flatpak](install.md) there.
 - **A game can become unplayable after going fullscreen a second time**
   ([#126](https://github.com/luohoa97/cordial/issues/126)). One report, from an RTX 3070 on 0.34.0. 0.37.0 changed how
-  Cordial draws its window on NVIDIA, and versions after 0.37.6 resize Roblox once
+  Cordial draws its window on NVIDIA, and 0.37.7 resizes Roblox once
   instead of dozens of times for each change. Whether either fixes it is not known.
 - **Keyboard and mouse can stop responding for a few seconds** while the game
   goes on ([#108](https://github.com/luohoa97/cordial/issues/108)). One report. 0.37.3 removes a likely cause
