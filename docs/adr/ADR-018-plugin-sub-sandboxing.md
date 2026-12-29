@@ -133,8 +133,22 @@ downgrade-not-a-hole case, and it is why that principle had to be settled first.
   scripts; which real layouts fail is INFERRED). Widening the bind for
   one of those layouts was rejected: the error is recoverable, a read login is
   not.
+- **The plugin's own folder is shown, not the entry module alone.** Until
+  2026-12-29 an installed plugin got its entry as `/plugin/entry.ts` and nothing
+  beside it, so a second module was `Module not found` under `bwrap` while the
+  same plugin ran in a Flatpak and in Developer mode. The broker cannot express
+  "load my other module", so this is a widening of the bind list, argued here:
+  what is added is the plugin's own files, read-only, which `check_imports`
+  already allowed. The folder is the one holding the entry, the same one
+  `check_imports` measures from, in every mode. A symlink in it is resolved
+  inside the sandbox, so one naming a host file finds nothing (tested: absolute,
+  relative, to a folder, and through `/proc/self/root`). An entry of
+  `link/main.ts` could still have moved the folder itself, so
+  `Plugin::entry_path` refuses one whose folder is not inside the plugin. The
+  installer already refuses symlinks and hard links in an archive. A hard link
+  or a mount somebody puts in the folder by hand is shown like any other file.
 - A cold Deno cache per launch, because `DENO_DIR` points into the sandbox's own
-  tmpfs rather than the user's. For a single local module this is not
+  tmpfs rather than the user's. For a few local modules this is not
   measurable, and it keeps a plugin's cache off the host.
 
 ## What would change this

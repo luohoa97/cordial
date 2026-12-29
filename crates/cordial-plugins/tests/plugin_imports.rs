@@ -1,8 +1,9 @@
 //! A plugin cannot read a file by importing it. Deno checks no permission for an import it can see
 //! in the source, so `sandbox::check_imports` has to.
 
-use cordial_plugins::sandbox;
+use cordial_plugins::sandbox::{self, Sandbox};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const SECRET: &str = "FAKE-LOGIN-TOKEN";
 
@@ -67,5 +68,95 @@ fn a_plugin_may_import_its_own_files() {
     .unwrap();
     // A plugin with a mistake in it still starts and reports it itself.
     check(&root, "this is not ( valid").unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// What passes the check above has to load, installed or in Developer mode, with `bwrap` or without.
+#[test]
+fn a_plugin_of_several_files_runs_in_every_sandbox() {
+    if !sandbox::interpreter_present() {
+        eprintln!("skipped: no deno");
+        return;
+    }
+    let root = tree("several");
+    std::fs::create_dir_all(root.join("plugins/p/lib")).unwrap();
+    std::fs::write(root.join("plugins/p/lib/a.ts"), "export { v } from './b.ts';").unwrap();
+    std::fs::write(root.join("plugins/p/lib/b.ts"), "export const v: number = 1;").unwrap();
+    std::fs::write(root.join("plugins/p/words.txt"), "hello").unwrap();
+    let source = r#"import { v } from "./lib/a.ts"; import w from "./words.txt" with { type: "text" };
+        console.log(v, w);"#;
+    check(&root, source).unwrap();
+    let mut layers = vec![Sandbox::None];
+    if sandbox::available() == Sandbox::Bubblewrap {
+        layers.push(Sandbox::Bubblewrap);
+    }
+    for layer in layers {
+        for reload in [false, true] {
+            let out = first_line(sandbox::command(layer, &root.join("plugins/p/main.ts"), reload));
+            assert_eq!(out, "1 hello\n", "{layer:?}, reload {reload}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Then stopped, because `--watch` outlives the plugin.
+fn first_line(mut command: Command) -> String {
+    use std::io::BufRead;
+    let mut child = command.stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    line
+}
+
+/// The `bwrap` layer alone, with `cat` standing in for a plugin that has escaped Deno: the
+/// plugin's folder is there, cannot be written, and its links lead nowhere outside it.
+#[test]
+fn the_sandbox_shows_the_plugins_folder_and_not_what_its_links_name() {
+    if sandbox::available() != Sandbox::Bubblewrap {
+        eprintln!("skipped: no working bwrap");
+        return;
+    }
+    let root = tree("links");
+    let folder = root.join("plugins/p");
+    std::fs::create_dir_all(root.join("plugins/other")).unwrap();
+    std::fs::write(root.join("plugins/other/main.ts"), SECRET).unwrap();
+    std::fs::write(folder.join("lib.ts"), "own file").unwrap();
+    let host = root.join("cookies").display().to_string();
+    for (name, to) in [
+        ("inside", "lib.ts"),
+        ("absolute", &host),
+        ("relative", "../../cookies"),
+        ("folder", &root.display().to_string()),
+        ("proc", &format!("/proc/self/root{host}")),
+    ] {
+        std::os::unix::fs::symlink(to, folder.join(name)).unwrap();
+    }
+    let command = sandbox::command(Sandbox::Bubblewrap, &folder.join("main.ts"), false);
+    let args: Vec<_> = command.get_args().collect();
+    let sandbox_only = args.iter().position(|a| *a == "--chdir").expect("no --chdir");
+    let run = |what: &[&str]| {
+        let out = Command::new("bwrap").args(&args[..sandbox_only]).args(what).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    for own in ["/plugin/lib.ts", "/plugin/inside"] {
+        assert_eq!(run(&["/usr/bin/cat", own]), "own file");
+    }
+    for other in [
+        "/plugin/absolute",
+        "/plugin/relative",
+        "/plugin/folder/cookies",
+        "/plugin/proc",
+        "/plugin/../cookies",
+        "/plugin/../other/main.ts",
+        &host,
+    ] {
+        assert_eq!(run(&["/usr/bin/cat", other]), "", "{other} was readable");
+    }
+    run(&["/usr/bin/cp", "/usr/bin/true", "/plugin/lib.ts"]);
+    run(&["/usr/bin/touch", "/plugin/new"]);
+    assert_eq!(std::fs::read_to_string(folder.join("lib.ts")).unwrap(), "own file");
+    assert!(!folder.join("new").exists());
     let _ = std::fs::remove_dir_all(&root);
 }
