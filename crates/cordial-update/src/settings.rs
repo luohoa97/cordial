@@ -1,13 +1,12 @@
-//! One dropdown (**Auto update**: in the background, ask, or manual) and one toggle
+//! One dropdown (**Roblox updates**: download automatically, ask first, or only when asked) and one toggle
 //! (**Download on metered connection**).
 //!
 //! There is one connection switch because NetworkManager's `Metered` asks one question: who pays
 //! for the bytes. A second Wi-Fi switch governed the same bit, and with both off nothing could ever
 //! download. Do not reintroduce it.
 //!
-//! NetworkManager's two guesses count as metered, and an ordinary desktop may well answer with a
-//! guess, so the default settings hold a download there. Reading a guess as cheap spends a data
-//! allowance on 115 MB nobody asked for; the other mistake costs a button press.
+//! NetworkManager's guess-yes counts as metered and its guess-no does not (`crate::metered`): an
+//! ordinary desktop answers guess-no, so the default settings download there.
 //!
 //! [`UpdateSettings::plan`] maps every combination to exactly one [`Plan`]. Nothing here is GTK:
 //! the shell binds an `AdwComboRow` to [`Automatic::index`], so that position is all the two files
@@ -59,9 +58,9 @@ impl Automatic {
 
     pub fn label(self) -> &'static str {
         match self {
-            Automatic::Background => "Update in background",
-            Automatic::Ask => "Ask",
-            Automatic::Manual => "Manual",
+            Automatic::Background => "Download automatically",
+            Automatic::Ask => "Ask first",
+            Automatic::Manual => "Only when I check",
         }
     }
 }
@@ -167,11 +166,11 @@ mod tests {
         let s = UpdateSettings { automatic: Automatic::Background, download_on: DownloadOn { metered: false } };
         assert!(s.may_download(Metered::Yes).is_err());
         assert!(s.may_download(Metered::GuessYes).is_err());
-        assert!(s.may_download(Metered::GuessNo).is_err(), "a guess is metered");
         assert!(s.may_download(Metered::Unknown).is_err(), "unknown is metered");
-        // The one answer that releases it, and the reason the switch is not
+        // The two answers that release it, and the reason the switch is not
         // called Never.
         assert_eq!(s.may_download(Metered::No), Ok(()));
+        assert_eq!(s.may_download(Metered::GuessNo), Ok(()));
     }
 
     #[test]
@@ -185,14 +184,6 @@ mod tests {
         for metered in [Metered::No, Metered::Yes, Metered::GuessNo, Metered::GuessYes, Metered::Unknown] {
             assert_eq!(anywhere.plan(metered), Plan::CheckAndDownload, "{metered:?}");
         }
-    }
-
-    #[test]
-    fn a_guess_is_metered_and_holds_the_download() {
-        // An ordinary desktop on a LAN can answer guess-no, which is metered, so the defaults hold
-        // the download there. Without this, guesses could quietly go the way they lean.
-        let s = UpdateSettings::default();
-        assert!(s.may_download(Metered::GuessNo).is_err());
     }
 
     #[test]
@@ -227,9 +218,9 @@ mod tests {
         // The word is the setting's meaning. Manual turns off every automatic
         // behaviour and leaves the header-bar button checking on demand;
         // "Disabled" would claim the feature was gone.
-        assert_eq!(Automatic::Manual.label(), "Manual");
-        assert_eq!(Automatic::Background.label(), "Update in background");
-        assert_eq!(Automatic::Ask.label(), "Ask");
+        assert_eq!(Automatic::Manual.label(), "Only when I check");
+        assert_eq!(Automatic::Background.label(), "Download automatically");
+        assert_eq!(Automatic::Ask.label(), "Ask first");
     }
 
     #[test]

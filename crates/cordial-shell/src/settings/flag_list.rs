@@ -23,8 +23,8 @@ use super::frame_rate;
 /// when a change applies, which there is no point in for one that does nothing.
 const KNOWN: &[(&str, &str, bool)] = &[
     ("CordialDeviceProfile", "The kind of device Cordial says it is.", true),
-    ("CordialGraphicsBackend", "Vulkan or OpenGL ES, like General, Graphics.", true),
-    ("CordialPresentMode", "How frames reach your screen, like General, Frame pacing.", true),
+    ("CordialGraphicsBackend", "Vulkan or OpenGL ES, like Graphics, Renderer.", true),
+    ("CordialPresentMode", "How frames reach your screen, like Graphics, Frame pacing.", true),
     ("DFFlagTextureQualityOverrideEnabled", "Does nothing: Roblox 2.749 no longer has it.", false),
     (
         "DFIntEstimatedGmaSafeVideoMemoryMB",
@@ -48,7 +48,7 @@ const KNOWN: &[(&str, &str, bool)] = &[
     ("FIntTaskSchedulerTargetFps", "Does nothing: the frame rate flag starts with DF.", false),
     ("FLogGraphics", "Graphics lines in Roblox's log. 0 turns them off.", true),
     ("FLogNativeDM", "A log channel. Give it a word such as Verbose: a number silences it.", true),
-    ("FStringDebugGraphicsPreferredBackend", "Does nothing. Choose under General, Graphics.", false),
+    ("FStringDebugGraphicsPreferredBackend", "Does nothing. Choose under Graphics, Renderer.", false),
     (
         "FStringGraphicsTextureManager2DenyPattern2",
         "\".*\" turns off Roblox's newer texture loading. Loading was visibly slower when tried.",
@@ -60,7 +60,7 @@ const KNOWN: &[(&str, &str, bool)] = &[
 fn rosemary_ignores(name: &str) -> Option<&'static str> {
     match name {
         frame_rate::FLAG => Some(frame_rate::ROSEMARY_CANNOT),
-        "FFlagDebugDisplayFPS" => Some("Nothing visible happens with Cordial (rosemary)."),
+        "FFlagDebugDisplayFPS" => Some("Nothing visible happens with Rosemary."),
         "CordialGraphicsBackend" => setting("graphics").and_then(|s| s.rosemary_cannot),
         "CordialPresentMode" => setting("present_mode").and_then(|s| s.rosemary_cannot),
         _ => None,

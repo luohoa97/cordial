@@ -404,10 +404,9 @@ fn apply_client_settings(command: &mut Command, config: &shell_config::ShellConf
     // (`cordial_runtime::graphics`).
     pass(command, "graphics", (config.graphics != "automatic").then_some(&config.graphics));
 
-    // As the Renderer row above: absent is the one state in which a plugin's
-    // `CordialPresentMode` counts (ADR-007, ADR-020). Mailbox is the default
-    // selection, so a fresh install does outrank a plugin; its power cost is not
-    // a plugin's to spend.
+    // As the Renderer row above: absent, which is Automatic and the default, is
+    // the one state in which a plugin's `CordialPresentMode` counts (ADR-007,
+    // ADR-020).
     pass(command, "present_mode", config.present_mode.as_env());
 
     // Sent only when off: on the client, absent means on and only "0" disables,
@@ -435,23 +434,15 @@ fn apply_client_settings(command: &mut Command, config: &shell_config::ShellConf
 
     apply_session_settings(command, config);
 
-    // Engine forwarding is opt-in. Automatic account routing consumes and
-    // removes the ticket earlier, independently of this switch (ADR-035).
-    pass(command, "carry_launch_ticket", config.carry_launch_ticket.then_some("1"));
-
     apply_plugin_development(command, config);
 
-    // Sends only what the chosen mode asks for: an unset
-    // `CORDIAL_DEVICE_PROFILE` is the one state in which a plugin's
-    // `CordialDeviceProfile` counts. Two variables, so not in `settings_table`.
-    // Not for VR: `cordial-run --guest-arm64` picks `meta-quest` itself, and a
-    // phone profile would make games read `VREnabled` false (flags.rs).
+    // Sent only when a device is chosen: an unset `CORDIAL_DEVICE_PROFILE` is
+    // the one state in which a plugin's `CordialDeviceProfile` counts. Not for
+    // VR: `cordial-run --guest-arm64` picks `meta-quest` itself, and a phone
+    // profile would make games read `VREnabled` false (flags.rs).
     if !vr {
         if let Some(profile) = config.graphics_optimization_mode.device_profile_env() {
             command.env("CORDIAL_DEVICE_PROFILE", profile);
-        }
-        if let Some(mode) = config.graphics_optimization_mode.performance_env() {
-            command.env("CORDIAL_PERFORMANCE", mode);
         }
     }
 }
@@ -914,6 +905,8 @@ pub const VULKAN_LAYER_BRANCH: &str = "25.08";
 enum Layer {
     MangoHud,
     VkBasalt,
+    /// Not a layer, but a host package an install hint names the same way.
+    GameMode,
 }
 
 /// The host distribution, as far as an install hint needs it: `/etc/os-release`'s
@@ -970,10 +963,12 @@ fn host_install_hint(d: &Distro, layer: Layer) -> String {
     let (fedora, arch, debian, suse, nix) = match layer {
         Layer::MangoHud => ("mangohud", "mangohud", "mangohud", "mangohud", "mangohud"),
         Layer::VkBasalt => ("vkBasalt", "vkbasalt", "vkbasalt", "vkbasalt", "vkbasalt"),
+        Layer::GameMode => ("gamemode", "gamemode", "gamemode", "gamemode", "gamemode"),
     };
     let generic = match layer {
         Layer::MangoHud => "Install MangoHud from your distribution's packages.",
         Layer::VkBasalt => "Install vkBasalt from your distribution's packages.",
+        Layer::GameMode => "Install GameMode from your distribution's packages.",
     };
     if d.is("fedora") && d.is_atomic_fedora() {
         format!("Install it with: rpm-ostree install {fedora} (then reboot)")
@@ -992,6 +987,12 @@ fn host_install_hint(d: &Distro, layer: Layer) -> String {
     }
 }
 
+/// How to get GameMode's daemon, which is the host's even for a Flatpak. A
+/// sandbox cannot tell which distribution that is and gets the general line.
+pub fn gamemode_install_hint() -> String {
+    host_install_hint(&Distro::here(), Layer::GameMode)
+}
+
 /// How to get `adb` on this distribution, for the Quest set-up pages (ADR-053).
 pub fn adb_install_hint() -> String {
     // The Flatpak carries no adb and cannot run the host's: that needs
@@ -1001,7 +1002,7 @@ pub fn adb_install_hint() -> String {
     if in_flatpak() {
         return "Cordial's Flatpak has no adb and cannot run the one on your computer. In a terminal, with \
                 the headset connected and allowed, run `adb shell pm path com.roblox.client`, then \
-                `adb pull` the path it prints, and choose I Have the APK File in Settings → VR."
+                `adb pull` the path it prints, and choose I have the APK file in Settings → VR."
             .into();
     }
     adb_install_hint_for(&Distro::here())

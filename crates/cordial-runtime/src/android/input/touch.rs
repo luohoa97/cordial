@@ -54,7 +54,7 @@ fn parse_touch_override(value: Option<String>) -> Option<bool> {
     Some(!matches!(v.as_str(), "0" | "false" | "no" | "off"))
 }
 
-/// `CORDIAL_TOUCHSCREEN`, the launcher's "Report touchscreen" switch (ADR-079).
+/// `CORDIAL_TOUCHSCREEN`, the launcher's "Touchscreen" row (ADR-079).
 /// Unlike `CORDIAL_INPUT_TOUCH` it never claims a screen the host has not got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TouchscreenRule {

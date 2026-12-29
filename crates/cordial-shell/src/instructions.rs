@@ -21,7 +21,7 @@ use crate::updater;
 const ADVICE: &str = "Cordial downloads Roblox for you and keeps its own copy.";
 
 /// Said once, small, under the button. Where the build comes from is on the
-/// Updates page in Settings for anybody who wants it; this is the sentence that
+/// Version page in Settings for anybody who wants it; this is the sentence that
 /// stops "download" reading as "trust whatever arrives".
 const CHECKED: &str = "It checks Roblox's signing certificate before using it.";
 
@@ -248,7 +248,7 @@ fn present_for(
         .icon_name("system-software-install-symbolic")
         .title(if rosemary { "No macOS Roblox build found" } else { "No Roblox build found" })
         .description(if rosemary {
-            "Cordial (rosemary) runs Roblox's macOS build. Cordial downloads it and keeps its own copy."
+            "Rosemary runs Roblox's macOS build. Cordial downloads it and keeps its own copy."
         } else {
             ADVICE
         })

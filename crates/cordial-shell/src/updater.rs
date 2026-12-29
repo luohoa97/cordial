@@ -35,7 +35,7 @@ use crate::runtime_versions::DownloadJob;
 use crate::settings::persist;
 use crate::shell_config::ShellConfig;
 
-/// The resting icon, here and on the Updates page: a package, worn whenever no
+/// The resting icon: a package, worn whenever no
 /// update is known. Themed rather than drawn like its neighbours.
 const PACKAGE_ICON: &str = "package-x-generic-symbolic";
 
@@ -211,7 +211,7 @@ pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellCon
                     Plan::CheckAndAsk { why } => tracing::info!(
                         target: "update",
                         "a newer Roblox build has been published; not downloading: {}",
-                        why.unwrap_or_else(|| "Auto update is Ask".into())
+                        why.unwrap_or_else(|| "Roblox updates is set to Ask first".into())
                     ),
                     Plan::DoNotCheck => {}
                 }
@@ -460,7 +460,7 @@ fn raise_if_open() -> bool {
 
 /// The window behind the button: which build is here, what Roblox has published,
 /// and one control. One window for all three states, and no settings on it:
-/// those are a page in Settings and the APK picker is on the Version page.
+/// those and the APK picker are on the Version page in Settings.
 pub fn present(
     parent: &gtk::Window,
     config: Rc<RefCell<ShellConfig>>,
@@ -889,7 +889,7 @@ fn update_window(parent: &gtk::Window) -> adw::Window {
     let window = adw::Window::builder()
         .transient_for(parent)
         .modal(true)
-        .title("Roblox Build")
+        .title("Roblox build")
         // About a system updater's measure for prose.
         .default_width(460)
         // The height stayed: this is how much release note is worth having on
@@ -906,14 +906,14 @@ fn updates_banner() -> adw::Banner {
     // is a choice).
     let banner = adw::Banner::new("");
     banner.set_revealed(false);
-    // Goes to the setting rather than flipping it: the Updates page is the one
+    // Goes to the setting rather than flipping it: the Version page is the one
     // writer and this window has no config path. The action is the main window's,
     // where Settings opens, so this modal window has to get out of its way.
     banner.connect_button_clicked(|banner| {
         let Some(window) = banner.root().and_downcast::<gtk::Window>() else { return };
         let Some(main) = window.transient_for() else { return };
         window.close();
-        if let Err(e) = WidgetExt::activate_action(&main, "win.settings", Some(&"updates".to_variant())) {
+        if let Err(e) = WidgetExt::activate_action(&main, "win.settings", Some(&"version".to_variant())) {
             tracing::warn!(target: "update", "could not open Settings: {e}");
         }
     });
@@ -944,31 +944,11 @@ fn action_label(checked: &Option<Checked>) -> &'static str {
     }
 }
 
-/// "Updates", a page of its own. Its icon is the package: the other one means
-/// an update is waiting.
-pub fn build_update_page(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder()
-        .title("Updates")
-        // The name `open_on_start` addresses the page by; without it
-        // `settings=updates` shows the first page.
-        .name("updates")
-        .icon_name(PACKAGE_ICON)
-        .build();
-    page.add(&build_update_group(config.clone(), config_path));
-    page.add(&build_source_group(config));
-    page
-}
-
-/// Where a newer build comes from and what this connection counts as, under the
-/// two switches they explain.
-fn build_source_group(_config: Rc<RefCell<ShellConfig>>) -> adw::PreferencesGroup {
-    let group =
-        // The one place in the UI that names the mirror: a settings page is
-        // where somebody looks for how things work.
-        adw::PreferencesGroup::builder()
-            .title("Getting a newer build")
-            .description(FETCH_EXPLAINS)
-            .build();
+/// The Version page's "Updates" group: when Cordial looks for a build, and on
+/// which connections it fetches one unasked.
+pub(crate) fn build_update_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
+    // The one place in Settings that names the mirror and the signature check.
+    let group = adw::PreferencesGroup::builder().title("Updates").description(SETTINGS_DESCRIPTION).build();
 
     // Switches that cannot take effect say so here, from the user's actual
     // setting.
@@ -977,66 +957,13 @@ fn build_source_group(_config: Rc<RefCell<ShellConfig>>) -> adw::PreferencesGrou
         group.add(&row);
     }
 
-    group.add(&build_architecture_row());
-
-    // The address is the user's own, and may carry an `&`.
-    let source_row = adw::ActionRow::builder()
-        .title("Download source")
-        .subtitle(source_line(&Source::configured()))
-        .use_markup(false)
-        .build();
-    group.add(&source_row);
-
-    let connection_row = adw::ActionRow::builder().title("This connection").subtitle("Asking NetworkManager…").build();
-    group.add(&connection_row);
-
-    // Off the GTK thread: `metered::query` blocks on D-Bus.
-    {
-        let connection_row = connection_row.clone();
-        on_worker(metered::current, move |m| connection_row.set_subtitle(&connection_line(m)));
-    }
-
-    group
-}
-
-/// The architecture as a person calls it.
-fn architecture_name(abi: &str) -> &str {
-    match abi {
-        "arm64-v8a" => "arm64",
-        other => other,
-    }
-}
-
-/// The one line under "Roblox build". Says why there is no dropdown, because a
-/// read-only row beside an updater reads as a control that has gone missing.
-const BUILD_ARCHITECTURE_SUBTITLE: &str = "Other builds need translation, which Cordial cannot do yet.";
-
-/// The architecture whose build Cordial installs. Not a dropdown: it is fixed
-/// when the binary is compiled (ADR-043).
-fn build_architecture_row() -> adw::ActionRow {
-    let row = adw::ActionRow::builder().title("Roblox build").subtitle(BUILD_ARCHITECTURE_SUBTITLE).build();
-    let value = gtk::Label::builder()
-        .label(format!("{} (this computer)", architecture_name(cordial_update::apk::HOST_ABI)))
-        .css_classes(["dim-label"])
-        .valign(gtk::Align::Center)
-        .build();
-    row.add_suffix(&value);
-    row
-}
-
-/// The dropdown, in the order of the enum's `index`, and the switches.
-fn build_update_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
-    // Not "Updates" — the page is called that now, and a group repeating its own
-    // page's title is a heading that says nothing.
-    let group = adw::PreferencesGroup::builder().title("Automatic updates").description(SETTINGS_DESCRIPTION).build();
-
     // Order has to match Automatic::index/from_index; the labels come from the
     // enum so the wording lives in one file rather than two.
     let model =
         gtk::StringList::new(&[Automatic::Background.label(), Automatic::Ask.label(), Automatic::Manual.label()]);
     let automatic = adw::ComboRow::builder()
         .name("automatic_updates")
-        .title("Auto update")
+        .title("Roblox updates")
         .subtitle(AUTO_UPDATE_SUBTITLE)
         .model(&model)
         .selected(config.borrow().automatic_updates.index())
@@ -1056,10 +983,7 @@ fn build_update_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>
     let metered_row = adw::SwitchRow::builder()
         .name("download_on")
         .title("Download on metered connection")
-        .subtitle(
-            "A connection NetworkManager only guesses is unmetered counts as metered, which an \
-             ordinary wired desktop often is.",
-        )
+        .subtitle("Asking NetworkManager about this connection…")
         .active(config.borrow().download_on.metered)
         .build();
 
@@ -1071,15 +995,25 @@ fn build_update_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>
             persist(&config, &config_path);
         });
     }
-
     group.add(&metered_row);
+    // Off the GTK thread: `metered::query` blocks on D-Bus.
+    on_worker(metered::current, move |m| metered_row.set_subtitle(&connection_line(m)));
+
+    // Only for somebody who chose a source of their own. The address may carry
+    // an `&`.
+    if std::env::var_os(cordial_update::download::URL_ENV).is_some() {
+        let source_row = adw::ActionRow::builder()
+            .title("Download source")
+            .subtitle(source_line(&Source::configured()))
+            .use_markup(false)
+            .build();
+        group.add(&source_row);
+    }
     group
 }
 
 /// What the dropdown means, in the three sentences the modes differ by.
-const AUTO_UPDATE_SUBTITLE: &str =
-    "Ask opens the changelog when an update is waiting. Manual checks only when you press the \
-     header-bar button.";
+const AUTO_UPDATE_SUBTITLE: &str = "Ask first opens the changelog. Only when I check waits for the header-bar button.";
 
 /// Said on the settings group. One sentence, and both halves matter.
 pub const SETTINGS_DESCRIPTION: &str =
@@ -1105,8 +1039,8 @@ fn status_lines(checked: &Option<Checked>, automatic: Automatic) -> (String, Str
         return (
             "Checking…".to_string(),
             format!(
-                "Asking the DevForum what Roblox has published. Auto update is {}; this request \
-                 is one you asked for by opening this window.",
+                "Asking the DevForum what Roblox has published. Roblox updates is set to {}; this \
+                 request is one you asked for by opening this window.",
                 automatic.label()
             ),
         );
@@ -1223,16 +1157,14 @@ fn version_line(recorded: Option<String>, missing: bool) -> String {
     }
 }
 
-/// What NetworkManager said and what the switches make of it. A LAN desktop
-/// usually answers `GUESS_NO`, which counts as metered.
+/// What NetworkManager said and what the switch it sits under makes of it.
 fn connection_line(metered: Metered) -> String {
-    let verdict = if metered.is_metered() {
-        "Treated as metered, so Download on metered connection governs it. Only an explicit \
-         unmetered answer takes the other branch."
+    let then = if metered.is_metered() {
+        "Automatic downloads wait unless this is on."
     } else {
-        "Treated as unmetered, so Download on metered connection does not need to be on."
+        "Automatic downloads go ahead either way."
     };
-    format!("{}.\n{verdict}", metered.describe())
+    format!("{}. {then}", metered.describe())
 }
 
 /// What the download-source row says, asked of [`Source::configured`], which
@@ -1311,7 +1243,7 @@ mod tests {
             gtk::Window::list_toplevels()
                 .into_iter()
                 .filter_map(|w| w.downcast::<adw::Window>().ok())
-                .find(|w| w.title().as_deref() == Some("Roblox Build"))
+                .find(|w| w.title().as_deref() == Some("Roblox build"))
         };
         let parent = gtk::Window::new();
         parent.present();
@@ -1389,7 +1321,7 @@ mod tests {
         assert_eq!(banner.button_label().as_deref(), Some("Settings"));
 
         banner.emit_by_name::<()>("button-clicked", &[]);
-        assert_eq!(asked.borrow().as_deref(), Some("updates"));
+        assert_eq!(asked.borrow().as_deref(), Some("version"));
         assert!(!window.is_visible());
         parent.close();
     }
@@ -1416,14 +1348,6 @@ mod tests {
         parent.close();
     }
 
-    #[test]
-    fn the_build_row_names_architectures_the_way_a_person_would() {
-        // `arm64-v8a` is Android's spelling; the row shows what a user calls it,
-        // and the host's own value must be one of the two this build can be.
-        assert_eq!(architecture_name("arm64-v8a"), "arm64");
-        assert_eq!(architecture_name("x86_64"), "x86_64");
-        assert!(matches!(architecture_name(cordial_update::apk::HOST_ABI), "arm64" | "x86_64"));
-    }
     use cordial_update::Sha256Hash;
 
     fn release(major: u32) -> Release {
@@ -1618,7 +1542,7 @@ mod tests {
         // is already asking and says so.
         let (title, body) = status_lines(&None, Automatic::Manual);
         assert_eq!(title, "Checking…");
-        assert!(body.contains("Manual"), "{body}");
+        assert!(body.contains("Only when I check"), "{body}");
         assert!(body.contains("one you asked for"), "{body}");
     }
 
@@ -1636,11 +1560,10 @@ mod tests {
 
     #[test]
     fn the_dropdown_subtitle_distinguishes_the_three_modes() {
-        // Ask and Update in background differ by one behaviour — the dialog on
-        // launch — and a dropdown whose options are three words is where that
-        // difference goes missing.
+        // Ask first and Download automatically differ by one behaviour, the dialog
+        // on launch, and a dropdown of short options is where that goes missing.
         assert!(AUTO_UPDATE_SUBTITLE.contains("opens the changelog"), "{AUTO_UPDATE_SUBTITLE}");
-        assert!(AUTO_UPDATE_SUBTITLE.contains("Manual checks only"), "{AUTO_UPDATE_SUBTITLE}");
+        assert!(AUTO_UPDATE_SUBTITLE.contains("Only when I check"), "{AUTO_UPDATE_SUBTITLE}");
     }
 
     /// When something fails, the text says what to do next.
@@ -1791,18 +1714,14 @@ mod tests {
     }
 
     #[test]
-    fn the_ordinary_desktops_guess_is_shown_as_metered_and_explained() {
-        // The surprise this row exists for. This machine answers GUESS_NO on an
-        // ordinary LAN, which the rules treat as metered, and somebody who is
-        // only told "metered" will disagree with it.
+    fn the_ordinary_desktops_guess_is_shown_as_unmetered_and_as_a_guess() {
+        // An ordinary LAN answers GUESS_NO, which the rules treat as unmetered.
         let line = connection_line(Metered::GuessNo);
         assert!(line.contains("guess"), "{line}");
-        assert!(line.contains("Treated as metered"), "{line}");
-        assert!(line.contains("Download on metered connection"), "{line}");
+        assert!(line.contains("go ahead either way"), "{line}");
 
-        let plain = connection_line(Metered::No);
-        assert!(plain.contains("Treated as unmetered"), "{plain}");
-        assert!(plain.contains("Download on metered connection"), "{plain}");
+        let metered = connection_line(Metered::GuessYes);
+        assert!(metered.contains("wait unless this is on"), "{metered}");
     }
 
     #[test]
@@ -1877,7 +1796,7 @@ mod tests {
             ..Default::default()
         };
         // The switch off and the link metered: held, with the reason.
-        match update_settings(&config).plan(Metered::GuessNo) {
+        match update_settings(&config).plan(Metered::GuessYes) {
             Plan::CheckAndAsk { why: Some(why) } => {
                 assert!(why.contains("Download on metered connection"), "{why}");
             }
@@ -1963,7 +1882,7 @@ mod tests {
         std::env::set_var(HASH_ENV, format!("sha256:{}", "ab".repeat(32)));
         let line = source_line(&Source::configured());
         assert!(line.contains("v=1&sig=2"), "{line}");
-        let group = build_source_group(Rc::new(RefCell::new(ShellConfig::default())));
+        let group = build_update_group(Rc::new(RefCell::new(ShellConfig::default())), Rc::new(PathBuf::new()));
         assert!(crate::shows(&group, &line));
     }
 }

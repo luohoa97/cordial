@@ -357,7 +357,7 @@ pub fn build(
     // Always present, immediately left of Settings.
     let update_button = updater::header_button(&window, config.clone());
     host.header().pack_end(&update_button);
-    // Runtimes other than Android follow the same Auto update settings.
+    // Runtimes other than Android follow the same Roblox updates settings.
     crate::runtime_update::on_launch(
         window.upcast_ref(),
         config.clone(),
@@ -379,6 +379,12 @@ pub fn build(
         refresh_profiles: refresh_profile_row.clone(),
     };
 
+    // For a Settings row that changes how the launcher looks.
+    let refresh_action = gtk::gio::SimpleAction::new("refresh-launcher", None);
+    refresh_action.connect_activate({
+        let refresh = refresh_profile_row.clone();
+        move |_, _| refresh()
+    });
     let settings_action = settings_action(&window, &config, &config_path, refresh_profile_row);
     let profile_action = profile_action(profile_button);
     let fullscreen_action = fullscreen_action(&window);
@@ -411,6 +417,7 @@ pub fn build(
     actions.add_action(&home_action);
     actions.add_action(&launch_vr_action);
     actions.add_action(&settings_action);
+    actions.add_action(&refresh_action);
     actions.add_action(&profile_action);
     actions.add_action(&fullscreen_action);
     window.insert_action_group("win", Some(&actions));
@@ -557,7 +564,8 @@ fn settings_action(
     settings_action.connect_activate(move |_, page| {
         let settings = settings::build_preferences_window(&window_for_settings, config.clone(), config_path.clone());
         if let Some(name) = page.and_then(|p| p.str()).filter(|n| !n.is_empty()) {
-            settings.set_visible_page_name(name);
+            // `updates` was a page of its own until it moved onto Version.
+            settings.set_visible_page_name(if name == "updates" { "version" } else { name });
         }
         // The Version page can pin the profile the launcher row describes.
         let refresh = refresh_profile_row.clone();
@@ -921,7 +929,7 @@ fn persist_window_size(config: &Rc<RefCell<ShellConfig>>, window: &adw::Window) 
     }
 }
 
-/// `CORDIAL_SHELL_PRESENT=settings,settings=updates,update,report,about,browser-sign-in,launch,launch-vr,bar=<text>,join=<text>,maximise,fullscreen`
+/// `CORDIAL_SHELL_PRESENT=settings,settings=version,update,report,about,browser-sign-in,launch,launch-vr,bar=<text>,join=<text>,maximise,fullscreen`
 /// opens those windows at startup and sets those states: a test seam for
 /// photographing windows without synthesising input, through the same actions a
 /// click uses. `settings=<page>` takes an `AdwPreferencesPage` name; an unknown
@@ -937,7 +945,7 @@ fn open_on_start(window: &adw::Window, update_button: &gtk::Button, page: &crate
     // whatever this opens on top of it.
     glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
         for one in want.split(',').map(str::trim) {
-            // `settings` and `settings=updates` are the same action with and
+            // `settings` and `settings=version` are the same action with and
             // without a page, so they are split rather than matched separately.
             let (what, page) = one.split_once('=').unwrap_or((one, ""));
             match what {

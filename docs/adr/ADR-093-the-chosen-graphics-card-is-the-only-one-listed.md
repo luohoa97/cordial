@@ -12,7 +12,7 @@ A PC with two cards, such as many laptops, had no setting for which one Roblox u
 
 ## Decision
 
-1. **Settings → General → Graphics → Graphics card**, shown only when Vulkan lists more than one card that is not a CPU renderer. Vulkan is asked only when sysfs has a second display adapter. **Automatic** is the default and sets nothing.
+1. **Settings → Graphics → Graphics card**, shown only when Vulkan lists more than one card that is not a CPU renderer. Vulkan is asked only when sysfs has a second display adapter. **Automatic** is the default and sets nothing.
 2. **The card is stored as `vendor:device@PCI address`**, never as a position in a list, and passed as `CORDIAL_GPU`. The address tells two identical cards apart; without a match, a model present exactly once is still that card.
 3. **Vulkan: the engine's `vkEnumeratePhysicalDevices` answers with that card alone.** This is Cordial's own answer at the import boundary, so nothing in the engine is patched (ADR-001). A card that is not listed leaves the driver's answer as it was, and the log says so. The list is never emptied.
 4. **OpenGL ES has no list to filter**, so `cordial-run` sets `DRI_PRIME`, or `__NV_PRIME_RENDER_OFFLOAD` for NVIDIA's driver.

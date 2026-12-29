@@ -123,7 +123,6 @@ pub enum Update {
     PointerAcceleration(Accel),
     Throttle(Throttle),
     CloseOnLeave(bool),
-    CarryLaunchTicket(bool),
     /// Whether the client is registered with Feral GameMode's daemon.
     Gamemode(bool),
     /// Whether the client reads `/dev/input/js*` and feeds the engine pads.
@@ -153,8 +152,7 @@ pub fn parse_title_bar(word: &str) -> Option<TitleBar> {
 }
 
 /// The keys [`Update`] can carry, which are also the `shell.json` field names.
-pub const KEYS: [&str; 7] =
-    ["pointer_acceleration", "throttle", "close_on_leave", "carry_launch_ticket", "gamemode", "gamepad", "title_bar"];
+pub const KEYS: [&str; 6] = ["pointer_acceleration", "throttle", "close_on_leave", "gamemode", "gamepad", "title_bar"];
 
 impl Update {
     pub fn key(&self) -> &'static str {
@@ -162,7 +160,6 @@ impl Update {
             Update::PointerAcceleration(_) => "pointer_acceleration",
             Update::Throttle(_) => "throttle",
             Update::CloseOnLeave(_) => "close_on_leave",
-            Update::CarryLaunchTicket(_) => "carry_launch_ticket",
             Update::Gamemode(_) => "gamemode",
             Update::Gamepad(_) => "gamepad",
             Update::TitleBar(_) => "title_bar",
@@ -173,9 +170,7 @@ impl Update {
         match self {
             Update::PointerAcceleration(a) => Value::from(a.as_str()),
             Update::Throttle(t) => Value::from(t.as_str()),
-            Update::CloseOnLeave(b) | Update::CarryLaunchTicket(b) | Update::Gamemode(b) | Update::Gamepad(b) => {
-                Value::from(*b)
-            }
+            Update::CloseOnLeave(b) | Update::Gamemode(b) | Update::Gamepad(b) => Value::from(*b),
             Update::TitleBar(t) => Value::from(title_bar_word(*t)),
         }
     }
@@ -190,7 +185,6 @@ impl Update {
             }
             "throttle" => value.as_str().and_then(Throttle::parse).map(Update::Throttle).ok_or_else(bad),
             "close_on_leave" => value.as_bool().map(Update::CloseOnLeave).ok_or_else(bad),
-            "carry_launch_ticket" => value.as_bool().map(Update::CarryLaunchTicket).ok_or_else(bad),
             "gamemode" => value.as_bool().map(Update::Gamemode).ok_or_else(bad),
             "gamepad" => value.as_bool().map(Update::Gamepad).ok_or_else(bad),
             "title_bar" => value.as_str().and_then(parse_title_bar).map(Update::TitleBar).ok_or_else(bad),
@@ -255,7 +249,6 @@ mod tests {
             Update::PointerAcceleration(Accel::Unlocked),
             Update::Throttle(Throttle::Off),
             Update::CloseOnLeave(true),
-            Update::CarryLaunchTicket(false),
             Update::Gamemode(false),
             Update::Gamepad(false),
             Update::TitleBar(TitleBar::Hidden),

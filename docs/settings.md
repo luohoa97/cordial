@@ -1,36 +1,48 @@
 # Settings and profiles
 
-<!-- description: Mouse acceleration, games in the background, render scale, and one profile per Roblox account. -->
+<!-- description: Raw mouse input, games in the background, render scale, and one profile per Roblox account. -->
 <!-- icon: sliders -->
 
-The first two settings below are in **Settings → General → Performance**. All profiles
-and both runtimes share them, and they are kept in
-`$XDG_CONFIG_HOME/cordial/shell.json` (normally `~/.config/cordial/shell.json`). A
-change reaches a running Cordial (android) game at once; Cordial (rosemary) is
-given them when it starts.
+Settings has these tabs, and a VR tab where VR can run. The search button at the
+top left finds a setting by name, except rows folded inside another, such as those
+under **Marketplace**.
+
+| Tab | What is on it |
+|---|---|
+| General | Appearance, input and sound, the session, and **Advanced**: a launch wrapper, environment variables and the reported device |
+| Graphics | Frame rate, render scale, frame pacing, renderer, graphics card, overlays |
+| Roblox | The saved sign-in and stored data |
+| Version | The game runtime, the builds kept for each, and updates |
+| Plugins | Installed plugins, installing more, and developing one |
+| FastFlags | This profile's FastFlags |
+
+Raw mouse input is under **Settings → General → Input and sound**, and games in
+the background under **General → Session**. All profiles and both runtimes share
+them, and they are kept in `$XDG_CONFIG_HOME/cordial/shell.json` (normally
+`~/.config/cordial/shell.json`). A change reaches a running Cordial (android) game
+at once; Cordial (rosemary) is given them when it starts.
 
 You can edit that file by hand. A value Cordial does not know leaves that one
 setting at its default. A file that is not valid JSON is not used at all: the
 next change in Settings writes a new one and keeps yours as `shell.json.broken`.
 
-## Mouse acceleration
+## Raw mouse input
 
-**Use system mouse acceleration settings** decides whether your desktop's mouse
-acceleration also turns the camera. It does not add acceleration of its own.
+**Raw mouse input** turns the camera by how far the mouse moved, without your
+desktop's mouse acceleration and speed. It is off by default, and the camera then
+follows your desktop's mouse settings. Cordial adds no acceleration of its own.
 
-| Choice | What it does |
-|---|---|
-| Cursor and camera (default) | Your desktop's setting applies to both |
-| Only the cursor | The camera gets raw mouse movement, so its speed does not depend on your desktop's setting |
+The cursor follows your desktop's settings either way. To have no acceleration
+there, turn it off in your desktop's mouse settings.
 
 ## Games in the background
 
-**Slow the game down in the background** saves power while you do something else.
+**Slow down in the background** saves power while you do something else.
 
 | Choice | When the game slows down |
 |---|---|
-| When the window is not visible (default) | Minimised, on another workspace, or fully covered |
-| When the window is not focused | Whenever you work in another window. Saves the most |
+| When hidden (default) | Minimised, on another workspace, or fully covered |
+| When not focused | Whenever you work in another window. Saves the most |
 | Never | It keeps its full speed |
 
 On Cordial (android) a slowed game draws about one frame a second. Roblox is told
@@ -38,7 +50,7 @@ that the window lost focus with every choice, so a game can still react to that.
 
 ## Render scale
 
-**Settings → General → Graphics → Render scale** sets how sharply the game is
+**Settings → Graphics → Render scale** sets how sharply the game is
 drawn, from 50% to 200%. **100%**, the default, is your screen's own resolution.
 Lower is blurrier: 50% draws a quarter of the pixels. That is faster only when your
 graphics card is the limit, as it often is on a 4K screen. Higher is sharper and can be
@@ -54,16 +66,16 @@ across, or your screen's own width if that is more.
 
 ## Frame rate
 
-**Settings → General → Graphics → Frame rate** sets how many frames a second
+**Settings → Graphics → Frame rate** sets how many frames a second
 Roblox aims for: a usual limit, or **Custom…** for any number from 10 to 1000. Unlike the settings above it is saved per profile, as a
-[FastFlag](fastflags.md#raise-the-frame-rate). **Automatic** follows your monitor,
-up to 240. A higher limit applies at the next launch.
+[FastFlag](fastflags.md#raise-the-frame-rate). **Automatic** follows your display
+up to 240, or the limit set in Roblox's own settings. A higher limit applies at the next launch.
 It works in Cordial (android) only: Roblox's macOS client ignores the flag, so the
 row is greyed out with Cordial (rosemary).
 
 ## Graphics card
 
-**Settings → General → Graphics → Graphics card** chooses which card Roblox is
+**Settings → Graphics → Graphics card** chooses which card Roblox is
 drawn on. The row is there only on a PC with more than one, and **Automatic**, the
 default, leaves it to your system.
 
@@ -77,9 +89,9 @@ yourself wins over the setting: `CORDIAL_GPU`, `DRI_PRIME`,
 It has not been tried on a PC with two graphics cards, with NVIDIA's driver or in
 the Flatpak.
 
-## Sound delay
+## Audio latency
 
-**Settings → General → Performance → Sound delay** makes sounds arrive sooner after
+**Settings → General → Audio latency** makes sounds arrive sooner after
 what caused them.
 
 | Choice | What it does |

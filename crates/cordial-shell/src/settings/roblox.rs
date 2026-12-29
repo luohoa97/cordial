@@ -148,7 +148,7 @@ fn wire_download(
         let meter_step = meter.clone();
         crate::updater::on_worker_reporting(
             move |report: &dyn Fn(cordial_update::provider::Progress)| {
-                // `Newest`, the same as the Updates page. The mirror is the
+                // `Newest`, the same as the update window. The mirror is the
                 // only source (ADR-054): pressing this downloads the newest
                 // build and never copies Sober's.
                 cordial_update::provider::update_store(
@@ -350,7 +350,7 @@ pub(super) fn build_roblox_page(
         adw::PreferencesPage::builder().title("Roblox").name("roblox").icon_name("applications-games-symbolic").build();
 
     // The build rows (download, import from a file, import from Sober) and the
-    // list of builds live on the Version page now, inside the Cordial (android)
+    // list of builds live on the Version page now, inside the Android
     // row, so there is one place for everything about a build.
 
     // ---- stored data --------------------------------------------------------

@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use cordial_plugins::manifest;
 
-use crate::settings::{notice, persist};
+use crate::settings::{detail, notice, persist};
 use crate::shell_config::{self, ShellConfig};
 
 use super::{build_plugin_row, discover_tiers, display_name, govern, row_tag, Tier};
@@ -30,15 +30,18 @@ pub(in crate::settings) fn add_developer_group(
     installed_group: &adw::PreferencesGroup,
     master: &adw::SwitchRow,
 ) {
-    let group = adw::PreferencesGroup::builder()
+    // Collapsed: only somebody writing a plugin needs it.
+    let group = adw::PreferencesGroup::new();
+    let developing = adw::ExpanderRow::builder()
         .title("Developing a plugin")
-        .description(
-            "Load a plugin from the folder you are writing it in. It is listed under Installed, \
-             marked Development, and reloads as you edit. It is granted nothing until you \
-             grant it, like any other. Adding or removing a folder takes effect the next time \
-             you press Play.",
-        )
+        .subtitle("Load a plugin from the folder you are writing it in.")
         .build();
+    developing.add_suffix(&detail(
+        "It is listed under Installed, marked Development, and reloads as you edit. It is granted \
+         nothing until you grant it, like any other. Adding or removing a folder takes effect the \
+         next time you press Play.",
+    ));
+    group.add(&developing);
     govern(master, &group);
 
     const PROMPT: &str = "Choose the folder containing that plugin's plugin.json";
@@ -109,7 +112,7 @@ pub(in crate::settings) fn add_developer_group(
             });
         });
     }
-    group.add(&add);
+    developing.add_row(&add);
     page.add(&group);
 }
 

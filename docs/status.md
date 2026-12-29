@@ -33,7 +33,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Two accounts at once | Works | Two profiles, two instances, side by side; budget about 1.5 GB of memory each ([ADR-012](adr/ADR-012-profiles-and-instances.md)) |
 | Keyboard in an experience | Works | WASD, space, the lot |
 | Mouse: navigation, buttons, focus | Works | |
-| Mouse: turning the camera | Works | Hold right click; the cursor stays still while you turn, on sway since 0.37.2. Your desktop's mouse acceleration applies to the camera unless you [turn that off](settings.md#mouse-acceleration) |
+| Mouse: turning the camera | Works | Hold right click; the cursor stays still while you turn, on sway since 0.37.2. Your desktop's mouse acceleration applies to the camera unless you turn on [Raw mouse input](settings.md#raw-mouse-input) |
 | Scroll wheel | Works | |
 | Pointer capture in first person | Works | The cursor stays in the window |
 | Typing into text fields | Works | What you type is drawn over the field, with caret movement, on Wayland and X11. Input methods (IME) show their preedit text on Wayland |
@@ -59,7 +59,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 ## Frame rate
 
 The engine aims at 60 by itself whatever your display is, so above 60 Hz Cordial
-raises its target to your monitor's rate. **Settings → General → Graphics → Frame
+raises its target to your monitor's rate. **Settings → Graphics → Frame
 rate** picks another target, up to 1000
 ([details](fastflags.md#raise-the-frame-rate)). Why, and what was measured:
 [ADR-044](adr/ADR-044-settings-reach-a-running-game.md).
@@ -104,8 +104,8 @@ continues in the older notes they link.
   `DFIntMinSoundCompressedStreamSizeBytes`, both set to `2147483647`.
   0.37.4 should fix it on ARM (`INFERRED`); if it does, you can remove them.
 - **Some games show no thumbstick when you play with your fingers** on a computer
-  that also has a keyboard and mouse. Set **Settings → General → Report
-  touchscreen** to **Always**. The opposite, a phone layout while you use a mouse,
+  that also has a keyboard and mouse. Set **Settings → General →
+  Touchscreen** to **Always**. The opposite, a phone layout while you use a mouse,
   was changed in 0.37.0; if you still get it, set **Never** and say so in
   [#152](https://github.com/luohoa97/cordial/issues/152).
 - **Moving the game to a monitor with a different scale changes the size of
@@ -130,8 +130,8 @@ continues in the older notes they link.
   [Architectures](multiarch.md).
 - **The launcher's new layout and 3D logo** on NVIDIA, Intel or slow graphics
   cards, and the layout on touchscreens and scaled displays. If the launcher
-  misbehaves, turn off **Settings → General → Theme → 3D logo**.
-- **Report touchscreen** on a real touchscreen. It was tried with a simulated one
+  misbehaves, turn off **Settings → General → Appearance → 3D logo**.
+- The **Touchscreen** setting on a real touchscreen. It was tried with a simulated one
   ([ADR-079](adr/ADR-079-games-are-told-about-a-touchscreen-by-a-setting.md)).
 - **Full-resolution drawing on GNOME**, and third-person camera speed on a scaled
   display.

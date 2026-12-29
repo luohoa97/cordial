@@ -434,7 +434,7 @@ off. That is the third-prompt failure rule 1 exists to prevent, with a fourth
 prompt.
 
 The rule now: the question is put only (a) while the Plugins page is the one on
-screen and Use Plugins is on, (b) about built-ins that are switched on and
+screen and Use plugins is on, (b) about built-ins that are switched on and
 have something requested but not yet granted (`consent::builtin_due`), and
 (c) as a **single dialog** for however many are due. A built-in that ships off
 is asked when it is switched on, because that is when the answer starts to

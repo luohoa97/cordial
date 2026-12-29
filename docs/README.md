@@ -13,7 +13,7 @@ order a newcomer would want it.
 | [`agents/`](agents/) | The long form of [`AGENTS.md`](../AGENTS.md): driving, debugging, testing, writing |
 | [`status.md`](status.md) | What works, what is broken and what to do about it, and what is not tested |
 | [`install.md`](install.md) | Full install detail: every package format, signing and repository trust, building from source |
-| [`settings.md`](settings.md) | Mouse acceleration, games in the background, and profiles |
+| [`settings.md`](settings.md) | Raw mouse input, games in the background, and profiles |
 | [`fastflags.md`](fastflags.md) | Overriding Roblox's FastFlags, and how layering between user/plugin/base works |
 | [`controllers.md`](controllers.md) | Why controller button glyphs may show the wrong brand |
 | [`rich-presence.md`](rich-presence.md) | The bundled Discord Rich Presence plugin: what it does, and what is not wired up yet |

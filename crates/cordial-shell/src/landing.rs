@@ -1094,8 +1094,8 @@ impl Page {
     }
 
     /// The layout from Settings as [`Page::describe`] last took it up, which a small
-    /// window does not have. Not the config's own: Settings writes that while it is
-    /// still open, and a resize then had the new places with the old lists.
+    /// window does not have. Not the config's own: Settings writes that first, and a
+    /// resize in between had the new places with the old lists.
     fn chosen_layout(&self) -> LauncherLayout {
         self.parts().played.layout()
     }
@@ -2259,7 +2259,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a GTK display; run alone"]
-    fn a_layout_is_taken_up_when_settings_closes_and_not_at_a_resize_before() {
+    fn a_layout_is_taken_up_by_a_refresh_and_not_at_a_resize_before() {
         adw::init().unwrap();
         let (page, config, _window, _dir) = shown(LauncherLayout::Shelf);
         config.borrow_mut().launcher_layout = LauncherLayout::PlayerCard;

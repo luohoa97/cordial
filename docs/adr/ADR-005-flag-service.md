@@ -115,7 +115,7 @@ density (`CORDIAL_RESOLUTION`, `CORDIAL_DPI_SCALE`) are the levers that apply to
 environment.** `native/init_params.cpp` reads only `CORDIAL_DEVICE_PROFILE`, so
 `cordial-run` sets it from the flag layers when it is unset, after taking the
 profile's lock and before it starts a thread. A variable already set wins: the
-Graphics optimisation row's, and the `meta-quest` of `--guest-arm64`. Until
+Reported device row's, and the `meta-quest` of `--guest-arm64`. Until
 this was wired, a flag layer's entry did nothing.
 
 **Flag-family timing.** `FFlag`/`FInt`/`FString` are read once at startup; only the

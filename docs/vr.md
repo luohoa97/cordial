@@ -19,7 +19,7 @@ Play in VR runs Roblox's Meta Quest build on your PC and shows it in your headse
 
 ## Get Roblox off your Quest
 
-**Settings → VR → Get It from Your Quest** walks through this and checks each step before the next. Nothing on the headset is changed: Cordial only lists packages and copies the installed APK.
+**Settings → VR → Get it from your Quest** walks through this and checks each step before the next. Nothing on the headset is changed: Cordial only lists packages and copies the installed APK.
 
 <!-- steps -->
 
@@ -60,7 +60,7 @@ Cordial shows the version on the headset and compares it with the one it already
 
 </details>
 
-If you already have a Quest build of Roblox copied off your own headset, **I Have the APK File** takes it. `cordial --import-quest-apk FILE` does the same from a terminal.
+If you already have a Quest build of Roblox copied off your own headset, **I have the APK file** takes it. `cordial --import-quest-apk FILE` does the same from a terminal.
 
 ## Play
 
@@ -78,9 +78,9 @@ flatpak run --command=wivrn-server io.github.wivrn.wivrn --no-manage-active-runt
 
 **Settings → VR → Runtime** lists your system's active runtime, WiVRn's Flatpak, SteamVR and anything in `share/openxr/1/`, or **Another runtime** for a manifest file. The choice is given to the game for that launch only. Cordial never changes your system's active runtime.
 
-### Or choose Cordial (android VR) as the runtime
+### Or choose Android VR as the runtime
 
-**Settings → General → Game runtime → Cordial (android VR)** makes the ordinary Play button start the VR session, and **Settings → Version** lists the imported Quest builds under the same name, with the import steps as the last row. It is the same launch as Play in VR, so it needs the same Quest build and OpenXR runtime. Not tried on a headset yet: the row, the picker and the launch mapping have been compiled by CI and nothing more.
+**Settings → Version → Game runtime → Android VR** makes the ordinary Play button start the VR session, and **Settings → Version** lists the imported Quest builds under the same name, with the import steps as the last row. It is the same launch as Play in VR, so it needs the same Quest build and OpenXR runtime. Not tried on a headset yet: the row, the picker and the launch mapping have been compiled by CI and nothing more.
 
 ### Press Play in VR
 
@@ -101,7 +101,7 @@ The keyboard is US QWERTY only and has not been tried on a headset or in Roblox.
 Roblox stops accepting old versions after an update, and the Quest build goes stale with every one.
 
 1. Update Roblox on your Quest from the Meta Horizon Store.
-2. Open **Settings → VR → Get It from Your Quest** again. Once your computer is allowed, it goes straight to the Roblox step and copying is one click.
+2. Open **Settings → VR → Get it from your Quest** again. Once your computer is allowed, it goes straight to the Roblox step and copying is one click.
 
 If the headset still has the version Cordial already has, the page says so and asks you to update it on the headset first. The old build stays until the new one is in, so a failed copy loses nothing.
 
@@ -114,7 +114,7 @@ Cordial cannot tell you in advance that your build is too old, and no "too old" 
 
 VR in the Flatpak is meant for **WiVRn installed as a Flatpak** and needs nothing from you. Cordial's Flatpak can read WiVRn's install and reach its server, and brings its own OpenXR loader. Checked so far: it finds WiVRn, sees its server running and loads its runtime library. Nobody here has run a whole session from the Flatpak, but one user reports ([#111](https://github.com/luohoa97/cordial/issues/111)) playing Roblox in VR from it on Gentoo with a Pico 4 over WiVRn and an NVIDIA GTX 1650 on Cordial 0.27.0, with no stutter or audio trouble they noticed. They did not measure the frame rate.
 
-**Getting Roblox off your Quest.** The Flatpak has no `adb`. With the headset connected and allowed, run these in a terminal, then choose **I Have the APK File** with the file it copied:
+**Getting Roblox off your Quest.** The Flatpak has no `adb`. With the headset connected and allowed, run these in a terminal, then choose **I have the APK file** with the file it copied:
 
 ```bash
 adb shell pm path com.roblox.client

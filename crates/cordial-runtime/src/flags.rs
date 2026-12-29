@@ -301,10 +301,9 @@ pub fn performance_flags(mode: Performance, physical_cores: usize) -> Vec<(Strin
     }
 }
 
-/// The environment variable the shell (`launch.rs`) sets to choose a
-/// [`Performance`] mode. Environment rather than a file because `FInt`/`FFlag`
-/// values are read once at engine startup. Omitted for the default, which leaves a
-/// plugin room to have an opinion.
+/// The environment variable that chooses a [`Performance`] mode, set by hand: no
+/// setting offers one. Environment rather than a file because `FInt`/`FFlag`
+/// values are read once at engine startup.
 pub const PERFORMANCE_ENV: &str = "CORDIAL_PERFORMANCE";
 
 impl Performance {

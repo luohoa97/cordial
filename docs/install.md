@@ -29,7 +29,7 @@ problems reported with the other formats come from those libraries differing.
 ### Getting Roblox's Android build
 
 On first run, press **Download Roblox**; later, the same button is in
-**Settings → Version**, under Cordial (android). Cordial fetches the newest build from a
+**Settings → Version**, under Android. Cordial fetches the newest build from a
 mirror, checks that Roblox's own signing certificate signed it, and keeps its own
 copy in `~/.local/share/cordial/builds/` (in the Flatpak,
 `~/.var/app/io.github.luohoa97.Cordial/data/cordial/builds/`). Why:
@@ -44,7 +44,7 @@ copy in `~/.local/share/cordial/builds/` (in the Flatpak,
   holds a build Cordial does not. Either copies the files into Cordial's own
   store after the same signature check. Cordial does not change Sober's files
   and does not follow its updates: from then on the build changes when you
-  update it in Cordial (**Settings → Updates**), not when Sober updates.
+  update it in Cordial (**Settings → Version**), not when Sober updates.
 - **You have your own APK:** **Settings → Version → Import from a file** copies
   it into the store the same way. Keep `base.apk` and `split_config.x86_64.apk`
   in one folder: on a split build the engine is in the split, and Cordial says
@@ -122,11 +122,11 @@ The files on releases up to 0.36.2 never update and are labelled `master`. If yo
 installed one, run `flatpak uninstall --user io.github.luohoa97.Cordial//master`
 first (drop `--user` if you installed it system-wide). Your profiles are kept.
 
-**Flatpak limitation.** The updater asks NetworkManager on the system bus
-whether your connection is metered. The sandbox has no system bus, so the check
-fails closed and a Flatpak install treats every connection as metered. It will
-not download a Roblox build in the background unless you turn on *Download on
-metered connections*. Manual downloads are unaffected.
+**Metered connections.** The updater asks NetworkManager whether your connection
+is metered, which the Flatpak is allowed to do. Yes, a guess of yes, and no answer
+at all count as metered; no and a guess of no do not. On a metered connection no
+Roblox build is downloaded in the background unless you turn on *Download on
+metered connection*. Downloads you start yourself are unaffected.
 
 The [Flatpak workflow](https://github.com/luohoa97/cordial/actions/workflows/flatpak.yml)
 publishes only on a green run, so a red run on `main` means the remote is still

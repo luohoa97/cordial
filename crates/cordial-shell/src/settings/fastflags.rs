@@ -99,7 +99,7 @@ fn editor_view(path: Option<PathBuf>) -> gtk::TextView {
     let existing = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     view.buffer().set_text(shown(&existing));
     view.buffer().set_modified(false);
-    // General's Frame rate row writes this file too, so Apply on a box filled
+    // Graphics' Frame rate row writes this file too, so Apply on a box filled
     // before it did would undo the choice. Unsaved typing is kept instead.
     if let Some(path) = path {
         view.connect_map(move |view| {

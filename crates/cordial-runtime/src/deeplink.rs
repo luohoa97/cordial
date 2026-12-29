@@ -205,25 +205,11 @@ pub enum Translated {
 /// `CORDIAL_DEEPLINK_CARRY_TICKET=1`: pass the browser's sign-in ticket on.
 ///
 /// **Off unless asked for, because `gameinfo` is a live one-time credential**, and
-/// whether this engine redeems it is unverified (deep-links.md §6.2). The shell's
-/// `settings.set` can change it for the next link (ADR-044).
+/// whether this engine redeems it is unverified (deep-links.md §6.2). Read once,
+/// and there is no setting for it.
 pub fn carry_ticket() -> bool {
-    carry_ticket_cell().load(std::sync::atomic::Ordering::Relaxed)
-}
-
-fn carry_ticket_cell() -> &'static std::sync::atomic::AtomicBool {
-    static ON: std::sync::OnceLock<std::sync::atomic::AtomicBool> = std::sync::OnceLock::new();
-    ON.get_or_init(|| {
-        std::sync::atomic::AtomicBool::new(matches!(
-            std::env::var("CORDIAL_DEEPLINK_CARRY_TICKET").ok().as_deref(),
-            Some("1")
-        ))
-    })
-}
-
-/// Change whether a browser sign-in ticket is passed on, in a running client.
-pub fn set_carry_ticket(on: bool) {
-    carry_ticket_cell().store(on, std::sync::atomic::Ordering::Relaxed);
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("CORDIAL_DEEPLINK_CARRY_TICKET").as_deref() == Ok("1"))
 }
 
 /// Whether a ticket is shaped like one, and so may be formatted into a URL.

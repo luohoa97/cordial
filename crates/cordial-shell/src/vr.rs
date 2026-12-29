@@ -404,7 +404,7 @@ impl Readiness {
 pub fn crash_hint(command_line: &str) -> Option<String> {
     command_line.contains("--guest-arm64").then(|| {
         "If Roblox updated recently, this Quest build may no longer be accepted. Update Roblox on \
-         your Quest from the Meta Horizon Store, then copy it again in Settings → VR → Get It from \
+         your Quest from the Meta Horizon Store, then copy it again in Settings → VR → Get it from \
          Your Quest."
             .to_string()
     })

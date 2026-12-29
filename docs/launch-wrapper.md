@@ -3,12 +3,12 @@
 <!-- description: Start the game behind a program such as prime-run or obs-gamecapture, and set your own environment variables. -->
 <!-- icon: terminal -->
 
-**Settings → General → Launch command** has two text rows. Type, then press Enter or the apply button. Both apply at the next launch, to Cordial (android) and Cordial (rosemary) alike.
+**Settings → General → Advanced** has two text rows. Type, then press Enter or the apply button. Both apply at the next launch, to Cordial (android) and Cordial (rosemary) alike.
 
 - **Launch wrapper** is a program put in front of the game, for example `prime-run`, `gamemoderun` or `obs-gamecapture`. Arguments are allowed: `obs-gamecapture --verbose`.
 - **Environment variables** are `NAME=value` words separated by spaces, for example `__GL_SHADER_DISK_CACHE=1 DXVK_HUD=fps`.
 
-The line under the group title shows what will be started, or why it will not be.
+The line under **Advanced** shows what will be started, or why it will not be.
 
 ## What it does with your text
 
@@ -35,7 +35,7 @@ From 21 to 25 December and on 1 April, Cordial calls itself Frostbite, changes i
 
 ## GameMode needs no wrapper
 
-Feral GameMode is already requested by the client itself and is on by default, so do not add `gamemoderun`. Turn it off under **Performance → Feral GameMode**.
+Feral GameMode is already requested by the client itself and is on by default, so do not add `gamemoderun`. Turn it off under **Session → Feral GameMode**.
 
 On some CPUs, such as Intel chips with P and E cores and the Ryzen 7900X3D and 7950X3D, GameMode keeps the game on only some of the cores. The log then says `GameMode limits Roblox to ... CPU threads`. To stop that, set `pin_cores=no` under `[cpu]` in `gamemode.ini`.
 

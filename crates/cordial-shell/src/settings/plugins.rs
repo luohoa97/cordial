@@ -420,7 +420,7 @@ pub(super) struct PluginsPage {
     pub(super) master: adw::SwitchRow,
 }
 
-/// Make `group` follow "Use Plugins". A property binding rather than a handler
+/// Make `group` follow "Use plugins". A property binding rather than a handler
 /// walking a list, so rows added later are covered and no group is forgotten.
 fn govern(master: &adw::SwitchRow, group: &impl IsA<gtk::Widget>) {
     master.bind_property("active", group, "sensitive").sync_create().build();
@@ -492,7 +492,7 @@ fn builtin_group(
     system_root: &Path,
     profile_dir: Option<&PathBuf>,
 ) -> adw::PreferencesGroup {
-    let builtin_group = adw::PreferencesGroup::builder().title("Built-In").build();
+    let builtin_group = adw::PreferencesGroup::builder().title("Built-in").build();
     let consent = BuiltinConsent::new(parent, master, profile_dir);
     if system.is_empty() {
         // Said rather than left as an empty group, and said without naming the
@@ -550,7 +550,7 @@ pub(super) fn build_plugins_page(
         ))
         .build();
     let master = adw::SwitchRow::builder()
-        .title("Use Plugins")
+        .title("Use plugins")
         // GNOME's register, and the same honesty: a consequence the user can
         // weigh in one line. Not a promise that plugins are dangerous, and not
         // silence either.

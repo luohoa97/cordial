@@ -18,7 +18,7 @@ can change once it runs, and how to build on it.
 
 <!-- cards -->
 - [Join a game from the launcher](join-box.md): Search by name, paste a link or a place ID, or go back to a game you played.
-- [Settings and profiles](settings.md): Mouse acceleration, games in the background, and one profile per account.
+- [Settings and profiles](settings.md): Raw mouse input, games in the background, and one profile per account.
 - [Plugins](plugins-overview.md): Small programs that add features to Cordial, such as Discord status or FastFlag presets.
 - [Asset overrides](asset-overrides.md): Replace the app's own textures, fonts and interface images, without modifying any files.
 - [Writing a plugin](plugin-development.md): From an empty folder to a working plugin, and the full API reference.

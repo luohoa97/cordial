@@ -13,8 +13,8 @@
    mirror lists.
 2. **Auto is the host, set and forget.** There is no `shell.json` key for the
    architecture, so a fresh profile has no state that could drift from the
-   binary. Settings shows the value in a read-only "Roblox build" row, with
-   "(this computer)" beside it.
+   binary. Settings showed the value in a read-only "Roblox build" row until
+   2026-12-28. It decided nothing, and the row is gone.
 3. **A non-host build is offered only once a route to run it has been measured
    to work**: a translator on `PATH`, a second `cordial-run` of that
    architecture with its userland, and a Vulkan device that is not a CPU
