@@ -1,6 +1,6 @@
 # ADR-086: Early frames can be held for an even beat, off by default
 
-**Status:** proposed, 2026-12-24. Measured in one game.
+**Status:** accepted, 2026-12-28. Measured in three games.
 **Related:** [#334](https://github.com/luohoa97/cordial/issues/334), [ADR-044](ADR-044-settings-reach-a-running-game.md) (present mode, the other frame pacing control)
 
 ## Decision
@@ -36,12 +36,31 @@ hold off and on every 20 seconds in one session, with somebody playing. Medians 
 | Frames over 25 ms in 19 s | 19 (1 to 25) | 7 (0 to 11) |
 | Mean delay added | 0 | 2.6 ms |
 
+**In two more games** (2026-12-28), signed in, a hidden KWin at 60 Hz, 1184x624, the
+same switching build, a script moving the mouse (and flying Phantom Forces' free
+camera). Medians of the 20-second stretches, with the range where it matters:
+
+| | Voxel Wars lobby, off (8) | 4 ms (9) | Phantom Forces, off (5) | 4 ms (6) |
+|---|---|---|---|---|
+| Change | 2.20 ms (1.59 to 2.94) | 0.22 ms (0.17 to 0.32) | 0.89 ms (0.60 to 1.37) | 0.21 ms (0.12 to 0.31) |
+| Frame rate | 60.0 fps | 60.0 fps | 60.0 fps | 60.0 fps |
+| 99th percentile frame time | 21.2 ms | 18.2 ms | 19.4 ms | 18.0 ms |
+| Frames over 25 ms | 2.5 (0 to 5) | 1 (0 to 30) | 1 (0 to 2) | 2 (0 to 3) |
+| Mean delay added | 0 | 2.5 ms | 0 | 2.3 ms |
+
+The 30 are one stretch at 57.5 fps, the others had at most 1; why is not known.
+Stretches during a build on the same PC are left out.
+
+So the first three conditions of #334 hold: the change drops, the frame rate does
+not, and there are no more late frames. Whether anybody can see it is still open,
+which is why it stays an environment variable.
+
 **Replay** of three recorded Phantom Forces runs, a calculation in which the engine
 cannot react to being held: change 1.17 to 0.17 ms, 99th percentile 19.9 to 17.9 ms,
 mean delay 2.2 ms, longest 4.0 ms. Freezes stay: frames over 25 ms went from 8.1 to
 7.3 a minute.
 
-- One game and one session. The frames over 25 ms vary too much to rely on.
+- One session a game. The frames over 25 ms vary too much to rely on.
 - **Not measured:** a variable refresh rate screen, a limit above 60 fps, and
   whether anybody can see it.
 - The beat has to be measured again all the time. The first version kept its

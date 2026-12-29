@@ -53,7 +53,7 @@ from outside. The code from before never appeared there.
   last. `call()` sends one message and waits, which keeps that true on a connection
   one thread uses at a time. Do not share one between threads without a lock.
 - The login asks to send file descriptors, for the Secret portal
-  ([ADR-096](ADR-096-a-flatpak-keeps-sign-ins-in-an-encrypted-file.md)). One sent to
+  ([ADR-099](ADR-099-a-flatpak-keeps-sign-ins-in-an-encrypted-file.md)). One sent to
   Cordial is dropped. That login was run behind 0.1.9 and 0.1.4 only.
 - zbus does not know its own name on a connection it did not log in, so
   `Connection::unique_name` is `None`. `at()` returns the name beside the connection.

@@ -269,7 +269,7 @@ fn a_secret_too_short_to_be_one_is_refused() {
     assert!(Key::new(vec![1; 15]).is_err());
 }
 
-/// The real portal. Only for a scratch keyring in a sandbox of its own, as ADR-096
+/// The real portal. Only for a scratch keyring in a sandbox of its own, as ADR-099
 /// describes: it stores and deletes items.
 #[test]
 #[ignore = "needs /.flatpak-info, a scratch keyring and a Secret portal"]

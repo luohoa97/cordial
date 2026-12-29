@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 180">
+  <rect width="600" height="180" rx="12" fill="#2b2d42"/>
+  <circle cx="80" cy="90" r="45" fill="#8d99ae"/>
+  <text x="150" y="85" font-family="sans-serif" font-size="{{size}}" fill="#edf2f4">{{words}}</text>
+  <text x="150" y="135" font-family="sans-serif" font-size="20" fill="#ef233c" opacity="{{note_on}}">{{note}}</text>
+</svg>

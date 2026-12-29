@@ -4,30 +4,65 @@ use std::os::unix::fs::PermissionsExt;
 
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Draw every visible window before a test that opened one returns. GTK
-/// rasterises icons on unjoined worker threads, and exiting under one segfaults
-/// after "ok" (#205). Not `gtk::test_widget_wait_for_draw`, which never returns
-/// for a window that closes meanwhile (#542).
+/// Draw every visible window and hide it, before a test that opened one returns.
+/// GTK rasterises icons on unjoined worker threads, and exiting under one
+/// segfaults after "ok" (#205). Hidden, because Weston sends no frames to a
+/// covered window and "Set up Roblox" can open under its larger parent: waiting
+/// for it there, as `gtk::test_widget_wait_for_draw` does, never ended (#542).
 pub(super) fn draw_windows() {
     let context = glib::MainContext::default();
     // Or the last wait below could sleep past its limit.
     let wake = glib::timeout_add_local(Duration::from_millis(100), || glib::ControlFlow::Continue);
-    for window in gtk::Window::list_toplevels() {
-        let drawn = Rc::new(Cell::new(false));
-        window.add_tick_callback({
-            let drawn = drawn.clone();
-            move |_, _| {
-                drawn.set(true);
-                glib::ControlFlow::Break
+    let limit = std::time::Instant::now() + Duration::from_secs(20);
+    let mut waiting: Vec<_> = gtk::Window::list_toplevels()
+        .into_iter()
+        .map(|window| {
+            let drawn = Rc::new(Cell::new(false));
+            window.add_tick_callback({
+                let drawn = drawn.clone();
+                move |_, _| {
+                    drawn.set(true);
+                    glib::ControlFlow::Break
+                }
+            });
+            (window, drawn)
+        })
+        .collect();
+    loop {
+        waiting.retain(|(window, drawn)| {
+            if drawn.get() {
+                window.set_visible(false);
             }
+            window.is_visible()
         });
-        let limit = std::time::Instant::now() + Duration::from_secs(20);
-        while window.is_visible() && !drawn.get() {
-            assert!(std::time::Instant::now() < limit, "{window:?} was not drawn in 20 s");
-            context.iteration(true);
+        if waiting.is_empty() {
+            break;
         }
+        assert!(std::time::Instant::now() < limit, "not drawn in 20 s: {waiting:?}");
+        context.iteration(true);
     }
     wake.remove();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run alone"]
+fn a_window_under_another_is_drawn_too() {
+    // Given a moving window that another one covers, so that its next frame never comes.
+    adw::init().unwrap();
+    let wait = |ms| glib::MainContext::default().block_on(glib::timeout_future(Duration::from_millis(ms)));
+    let covered = gtk::Window::new();
+    covered.add_tick_callback(|window, _| {
+        window.queue_draw();
+        glib::ControlFlow::Continue
+    });
+    covered.present();
+    wait(500);
+    let cover = gtk::Window::new();
+    cover.fullscreen();
+    cover.present();
+    wait(500);
+    // When the windows are drawn, then that ends.
+    draw_windows();
 }
 
 #[test]
@@ -272,21 +307,24 @@ fn manual_launch_entry_invalidates_lookup_without_consuming_join() {
     let config = Rc::new(RefCell::new(ShellConfig::default()));
     config.borrow_mut().profile = "last-used".into();
     config.borrow_mut().roblox.apk = Some(root.path().join("missing.apk"));
-    let shell = build(&app, config, Rc::new(root.path().join("shell.json")), false);
-    let requested = "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x";
-    let task = shell.queue_with_lookup(requested.into(), |_| Some("browser-account".into())).unwrap();
+    for action in ["win.launch", "win.launch-vr"] {
+        config.borrow_mut().profile = "last-used".into();
+        let shell = build(&app, config.clone(), Rc::new(root.path().join("shell.json")), false);
+        let requested = "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x";
+        let task = shell.queue_with_lookup(requested.into(), |_| Some("browser-account".into())).unwrap();
 
-    // When manual launch is requested and fails before spawning a child.
-    WidgetExt::activate_action(&shell.window, "win.launch", None).unwrap();
-    let limit = Duration::from_secs(20);
-    let done = glib::MainContext::default().block_on(glib::future_with_timeout(limit, task));
-    done.expect("the lookup did not end").unwrap();
+        // When manual launch is requested and fails before spawning a child.
+        WidgetExt::activate_action(&shell.window, action, None).unwrap();
+        let limit = Duration::from_secs(20);
+        let done = glib::MainContext::default().block_on(glib::future_with_timeout(limit, task));
+        done.expect("the lookup did not end").unwrap();
 
-    // Then its late lookup cannot select or launch, while retry data remains.
-    assert_eq!(shell.config.borrow().profile, "last-used");
-    assert_eq!(shell.join.peek().as_deref(), Some("roblox-player:1+launchmode:play+placelauncherurl:x"));
-    draw_windows();
-    shell.window.close();
+        // Then its late lookup cannot select or launch, while retry data remains.
+        assert_eq!(shell.config.borrow().profile, "last-used");
+        assert_eq!(shell.join.peek().as_deref(), Some("roblox-player:1+launchmode:play+placelauncherurl:x"));
+        draw_windows();
+        shell.window.close();
+    }
     std::env::remove_var("CORDIAL_PROFILE_ROOT");
 }
 

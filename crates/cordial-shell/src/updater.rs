@@ -510,9 +510,9 @@ fn present_with(
     }
     ui.paint(&ui.last.borrow());
     ui.connect(&window);
-    // Opening the window is a check in every mode, so Manual's button does what
-    // its icon says.
-    if ui.last.borrow().is_none() {
+    // Manual checks only when asked, and opening the window is asking: an
+    // earlier answer is not a new one. The other modes checked at startup.
+    if ui.last.borrow().is_none() || automatic == Automatic::Manual {
         ui.check();
     }
 
@@ -1391,6 +1391,28 @@ mod tests {
         banner.emit_by_name::<()>("button-clicked", &[]);
         assert_eq!(asked.borrow().as_deref(), Some("updates"));
         assert!(!window.is_visible());
+        parent.close();
+    }
+
+    /// Manual mode has no background check, so each opening asks again.
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn reopening_the_window_in_manual_mode_checks_again() {
+        adw::init().unwrap();
+        let parent = gtk::Window::new();
+        parent.present();
+        let config = ShellConfig { automatic_updates: Automatic::Manual, ..Default::default() };
+        let config = Rc::new(RefCell::new(config));
+        let last = Rc::new(RefCell::new(Some(checked(Some("2.700.0.1"), Some(700)))));
+
+        present(&parent, config, last, gtk::Button::new(), Rc::default());
+
+        let window = OPEN.with(|open| open.borrow().as_ref().and_then(glib::WeakRef::upgrade)).unwrap();
+        let action = crate::find(window.upcast_ref::<gtk::Widget>(), &|w| w.has_css_class("pill")).unwrap();
+        let action = action.downcast::<gtk::Button>().unwrap();
+        assert_eq!(action.label().as_deref(), Some(CHECKING));
+        assert!(!action.is_sensitive());
+        window.close();
         parent.close();
     }
 

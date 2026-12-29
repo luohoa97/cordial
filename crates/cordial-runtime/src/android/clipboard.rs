@@ -159,11 +159,14 @@ static PENDING: Mutex<Option<Extracted>> = Mutex::new(None);
 /// and returns: no GDK, no blocking, and no call back into the engine from
 /// inside its own publish.
 extern "C" fn on_payload(json: *const c_char) {
-    if json.is_null() {
-        return;
-    }
     // SAFETY: the C side passes a NUL-terminated string that outlives the call.
-    let json = unsafe { CStr::from_ptr(json) };
+    if let Some(json) = unsafe { crate::ffi_util::borrow_request(json) } {
+        publish(json);
+    }
+}
+
+/// Hold the text of a `setClipboardText` payload for [`pump_pending`].
+fn publish(json: &CStr) {
     let Ok(json) = json.to_str() else {
         tracing::warn!(target: "clipboard", "the engine published something that is not UTF-8; ignored");
         return;

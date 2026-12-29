@@ -259,7 +259,7 @@ const STORES: [(Choice, &str); 3] =
 
 /// Where a sign-in goes under `requested`, the word `CORDIAL_SECRET_STORE` or
 /// the saved choice gives, when the keyring answers `keyring`. `encrypted` is whether
-/// a profile's is in an encrypted file already (ADR-096).
+/// a profile's is in an encrypted file already (ADR-099).
 fn where_sign_in_is_kept(requested: &str, keyring: Result<(), String>, encrypted: bool) -> String {
     match (requested, keyring) {
         ("auto" | "keyring", Ok(())) if encrypted => {

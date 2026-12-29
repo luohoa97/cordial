@@ -1,13 +1,13 @@
 //! The keymap, keyboard focus and the `wl_keyboard` listener.
 
 use gtk4::prelude::GtkWindowExt;
-use std::ffi::{c_char, c_int, c_void, CStr};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use super::libs::{
-    close, mmap, munmap, Xkb, XKB_CONTEXT_NO_FLAGS, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_STATE_MODS_EFFECTIVE,
-};
+use super::libs::{Xkb, XKB_CONTEXT_NO_FLAGS, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_STATE_MODS_EFFECTIVE};
 use super::lock_state::LOCK;
 use super::protocol::{KeyboardListener, WlArray, WL_SEAT_GET_KEYBOARD};
 use super::{current, WaylandWindow};
@@ -30,82 +30,65 @@ unsafe impl Sync for XkbState {}
 
 // ----------------------------------------------------------------- keyboard
 
-const MAP_FAILED: *mut c_void = -1isize as *mut c_void;
+/// The compositor's keymap, up to its NUL. Read rather than mapped, so that a
+/// compositor that truncates the file later cannot fault us.
+fn keymap_text(fd: OwnedFd, size: u32) -> Option<CString> {
+    let mut text = vec![0u8; size as usize];
+    // The offset is the compositor's as much as ours, so do not depend on it.
+    std::fs::File::from(fd).read_exact_at(&mut text, 0).ok()?;
+    text.truncate(text.iter().position(|&b| b == 0)?);
+    CString::new(text).ok()
+}
+
+impl XkbState {
+    fn from_keymap(text: &CStr) -> Option<XkbState> {
+        let xkb = Xkb::load().map_err(|e| super::trace(format_args!("wayland: {e}"))).ok()?;
+        // SAFETY: xkbcommon's own calls, on objects it has just made and which are
+        // each checked for null, with a NUL-terminated text it copies from. What
+        // was made is released again on the way out of a failure.
+        unsafe {
+            let context = (xkb.context_new)(XKB_CONTEXT_NO_FLAGS);
+            if context.is_null() {
+                super::trace(format_args!("wayland: xkb_context_new failed"));
+                return None;
+            }
+            let keymap = (xkb.keymap_new_from_string)(context, text.as_ptr(), XKB_KEYMAP_FORMAT_TEXT_V1, 0);
+            if keymap.is_null() {
+                super::trace(format_args!("wayland: xkb_keymap_new_from_string failed"));
+                (xkb.context_unref)(context);
+                return None;
+            }
+            let state = (xkb.state_new)(keymap);
+            if state.is_null() {
+                (xkb.keymap_unref)(keymap);
+                (xkb.context_unref)(context);
+                return None;
+            }
+            let mod_index = |name: &CStr| (xkb.keymap_mod_get_index)(keymap, name.as_ptr());
+            Some(XkbState {
+                shift_idx: mod_index(c"Shift"),
+                ctrl_idx: mod_index(c"Control"),
+                alt_idx: mod_index(c"Mod1"),
+                caps_idx: mod_index(c"Lock"),
+                xkb,
+                context,
+                keymap,
+                state,
+            })
+        }
+    }
+}
 
 unsafe extern "C" fn keyboard_keymap(_data: *mut c_void, _kb: *mut c_void, format: u32, fd: c_int, size: u32) {
-    let Some(w) = current() else {
-        // SAFETY: the fd is Cordial's own now, per the protocol's fd-passing
-        // contract, regardless of whether there is anywhere to put the
-        // keymap it describes.
-        unsafe { close(fd) };
-        return;
-    };
+    // SAFETY: the protocol hands the descriptor over, so it is ours to close,
+    // whether or not there is anywhere to put the keymap it describes.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let Some(w) = current() else { return };
     if format != XKB_KEYMAP_FORMAT_TEXT_V1 {
-        unsafe { close(fd) };
         return;
     }
-    // SAFETY: `fd` was just received via `wl_keyboard.keymap`'s documented fd
-    // argument, still open and exclusively Cordial's; `size` is the
-    // compositor's own claim about its length, mapped read-only/private per
-    // the protocol's stated contract for this event.
-    let map = unsafe {
-        mmap(std::ptr::null_mut(), size as usize, 1 /* PROT_READ */, 2 /* MAP_PRIVATE */, fd, 0)
-    };
-    if map == MAP_FAILED {
-        unsafe { close(fd) };
-        return;
-    }
-
-    let xkb = match Xkb::load() {
-        Ok(x) => x,
-        Err(e) => {
-            super::trace(format_args!("wayland: {e}"));
-            unsafe {
-                munmap(map, size as usize);
-                close(fd);
-            }
-            return;
-        }
-    };
-    // SAFETY: `map` points at `size` bytes of the compositor-supplied keymap
-    // text, which `wl_keyboard.keymap` documents as NUL-terminated.
-    let context = unsafe { (xkb.context_new)(XKB_CONTEXT_NO_FLAGS) };
-    let keymap = if context.is_null() {
-        std::ptr::null_mut()
-    } else {
-        unsafe { (xkb.keymap_new_from_string)(context, map as *const c_char, XKB_KEYMAP_FORMAT_TEXT_V1, 0) }
-    };
-    unsafe {
-        munmap(map, size as usize);
-        close(fd);
-    }
-    if keymap.is_null() {
-        super::trace(format_args!("wayland: xkb_keymap_new_from_string failed"));
-        if !context.is_null() {
-            unsafe { (xkb.context_unref)(context) };
-        }
-        return;
-    }
-    let state = unsafe { (xkb.state_new)(keymap) };
-    if state.is_null() {
-        unsafe {
-            (xkb.keymap_unref)(keymap);
-            (xkb.context_unref)(context);
-        }
-        return;
-    }
-
-    let mod_index = |name: &CStr| unsafe { (xkb.keymap_mod_get_index)(keymap, name.as_ptr()) };
-    let new = XkbState {
-        shift_idx: mod_index(c"Shift"),
-        ctrl_idx: mod_index(c"Control"),
-        alt_idx: mod_index(c"Mod1"),
-        caps_idx: mod_index(c"Lock"),
-        xkb,
-        context,
-        keymap,
-        state,
-    };
+    let Some(text) = keymap_text(fd, size) else { return };
+    let Some(new) = XkbState::from_keymap(&text) else { return };
 
     let mut slot = w.xkb.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(old) = slot.take() {
@@ -577,5 +560,25 @@ impl WaylandWindow {
                 super::input::deliver_surface_redraw(handle);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn a_keymap_is_read_from_its_start_and_ends_at_its_nul() {
+        let path = std::env::temp_dir().join(format!("cordial-keymap-{}", std::process::id()));
+        let mut file = std::fs::File::options().read(true).write(true).create_new(true).open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        // Written through the same offset, as a compositor may.
+        file.write_all(b"xkb_keymap {}\0junk").unwrap();
+        let fd = || OwnedFd::from(file.try_clone().unwrap());
+        assert_eq!(keymap_text(fd(), 18).as_deref(), Some(c"xkb_keymap {}"));
+        assert_eq!(keymap_text(fd(), 13), None, "no NUL");
+        assert_eq!(keymap_text(fd(), 19), None, "longer than the file");
+        assert_eq!(keymap_text(fd(), 0), None);
     }
 }

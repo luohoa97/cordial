@@ -1,4 +1,4 @@
-# ADR-096: A Flatpak keeps sign-ins in an encrypted file
+# ADR-099: A Flatpak keeps sign-ins in an encrypted file
 
 **Status:** accepted for the first of two releases
 **Date:** 2026-12-28

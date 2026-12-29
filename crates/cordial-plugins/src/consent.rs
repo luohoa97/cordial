@@ -47,6 +47,11 @@ pub struct Effect {
 }
 
 impl Prompt {
+    /// [`outbound`] for everything this prompt covers.
+    pub fn outbound(&self) -> Option<String> {
+        outbound(self.effects.iter().map(|e| e.capability))
+    }
+
     /// The heading. Says what the plugin will be *able* to do, not what it
     /// wants — "wants" invites the reader to grant it out of politeness.
     pub fn heading(&self) -> String {
@@ -67,6 +72,22 @@ impl Prompt {
             "You can change any of these permissions from the Plugins page at any time."
         }
     }
+}
+
+/// The ways out that `capabilities` add up to, as one sentence, or `None` when there are none.
+///
+/// A settings page can ask for anything, so what matters is whether the answer can leave
+/// ([ADR-096](../../../docs/adr/ADR-096-plugin-pages.md)).
+pub fn outbound(capabilities: impl IntoIterator<Item = Capability>) -> Option<String> {
+    let mut ways: Vec<&str> = Vec::new();
+    for way in capabilities.into_iter().filter_map(Capability::outbound) {
+        if !ways.contains(&way) {
+            ways.push(way);
+        }
+    }
+    let last = ways.pop()?;
+    let list = if ways.is_empty() { last.to_string() } else { format!("{} and {last}", ways.join(", ")) };
+    Some(format!("It could send what you enter in its settings out through {list}."))
 }
 
 /// Whether installing `plugin` should ask, and what. Gated on what the manifest holds, never on
@@ -192,6 +213,21 @@ mod tests {
         assert_eq!(prompt.effects.len(), 1);
         // Nothing to start, so the footer must not promise it starts off.
         assert!(!prompt.footer().contains("starts switched off"));
+    }
+
+    #[test]
+    fn the_ways_out_are_named_once_each_and_only_when_there_are_any() {
+        assert_eq!(outbound([Capability::SettingsRead, Capability::Log, Capability::NotifySend]), None);
+        let one = outbound([Capability::PresenceSet, Capability::SettingsRead]).unwrap();
+        assert!(one.ends_with("out through your Discord status."), "{one}");
+        let all = outbound(Capability::all().iter().copied()).unwrap();
+        assert!(
+            all.ends_with(
+                "Roblox's own settings, your Discord status, web pages it opens in your browser and messages to \
+                 other plugins."
+            ),
+            "{all}"
+        );
     }
 
     #[test]

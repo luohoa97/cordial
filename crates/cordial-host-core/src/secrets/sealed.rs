@@ -1,6 +1,6 @@
 //! The encrypted file that a Flatpak keeps a profile's sign-in in, and moving there
 //! what the keyring holds.
-//! [ADR-096](../../../../docs/adr/ADR-096-a-flatpak-keeps-sign-ins-in-an-encrypted-file.md)
+//! [ADR-099](../../../../docs/adr/ADR-099-a-flatpak-keeps-sign-ins-in-an-encrypted-file.md)
 //!
 //! A backend under [`Ask`], so everything above it treats this as the keyring. The
 //! key comes from the Secret portal, which keeps it in the keyring.

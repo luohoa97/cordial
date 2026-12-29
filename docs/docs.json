@@ -28,6 +28,7 @@
           "asset-overrides",
           "shaders",
           "mangohud",
+          "frame-generation",
           "launch-wrapper",
           "title-bar",
           "join-box",
@@ -224,7 +225,8 @@
           "adr/ADR-092-the-vr-keyboard-is-a-layer-cordial-draws",
           "adr/ADR-093-the-chosen-graphics-card-is-the-only-one-listed",
           "adr/ADR-094-ci-starts-roblox-signed-out",
-          "adr/ADR-096-a-flatpak-keeps-sign-ins-in-an-encrypted-file"
+          "adr/ADR-096-plugin-pages",
+          "adr/ADR-099-a-flatpak-keeps-sign-ins-in-an-encrypted-file"
         ]
       }
     ]

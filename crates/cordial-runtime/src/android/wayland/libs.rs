@@ -83,13 +83,6 @@ pub(super) struct Xkb {
 unsafe impl Send for Xkb {}
 unsafe impl Sync for Xkb {}
 
-extern "C" {
-    pub(super) fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    pub(super) fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) -> *mut c_void;
-    pub(super) fn munmap(addr: *mut c_void, len: usize) -> c_int;
-    pub(super) fn close(fd: c_int) -> c_int;
-}
-
 impl WlClient {
     pub(super) fn load() -> Result<Self, String> {
         // SAFETY: the host's own libwayland-client, and each name below is one of its

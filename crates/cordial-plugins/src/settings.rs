@@ -143,7 +143,7 @@ pub fn init_push(
         },
         _ => None,
     };
-    // The validated answers to the manifest's preferences (ADR-020), from the same profile as the
+    // The validated answers to the manifest's preferences (ADR-096), from the same profile as the
     // settings store so the two cannot be handed different ones. `null` and `{}` mean what they do
     // above; a plugin declaring no preferences gets `{}`.
     let preferences = match (granted.contains(&Capability::SettingsRead), store) {

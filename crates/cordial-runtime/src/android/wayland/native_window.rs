@@ -1,9 +1,8 @@
 //! The `ANativeWindow_*` and EGL entry points the engine is given.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_int, c_void};
 use std::sync::atomic::Ordering;
 
-use super::libs::dlsym;
 use super::{current, WaylandWindow, WINDOW};
 
 // ------------------------------------------------------------- ANativeWindow_*
@@ -64,16 +63,12 @@ extern "C" fn egl_create_window_surface(
     attribs: *mut c_void,
 ) -> *mut c_void {
     crate::android::glcount::CREATE_WINDOW_SURFACE.fetch_add(1, Ordering::Relaxed);
-    let name = c"eglCreateWindowSurface";
-    // SAFETY: RTLD_DEFAULT; libEGL is in the global scope by the time the
-    // engine reaches this call.
-    let f = unsafe { dlsym(std::ptr::null_mut(), name.as_ptr()) };
-    if f.is_null() {
-        return std::ptr::null_mut();
-    }
     type Fn_ = extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
-    // SAFETY: resolved from the host for exactly this name.
-    let f: Fn_ = unsafe { std::mem::transmute(f) };
+    // SAFETY: EGL's signature for this name. libEGL is in the global scope by the
+    // time the engine reaches this call.
+    let Some(f) = (unsafe { crate::bionic::host_fn::<Fn_>(c"eglCreateWindowSurface") }) else {
+        return std::ptr::null_mut();
+    };
     let Some(win) = current().and_then(|w| w.egl_window()) else {
         super::trace(format_args!(
             "wayland: eglCreateWindowSurface asked for a wl_egl_window that could not be created"
@@ -92,16 +87,10 @@ const EGL_PLATFORM_WAYLAND_KHR: u32 = 0x31D8;
 /// `wl_surface`.
 extern "C" fn egl_get_display(native_display: *mut c_void) -> *mut c_void {
     let plain_get_display = || {
-        let name = c"eglGetDisplay";
-        // SAFETY: RTLD_DEFAULT; libEGL is in the global scope by this point.
-        let f = unsafe { dlsym(std::ptr::null_mut(), name.as_ptr()) };
-        if f.is_null() {
-            return std::ptr::null_mut();
-        }
         type Fn_ = extern "C" fn(*mut c_void) -> *mut c_void;
-        // SAFETY: resolved from the host for exactly this name.
-        let f: Fn_ = unsafe { std::mem::transmute(f) };
-        f(native_display)
+        // SAFETY: EGL's signature for this name.
+        let f = unsafe { crate::bionic::host_fn::<Fn_>(c"eglGetDisplay") };
+        f.map_or(std::ptr::null_mut(), |f| f(native_display))
     };
 
     let Some(w) = current() else {
@@ -111,14 +100,9 @@ extern "C" fn egl_get_display(native_display: *mut c_void) -> *mut c_void {
     };
 
     for name in [c"eglGetPlatformDisplay", c"eglGetPlatformDisplayEXT"] {
-        // SAFETY: as above.
-        let f = unsafe { dlsym(std::ptr::null_mut(), name.as_ptr()) };
-        if f.is_null() {
-            continue;
-        }
         type Fn_ = extern "C" fn(u32, *mut c_void, *const c_void) -> *mut c_void;
-        // SAFETY: resolved from the host for exactly this name.
-        let f: Fn_ = unsafe { std::mem::transmute(f) };
+        // SAFETY: EGL's signature, which the EXT name shares.
+        let Some(f) = (unsafe { crate::bionic::host_fn::<Fn_>(name) }) else { continue };
         let d = f(EGL_PLATFORM_WAYLAND_KHR, w.wl_display(), std::ptr::null());
         if !d.is_null() {
             return d;
@@ -136,19 +120,10 @@ extern "C" fn egl_get_display(native_display: *mut c_void) -> *mut c_void {
 /// dispatching, and the window stays blank for ever. The engine paces itself
 /// through `RenderJob`.
 extern "C" fn egl_swap_interval(dpy: *mut c_void, _interval: c_int) -> u32 {
-    extern "C" {
-        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    }
-    let name = std::ffi::CString::new("eglSwapInterval").unwrap_or_default();
-    // SAFETY: RTLD_DEFAULT; libEGL is in the global scope by the time the
-    // engine reaches this call.
-    let f = unsafe { dlsym(std::ptr::null_mut(), name.as_ptr()) };
-    if f.is_null() {
-        return 0;
-    }
     type Fn_ = extern "C" fn(*mut c_void, c_int) -> u32;
-    // SAFETY: resolved from the host for exactly this name.
-    let f: Fn_ = unsafe { std::mem::transmute(f) };
+    // SAFETY: EGL's signature for this name. libEGL is in the global scope by the
+    // time the engine reaches this call.
+    let Some(f) = (unsafe { crate::bionic::host_fn::<Fn_>(c"eglSwapInterval") }) else { return 0 };
     f(dpy, 0)
 }
 
