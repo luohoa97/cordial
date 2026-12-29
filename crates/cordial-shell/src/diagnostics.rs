@@ -16,9 +16,18 @@
 
 use std::path::Path;
 
+/// Whether this runs from a build tree. `/target/` or `/target-` anywhere, since
+/// `CARGO_TARGET_DIR` and custom profiles move the tree.
+pub fn from_checkout() -> bool {
+    std::env::current_exe().is_ok_and(|exe| {
+        let shown = exe.display().to_string();
+        shown.contains("/target/") || shown.contains("/target-")
+    })
+}
+
 /// How this copy was installed, detected at run time because a constant baked
 /// in at build time would be wrong for a checkout.
-fn install_method() -> String {
+pub fn install_method() -> String {
     // Flatpak first, and by the file rather than by `FLATPAK_ID`: the variable
     // is set for anything the sandbox spawns, the file is the sandbox itself.
     if Path::new("/.flatpak-info").exists() {
@@ -35,9 +44,7 @@ fn install_method() -> String {
         return "unknown".into();
     };
     let shown = exe.display().to_string();
-    // A checkout. `/target/` or `/target-` anywhere, since `CARGO_TARGET_DIR`
-    // and custom profiles move the tree.
-    if shown.contains("/target/") || shown.contains("/target-") {
+    if from_checkout() {
         return "cargo (built from a checkout)".into();
     }
     // The flake's package, or a nixpkgs one. No package manager below owns a

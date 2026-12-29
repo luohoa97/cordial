@@ -274,6 +274,13 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
         rosemary_cannot: None,
     },
+    Setting {
+        key: "usage_count",
+        applies: Applies::Shell,
+        why: "read by the shell when it starts",
+        env: None,
+        rosemary_cannot: None,
+    },
 ];
 
 #[cfg(test)]

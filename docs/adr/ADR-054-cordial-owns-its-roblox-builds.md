@@ -158,7 +158,8 @@ after its import and the release note says so.
 
 **Offline.** Launching never touches the network. Latest and pins resolve from
 disk. The update checks and the Version page's list are the only network
-callers, as today. A pin whose entry is missing is refused with the existing
+callers, as today, with the daily usage count since
+[ADR-100](ADR-100-a-daily-usage-count.md). A pin whose entry is missing is refused with the existing
 message, and the Version page offers its download.
 
 **A pin Roblox no longer accepts.** Roblox enforces a minimum client

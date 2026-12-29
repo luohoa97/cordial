@@ -93,6 +93,9 @@ a few users ([what to know](docs/nvidia.md)).
 **Something wrong?** Run `cordial --doctor`, or open **Report a Problem** in the
 main menu. Both [check your system](docs/doctor.md) and say what to fix.
 
+**Privacy.** Cordial sends [one anonymous message a day](docs/usage-count.md) to count its users.
+You can turn it off at the bottom of **Settings → General**.
+
 ## How it works
 
 Cordial (android) loads Roblox's unmodified Android library with a port of

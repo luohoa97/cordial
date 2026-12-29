@@ -493,6 +493,9 @@ pub struct ShellConfig {
     /// again.
     #[serde(default)]
     pub multi_instance_warning_seen: bool,
+    /// Whether the daily usage count is sent (ADR-100). No `#[serde(default)]`
+    /// here, for the reason at `gamepad`.
+    pub usage_count: bool,
 }
 
 fn default_fullscreen_accel() -> String {
@@ -535,6 +538,7 @@ impl Default for ShellConfig {
             logo_3d: true,
             launcher_layout: LauncherLayout::default(),
             multi_instance_warning_seen: false,
+            usage_count: true,
         }
     }
 }
@@ -726,6 +730,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         logo_3d: false,
         launcher_layout: LauncherLayout::PlayerCard,
         multi_instance_warning_seen: true,
+        usage_count: false,
     }
 }
 
