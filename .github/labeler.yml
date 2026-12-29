@@ -56,6 +56,22 @@ area:input:
           - 'crates/cordial-linker-sys/src/game_activity/gamepad.rs'
           - 'tools/pointer-lock-e2e.py'
           - 'tools/touch-compositor/**'
+          - 'crates/cordial-runtime/src/android/input/text.rs'
+          - 'crates/cordial-runtime/src/android/wayland/text_input.rs'
+          - 'crates/cordial-runtime/src/android/wayland/textbox.rs'
+          - 'crates/cordial-runtime/src/android/text_geometry.rs'
+          - 'crates/cordial-runtime/src/android/x11_text.rs'
+          - 'crates/cordial-runtime/src/android/editor_font.rs'
+          - 'crates/cordial-window/src/editor.rs'
+          - 'crates/cordial-window/src/x11_editor.rs'
+          - 'crates/cordial-linker-sys/src/game_activity/text.rs'
+          - 'tools/text-*'
+
+area:launcher:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'crates/cordial-shell/src/**'
+          - 'tools/sleigh/**'
 
 area:plugins:
   - changed-files:
@@ -68,6 +84,18 @@ area:plugins:
           - 'crates/cordial-shell/src/settings/plugins.rs'
           - 'crates/cordial-shell/src/settings/plugins/**'
 
+area:rosemary:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'crates/cordial-rosemary/**'
+          - 'crates/cordial-shell/src/rosemary_login.rs'
+          - 'crates/cordial-update/src/rosemary.rs'
+          - 'crates/cordial-update/src/rosemary/**'
+          - 'crates/cordial-update/src/mac/**'
+          - 'packaging/runtimes/rosemary/**'
+          - 'docs/cordial-rosemary.md'
+          - 'docs/analysis/rosemary-*'
+
 area:startup:
   - changed-files:
       - any-glob-to-any-file:
@@ -76,20 +104,6 @@ area:startup:
           - 'crates/cordial-host-core/src/startup_watch.rs'
           - 'tools/startup-*'
 
-area:text-input:
-  - changed-files:
-      - any-glob-to-any-file:
-          - 'crates/cordial-runtime/src/android/input/text.rs'
-          - 'crates/cordial-runtime/src/android/wayland/text_input.rs'
-          - 'crates/cordial-runtime/src/android/wayland/textbox.rs'
-          - 'crates/cordial-runtime/src/android/text_geometry.rs'
-          - 'crates/cordial-runtime/src/android/x11_text.rs'
-          - 'crates/cordial-runtime/src/android/editor_font.rs'
-          - 'crates/cordial-window/src/editor.rs'
-          - 'crates/cordial-window/src/x11_editor.rs'
-          - 'crates/cordial-linker-sys/src/game_activity/text.rs'
-          - 'tools/text-*'
-
 area:updater:
   - changed-files:
       - any-glob-to-any-file:
@@ -97,6 +111,20 @@ area:updater:
           - 'crates/cordial-shell/src/updater.rs'
           - 'crates/cordial-shell/src/runtime_update.rs'
           - 'crates/cordial-shell/src/runtime_versions.rs'
+
+area:vr:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'crates/cordial-runtime/src/guest_xr*'
+          - 'crates/cordial-runtime/src/guest_ovr.rs'
+          - 'crates/cordial-runtime/src/android/xr_mirror.rs'
+          - 'crates/cordial-runtime/tests/launcher_vr.rs'
+          - 'crates/cordial-shell/src/vr*.rs'
+          - 'crates/cordial-shell/src/quest_*.rs'
+          - 'third_party/openxr/**'
+          - 'tools/vr/**'
+          - 'docs/vr.md'
+          - 'docs/vr/**'
 
 area:webview:
   - changed-files:
