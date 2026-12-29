@@ -119,7 +119,7 @@ fn escape_closes_the_setup_crash_and_update_windows() {
     let parent = gtk::Window::new();
     let config = || Rc::new(RefCell::new(crate::shell_config::ShellConfig::default()));
     let status: std::process::ExitStatus = std::os::unix::process::ExitStatusExt::from_raw(11);
-    for title in ["Set up Roblox", "Roblox stopped", "Roblox Build"] {
+    for title in ["Set up Roblox", "Roblox stopped", "Roblox build"] {
         match title {
             "Set up Roblox" => crate::instructions::present(&parent, || false),
             "Roblox stopped" => crate::crash::present(&parent, &status, "cordial-run", "", None),

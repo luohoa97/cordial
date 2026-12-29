@@ -39,7 +39,7 @@ struct ConsentState {
 /// The one owner of built-in plugins' first-appearance consent questions: rows
 /// each asking stacked a dialog per built-in, answered by reflex (ADR-021).
 /// Rows register here and one dialog asks for whatever is due, only while the
-/// Plugins page is on screen, Use Plugins is on and the built-in is switched on
+/// Plugins page is on screen, Use plugins is on and the built-in is switched on
 /// ([`consent::builtin_due`]). Grants are written only on Allow, through the
 /// rows' switches (ADR-003).
 #[derive(Clone)]

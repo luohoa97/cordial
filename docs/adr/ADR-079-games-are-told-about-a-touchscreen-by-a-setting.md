@@ -5,11 +5,11 @@
 
 ## Decision
 
-**Settings > General > Report touchscreen** has three positions.
+**Settings > General > Touchscreen** is a list of three choices.
 It decides `PlatformParams.isTouchDevice` and nothing else: taps reach the game
 whichever is chosen.
 
-| Position | Roblox is told there is a touchscreen |
+| Choice | Roblox is told there is a touchscreen |
 |---|---|
 | Never | no |
 | Automatic (default) | when there is one, and the seat does not also have both a keyboard and a pointer |

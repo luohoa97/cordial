@@ -5,7 +5,7 @@
 
 Cordial can hand the client's frame to [vkBasalt](https://github.com/DadSchoorse/vkBasalt) for a sharpen pass (CAS) and an anti-alias pass (SMAA) before it reaches the screen. It is off by default because it changes what is drawn.
 
-Turn it on at **Settings → General → Performance → Shaders (vkBasalt)**. It applies at the next launch. The switch is only offered once vkBasalt is installed.
+Turn it on at **Settings → Graphics → Shaders (vkBasalt)**. It applies at the next launch. The switch is only offered once vkBasalt is installed.
 
 ## Install vkBasalt
 

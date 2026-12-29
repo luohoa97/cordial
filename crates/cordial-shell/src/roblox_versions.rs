@@ -86,12 +86,10 @@ enum Offer {
 }
 
 struct View {
-    /// Weak, because `build_version_page` hands this page a strong reference to
-    /// the view. The other way round as well would be a cycle nothing breaks.
-    page: glib::WeakRef<adw::PreferencesPage>,
     config: Rc<RefCell<ShellConfig>>,
     config_path: PathBuf,
-    groups: RefCell<Vec<adw::PreferencesGroup>>,
+    /// The line under the runtimes about what is kept.
+    note: adw::PreferencesGroup,
     /// The Android runtime's row on the Runtimes group, and everything
     /// currently inside it, so a repopulate can take it out and put it back.
     android: adw::ExpanderRow,
@@ -112,10 +110,14 @@ struct View {
     busy: RefCell<Option<(String, Arc<Cancel>)>>,
 }
 
+/// The Version page, with the builds between `first` and `last`, which belong to
+/// `settings::version`.
 pub fn build_version_page(
     parent: &gtk::Window,
     config: Rc<RefCell<ShellConfig>>,
     config_path: PathBuf,
+    first: Option<&adw::PreferencesGroup>,
+    last: &adw::PreferencesGroup,
 ) -> adw::PreferencesPage {
     // The acquire rows redraw this page when an import lands, but exist before
     // it does, so they reach it through a cell filled in below.
@@ -147,13 +149,25 @@ pub fn build_version_page(
     let meter_row = MeterRow::new();
     let (meter, meter_row) = (meter_row.meter.clone(), meter_row.row.clone());
 
-    let android = adw::ExpanderRow::builder().title("Cordial (android)").build();
+    let android = adw::ExpanderRow::builder().title("Android").build();
     let runtimes = adw::PreferencesGroup::builder()
         .title("Runtimes")
         .description("Press a runtime to see its builds. Each keeps its own.")
         .build();
     runtimes.add(&android);
+    // What is kept and why, under the list once there is something in it.
+    let note = adw::PreferencesGroup::builder()
+        .description(
+            "Android keeps the newest build, the one before it, any build a profile is pinned to and any a client is running. Removing one does not touch Sober's files.",
+        )
+        .visible(false)
+        .build();
+    if let Some(first) = first {
+        page.add(first);
+    }
     page.add(&runtimes);
+    page.add(&note);
+    page.add(last);
 
     let view = Rc::new(View {
         acquire,
@@ -169,10 +183,9 @@ pub fn build_version_page(
             });
             row.upcast()
         },
-        page: page.downgrade(),
         config,
         config_path,
-        groups: RefCell::new(Vec::new()),
+        note,
         android,
         android_rows: RefCell::new(Vec::new()),
         offer: RefCell::new(Offer::NotAsked),
@@ -255,10 +268,6 @@ fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
 /// this page whenever a launch or an update keys a build, and a list assembled
 /// once is wrong by the next one.
 fn populate(view: &Rc<View>) {
-    let Some(page) = view.page.upgrade() else { return };
-    for group in view.groups.borrow_mut().drain(..) {
-        page.remove(&group);
-    }
     for row in view.android_rows.borrow_mut().drain(..) {
         view.android.remove(&row);
     }
@@ -278,10 +287,9 @@ fn populate(view: &Rc<View>) {
     // Nothing to choose between, so only the ways to get a build are listed. A
     // pin keeps the list: Latest is then the way back from it.
     let nothing_kept = entries.is_empty() && pinned.is_none();
-    view.android.set_subtitle(&if nothing_kept {
-        "Roblox is not downloaded yet".to_string()
-    } else {
-        format!("Build used by the {profile_name} profile")
+    view.android.set_subtitle(&match pinned.as_ref().or(current.as_ref()) {
+        Some(version) => format!("Roblox {version}, used by the {profile_name} profile"),
+        None => "Roblox is not downloaded yet".to_string(),
     });
     let list = Rows(view);
     if !nothing_kept {
@@ -379,14 +387,7 @@ fn populate(view: &Rc<View>) {
     }
     list.add(&status);
 
-    if !entries.is_empty() {
-        let note = adw::PreferencesGroup::builder()
-            .description(
-                "Cordial (android) keeps the newest build, the one before it, any build a profile is pinned to and any a client is running. Removing one does not touch Sober's files.",
-            )
-            .build();
-        add_group(view, note);
-    }
+    view.note.set_visible(!entries.is_empty());
 
     list.add(&view.meter_row);
     // The last row, the same on every runtime's list: it opens the mirror's
@@ -456,13 +457,6 @@ impl Rows<'_> {
         self.0.android.add_row(widget);
         self.0.android_rows.borrow_mut().push(widget.clone().upcast());
     }
-}
-
-fn add_group(view: &Rc<View>, group: adw::PreferencesGroup) {
-    if let Some(page) = view.page.upgrade() {
-        page.add(&group);
-    }
-    view.groups.borrow_mut().push(group);
 }
 
 fn failed_listing_row(why: &str) -> adw::ActionRow {

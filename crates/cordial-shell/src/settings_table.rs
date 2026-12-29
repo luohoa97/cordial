@@ -47,14 +47,14 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "logo_3d",
         applies: Applies::Shell,
-        why: "the launcher's page looks at it again when Settings closes",
+        why: "the row has the launcher's page look at it again",
         env: None,
         rosemary_cannot: None,
     },
     Setting {
         key: "launcher_layout",
         applies: Applies::Shell,
-        why: "the launcher's page looks at it again when Settings closes",
+        why: "the row has the launcher's page look at it again",
         env: None,
         rosemary_cannot: None,
     },
@@ -63,7 +63,7 @@ pub const SETTINGS: &[Setting] = &[
         applies: Applies::Live,
         why: "the header bar is revealed, hidden or restyled on the game window in place; the window keeps its size, so the canvas takes the difference",
         env: Some("CORDIAL_TITLE_BAR"),
-        rosemary_cannot: Some("Cordial (rosemary) draws its own window."),
+        rosemary_cannot: Some("Rosemary draws its own window."),
     },
     Setting {
         key: "roblox",
@@ -112,14 +112,14 @@ pub const SETTINGS: &[Setting] = &[
         applies: Applies::NextLaunch,
         why: "Roblox sizes its own sound buffer from the block it is given when it opens its stream",
         env: Some("CORDIAL_AUDIO_LATENCY"),
-        rosemary_cannot: Some("Cordial (rosemary) plays sound its own way."),
+        rosemary_cannot: Some("Rosemary plays sound its own way."),
     },
     Setting {
         key: "render_scale",
         applies: Applies::NextLaunch,
         why: "Roblox reads its interface density once, while it starts, and the two have to move together",
         env: Some("CORDIAL_RENDER_SCALE"),
-        rosemary_cannot: Some("Cordial (rosemary) draws at its own size."),
+        rosemary_cannot: Some("Rosemary draws at its own size."),
     },
     Setting {
         key: "automatic_updates",
@@ -140,13 +140,13 @@ pub const SETTINGS: &[Setting] = &[
         applies: Applies::NextLaunch,
         why: "the backend is settled before the engine's first dlopen of libvulkan",
         env: Some("CORDIAL_GRAPHICS"),
-        rosemary_cannot: Some("Cordial (rosemary) translates Metal itself, so there is no backend to choose."),
+        rosemary_cannot: Some("Rosemary translates Metal itself, so there is no backend to choose."),
     },
     Setting {
         key: "graphics_optimization_mode",
         applies: Applies::NextLaunch,
-        why: "device profile and core count are read during engine initialisation",
-        // Two variables, and neither for a VR launch.
+        why: "the device profile is read during engine initialisation",
+        // Not for a VR launch, so written out in `launch.rs`.
         env: None,
         rosemary_cannot: Some("Tunes the Android phone build."),
     },
@@ -184,13 +184,6 @@ pub const SETTINGS: &[Setting] = &[
         why: "the folder list is an environment variable of the client, and the hot-swap reconciler is built never to see unpacked plugins (ADR-038); edits inside a listed folder already reload",
         env: Some("CORDIAL_UNPACKED_PLUGINS"),
         rosemary_cannot: None,
-    },
-    Setting {
-        key: "carry_launch_ticket",
-        applies: Applies::Live,
-        why: "consulted each time a link is translated",
-        env: Some("CORDIAL_DEEPLINK_CARRY_TICKET"),
-        rosemary_cannot: Some("Rosemary takes the plain link."),
     },
     Setting {
         key: "mangohud",

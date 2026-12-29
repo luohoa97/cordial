@@ -62,7 +62,7 @@ No warning is not proof that a flag works. Nothing is checked before Roblox has 
 
 Hundreds of engine flags carry a version number at the end of the name, and an override without the number is ignored without a warning. On Roblox 2.749.0.1427, `FFlagGraphicsVulkanExtendedDynamicState: false` changed nothing and `FFlagGraphicsVulkanExtendedDynamicState2: false` did. So look the name up in `~/.cache/cordial/enginesettings.json`, the copy of Roblox's settings that Cordial keeps (in a Flatpak, under `~/.var/app/io.github.luohoa97.Cordial/cache/cordial/`, `INFERRED`). If it lists the name with a number, use that one, even when the name without it is listed too, as both are in this example.
 
-To choose a graphics backend, use **Settings → General → Graphics**, not a flag. Cordial decides that before the engine starts.
+To choose a graphics backend, use **Settings → Graphics → Renderer**, not a flag. Cordial decides that before the engine starts.
 
 ## Switch a flag off and keep it
 
@@ -111,7 +111,7 @@ Flags come from several sources and each owns its own file. From lowest preceden
 |---|---|---|
 | Roblox's settings | The client-settings document from Roblox | The base everything else is merged into. |
 | Cordial's default | Built in | Only `FFlagUserLaunchedWithBloxstrap`, see the table below. |
-| Graphics optimisation | **Settings → General → Graphics** | The "more cores" and "fewer cores" choices set thread-count flags. The others set none. |
+| Performance mode | `CORDIAL_PERFORMANCE`, set by hand | `throughput` and `latency` set thread-count flags. Unset, it sets none. |
 | Plugins | `<plugin>/flags.json`, alphabetical | A plugin switched off contributes nothing. |
 | Display refresh | Built in | Sets `DFIntTaskSchedulerTargetFps` to your monitor's rate when it is above 60 Hz. A plugin or your flags beat it. |
 | Your flags | `<profile>/flags.json` | Always wins. |
@@ -135,15 +135,15 @@ Besides Roblox's own flags, these names mean something to Cordial. The `Cordial`
 | `FFlagUserLaunchedWithBloxstrap` | `True` (default) | Tells games the launcher speaks BloxstrapRPC, which Discord presence needs. Set `"False"` to retract the claim; games can then tell they are not under a launcher that implements it. It is not an engine flag. That a game then answers yes is `INFERRED`. |
 | `DFIntTaskSchedulerTargetFps` | whole number | The engine's own frame target. Cordial sets it to your monitor's rate above 60 Hz; your value here beats that. The **Frame rate** row sets it. |
 | `CordialPresentMode` | `off`, `auto`, `mailbox`, `immediate`, `uncapped`, `fifo`, `fifo-relaxed` | Vulkan present mode. The **Frame pacing** row sets it. A mode the driver does not offer leaves the engine's own choice. |
-| `CordialGraphicsBackend` | `automatic`, `vulkan`, `gles` | Which graphics backend to offer the engine. The **Graphics** row beats a plugin's request. |
-| `CordialDeviceProfile` | `roblox-app` (default), `pc-windows-11`, `android-tablet`, `meta-quest` | Which device Cordial says it is. Takes effect at the next launch. `CORDIAL_DEVICE_PROFILE`, which some Graphics optimisation modes set, wins over it, and a VR launch stays `meta-quest` whatever a flag layer says. |
+| `CordialGraphicsBackend` | `automatic`, `vulkan`, `gles` | Which graphics backend to offer the engine. The **Renderer** row beats a plugin's request. |
+| `CordialDeviceProfile` | `roblox-app` (default), `pc-windows-11`, `android-tablet`, `meta-quest` | Which device Cordial says it is. Takes effect at the next launch. `CORDIAL_DEVICE_PROFILE`, which the **Reported device** row sets for a choice other than Roblox app, wins over it, and a VR launch stays `meta-quest` whatever a flag layer says. |
 
-Graphics optimisation sets these flags, sized to your physical core count:
+`CORDIAL_PERFORMANCE` sets these flags, sized to your physical core count:
 
 <details>
-<summary>What the more-cores and fewer-cores choices set</summary>
+<summary>What throughput and latency set</summary>
 
-"Roblox app - more cores" (`CORDIAL_PERFORMANCE=throughput`):
+`CORDIAL_PERFORMANCE=throughput`:
 
 | Flag | Value |
 |---|---|
@@ -155,15 +155,15 @@ Graphics optimisation sets these flags, sized to your physical core count:
 | `FFlagMovePrerenderV2` | `True` |
 | `DFIntSimMidPhaseContactPipelineBatchSize` | `128` |
 
-"Roblox app - fewer cores" (`CORDIAL_PERFORMANCE=latency`) sets only `DFIntSimMidPhaseContactPipelineBatchSize` to `128` and `FIntTaskSchedulerThreadMin` to `0`.
+`CORDIAL_PERFORMANCE=latency` sets only `DFIntSimMidPhaseContactPipelineBatchSize` to `128` and `FIntTaskSchedulerThreadMin` to `0`.
 
-None of these is measured on this project's hardware, which is why Balanced, which sets nothing, is the default.
+None of these is measured on this project's hardware, which is why no Settings row offers them.
 
 </details>
 
 ## Raise the frame rate
 
-**Settings → General → Graphics → Frame rate** sets how many frames a second Roblox aims for. Pick one of the usual limits, or **Custom…** to enter any number from 10 to 1000. **Automatic**, the default, follows your monitor's rate above 60 Hz, unless a plugin such as FPS Flex sets a cap. A running game picks a change up within a few seconds, except to a limit above 240, which applies at the next launch. Going back to **Automatic** on a 60 Hz display takes up to two minutes, until Roblox next refreshes its own settings.
+**Settings → Graphics → Frame rate** sets how many frames a second Roblox aims for. Pick one of the usual limits, or **Custom…** to enter any number from 10 to 1000. **Automatic**, the default, follows your monitor's rate above 60 Hz, unless Roblox's own setting saved a limit or a plugin such as FPS Flex sets a cap. A running game picks a change up within a few seconds, except to a limit above 240, which applies at the next launch. Going back to **Automatic** on a 60 Hz display takes up to two minutes, until Roblox next refreshes its own settings.
 
 If your monitor runs a variable refresh rate (FreeSync, G-Sync), pick the entry marked **for VRR** (`INFERRED` to help: not measured on such a screen). It sits just under the rate of the screen the Settings window is on, 171 on 180 Hz, so frames stay inside the screen's variable range. Automatic asks for the full rate, because Cordial cannot tell whether VRR is on. The entry saves a number, so pick it again after changing monitor. KDE can turn VRR on only for fullscreen windows, depending on its display setting.
 
@@ -173,7 +173,7 @@ Roblox ignores anything above 240 in that flag, so for a higher limit, up to 100
 
 Cordial also turns on **Maximum Frame Rate** in Roblox's in-game settings, which Roblox hides on Android (`INFERRED`: not yet seen in a game). To use it, leave Cordial's **Frame rate** on **Automatic**: a number there, or from a plugin, wins over Roblox's own setting at launch. To hide it, set `FFlagGameBasicSettingsFramerateCap5` to `False` in the FastFlags editor.
 
-Drawing being pinned to your display's refresh is a separate lever: **Settings → General → Graphics → Frame pacing**. Mailbox is the default, and the FPS Flex plugin pulls the same one, so use one or the other. Frame pacing on FIFO caps you at your panel's rate whatever the target says, and applies at the next launch.
+Drawing being pinned to your display's refresh is a separate lever: **Settings → Graphics → Frame pacing**. On **Automatic**, the default, Cordial uses mailbox and the FPS Flex plugin may choose otherwise; any other choice beats the plugin. Frame pacing on FIFO caps you at your panel's rate whatever the target says, and applies at the next launch.
 
 > [!WARNING]
 > On a 60 Hz display, do not set a target above 60. On a 60 Hz output a cap of 90 presented about 31 frames a second and 240 about 36, against 57 to 60 with nothing set. That is one headless environment, and on a fast monitor the opposite holds: on a 240 Hz output with an NVIDIA GPU, `DFIntTaskSchedulerTargetFps=240` presented 216-232 frames a second against a flat 59.9 with the engine's own target (measured 2026-10-03).
@@ -211,7 +211,7 @@ Look a channel up in [`docs/analysis/flog-channel-shapes.tsv`](https://github.co
 On Wayland there is nothing to set: Cordial renders at your display's scale, fractional ones included, and Roblox's interface stays the same size.
 
 > [!NOTE]
-> A HiDPI display means more pixels to draw: four times as many at 200% (about three times for the 3D world), about 1.6 times at 125%. If games run slower than you would like, lower **Settings → General → Graphics → Render scale** ([Render scale](settings.md#render-scale)). It helps when your graphics card is the limit.
+> A HiDPI display means more pixels to draw: four times as many at 200% (about three times for the 3D world), about 1.6 times at 125%. If games run slower than you would like, lower **Settings → Graphics → Render scale** ([Render scale](settings.md#render-scale)). It helps when your graphics card is the limit.
 
 `CORDIAL_RENDER_SCALE` does the same for Cordial started from a terminal. `75%` is a share of your screen's scale, like the setting. A bare number is pixels per logical pixel whatever the screen, so `1` on a 200% screen is half its resolution. The setting beats it, except at 100%.
 

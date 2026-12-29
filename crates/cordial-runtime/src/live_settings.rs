@@ -30,10 +30,6 @@ pub fn apply(update: &Update) -> Option<String> {
             crate::game_log::set_close_on_leave(*b);
             None
         }
-        Update::CarryLaunchTicket(b) => {
-            crate::deeplink::set_carry_ticket(*b);
-            None
-        }
         // A request to gamemoded, made on the spot. The note is whatever the
         // daemon said that was not "yes", or that it has not answered yet.
         Update::Gamemode(on) => crate::gamemode::set_enabled(*on),
@@ -59,9 +55,7 @@ fn value_word(update: &Update) -> String {
     match update {
         Update::PointerAcceleration(a) => a.as_str().to_string(),
         Update::Throttle(t) => t.as_str().to_string(),
-        Update::CloseOnLeave(b) | Update::CarryLaunchTicket(b) | Update::Gamemode(b) | Update::Gamepad(b) => {
-            b.to_string()
-        }
+        Update::CloseOnLeave(b) | Update::Gamemode(b) | Update::Gamepad(b) => b.to_string(),
         Update::TitleBar(t) => cordial_protocol::settings::title_bar_word(*t).to_string(),
     }
 }
@@ -89,7 +83,6 @@ pub fn current() -> BTreeMap<String, Value> {
         ),
     );
     m.insert("close_on_leave".into(), Value::from(crate::game_log::current_close_on_leave()));
-    m.insert("carry_launch_ticket".into(), Value::from(crate::deeplink::carry_ticket()));
     m.insert("gamemode".into(), Value::from(crate::gamemode::current()));
     m.insert("gamepad".into(), Value::from(crate::android::gamepad::current_enabled()));
     m.insert(

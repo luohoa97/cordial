@@ -50,7 +50,7 @@ fn rosemary(chosen: bool) -> Vec<Check> {
         None => check(
             missing,
             "Rosemary: no Rosemary is downloaded, on PATH, or named by CORDIAL_ROSEMARY",
-            "Press Play with Cordial (rosemary) chosen and Cordial downloads it (ADR-068), or point CORDIAL_ROSEMARY at the executable.",
+            "Press Play with Rosemary chosen and Cordial downloads it (ADR-068), or point CORDIAL_ROSEMARY at the executable.",
         ),
     });
     let root = store::macos_root();
@@ -59,7 +59,7 @@ fn rosemary(chosen: bool) -> Vec<Check> {
         None => check(
             missing,
             "Rosemary: no macOS Roblox build has been downloaded",
-            "Open Settings, then Versions, and download the macOS build.",
+            "Open Settings, then Version, and download the macOS build.",
         ),
     });
     out
@@ -103,7 +103,7 @@ fn roblox(offline: bool) -> Vec<Check> {
     }
     match newest_online(Duration::from_secs(5)) {
         Some(newest) if cordial_update::version::is_newer(&newest, &installed) => {
-            out.push(check(Level::Info, format!("Roblox {newest} is available"), "Settings, Updates installs it."))
+            out.push(check(Level::Info, format!("Roblox {newest} is available"), "Settings, Version installs it."))
         }
         Some(_) => out.push(check(Level::Ok, "Roblox is the newest build on offer", "")),
         None => out.push(check(

@@ -25,8 +25,8 @@ const RATES: [&str; 11] = ["30", "60", "90", "120", "144", "165", "180", "240", 
 /// The most the client sets, the highest limit seen working (ADR-095).
 const MOST: &str = "1000";
 
-/// Short, or the row squeezes the chosen value into "Autom...".
-const SUBTITLE: &str = "Automatic matches your display.";
+/// Automatic follows the display, unless Roblox's own setting saved a limit (ADR-095).
+const SUBTITLE: &str = "Automatic follows your display, or the limit set in Roblox.";
 
 /// The rate the user's file asks for, `None` when it leaves it to Cordial.
 fn read(path: &Path) -> Result<Option<String>, String> {
@@ -120,7 +120,8 @@ pub(super) fn build_row(profile_dir: Option<PathBuf>, greyed: impl Fn() -> bool 
         "The most frames a second Roblox draws. A running game follows a change within seconds. A limit above 240 applies at the \
          next launch.\n\nAbove your display's refresh rate you see no extra frames; the mouse may feel slightly quicker, for more heat and power.\n\nWith variable refresh rate (FreeSync, G-Sync) turned on, pick the \
          entry marked \"for VRR\", just under your screen's rate. It is listed for screens above 60 Hz.\n\nOn Automatic, \
-         a plugin such as FPS Flex can set a cap instead. Saved for this profile as the FastFlag DFIntTaskSchedulerTargetFps.",
+         a limit set in Roblox's own settings is used instead of your display's rate, and a plugin such as FPS Flex \
+         can set a cap. Saved for this profile as the FastFlag DFIntTaskSchedulerTargetFps.",
     ));
 
     let rates = Rc::new(RefCell::new(Vec::new()));

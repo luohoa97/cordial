@@ -3,7 +3,7 @@
 <!-- description: Choose a default, compact or hidden title bar for the game window. -->
 <!-- icon: window-maximize -->
 
-**Settings → General → Game window → Title bar** offers **Default**, **Compact** and **Hidden**. The choice applies to a game that is already running. Default is the default.
+**Settings → General → Appearance → Title bar** offers **Default**, **Compact** and **Hidden**. The choice applies to a game that is already running. Default is the default.
 
 | Choice | What you get |
 |---|---|

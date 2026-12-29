@@ -52,8 +52,9 @@ browser join. It does not collect passwords or replace an existing profile's
 authentication.
 
 It also changes the earlier default of dropping browser credentials unless
-`carry_launch_ticket` was enabled. That preference continues to govern forwarding
-the ticket to the engine on the manual path. Automatic matching instead sends
+`carry_launch_ticket` was enabled. `CORDIAL_DEEPLINK_CARRY_TICKET=1`, which has no
+setting since 2026-12-28, governs forwarding the ticket to the engine on the manual
+path. Automatic matching instead sends
 the ticket to Roblox's authentication endpoint and discards the resulting
 session. This distinction is deliberate, but it is still credential use: file
 storage is not evidence that a user previously opted into it. The accepted

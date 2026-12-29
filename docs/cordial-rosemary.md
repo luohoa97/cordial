@@ -5,7 +5,7 @@
 
 Cordial (rosemary) runs Roblox's macOS client on Rosemary, a program that loads
 macOS programs on Linux. It is the second backend next to Cordial (android),
-and it is off unless you choose it under **Settings → General → Game runtime**;
+and it is off unless you choose it under **Settings → Version → Game runtime**;
 the choice applies the next time you press Play. It runs on x86-64 only: on an
 ARM machine the choice is greyed out and says so. It is early: Settings greys out each
 setting Cordial (rosemary) cannot use yet and says why. Shaders, plugins and
@@ -96,16 +96,17 @@ the window is in the background), not in Cordial.
 
 ## Updates
 
-Cordial's own copy of Rosemary, and the macOS Roblox build, follow the same **Auto
-update** and **Download on metered connection** settings as Android Roblox builds.
+Cordial's own copy of Rosemary, and the macOS Roblox build, follow the same
+**Roblox updates** and **Download on metered connection** settings as Android
+Roblox builds.
 At launch Cordial asks whether a newer one of either exists:
 
-- **Manual**: it asks nothing. The Check button on the Rosemary section of the
+- **Only when I check**: it asks nothing. The Check button on the Rosemary section of the
   Version page still works.
-- **Ask**: a dialog offers the update. Nothing is installed until you press Update.
-- **Update in background**: it installs the update, with the same checks as the
+- **Ask first**: a dialog offers the update. Nothing is installed until you press Update.
+- **Download automatically**: it installs the update, with the same checks as the
   first download, unless the connection is metered and the switch is off. Then it
-  waits like Ask, without the dialog.
+  waits like Ask first, without the dialog.
 
 A pending update shows on the Version page under Rosemary, next to the installed
 version, with an Update button. The previous version is kept. With no network, or
@@ -116,7 +117,7 @@ Set `CORDIAL_ROSEMARY_UPDATE=0` to turn the check off. A Rosemary named by
 
 The macOS build is only checked while Cordial (rosemary) is the runtime you play
 with and no build is pinned. A new one is about 160 MB, and the next Play uses it.
-With **Manual**, use **Download a build…** on the Version page.
+With **Only when I check**, use **Download a build…** on the Version page.
 
 Roblox's own updater is switched off, because it made Roblox close a few seconds
 after every Play once it had downloaded an update. Why:

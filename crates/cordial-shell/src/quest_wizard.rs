@@ -543,7 +543,7 @@ fn push_done(w: &Rc<Wizard>, version: &str) {
     group.add(&row(&format!("Roblox {version} is ready for Play in VR"), "You can unplug the headset."));
     group.add(&row(
         "When Roblox updates on your Quest",
-        "Come back to Settings, VR, Get It from Your Quest. Once this computer is allowed, updating \
+        "Come back to Settings, VR, Get it from your Quest. Once this computer is allowed, updating \
          is one click.",
     ));
     page.add(&group);

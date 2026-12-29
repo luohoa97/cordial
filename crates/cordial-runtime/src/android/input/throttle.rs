@@ -8,7 +8,7 @@ use super::mouse::{pass_mouse_move_delta, pointer_seen_at, send_mouse_move, sinc
 use super::touch::TOUCHSCREEN_REPORTED;
 
 /// When Cordial stops sending [`idle_keepalive`], from `CORDIAL_THROTTLE`, which
-/// the shell's "Slow the game down in the background" row sets (why `Visible` is
+/// the shell's "Slow down in the background" row sets (why `Visible` is
 /// the default: `cordial_shell::shell_config::ThrottleWhen`). The shell can
 /// change it while the client runs (ADR-044), so read it every tick. Anything
 /// unrecognised, or unset, is `Visible`.

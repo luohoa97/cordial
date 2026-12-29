@@ -61,7 +61,7 @@ pub fn set_plugins_allowed(profile_dir: &Path, on: bool) -> std::io::Result<()> 
 
 /// Whether `id` runs in this profile. Absent means yes; see the module docs.
 ///
-/// The master switch is checked here, so no caller can forget it: "Use Plugins" off with processes
+/// The master switch is checked here, so no caller can forget it: "Use plugins" off with processes
 /// still running would be a stub returning success.
 pub fn is_enabled(profile_dir: &Path, id: &str) -> bool {
     let opinions = load(&path_in(profile_dir));
@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn the_master_switch_stops_every_plugin_without_touching_their_own_entries() {
-        // What "Use Plugins" off has to mean: nothing runs, and turning it back
+        // What "Use plugins" off has to mean: nothing runs, and turning it back
         // on restores exactly the per-plugin choices that were there before --
         // including one plugin the user had separately switched off.
         let dir = scratch("master");

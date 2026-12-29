@@ -132,22 +132,6 @@ pub enum PointerAcceleration {
 }
 
 impl PointerAcceleration {
-    /// Order matches the `AdwComboRow` model in `settings/general.rs`, as
-    /// [`ThrottleWhen::index`] does.
-    pub fn index(self) -> u32 {
-        match self {
-            PointerAcceleration::UnlockedCursor => 0,
-            PointerAcceleration::Always => 1,
-        }
-    }
-
-    pub fn from_index(index: u32) -> Self {
-        match index {
-            0 => PointerAcceleration::UnlockedCursor,
-            _ => PointerAcceleration::Always,
-        }
-    }
-
     /// The word the client parses out of `CORDIAL_POINTER_ACCEL`.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -252,46 +236,39 @@ fn render_scale<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u32, D::Err
 }
 
 /// Which Vulkan present mode the client asks for. FIFO wastes no frames but
-/// lags by the queue; MAILBOX is responsive and burns power; IMMEDIATE tears.
-/// MAILBOX is the default because FIFO's "floaty" mouse was felt and the power
-/// cost is unmeasured (ADR-044). Only FIFO is guaranteed; an unadvertised mode
-/// leaves the engine's choice (`cordial_runtime::android::vulkan`).
-///
-/// [`PresentMode::Automatic`] leaves `CORDIAL_PRESENT_MODE` unset, the one
-/// state in which a plugin's `CordialPresentMode` counts (ADR-007, ADR-020);
-/// with no plugin it lands on MAILBOX.
+/// lags by the queue, and IMMEDIATE tears. [`PresentMode::Automatic`] leaves
+/// `CORDIAL_PRESENT_MODE` unset, so a plugin's `CordialPresentMode` counts
+/// (ADR-007, ADR-020); with none the client takes MAILBOX, because FIFO's
+/// "floaty" mouse was felt (ADR-044). Only FIFO is guaranteed; an unadvertised
+/// mode leaves the engine's choice (`cordial_runtime::android::vulkan`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PresentMode {
-    /// One image per refresh: no tearing, no wasted frames, and the latency of
-    /// a queue. The power-saving choice, and not the default -- see above.
-    Fifo,
-    /// No queue, no tearing, where the driver advertises it. The default:
-    /// responsive, and it costs power.
+    /// No opinion, so a plugin may have one. A saved `"mailbox"`, which was a
+    /// choice of its own, reads as this.
     #[default]
-    Mailbox,
+    #[serde(alias = "mailbox")]
+    Automatic,
+    /// One image per refresh: no tearing, no wasted frames, and the latency of
+    /// a queue. The power-saving choice.
+    Fifo,
     /// Uncapped, unsynchronised, tears. The lowest latency there is.
     Immediate,
-    /// No opinion, so a plugin may have one. Falls back to FIFO.
-    Automatic,
 }
 
 impl PresentMode {
-    /// Order matches the `AdwComboRow` model in `settings/general.rs`, as
+    /// Order matches the `AdwComboRow` model in `settings/graphics.rs`, as
     /// [`ThrottleWhen::index`] does.
-    /// Mailbox is 0 because it is the default and the row lists it first.
     pub fn index(self) -> u32 {
         match self {
-            PresentMode::Mailbox => 0,
+            PresentMode::Automatic => 0,
             PresentMode::Fifo => 1,
             PresentMode::Immediate => 2,
-            PresentMode::Automatic => 3,
         }
     }
 
     pub fn from_index(index: u32) -> Self {
         match index {
-            0 => PresentMode::Mailbox,
             1 => PresentMode::Fifo,
             2 => PresentMode::Immediate,
             _ => PresentMode::Automatic,
@@ -302,28 +279,25 @@ impl PresentMode {
     /// absent variable keeps the launcher out of the decision.
     pub fn as_env(self) -> Option<&'static str> {
         match self {
-            PresentMode::Fifo => Some("fifo"),
-            PresentMode::Mailbox => Some("mailbox"),
-            PresentMode::Immediate => Some("immediate"),
             PresentMode::Automatic => None,
+            PresentMode::Fifo => Some("fifo"),
+            PresentMode::Immediate => Some("immediate"),
         }
     }
 }
 
-/// One choice for both things Cordial can ask about graphics: which device it
-/// says it is and how many cores its worker pools may use. It is not
-/// established that Roblox tiers graphics off the identity (only `isTablet` has
-/// been seen read, set only by [`GraphicsOptimization::MobileTier`]), and the
-/// CPU modes are unmeasured (`cordial_runtime::flags`), so the default sets
-/// neither.
+/// Which device Cordial says it is running on. It is not established that
+/// Roblox tiers graphics off it (only `isTablet` has been seen read, set only
+/// by [`GraphicsOptimization::MobileTier`]), so the default sets nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum GraphicsOptimization {
-    /// The client's defaults: the `roblox-app` identity, the only one claiming no
-    /// form factor, and the engine's own thread sizing. `roblox-app` was a choice
-    /// of its own while the default was a Windows PC, so a saved one lands here.
+    /// The `roblox-app` identity, the only one claiming no form factor.
+    /// `roblox-app` was a choice of its own while the default was a Windows PC,
+    /// and the two core-count choices set this identity, so saved ones of all
+    /// three land here.
     #[default]
-    #[serde(alias = "roblox-app")]
+    #[serde(alias = "roblox-app", alias = "more-cores", alias = "fewer-cores")]
     Balanced,
     /// `pc-windows-11`, the default until 2026-12-25, kept for a game that turns
     /// out to need it. It contradicts what a sign-in check's window says
@@ -333,14 +307,6 @@ pub enum GraphicsOptimization {
     /// (`InitParams.isTablet`). Reported to break PC features; offered as the
     /// only route to mobile-tier defaults, not recommended.
     MobileTier,
-    /// The default identity, plus
-    /// [`cordial_runtime::flags::Performance::Throughput`]:
-    /// more engine worker threads and parallel prerender.
-    MoreCores,
-    /// The default identity, plus
-    /// [`cordial_runtime::flags::Performance::Latency`]:
-    /// fewer threads and a smaller physics batch, for a machine short of cores.
-    FewerCores,
 }
 
 impl GraphicsOptimization {
@@ -351,18 +317,14 @@ impl GraphicsOptimization {
             GraphicsOptimization::Balanced => 0,
             GraphicsOptimization::WindowsPc => 1,
             GraphicsOptimization::MobileTier => 2,
-            GraphicsOptimization::MoreCores => 3,
-            GraphicsOptimization::FewerCores => 4,
         }
     }
 
     pub fn from_index(index: u32) -> Self {
         match index {
-            0 => GraphicsOptimization::Balanced,
             1 => GraphicsOptimization::WindowsPc,
             2 => GraphicsOptimization::MobileTier,
-            3 => GraphicsOptimization::MoreCores,
-            _ => GraphicsOptimization::FewerCores,
+            _ => GraphicsOptimization::Balanced,
         }
     }
 
@@ -371,19 +333,9 @@ impl GraphicsOptimization {
     /// `CordialDeviceProfile` counts.
     pub fn device_profile_env(self) -> Option<&'static str> {
         match self {
-            GraphicsOptimization::Balanced | GraphicsOptimization::MoreCores | GraphicsOptimization::FewerCores => None,
+            GraphicsOptimization::Balanced => None,
             GraphicsOptimization::WindowsPc => Some("pc-windows-11"),
             GraphicsOptimization::MobileTier => Some("android-tablet"),
-        }
-    }
-
-    /// The `CORDIAL_PERFORMANCE` value this mode wants, or `None` for the
-    /// client's own default. Same reasoning as [`Self::device_profile_env`].
-    pub fn performance_env(self) -> Option<&'static str> {
-        match self {
-            GraphicsOptimization::Balanced | GraphicsOptimization::WindowsPc | GraphicsOptimization::MobileTier => None,
-            GraphicsOptimization::MoreCores => Some("throughput"),
-            GraphicsOptimization::FewerCores => Some("latency"),
         }
     }
 }
@@ -440,8 +392,7 @@ pub struct ShellConfig {
     /// `"automatic"` is no user opinion, which lets a plugin have one
     /// (`graphics::resolve`).
     pub graphics: String,
-    /// Which device Cordial claims to be and how many cores it asks for
-    /// ([`GraphicsOptimization`]). Independent of `graphics`, which is about
+    /// Which device Cordial claims to be ([`GraphicsOptimization`]). Independent of `graphics`, which is about
     /// this machine's drivers.
     #[serde(default)]
     pub graphics_optimization_mode: GraphicsOptimization,
@@ -449,7 +400,7 @@ pub struct ShellConfig {
     /// it, passed as `CORDIAL_GPU`. `None` is Automatic, which sets nothing.
     pub gpu: Option<String>,
     /// Which present mode the client asks for ([`PresentMode`]). A file without
-    /// the key reads as MAILBOX, which is what those builds already did.
+    /// the key reads as Automatic, which the client takes as MAILBOX.
     #[serde(default)]
     pub present_mode: PresentMode,
     /// Whether Cordial reads `/dev/input/js*` and tells Roblox about pads. Off
@@ -469,13 +420,6 @@ pub struct ShellConfig {
     /// reload as edited.
     #[serde(default)]
     pub unpacked_plugins: Vec<String>,
-    /// Pass the browser's sign-in ticket to the engine when launching from a
-    /// roblox.com link. Off by default: it moves a live one-time credential and
-    /// whether the engine takes it is unverified (`cordial_runtime::deeplink`).
-    /// Forwarding only: browser account routing redeems the ticket separately
-    /// (`CORDIAL_BROWSER_ACCOUNT_ROUTING=0` disables that; ADR-035).
-    #[serde(default)]
-    pub carry_launch_ticket: bool,
     pub mangohud: bool,
     /// Sharpen and anti-alias with vkBasalt's implicit layer, guarded and off
     /// by default like `mangohud` (`launch::vkbasalt_layer`). Turning it on
@@ -560,7 +504,6 @@ impl Default for ShellConfig {
             gamepad: true,
             close_on_leave: false,
             unpacked_plugins: Vec::new(),
-            carry_launch_ticket: false,
             mangohud: false,
             vkbasalt: false,
             launch_wrapper: String::new(),
@@ -751,7 +694,6 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         gamepad: false,
         close_on_leave: true,
         unpacked_plugins: vec!["/plugins/a".into(), "/plugins/b".into()],
-        carry_launch_ticket: true,
         mangohud: true,
         vkbasalt: true,
         launch_wrapper: "env".into(),
@@ -920,9 +862,13 @@ mod tests {
         let mode = |text: &str| parse(text).expect("an object").graphics_optimization_mode;
         assert_eq!(mode(r#"{"graphics_optimization_mode": "roblox-app"}"#), GraphicsOptimization::Balanced);
         assert_eq!(GraphicsOptimization::Balanced.device_profile_env(), None);
+        for dropped in ["more-cores", "fewer-cores"] {
+            let saved = format!(r#"{{"graphics_optimization_mode": "{dropped}"}}"#);
+            assert_eq!(mode(&saved), GraphicsOptimization::Balanced, "{dropped}");
+        }
         let windows = mode(r#"{"graphics_optimization_mode": "windows-pc"}"#);
         assert_eq!(windows.device_profile_env(), Some("pc-windows-11"));
-        for index in 0..5 {
+        for index in 0..3 {
             assert_eq!(GraphicsOptimization::from_index(index).index(), index);
         }
     }
@@ -1060,15 +1006,15 @@ mod tests {
         }
     }
 
-    /// Files written while the launcher still had an audio picker and a
-    /// recorder carry keys that no longer exist. They must load, not reset the
-    /// rest of the file.
+    /// Files written while the launcher still had an audio picker, a recorder
+    /// and a sign-in ticket switch carry keys that no longer exist. They must
+    /// load, not reset the rest of the file.
     #[test]
-    fn a_file_with_the_removed_audio_and_recording_keys_still_loads() {
+    fn a_file_with_removed_keys_still_loads() {
         let p = scratch("removed-keys.json");
         std::fs::write(
             &p,
-            r#"{"appearance":"dark","audio_output":"some-sink","audio_input":"a-mic","record_session":true,"record_audio":true}"#,
+            r#"{"appearance":"dark","audio_output":"some-sink","audio_input":"a-mic","record_session":true,"record_audio":true,"carry_launch_ticket":true}"#,
         )
         .unwrap();
         assert_eq!(load(&p).appearance, AppearanceScheme::Dark);
@@ -1094,39 +1040,36 @@ mod tests {
         assert!(!off.gamepad, "an explicit false must survive");
     }
 
-    /// The default is MAILBOX. A user found FIFO's mouse floaty and confirmed
-    /// Mailbox fixed it; moving back wants a power measurement first.
+    /// Nothing is chosen for a fresh install, or for a file that predates the
+    /// key: the client takes MAILBOX itself, and a plugin may say otherwise.
     #[test]
-    fn a_fresh_install_is_responsive_rather_than_frugal() {
-        assert_eq!(ShellConfig::default().present_mode, PresentMode::Mailbox);
-        assert_eq!(PresentMode::default().as_env(), Some("mailbox"));
+    fn a_fresh_install_leaves_the_present_mode_to_the_client() {
+        assert_eq!(ShellConfig::default().present_mode, PresentMode::Automatic);
+        let older = r#"{"gamemode":true,"graphics":"automatic","mangohud":false}"#;
+        let parsed: ShellConfig = serde_json::from_str(older).expect("an older shell.json must load");
+        assert_eq!(parsed.present_mode, PresentMode::Automatic);
     }
 
+    /// Mailbox was a choice of its own and resolved to what Automatic does.
     /// Automatic must send nothing, or ADR-020's plugin path is unreachable.
     #[test]
-    fn automatic_sends_no_variable_at_all() {
-        assert_eq!(PresentMode::Automatic.as_env(), None);
-        for mode in [PresentMode::Fifo, PresentMode::Mailbox, PresentMode::Immediate] {
+    fn a_saved_mailbox_is_automatic_and_passes_no_variable() {
+        let saved = parse(r#"{"present_mode":"mailbox","mangohud":true}"#).expect("an object");
+        assert_eq!((saved.present_mode, saved.mangohud), (PresentMode::Automatic, true));
+        assert_eq!(saved.present_mode.as_env(), None);
+        assert_eq!(serde_json::to_value(&saved).unwrap()["present_mode"], "automatic");
+        for mode in [PresentMode::Fifo, PresentMode::Immediate] {
             assert!(mode.as_env().is_some(), "{mode:?} must name itself to the client");
         }
     }
 
     /// The combo's positions and the enum must not drift: only the list order
-    /// in `settings/general.rs` ties them.
+    /// in `settings/` ties them.
     #[test]
-    fn present_mode_survives_the_combo_row_round_trip() {
-        for mode in [PresentMode::Fifo, PresentMode::Mailbox, PresentMode::Immediate, PresentMode::Automatic] {
+    fn the_combo_rows_and_the_stored_words_agree() {
+        for mode in [PresentMode::Automatic, PresentMode::Fifo, PresentMode::Immediate] {
             assert_eq!(PresentMode::from_index(mode.index()), mode);
         }
-    }
-
-    /// A `shell.json` from a Cordial that predates this key must still load,
-    /// and must read as FIFO rather than refusing to parse.
-    #[test]
-    fn an_older_config_without_the_key_keeps_the_feel_it_had() {
-        let older = r#"{"gamemode":true,"graphics":"automatic","mangohud":false}"#;
-        let parsed: ShellConfig = serde_json::from_str(older).expect("an older shell.json must load");
-        assert_eq!(parsed.present_mode, PresentMode::Mailbox);
     }
 
     /// The Frame rate row writes a FastFlag now and not this key. A

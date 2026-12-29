@@ -19,7 +19,7 @@ use cordial_plugins::sign;
 use cordial_plugins::source::LocalFileSource;
 use cordial_plugins::unpack;
 
-use crate::settings::{choose_file, persist, suffix_button};
+use crate::settings::{choose_file, detail, persist, suffix_button};
 use crate::shell_config::ShellConfig;
 
 use super::{build_plugin_row, display_name, govern, Tier};
@@ -410,13 +410,17 @@ fn build_marketplace_groups(
     installed_group: &adw::PreferencesGroup,
 ) -> (adw::PreferencesGroup, adw::PreferencesGroup) {
     let row_dialog = dialog.clone();
-    let config_group = adw::PreferencesGroup::builder()
+    // Collapsed: most people have no index to point it at.
+    let config_group = adw::PreferencesGroup::new();
+    let marketplace_row = adw::ExpanderRow::builder()
         .title("Marketplace")
-        .description(
-            "Cordial comes with no marketplace. Point this at a folder holding an index.json \
-             to browse one. Without a key you can look but not install.",
-        )
+        .subtitle("Browse plugins from an index folder you have.")
         .build();
+    marketplace_row.add_suffix(&detail(
+        "Cordial comes with no marketplace. Point this at a folder holding an index.json to browse \
+         one. Without a key you can look but not install.",
+    ));
+    config_group.add(&marketplace_row);
 
     let dir_row = adw::ActionRow::builder()
         .title("Index directory")
@@ -431,7 +435,7 @@ fn build_marketplace_groups(
         .use_markup(false)
         .build();
     let choose = suffix_button(&dir_row, "Choose…");
-    config_group.add(&dir_row);
+    marketplace_row.add_row(&dir_row);
     {
         let window = parent.as_ref().clone();
         let config = config.clone();
@@ -451,7 +455,7 @@ fn build_marketplace_groups(
 
     let key_row = adw::EntryRow::builder().title("Trusted public key (minisign, base64)").build();
     key_row.set_text(&config.borrow().marketplace_public_key.clone().unwrap_or_default());
-    config_group.add(&key_row);
+    marketplace_row.add_row(&key_row);
     {
         let config = config.clone();
         let config_path = config_path.clone();
@@ -469,11 +473,12 @@ fn build_marketplace_groups(
         .use_markup(false)
         .build();
     let check = suffix_button(&status_row, "Check for plugins");
-    config_group.add(&status_row);
+    marketplace_row.add_row(&status_row);
 
     let listing_group = adw::PreferencesGroup::builder()
         .title("Available")
-        .description("What the index above currently lists. Empty until you press \"Check for plugins\".")
+        .description("What your index lists.")
+        .visible(false)
         .build();
     let listing_rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::new(RefCell::new(Vec::new()));
 
@@ -490,6 +495,7 @@ fn build_marketplace_groups(
             for row in listing_rows.borrow_mut().drain(..) {
                 listing_group.remove(&row);
             }
+            listing_group.set_visible(false);
             let Some(index_dir) = config.borrow().marketplace_index_dir.clone() else {
                 status_row.set_title("No index directory set");
                 status_row.set_subtitle("Choose one above first.");
@@ -545,6 +551,7 @@ fn build_marketplace_groups(
                 listing_group.add(&row);
                 listing_rows.borrow_mut().push(row);
             }
+            listing_group.set_visible(n > 0);
         });
     }
 
@@ -720,11 +727,14 @@ mod tests {
             w.downcast_ref::<gtk::Button>().is_some_and(|b| b.label().as_deref() == Some("Check for plugins"))
         });
         let check = check.and_downcast::<gtk::Button>().unwrap();
+        assert!(!listing.is_visible(), "nothing is listed before the check");
         check.emit_clicked();
+        assert!(listing.is_visible());
         assert!(crate::shows(&listing, "Tom & Jerry 1.0.0"), "the registry's title");
 
         std::fs::remove_file(dir.join("index.json")).unwrap();
         check.emit_clicked();
+        assert!(!listing.is_visible(), "an index that no longer opens lists nothing");
         let status = titled(&settings, "Could not open the index").unwrap();
         let why = status.subtitle().unwrap();
         assert!(why.contains("R&D") && crate::shows(&status, &why), "why the index did not open: {why}");

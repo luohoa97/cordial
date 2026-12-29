@@ -18,7 +18,7 @@
        alt="The Cordial launcher, with Play, Join and a row of recently played games">
 </p>
 
-Pick what Play starts in **Settings → General → Game runtime**:
+Pick what Play starts in **Settings → Version → Game runtime**:
 
 - **Cordial (android)**, the default, runs Roblox's official Android build
   natively on x86-64 and ARM64. No emulator, container or virtual machine.

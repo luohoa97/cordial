@@ -833,13 +833,31 @@ fn session_bus() -> Option<zbus::Connection> {
     cordial_bus::session().ok()
 }
 
-/// Whether `name` is owned now or can be started on demand.
-fn bus_has(bus: &zbus::Connection, name: &str) -> bool {
+/// Whether `name` is owned now or can be started on demand. `None` when the bus
+/// did not answer for both, so absence is not established.
+fn bus_lookup(bus: &zbus::Connection, name: &str) -> Option<bool> {
     const BUS: &str = "org.freedesktop.DBus";
-    ["ListNames", "ListActivatableNames"].iter().any(|list| {
-        cordial_bus::call::<Vec<String>, _>(bus, BUS, "/org/freedesktop/DBus", BUS, list, &())
-            .is_ok_and(|names| names.iter().any(|n| n == name))
-    })
+    let mut answered = true;
+    for list in ["ListNames", "ListActivatableNames"] {
+        match cordial_bus::call::<Vec<String>, _>(bus, BUS, "/org/freedesktop/DBus", BUS, list, &()) {
+            Ok(names) if names.iter().any(|n| n == name) => return Some(true),
+            Ok(_) => {}
+            Err(_) => answered = false,
+        }
+    }
+    answered.then_some(false)
+}
+
+fn bus_has(bus: &zbus::Connection, name: &str) -> bool {
+    bus_lookup(bus, name) == Some(true)
+}
+
+const GAMEMODE_NAME: &str = "com.feralinteractive.GameMode";
+
+/// Whether there is a GameMode to ask, for the Settings row. `None` when it
+/// cannot be told. Blocks on the session bus.
+pub fn gamemode_installed() -> Option<bool> {
+    bus_lookup(&session_bus()?, GAMEMODE_NAME)
 }
 
 pub fn keyring(bus: Option<&zbus::Connection>) -> Check {
@@ -902,12 +920,11 @@ pub fn gamemode(bus: Option<&zbus::Connection>) -> Check {
         // Without a bus this cannot tell, and the keyring line has already
         // said GameMode will not work -- "not installed" would be a guess.
         None => check(Level::Info, "could not check for GameMode without a session bus", ""),
-        Some(bus) if bus_has(bus, "com.feralinteractive.GameMode") => check(Level::Ok, "GameMode is available", ""),
+        Some(bus) if bus_has(bus, GAMEMODE_NAME) => check(Level::Ok, "GameMode is available", ""),
         Some(_) => check(
             Level::Info,
             "GameMode is not installed",
-            "Optional. With it, the CPU governor is set to performance while you play: install gamemode, \
-             or turn the GameMode setting off to stop asking for it.",
+            "Optional. With it, the CPU governor is set to performance while you play: install gamemode.",
         ),
     }
 }

@@ -281,6 +281,17 @@ fn a_waiting_link_is_joined_by_play_and_left_waiting_by_home() {
     assert!(!args.lines().any(|line| line == "--join-url"), "{args}");
     assert_eq!(shell.join.peek().as_deref(), Some(requested));
 
+    // When another layout is chosen, then the page has it with Settings still open.
+    WidgetExt::activate_action(&shell.window, "win.settings", Some(&"general".to_variant())).unwrap();
+    wait(700);
+    let row = find(shell.window.upcast_ref(), &|w| w.widget_name() == "launcher_layout");
+    let row = row.and_downcast::<adw::ComboRow>().expect("Settings did not open");
+    assert!(home.is_mapped());
+    row.set_selected(0);
+    wait(300);
+    assert!(row.is_mapped(), "Settings closed");
+    assert!(!home.is_mapped(), "still in the sidebar layout");
+
     match old_path {
         Some(path) => std::env::set_var("PATH", path),
         None => std::env::remove_var("PATH"),

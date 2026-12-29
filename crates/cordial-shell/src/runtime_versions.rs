@@ -37,10 +37,8 @@ pub type DownloadJob = Box<dyn FnOnce(&dyn Fn(Progress), &Cancel) -> Result<Stri
 pub trait Runtime {
     /// Display name, also the row title.
     fn title(&self) -> String;
-    /// A short note under the title, for a runtime that is not finished.
-    fn note(&self) -> Option<&'static str> {
-        None
-    }
+    /// The version Play runs, for the line under the title.
+    fn version(&self) -> Option<String>;
     /// Whether this runtime can be launched here. A row that offered builds
     /// nothing could run is worse than no row.
     fn detected(&self) -> bool;
@@ -181,9 +179,6 @@ struct Section {
 
 fn section(runtime: Rc<dyn Runtime>) -> adw::ExpanderRow {
     let row = adw::ExpanderRow::builder().title(runtime.title()).build();
-    if let Some(note) = runtime.note() {
-        row.set_subtitle(note);
-    }
     let MeterRow { meter, row: meter_row } = MeterRow::new();
     let status = status_row();
     let state = Rc::new(Section {
@@ -242,10 +237,14 @@ fn fill(state: &Rc<Section>) {
     }
     let weak = Rc::downgrade(state);
     let builds = state.runtime.builds();
-    state.row.set_subtitle(&match builds.len() {
+    let kept = match builds.len() {
         0 => "No builds kept yet".to_string(),
         1 => "1 build kept".to_string(),
         n => format!("{n} builds kept"),
+    };
+    state.row.set_subtitle(&match state.runtime.version() {
+        Some(version) => format!("{version} · {kept}"),
+        None => kept,
     });
 
     if let Some(latest) = state.runtime.latest() {
@@ -534,11 +533,13 @@ fn change(
 
 impl Runtime for Rosemary {
     fn title(&self) -> String {
-        "Cordial (rosemary)".into()
+        "Rosemary".into()
     }
 
-    fn note(&self) -> Option<&'static str> {
-        Some("Experimental")
+    /// Rosemary's own: Roblox's macOS builds are known by an upload's hash.
+    fn version(&self) -> Option<String> {
+        let version = || cordial_update::rosemary::current_version(&cordial_update::rosemary::root());
+        managed_rosemary().then(version).flatten().map(|v| format!("Version {v}"))
     }
 
     fn detected(&self) -> bool {
@@ -560,8 +561,8 @@ impl Runtime for Rosemary {
                 let is_used = used.as_ref() == Some(upload);
                 let subtitle =
                     match (is_used, pinned.as_deref() == Some(upload.as_str()), newest.as_ref() == Some(upload)) {
-                        (true, true, _) => "Pinned · used when you press Play with Cordial (rosemary)",
-                        (true, false, _) => "Latest · used when you press Play with Cordial (rosemary)",
+                        (true, true, _) => "Pinned · used when you press Play with Rosemary",
+                        (true, false, _) => "Latest · used when you press Play with Rosemary",
                         (false, _, true) => "Newest kept. Not used while another build is pinned.",
                         _ => "Kept. Use it to pin Play to this build.",
                     };
@@ -716,11 +717,11 @@ pub const ANDROID_VR_ID: &str = "android-vr";
 
 impl Runtime for AndroidVr {
     fn title(&self) -> String {
-        "Cordial (android VR)".into()
+        "Android VR".into()
     }
 
-    fn note(&self) -> Option<&'static str> {
-        Some("Needs the Quest build from your headset")
+    fn version(&self) -> Option<String> {
+        cordial_update::quest::current().map(|e| format!("Roblox Quest {}", e.version))
     }
 
     fn detected(&self) -> bool {
@@ -740,7 +741,7 @@ impl Runtime for AndroidVr {
                     subtitle: if !entry.complete {
                         "Incomplete: the APK is missing, so Play cannot run it.".into()
                     } else if is_newest {
-                        "Newest · used when you press Play with Cordial (android VR)".into()
+                        "Newest · used when you press Play with Android VR".into()
                     } else {
                         "Kept. Play runs the newest build, so this one is not used.".into()
                     },

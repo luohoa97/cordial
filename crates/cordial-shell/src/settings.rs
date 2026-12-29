@@ -20,12 +20,15 @@ mod flag_list;
 mod flag_presets;
 mod frame_rate;
 mod general;
+mod graphics;
 mod page_names;
 mod plugins;
 mod roblox;
+mod version;
 
 use fastflags::build_fastflags_page;
-use general::{add_appearance_groups, build_general_page};
+use general::build_general_page;
+use graphics::build_graphics_page;
 use plugins::{add_developer_group, add_get_plugins_groups, build_plugins_page, PluginsPage};
 pub(crate) use roblox::build_build_row;
 use roblox::build_roblox_page;
@@ -33,7 +36,7 @@ use roblox::build_roblox_page;
 /// Mark a row whose setting a running game does not pick up; live ones say
 /// nothing (ADR-044). The key is checked against the table, so a row and the
 /// table cannot disagree.
-fn next_launch(row: &impl IsA<adw::ActionRow>) {
+pub(crate) fn next_launch(row: &impl IsA<adw::ActionRow>) {
     let row = row.upcast_ref::<adw::ActionRow>();
     let key = row.widget_name();
     debug_assert_eq!(setting(&key).map(|s| s.applies), Some(Applies::NextLaunch), "{key} is not a next-launch setting");
@@ -158,8 +161,7 @@ pub(crate) fn choose_file(parent: &gtk::Window, title: &str, directory: bool, on
     }
 }
 
-/// The size this dialog asks for: tall enough that the Updates page's warning
-/// row, shown when both download switches are off, is not below the fold.
+/// The size this dialog asks for.
 ///
 /// An `AdwDialog` cannot be larger than its parent window, so a smaller
 /// launcher shrinks all of Settings. `window::DEFAULT_WIDTH` covers these two
@@ -238,21 +240,19 @@ pub fn build_preferences_window(
 ) -> adw::PreferencesDialog {
     let window = adw::PreferencesDialog::builder()
         .title("Settings")
-        .search_enabled(false)
+        .search_enabled(true)
         .content_width(CONTENT_WIDTH)
         .content_height(CONTENT_HEIGHT)
         .build();
 
     // General first, holding what people come to change. Groups share pages
     // rather than having a tab each.
-    let general = build_general_page(config.clone(), config_path.clone());
-    add_appearance_groups(&general, config.clone(), config_path.clone());
-    window.add(&general);
+    window.add(&build_general_page(config.clone(), config_path.clone()));
+    window.add(&build_graphics_page(config.clone(), config_path.clone()));
     window.add(&build_roblox_page(parent, config.clone()));
-    window.add(&crate::updater::build_update_page(config.clone(), config_path.clone()));
-    // Beside Updates, because the question it answers -- which build, and can I
-    // go back -- is the one somebody an update just broke arrives with.
-    window.add(&crate::roblox_versions::build_version_page(parent.as_ref(), config.clone(), (*config_path).clone()));
+    // One page for which build runs, going back, and updating: somebody an
+    // update just broke arrives with all three.
+    window.add(&version::build_page(parent.as_ref(), config.clone(), config_path.clone()));
     // Only where the Quest build can run, after the pages about the phone
     // build: VR is a second way to play, not a setting of the first (ADR-053).
     if cordial_shell::vr::HOST_SUPPORTED {
@@ -341,7 +341,7 @@ mod tests {
             dialog.present(Some(&parent));
             pump(600);
             assert_eq!(dialog.visible_page_name().as_deref(), Some("general"));
-            for page in ["general", "roblox", "updates", "version", "vr", "plugins", "fastflags"] {
+            for page in ["general", "graphics", "roblox", "version", "vr", "plugins", "fastflags"] {
                 dialog.set_visible_page_name(page);
                 if dialog.visible_page_name().as_deref() != Some(page) {
                     assert_eq!(page, "vr", "every other page is always there");
@@ -349,6 +349,11 @@ mod tests {
                 }
                 pump(400);
                 let shown = dialog.visible_page().unwrap();
+                // A collapsed row's contents have to fit as well.
+                for row in all_of::<adw::ExpanderRow>(shown.upcast_ref()) {
+                    row.set_expanded(true);
+                }
+                pump(400);
                 // Graphics card is hidden, and empty, until there is a second card.
                 for row in all_of::<adw::ComboRow>(shown.upcast_ref()).iter().filter(|r| r.is_mapped()) {
                     let chosen = row.selected_item().and_downcast::<gtk::StringObject>().unwrap().string();
@@ -740,7 +745,7 @@ mod tests {
         rows(dialog.upcast_ref(), &mut all);
         // The Frame rate row fills itself in each time its page is shown, so look
         // after leaving the page and coming back.
-        for page in ["general", "fastflags", "general"] {
+        for page in ["graphics", "fastflags", "graphics"] {
             dialog.set_visible_page_name(page);
             pump(300);
         }

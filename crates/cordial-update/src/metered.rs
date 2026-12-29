@@ -1,15 +1,15 @@
 //! Whether this connection is one somebody pays for by the megabyte, from NetworkManager's
 //! `Metered` property on the system bus.
 //!
-//! It has five values, and a phone hotspot commonly reports *guess-yes*. **Both guesses, unknown
-//! and any unrecognised number count as metered**: only an explicit `NO` allows a background
-//! download, and being wrong that way costs a button press. One machine has reported both
-//! `GUESS_NO` and `NO`, so do not assume what the ordinary case reports.
+//! It has five values, and a phone hotspot commonly reports *guess-yes*. **`NO` and `GUESS_NO`
+//! allow a background download; yes, guess-yes, unknown and any unrecognised number count as
+//! metered**. NetworkManager answers guess-no for an ordinary link with no explicit setting, so
+//! holding the download there meant it rarely ran (ADR-015).
 //!
 //! A Flatpak needs `--system-talk-name=org.freedesktop.NetworkManager`, or [`current`] returns
 //! [`Metered::Unknown`]. The `NetworkMonitor` portal needs no grant but reports only a boolean.
-//! `INFERRED` that GLib folds `No`, `GuessNo` and `Unknown` to `false`
-//! ([ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md)).
+//! `INFERRED` that GLib folds `No`, `GuessNo` and `Unknown` to `false`, so it cannot tell unknown
+//! from no ([ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md)).
 
 use std::fmt;
 
@@ -38,15 +38,15 @@ impl Metered {
         }
     }
 
-    /// Whether a download should be held back. "Everything except `No`", so a new variant cannot
-    /// default to cheap.
+    /// Whether a download should be held back. "Everything except the two noes", so a new variant
+    /// cannot default to cheap.
     pub fn is_metered(self) -> bool {
-        !matches!(self, Metered::No)
+        !matches!(self, Metered::No | Metered::GuessNo)
     }
 
     /// The sentence for a user told their download is waiting, without naming NetworkManager
     /// ([`Display`](std::fmt::Display) is the diagnostic token). The guesses keep their hedge, so
-    /// a wired desktop's owner does not conclude Cordial is wrong.
+    /// nobody is told more than NetworkManager said.
     pub fn describe(self) -> String {
         match self {
             Metered::Unknown => "Cordial cannot tell whether this connection is metered".into(),
@@ -122,24 +122,21 @@ mod tests {
     }
 
     #[test]
-    fn only_an_explicit_no_counts_as_unmetered() {
+    fn only_a_no_or_a_guessed_no_counts_as_unmetered() {
         // The rule the whole module exists for. A guess-yes read as cheap is
-        // somebody's phone plan paying for 115 MB they did not ask for; the
-        // symmetric mistake costs a button press.
-        assert!(!Metered::No.is_metered());
-        for m in [Metered::Unknown, Metered::Yes, Metered::GuessYes, Metered::GuessNo, Metered::Unrecognised(7)] {
+        // somebody's phone plan paying for 115 MB they did not ask for.
+        for m in [Metered::No, Metered::GuessNo] {
+            assert!(!m.is_metered(), "{m} must be treated as unmetered");
+        }
+        for m in [Metered::Unknown, Metered::Yes, Metered::GuessYes, Metered::Unrecognised(7)] {
             assert!(m.is_metered(), "{m} must be treated as metered");
         }
     }
 
     #[test]
-    fn a_guess_no_is_metered_and_that_is_the_ordinary_desktop() {
-        // Guess-no is what an ordinary LAN can answer, so the default settings hold the download
-        // there, and guesses must not come to go the way they lean.
-        assert!(Metered::GuessNo.is_metered());
+    fn a_guess_says_it_is_one_and_names_no_system_service() {
         assert!(Metered::GuessNo.describe().contains("guess"));
-        // And it says so without naming a system service at somebody who asked
-        // about their data allowance.
+        // Somebody asking about their data allowance is not helped by a D-Bus name.
         for m in [Metered::Unknown, Metered::Yes, Metered::No, Metered::GuessYes, Metered::GuessNo] {
             assert!(!m.describe().contains("NetworkManager"), "{}", m.describe());
         }

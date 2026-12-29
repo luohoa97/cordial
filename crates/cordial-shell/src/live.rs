@@ -47,7 +47,6 @@ pub fn live_updates(config: &ShellConfig) -> Vec<Update> {
             ThrottleWhen::Off => Throttle::Off,
         }),
         Update::CloseOnLeave(config.close_on_leave),
-        Update::CarryLaunchTicket(config.carry_launch_ticket),
         Update::Gamemode(config.gamemode),
         Update::Gamepad(config.gamepad),
         Update::TitleBar(config.title_bar),

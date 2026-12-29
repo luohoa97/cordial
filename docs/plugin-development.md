@@ -82,7 +82,7 @@ await call("log.write", { message: "hello from a plugin" });
 
 ### Grant it and run
 
-Open **Settings → Plugins**, switch on **Use Plugins**, and turn on `log`
+Open **Settings → Plugins**, switch on **Use plugins**, and turn on `log`
 on the plugin's row. A plugin with nothing granted is never started.
 Press Play and look for the line in Cordial's output.
 

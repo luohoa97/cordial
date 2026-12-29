@@ -141,7 +141,7 @@ fn build_quest_group(
     // First and recommended. The same steps update it: Roblox stops accepting
     // an old build, and no signal for that reaches Cordial (ADR-053).
     let pull = adw::ActionRow::builder()
-        .title("Get It from Your Quest")
+        .title("Get it from your Quest")
         .subtitle(if quest::current().is_some() {
             "Also how to update it. When Roblox updates, an old version can stop being playable: \
              update Roblox on your Quest from the Meta Horizon Store, then copy it again here."
@@ -185,7 +185,7 @@ fn build_quest_group(
     }
 
     let import = adw::ActionRow::builder()
-        .title("I Have the APK File")
+        .title("I have the APK file")
         .subtitle("A Quest build of Roblox you copied off your own headset yourself.")
         .build();
     let choose = gtk::Button::builder().label("Choose…").valign(gtk::Align::Center).build();
@@ -291,10 +291,15 @@ fn build_runtime_group(
                 vr::Readiness::gather_in(config.borrow().vr_openxr_runtime.as_deref(), &places, None, || {
                     places.wivrn_running()
                 });
-            combo.set_subtitle(match &readiness.runtime {
-                vr::Chosen::Missing(why) => why,
-                _ => "",
-            });
+            // A missing runtime's reason stands alone: nothing applies until
+            // another is chosen.
+            match &readiness.runtime {
+                vr::Chosen::Missing(why) => combo.set_subtitle(why),
+                _ => {
+                    combo.set_subtitle("");
+                    crate::settings::next_launch(&combo);
+                }
+            }
             server.set_visible(readiness.wivrn_server.is_some());
             server.set_subtitle(&match readiness.wivrn_server {
                 Some(true) => "Running".to_string(),
