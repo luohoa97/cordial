@@ -319,7 +319,6 @@ impl WaylandWindow {
                 "pointer lock: deactivated and not restored; asking again"
             );
             self.release_pointer();
-            *self.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
         } else if want && held && self.lock_wants_the_other_surface() {
             // Released before the switch, so the position hint is in the old
             // surface's coordinates. The next tick asks again.
@@ -528,6 +527,8 @@ impl WaylandWindow {
         *slot = std::ptr::null_mut();
         LOCK.deactivated();
         *self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // Or the next lock would pass for dead before the compositor has answered.
+        *self.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // Where the cursor went is not a movement the user made with it.
         super::input::MOUSE_MOTION.reset();
         if super::input::trace_mouse() {

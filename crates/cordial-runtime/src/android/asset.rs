@@ -383,6 +383,10 @@ fn walk_root(root: &Path) -> Vec<(String, PathBuf)> {
                 }
                 continue;
             }
+            // Opening a pipe would wait for a writer for ever.
+            if !real.is_file() {
+                continue;
+            }
             let Ok(rel) = real.strip_prefix(&root) else {
                 continue;
             };
@@ -1172,6 +1176,8 @@ mod overlay_tests {
         let dir = scratch("link-loop");
         write(&dir, "content/a.txt", b"a");
         std::os::unix::fs::symlink("..", dir.join("content/back")).unwrap();
+        // Nor is anything but a file indexed: opening a pipe can wait for ever.
+        let _socket = std::os::unix::net::UnixListener::bind(dir.join("content/socket")).unwrap();
         let (done, walked) = std::sync::mpsc::channel();
         let root = dir.clone();
         std::thread::spawn(move || done.send(walk_root(&root)));

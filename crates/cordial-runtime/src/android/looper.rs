@@ -237,6 +237,8 @@ fn zero_timeout_coalesce_ns() -> u64 {
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(ZERO_TIMEOUT_COALESCE_US_DEFAULT)
+            // `nanosleep` refuses a `tv_nsec` of a second or more, and does not sleep.
+            .min(999_999)
             * 1_000
     })
 }

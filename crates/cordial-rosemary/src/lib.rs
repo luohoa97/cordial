@@ -180,13 +180,16 @@ fn unpack_once(appimage: &Path) -> std::io::Result<PathBuf> {
     let target = parent.join(UNPACKED);
     let app_run = target.join("AppRun");
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified());
+    // Two profiles can start at once, and the second would replace the tree the first
+    // is already running from. Best effort: not every filesystem has locks.
+    let one_at_a_time = std::fs::File::open(&appimage)?;
+    let _ = one_at_a_time.lock();
     let image = modified(&appimage)?;
     if modified(&app_run).is_ok_and(|unpacked| unpacked == image) {
         return Ok(app_run);
     }
     // The AppImage only ever unpacks into `./squashfs-root`, hence the scratch
-    // directory as its working directory. Moving it into place is the atomic
-    // step, so a start that races this one never sees half a tree.
+    // directory as its working directory.
     let scratch = parent.join(format!(".unpack-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir(&scratch)?;
@@ -498,6 +501,27 @@ mod tests {
         if !Path::new("/.flatpak-info").exists() {
             assert_eq!(launch_target(&ai, with_fuse), ai);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_starts_at_once_unpack_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("cordial-rose-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ai = dir.join("Rosemary.AppImage");
+        let script =
+            "#!/bin/sh\necho >> \"${0%/*}/unpacked\"\nsleep 0.2\nmkdir squashfs-root\n: > squashfs-root/AppRun\n";
+        std::fs::write(&ai, script).unwrap();
+        std::fs::set_permissions(&ai, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::thread::scope(|s| {
+            let starts = [(); 2].map(|()| s.spawn(|| unpack_once(&ai).unwrap()));
+            for start in starts {
+                assert!(start.join().unwrap().is_file());
+            }
+        });
+        assert_eq!(std::fs::read_to_string(dir.join("unpacked")).unwrap(), "\n", "unpacked more than once");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

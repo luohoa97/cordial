@@ -60,6 +60,8 @@ fn now() -> u64 {
 
 /// Record that `plugin` failed, replacing whatever it last said.
 pub fn record(path: &Path, plugin: &str, message: &str) -> std::io::Result<()> {
+    // One plugin can crash, on its own thread, while another is being started.
+    let _lock = crate::denials::lock(path)?;
     let mut rec = load(path);
     rec.insert(plugin.to_string(), Failure { message: message.to_owned(), when: now() });
     save(path, &rec)
@@ -68,6 +70,10 @@ pub fn record(path: &Path, plugin: &str, message: &str) -> std::io::Result<()> {
 /// Forget `plugin`'s failure, because it has just started cleanly: a warning that stays after the
 /// fix teaches people to ignore warnings. Writes nothing if there was nothing to clear.
 pub fn clear(path: &Path, plugin: &str) -> std::io::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let _lock = crate::denials::lock(path)?;
     let mut rec = load(path);
     if rec.remove(plugin).is_none() {
         return Ok(());
@@ -117,6 +123,19 @@ mod tests {
         let rec = load(&p);
         assert!(!rec.contains_key("a"), "a's failure must be gone");
         assert!(rec.contains_key("b"), "b's must not be");
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn plugins_failing_at_the_same_moment_are_all_recorded() {
+        let p = scratch("together");
+        std::thread::scope(|scope| {
+            for plugin in 0..8 {
+                let p = &p;
+                scope.spawn(move || record(p, &format!("p{plugin}"), "boom").unwrap());
+            }
+        });
+        assert_eq!(load(&p).len(), 8);
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 
