@@ -234,6 +234,43 @@ So the Frame rate row lists `hz - hz²/3600` for the screen it is on, marked
 "for VRR", and saves it as a number like any other. It does not follow a change
 of monitor.
 
+## Update, 2026-12-29: nothing is sent until the engine has copied the launch document
+
+A signed-in client crashed about two seconds after its launch settings went in
+(SIGSEGV in `memcpy`, called from `libroblox.so` on an `RBX Worker` thread). The core
+shows a copy of 1,652,514 bytes, the size of the settings document, whose source was
+unmapped part way through. The engine's log ends with:
+
+```text
+2.678296  nativeInitClientSettings
+2.702354  [FlagCache] Writing pending flag cache to disk        (the thread that crashed)
+2.702367  [FlagCache] Deferring flag cache write to post TTI    (the re-apply worker)
+```
+
+The engine keeps the last document it was given and copies it once per launch, when
+its app is up, to write its flag cache. A document arriving during that copy replaces
+the one being read. That the re-apply did the freeing is `INFERRED` from those lines:
+no stack caught it. The re-apply was the one every launch makes, two seconds in, when
+the display's rate is announced.
+
+So the worker now holds every re-apply until `writeFlagCache: Writing flag cache file`,
+which follows the copy, or for 30 s on a build that never logs it. The announced rate
+can take effect that much later on a slow start. Dropping the launch re-apply instead
+was not done: it may be what restores the `DF*` keys the engine's first fetch reverts,
+and a `flags.json` edit during startup would still have raced.
+
+`MEASURED` on 2.749.0.1427, signed out, hidden 60 Hz KWin, one physical core:
+
+| | launches | re-applied before the copy was over |
+|---|---|---|
+| before | 5 | 5 |
+| after | 6 | 0 |
+
+A test build that sent documents back to back sent none before the copy was over in 14
+launches with the hold.
+**The crash was not reproduced**: 26 such launches without the hold did not crash, so
+the evidence for the fix is the order of events, not a crash that stopped.
+
 ## A second `nativeInitClientSettings` mid-run takes effect (2026-09-01)
 
 The engine takes another call while running, answers `0`, and the new values
