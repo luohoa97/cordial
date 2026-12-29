@@ -10,8 +10,16 @@
 
 mod flatpak;
 
+use std::collections::HashMap;
+use std::future::poll_fn;
+use std::pin::Pin;
+use std::time::Duration;
+
 use serde::{de::DeserializeOwned, Serialize};
-use zbus::{connection::Builder, Address, Connection, Type};
+use zbus::export::futures_core::Stream;
+use zbus::{
+    connection::Builder, message, Address, Connection, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, Type,
+};
 
 /// Connect to the session bus.
 pub fn session() -> zbus::Result<Connection> {
@@ -59,4 +67,72 @@ where
 {
     let reply = zbus::block_on(bus.call_method(Some(service), path, Some(interface), method, body))?;
     reply.body().deserialize()
+}
+
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
+const PORTAL_REQUEST: &str = "org.freedesktop.portal.Request";
+
+/// What a portal answered: a code, where 0 is success, and its results.
+pub type PortalAnswer = (u32, HashMap<String, OwnedVariant>);
+
+/// Call a portal method that answers with a `Response` signal, and wait for that.
+/// No answer in time is an error, and the request is then closed so that a dialog
+/// it opened does not outlive it.
+pub fn portal_request<B>(
+    bus: &Connection,
+    interface: &str,
+    method: &str,
+    body: &B,
+    limit: Duration,
+) -> zbus::Result<PortalAnswer>
+where
+    B: Serialize + zbus::wire::DynamicType,
+{
+    zbus::block_on(async {
+        let runtime = zruntime::SharedRuntime::current()?;
+        let mut handle = None;
+        if let Ok(answer) = runtime.timeout(limit, response(bus, interface, method, body, &mut handle)).await {
+            return answer;
+        }
+        if let Some(request) = handle {
+            let close = bus.call_method(Some(PORTAL), &request, Some(PORTAL_REQUEST), "Close", &());
+            let _ = runtime.timeout(Duration::from_millis(500), close).await;
+        }
+        Err(zbus::Error::Failure(format!("the portal did not answer within {} ms", limit.as_millis())))
+    })
+}
+
+/// `handle` is set as soon as there is a request to close.
+async fn response<B>(
+    bus: &Connection,
+    interface: &str,
+    method: &str,
+    body: &B,
+    handle: &mut Option<OwnedObjectPath>,
+) -> zbus::Result<PortalAnswer>
+where
+    B: Serialize + zbus::wire::DynamicType,
+{
+    // Before the call, or a quick answer would be missed, so for every request: the
+    // path of this one is not known yet.
+    let rule = MatchRule::builder()
+        .msg_type(message::Type::Signal)
+        .sender(PORTAL)
+        .interface(PORTAL_REQUEST)
+        .member("Response")
+        .build()?;
+    let mut signals = MessageStream::for_match_rule(rule, bus, None).await?;
+    let path = "/org/freedesktop/portal/desktop";
+    let reply = bus.call_method(Some(PORTAL), path, Some(interface), method, body).await?;
+    let request: OwnedObjectPath = reply.body().deserialize()?;
+    *handle = Some(request.clone());
+    while let Some(signal) = poll_fn(|cx| Pin::new(&mut signals).poll_next(cx)).await {
+        let signal = signal?;
+        let header = signal.header();
+        // The sender too: zbus does not compare a signal's with a well-known name.
+        if header.path().is_some_and(|p| p.as_str() == request.as_str()) && header.sender() == reply.header().sender() {
+            return signal.body().deserialize();
+        }
+    }
+    Err(zbus::Error::Failure("the bus went away".into()))
 }

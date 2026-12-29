@@ -1,7 +1,7 @@
 # ADR-012: A profile is storage; an instance is a window
 
 **Status:** accepted
-**Extended by:** [ADR-013](ADR-013-per-profile-configuration.md)
+**Extended by:** [ADR-013](ADR-013-per-profile-configuration.md), [ADR-099](ADR-099-a-flatpak-keeps-sign-ins-in-an-encrypted-file.md) (a Flatpak keeps the sign-in in an encrypted file)
 **Related:** [ADR-002](ADR-002-core-shell-and-ui-handoff.md), [ADR-005](ADR-005-flag-service.md), [ADR-006](ADR-006-plugin-events-and-first-party.md)
 
 ## Decision

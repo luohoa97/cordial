@@ -3,8 +3,7 @@
 //! (not `RbxStorage` or `LocalStorageManager`). It follows `secrets::active()`,
 //! under its own schema.
 //!
-//! **Key names are logged, stored values and user ids never are.** One connection
-//! per call, so a hung keyring costs one leaked thread, not every later call.
+//! **Key names are logged, stored values and user ids never are.**
 
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -12,120 +11,13 @@ use std::io::Write as _;
 use std::os::raw::{c_char, c_int, c_longlong};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
-use std::time::Duration;
 
 use cordial_runtime::secrets::{self, Store};
-use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
-const SERVICE: &str = "org.freedesktop.secrets";
-const SERVICE_PATH: &str = "/org/freedesktop/secrets";
-const IFACE_SERVICE: &str = "org.freedesktop.Secret.Service";
-const IFACE_COLLECTION: &str = "org.freedesktop.Secret.Collection";
-const IFACE_ITEM: &str = "org.freedesktop.Secret.Item";
-/// A schema of its own, so that a search for a session in secrets.rs's
-/// `org.cordial.Session` can never turn up one of these.
-const SCHEMA: &str = secrets::LOCAL_STORAGE_SCHEMA;
-const CONTENT_TYPE: &str = "text/plain; charset=utf8";
-const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 const FILE_NAME: &str = secrets::LOCAL_STORAGE_FILE;
 
 fn profile_dir() -> PathBuf {
     cordial_runtime::profile::active()
-}
-
-/// Keyed by profile path, because two profiles can have the same name, plus the
-/// account and the engine's name for the value. Without `key` it matches every value
-/// held for that account, which `delete_user` relies on.
-fn attrs(user_id: i64, key: Option<&str>) -> HashMap<String, String> {
-    let mut m = HashMap::from([
-        ("xdg:schema".to_string(), SCHEMA.to_string()),
-        ("application".to_string(), "cordial".to_string()),
-        ("profile".to_string(), profile_dir().display().to_string()),
-        ("user".to_string(), user_id.to_string()),
-    ]);
-    if let Some(k) = key {
-        m.insert("key".to_string(), k.to_string());
-    }
-    m
-}
-
-fn with_timeout<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Result<T, String>>(1);
-    if std::thread::Builder::new()
-        .name("cordial-ls-secret".to_string())
-        .spawn(move || {
-            let _ = tx.send(f());
-        })
-        .is_err()
-    {
-        return Err("could not start a worker thread".to_string());
-    }
-    rx.recv_timeout(CALL_TIMEOUT)
-        .unwrap_or_else(|_| Err(format!("the secret service did not answer within {} seconds", CALL_TIMEOUT.as_secs())))
-}
-
-fn session() -> Result<(Connection, OwnedObjectPath, OwnedObjectPath), String> {
-    let conn = cordial_bus::session().map_err(|_| "there is no session bus".to_string())?;
-    let (_output, open_session): (OwnedVariant, OwnedObjectPath) =
-        cordial_bus::call(&conn, SERVICE, SERVICE_PATH, IFACE_SERVICE, "OpenSession", &("plain", Variant::from("")))
-            .map_err(|_| "there is no secret service on the session bus".to_string())?;
-    let collection: OwnedObjectPath =
-        cordial_bus::call(&conn, SERVICE, SERVICE_PATH, IFACE_SERVICE, "ReadAlias", &("default",))
-            .map_err(|e| format!("the secret service has no default collection ({e})"))?;
-    if collection.as_str() == "/" {
-        return Err("the secret service has no default collection".to_string());
-    }
-    Ok((conn, open_session, collection))
-}
-
-/// The unlocked items matching these attributes.
-fn search(conn: &Connection, attrs: HashMap<String, String>) -> Result<Vec<OwnedObjectPath>, String> {
-    let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
-        cordial_bus::call(conn, SERVICE, SERVICE_PATH, IFACE_SERVICE, "SearchItems", &(attrs,))
-            .map_err(|e| format!("the keyring could not be searched ({e})"))?;
-    Ok(unlocked)
-}
-
-fn keyring_read(request_attrs: HashMap<String, String>) -> Result<Option<String>, String> {
-    with_timeout(move || {
-        let (conn, item_session, _collection) = session()?;
-        let Some(item) = search(&conn, request_attrs)?.into_iter().next() else {
-            return Ok(None);
-        };
-        let (_session, _parameters, value, _content): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
-            cordial_bus::call(&conn, SERVICE, item.as_str(), IFACE_ITEM, "GetSecret", &(&item_session,))
-                .map_err(|e| format!("the stored value could not be read ({e})"))?;
-        String::from_utf8(value).map(Some).map_err(|_| "the stored value is not text".to_string())
-    })
-}
-
-fn keyring_write(request_attrs: HashMap<String, String>, label: String, body: String) -> Result<(), String> {
-    with_timeout(move || {
-        let (conn, item_session, collection) = session()?;
-        let mut properties: HashMap<&str, Variant<'_>> = HashMap::new();
-        properties.insert("org.freedesktop.Secret.Item.Label", Variant::from(label.as_str()));
-        properties.insert("org.freedesktop.Secret.Item.Attributes", Variant::from(request_attrs));
-        let secret = (item_session, Vec::<u8>::new(), body.into_bytes(), CONTENT_TYPE);
-        let item = (properties, secret, true);
-        let (_item, prompt): (OwnedObjectPath, OwnedObjectPath) =
-            cordial_bus::call(&conn, SERVICE, collection.as_str(), IFACE_COLLECTION, "CreateItem", &item)
-                .map_err(|e| format!("the value could not be stored ({e})"))?;
-        if prompt.as_str() != "/" {
-            return Err("storing the value would have needed a prompt".to_string());
-        }
-        Ok(())
-    })
-}
-
-fn keyring_remove(request_attrs: HashMap<String, String>) -> Result<(), String> {
-    with_timeout(move || {
-        let (conn, _item_session, _collection) = session()?;
-        for item in search(&conn, request_attrs)? {
-            let _prompt: OwnedObjectPath = cordial_bus::call(&conn, SERVICE, item.as_str(), IFACE_ITEM, "Delete", &())
-                .map_err(|e| format!("a stored value could not be removed ({e})"))?;
-        }
-        Ok(())
-    })
 }
 
 // The file backend: one JSON document per profile, written to a temporary file and
@@ -158,7 +50,7 @@ fn get(user_id: i64, key: &str) -> Option<String> {
     match secrets::active() {
         Store::None => None,
         Store::File => file_load().get(&user_id.to_string()).and_then(|m| m.get(key)).cloned(),
-        Store::Keyring => match keyring_read(attrs(user_id, Some(key))) {
+        Store::Keyring => match secrets::engine_value(&profile_dir(), user_id, key) {
             Ok(v) => v,
             Err(why) => {
                 tracing::warn!(target: "local_storage", "{key}: not read back ({why})");
@@ -184,19 +76,13 @@ fn set(user_id: i64, key: &str, value: &str) -> bool {
                 }
             }
         }
-        Store::Keyring => {
-            let label = format!(
-                "Cordial: Roblox local storage ({key}) for profile {:?}",
-                profile_dir().file_name().map(|n| n.to_string_lossy().into_owned())
-            );
-            match keyring_write(attrs(user_id, Some(key)), label, value.to_string()) {
-                Ok(()) => true,
-                Err(why) => {
-                    tracing::warn!(target: "local_storage", "{key}: not saved ({why})");
-                    false
-                }
+        Store::Keyring => match secrets::set_engine_value(&profile_dir(), user_id, key, value) {
+            Ok(()) => true,
+            Err(why) => {
+                tracing::warn!(target: "local_storage", "{key}: not saved ({why})");
+                false
             }
-        }
+        },
     }
 }
 
@@ -216,7 +102,7 @@ fn delete(user_id: i64, key: &str) -> bool {
                 }
             }
         }
-        Store::Keyring => match keyring_remove(attrs(user_id, Some(key))) {
+        Store::Keyring => match secrets::remove_engine_values(&profile_dir(), user_id, Some(key)) {
             Ok(()) => true,
             Err(why) => {
                 tracing::warn!(target: "local_storage", "{key}: not removed ({why})");
@@ -240,9 +126,7 @@ fn delete_user(user_id: i64) -> bool {
                 }
             }
         }
-        // No "key" attribute: every item this profile holds for the
-        // account, not one value of it.
-        Store::Keyring => match keyring_remove(attrs(user_id, None)) {
+        Store::Keyring => match secrets::remove_engine_values(&profile_dir(), user_id, None) {
             Ok(()) => true,
             Err(why) => {
                 tracing::warn!(target: "local_storage", "account values: not removed ({why})");
@@ -367,24 +251,5 @@ pub extern "C" fn cordial_local_storage_delete_user(user_id: c_longlong) -> c_in
         0
     } else {
         -1
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "writes to the keyring on the session bus; run with --ignored on a scratch one"]
-    fn a_value_goes_into_the_keyring_and_back_out() {
-        let of = |key: &str| {
-            HashMap::from([("xdg:schema".to_string(), SCHEMA.to_string()), ("key".to_string(), key.to_string())])
-        };
-        keyring_write(of("a"), "Cordial test".into(), "first".into()).unwrap();
-        keyring_write(of("a"), "Cordial test".into(), "second".into()).unwrap();
-        assert_eq!(keyring_read(of("a")).unwrap().as_deref(), Some("second"));
-        assert_eq!(keyring_read(of("b")).unwrap(), None);
-        keyring_remove(of("a")).unwrap();
-        assert_eq!(keyring_read(of("a")).unwrap(), None);
     }
 }

@@ -135,6 +135,11 @@ pub(super) fn local_attributes(dir: &Path) -> HashMap<String, String> {
     ])
 }
 
+pub(super) fn local_label(dir: &Path, key: &str) -> String {
+    let profile = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    format!("Cordial: Roblox local storage ({key}) for profile {profile:?}")
+}
+
 fn file_values(dir: &Path) -> Result<Values, String> {
     let path = dir.join(LOCAL_STORAGE_FILE);
     match std::fs::read_to_string(&path) {
@@ -171,15 +176,13 @@ pub(super) fn copy_to_keyring(dir: &Path, ask: &dyn Fn(Ask) -> Answer) -> Result
             store_item(ask, attributes(dir, kind), kind.label(dir), encode_keyring(&body), &body)?;
         }
     }
-    let profile = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     for (user, values) in file_values(dir)? {
         for (key, value) in values {
             let mut attrs = local_attributes(dir);
             attrs.insert("user".to_string(), user.clone());
             attrs.insert("key".to_string(), key.clone());
-            let label = format!("Cordial: Roblox local storage ({key}) for profile {profile:?}");
             // Unencoded, as the client writes these.
-            store_item(ask, attrs, label, value.clone(), &value)?;
+            store_item(ask, attrs, local_label(dir, &key), value.clone(), &value)?;
         }
     }
     Ok(())

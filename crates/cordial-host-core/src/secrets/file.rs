@@ -6,7 +6,7 @@ use std::path::Path;
 /// was interrupted would leave half a cookie, which still parses and then fails
 /// authentication. The mode is set before anything is written, so a live session
 /// is never readable by others. Everything this module writes goes through here.
-pub(super) fn write_private(dir: &Path, name: &str, body: &str) -> std::io::Result<()> {
+pub(super) fn write_private(dir: &Path, name: &str, body: impl AsRef<[u8]>) -> std::io::Result<()> {
     let final_path = dir.join(name);
     let tmp = dir.join(format!("{name}.new"));
 
@@ -14,7 +14,7 @@ pub(super) fn write_private(dir: &Path, name: &str, body: &str) -> std::io::Resu
     // `mode` only applies when the call creates the file, so a leftover temp
     // from an interrupted run would keep whatever mode it had.
     f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    f.write_all(body.as_bytes())?;
+    f.write_all(body.as_ref())?;
     f.sync_all()?;
     drop(f);
 

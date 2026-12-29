@@ -24,6 +24,8 @@ serde_json = "1"
 # The Secret Service (`secrets`).
 cordial-bus = { path = "../cordial-bus" }
 zbus = { version = "6.8", default-features = false, features = ["default-rt"] }
+# The encrypted file (`secrets::sealed`). Already in the tree for TLS and for checking APK signatures.
+ring = "0.17"
 # Version strings in the build store (`profile`).
 cordial-update = { path = "../cordial-update" }
 # `TitleBar`, which `title_bar` re-exports.

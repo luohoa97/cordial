@@ -258,9 +258,19 @@ const STORES: [(Choice, &str); 3] =
     [(Choice::Automatic, "Automatic"), (Choice::Keyring, "Keyring only"), (Choice::File, "File only")];
 
 /// Where a sign-in goes under `requested`, the word `CORDIAL_SECRET_STORE` or
-/// the saved choice gives, when the keyring answers `keyring`.
-fn where_sign_in_is_kept(requested: &str, keyring: Result<(), String>) -> String {
+/// the saved choice gives, when the keyring answers `keyring`. `encrypted` is whether
+/// a profile's is in an encrypted file already (ADR-099).
+fn where_sign_in_is_kept(requested: &str, keyring: Result<(), String>, encrypted: bool) -> String {
     match (requested, keyring) {
+        ("auto" | "keyring", Ok(())) if encrypted => {
+            "Kept in an encrypted file in each profile, with the key in the desktop keyring. A profile not \
+             started since moves there when it next is."
+                .to_string()
+        }
+        ("auto", Err(why)) if encrypted => format!(
+            "Kept in a plain-text file in each profile, because {why}. Where it is already encrypted, \
+             you stay signed out until the keyring can be used."
+        ),
         ("auto" | "keyring", Ok(())) => "Kept in the desktop keyring.".to_string(),
         ("keyring", Err(why)) => format!("Not being saved, so you will be signed out: {why}."),
         ("auto", Err(why)) => format!("Kept in a plain-text file in each profile, because {why}."),
@@ -276,7 +286,9 @@ fn show_where_sign_in_is_kept(row: &adw::ComboRow) {
             let overridden = secrets::overridden();
             let requested = secrets::requested();
             let keyring = if requested == "file" { Ok(()) } else { secrets::usable() };
-            let line = where_sign_in_is_kept(&requested, keyring);
+            let encrypted =
+                profile::list().iter().any(|name| profile::dir(name).is_ok_and(|dir| secrets::encrypted(&dir)));
+            let line = where_sign_in_is_kept(&requested, keyring, encrypted);
             match overridden {
                 Some(v) => format!("{line} Set by CORDIAL_SECRET_STORE={v}, which overrides this."),
                 None => line,
@@ -547,11 +559,13 @@ mod tests {
     #[test]
     fn the_sign_in_row_says_where_each_choice_keeps_it() {
         let gone = || Err("the desktop keyring is locked".to_string());
-        assert!(where_sign_in_is_kept("auto", Ok(())).contains("keyring"));
-        assert!(where_sign_in_is_kept("auto", gone()).contains("file in each profile, because"));
-        assert!(where_sign_in_is_kept("keyring", gone()).contains("signed out"));
-        assert!(!where_sign_in_is_kept("keyring", gone()).contains("file"));
-        assert!(where_sign_in_is_kept("file", Ok(())).contains("plain-text file"));
+        assert!(where_sign_in_is_kept("auto", Ok(()), false).contains("keyring"));
+        assert!(where_sign_in_is_kept("auto", gone(), false).contains("file in each profile, because"));
+        assert!(where_sign_in_is_kept("keyring", gone(), false).contains("signed out"));
+        assert!(!where_sign_in_is_kept("keyring", gone(), false).contains("file"));
+        assert!(where_sign_in_is_kept("file", Ok(()), false).contains("plain-text file"));
+        assert!(where_sign_in_is_kept("auto", Ok(()), true).contains("encrypted"));
+        assert!(where_sign_in_is_kept("auto", gone(), true).contains("stay signed out"));
     }
 
     #[test]
