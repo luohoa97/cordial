@@ -218,6 +218,7 @@ fn without_the_key_the_login_is_neither_lost_nor_put_in_plaintext() {
 
     // The client's signed-out jar goes to the keyring, and the login outlives it.
     save_with(Store::Keyring, &dir, Kind::Cookies, SIGNED_OUT, &shut).unwrap();
+    assert!(!signed_out_with(Store::Keyring, false, &dir, &shut), "nor at the launch after that");
     assert_eq!(load_with(Store::Keyring, &dir, Kind::Cookies, &ask).as_deref(), Some(LOGIN));
 
     // A sign-out is remembered until the file can be opened.
