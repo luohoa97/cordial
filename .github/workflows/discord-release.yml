@@ -130,42 +130,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: |
-          set -uo pipefail
-          deadline=$(( SECONDS + 90 * 60 ))
-          prev=-1
-          stable=0
-          while :; do
-            # Written aside and promoted only on success. Redirecting straight
-            # into release.json truncates it before gh runs, so one failed read
-            # at the deadline would throw away a perfectly good earlier one and
-            # leave nothing to announce. A transient API failure is not a
-            # reason to abandon the announcement; the loop reads again in a
-            # minute.
-            if gh api "repos/${REPO}/releases/tags/${TAG}" > release.next 2>/dev/null; then
-              mv release.next release.json
-              n=$(jq '[.assets[]? | select(.name | test("^SHA256SUMS$|[.]cosign[.]bundle$|[.]zsync$") | not)] | length' release.json)
-            else
-              echo "could not read the release yet; retrying"
-              n=-1
-            fi
-            if [ "$n" -gt 0 ] && [ "$n" -eq "$prev" ]; then
-              stable=$(( stable + 1 ))
-            else
-              stable=0
-            fi
-            prev=$n
-            if [ "$stable" -ge 2 ]; then
-              echo "settled: $n package assets attached"
-              break
-            fi
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::warning::gave up waiting after 90 minutes; announcing with $n package assets attached"
-              break
-            fi
-            sleep 60
-          done
-          test -s release.json
+        run: python3 .github/scripts/discord_release.py wait
 
       - name: Fetch the release history, for the compare link
         # The Compare Changes link answers "what changed since the last
