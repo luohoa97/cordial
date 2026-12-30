@@ -32,21 +32,11 @@ body:
     attributes:
       label: Diagnostics
       description: |
-        Required. Get it from the **Copy** button under **Report a Problem** in the main menu, or from a terminal — `cordial --diagnostics` (.deb/.rpm/Arch), `flatpak run io.github.luohoa97.Cordial --diagnostics` (Flatpak), `./Cordial-*.AppImage --diagnostics` (AppImage), or `cordial-shell --diagnostics` (built from source). It works even when the client cannot start at all — a missing library, a GTK too old, no display — because it is answered before anything else in the process runs, which is exactly the report that most needs it.
+        Required. Press **Copy** under **Report a Problem** in the main menu. Or from a terminal: `cordial --diagnostics` (.deb/.rpm/Arch), `flatpak run io.github.luohoa97.Cordial --diagnostics` (Flatpak), `./Cordial-*.AppImage --diagnostics` (AppImage), or `cordial-shell --diagnostics` (built from source). The commands open no window, so try them if the launcher will not start.
 
-        Six rows, looking like this:
-        ```
-        Cordial   0.11.0 (0fdbb4425)
-        Install   rpm
-        Roblox    2.736.1408 (fetched by Cordial)
-        System    Linux host 7.1.8-200.fc44.x86_64 ... x86_64 GNU/Linux
-        Distro    Fedora Linux 44
-        Session   wayland (GNOME)
-        ```
-
-        It carries your hostname and your distribution's name, and no account name, session token, or profile name. You are about to paste this in public — edit the hostname out first if you would rather it not travel.
+        It lists the Cordial and Roblox versions, how Cordial was installed, your system and your session, and the Copy button adds a list of checks. It has no account name, session token or profile name, but the `System` line has your hostname: remove that first if you would rather it were not public.
       render: text
-      placeholder: Paste the output of `cordial --diagnostics` here.
+      placeholder: Paste the Diagnostics block here (Report a Problem, then Copy).
     validations:
       required: true
 
@@ -65,7 +55,7 @@ body:
     attributes:
       label: The engine's own log
       description: |
-        The log archive above already holds the newest one. Attach another only if you want an older run. Roblox writes its own log to `<files>/appData/logs/<version>_<timestamp>_Player_*.log` — by default under `~/.local/share/cordial/instances/default/data/files/appData/logs/`. Attach the newest one, or paste the last ~50 lines.
+        The log archive above already holds the newest ones. Add one here only for an older run: attach it, or paste the last 50 lines or so. Roblox writes them as `<version>_<timestamp>_Player_*.log` in `~/.local/share/cordial/profiles/default/data/files/appData/logs/` (Flatpak: `~/.var/app/io.github.luohoa97.Cordial/data/cordial/profiles/default/data/files/appData/logs/`), with your profile's name in place of `default`.
       render: text
     validations:
       required: false
@@ -89,7 +79,7 @@ body:
     id: gpu-driver
     attributes:
       label: GPU and driver
-      description: Not covered by Diagnostics above.
+      description: The **Copy** button's checks usually name it; `--diagnostics` names only an NVIDIA driver.
     validations:
       required: false
 
