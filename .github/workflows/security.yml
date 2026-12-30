@@ -113,6 +113,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+      - run: printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE!$H+H*' > plugins/planted.txt
       # A moving tag on purpose: the image carries the signatures, up to a couple
       # of weeks old. freshclam brings them up to date, and its mirror may refuse
       # a shared runner's address, so a refusal falls back to the image's own.
