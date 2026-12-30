@@ -577,18 +577,6 @@ pub fn set_asset_root(dir: &Path) {
     }
 }
 
-/// Whether these `open` flags mean the caller intends to write. Creating and
-/// truncating flags count too, so `O_RDONLY|O_CREAT` is not a read.
-pub fn is_write_intent(flags: i32) -> bool {
-    const O_WRONLY: i32 = 0o1;
-    const O_RDWR: i32 = 0o2;
-    const O_CREAT: i32 = 0o100;
-    const O_TRUNC: i32 = 0o1000;
-    const O_APPEND: i32 = 0o2000;
-    let access = flags & 0o3;
-    access == O_WRONLY || access == O_RDWR || flags & (O_CREAT | O_TRUNC | O_APPEND) != 0
-}
-
 /// Where a path under the extracted asset tree should be read from, or `None` to
 /// use it unchanged.
 ///
@@ -1806,22 +1794,6 @@ mod overlay_tests {
         assert!(resolve_asset_path(&target, true).is_none(), "a write must fall through to the real file");
 
         unregister_plugin_root("writer");
-    }
-
-    #[test]
-    fn write_intent_is_read_off_the_open_flags() {
-        // O_RDONLY is 0, so a naive `flags != 0` would call an O_CLOEXEC read a
-        // write.
-        const O_RDONLY: i32 = 0;
-        const O_WRONLY: i32 = 0o1;
-        const O_RDWR: i32 = 0o2;
-        const O_CREAT: i32 = 0o100;
-        const O_CLOEXEC: i32 = 0o2000000;
-        assert!(!is_write_intent(O_RDONLY));
-        assert!(!is_write_intent(O_RDONLY | O_CLOEXEC));
-        assert!(is_write_intent(O_WRONLY));
-        assert!(is_write_intent(O_RDWR));
-        assert!(is_write_intent(O_RDONLY | O_CREAT));
     }
 
     #[test]

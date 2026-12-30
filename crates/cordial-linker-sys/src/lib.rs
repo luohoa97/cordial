@@ -54,7 +54,6 @@ mod ffi {
 /// `RTLD_NOW` — resolve every relocation at load time. Cordial always uses this:
 /// a lazy load would report success and then fail later on an unrelated call.
 pub const RTLD_NOW: c_int = 2;
-pub const RTLD_LAZY: c_int = 1;
 
 /// A library loaded by, or registered with, the bionic linker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

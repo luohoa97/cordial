@@ -183,7 +183,7 @@ FILE* s_fopen(const char* path, const char* mode) {
     return f;
 }
 
-/// Mirrors `is_write_intent` in `android/asset.rs`.
+/// Creating and truncating flags count too, so `O_RDONLY|O_CREAT` is a write.
 bool is_write(int flags) {
     return (flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC | O_APPEND)) != 0;
 }

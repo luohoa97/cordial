@@ -1022,8 +1022,6 @@ fn overrides_with(bypass_cond: bool) -> Vec<(&'static str, *mut c_void)> {
             ($name, $fn as *const () as *mut c_void)
         };
     }
-    // `mut` is only needed for the aarch64 extension below; unused on x86_64.
-    #[allow(unused_mut)]
     let mut v = vec![
         f!("pthread_cond_init", cond_init),
         f!("pthread_cond_destroy", cond_destroy),

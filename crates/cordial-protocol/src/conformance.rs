@@ -930,14 +930,6 @@ pub fn run_against_launcher(launch: &mut dyn FnMut() -> io::Result<Link>, opts: 
     report
 }
 
-/// Both sides' vectors plus whichever harness run produced `extra`, for a
-/// one-call summary in a peer's own test suite.
-pub fn with_vectors(extra: Report) -> Report {
-    let mut all = run_vectors();
-    all.extend(extra);
-    all
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
