@@ -1,13 +1,9 @@
-# Move the Flatpak `stable` channel when a release tag lands after its commit
-# has already been built on main.
-#
-# Stable is decided by the main-branch Flatpak run, and only if the run's
-# commit carries the tag when it reaches the release step. Tags are pushed
-# after the merge, so the main run has usually deployed already and carried the
-# previous stable forward; v0.36.1 stayed on 0.36.0 for that reason. The tag's
-# own Flatpak run builds and attaches but cannot deploy, because the
-# github-pages environment only admits main. So re-run the main run for the
-# tagged commit, which re-reads the tags and deploys.
+# Move the Flatpak `stable` channel when a release tag lands after its commit was
+# built on main, the usual order. That main run has already deployed with the
+# previous stable, and the tag's own Flatpak run cannot deploy (the github-pages
+# environment admits only main). So re-run the main run for the tagged commit,
+# which reads the tags again and deploys. See
+# docs/adr/ADR-104-how-the-flatpak-remote-is-published.md.
 name: Flatpak stable on tag
 
 on:
