@@ -102,7 +102,7 @@ impl Host {
 
     fn open(self, request: &cordial_window::webview::WindowRequest) -> Option<libadwaita::Dialog> {
         match self {
-            Self::Wayland(window) => cordial_window::webview::open(window.window(), request),
+            Self::Wayland(window) => cordial_window::webview::open(window.dialog_parent(), request),
             Self::X11(window) => cordial_window::webview::open_over(window, request),
         }
     }

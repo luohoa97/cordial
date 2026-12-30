@@ -197,6 +197,26 @@ type ChangedSink = std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, i32)>>
 /// The same for Enter in the single-line editor.
 type ActivatedSink = std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn()>>>>;
 
+/// `content` inside what an `adw::Window` floats its dialogs in, so that a web page
+/// opens inside a plain window too (ADR-103).
+///
+/// libadwaita keeps the type to itself, so it is found by name. Without it this is
+/// `content` alone, and an `AdwDialog` then opens a window of its own.
+pub fn with_room_for_dialogs(content: &gtk::Widget) -> gtk::Widget {
+    // The type exists once an `adw::Window` has been made.
+    adw::Window::new().destroy();
+    let host = glib::Type::from_name("AdwDialogHost")
+        .filter(|t| t.is_a(gtk::Widget::static_type()))
+        .and_then(|t| glib::Object::with_type(t).downcast::<gtk::Widget>().ok())
+        .filter(|host| host.find_property("child").is_some_and(|p| p.value_type() == gtk::Widget::static_type()));
+    let Some(host) = host else {
+        tracing::warn!(target: "webview", "this libadwaita has no AdwDialogHost; web pages will open in their own window");
+        return content.clone();
+    };
+    host.set_property("child", content);
+    host
+}
+
 /// A built, not-yet-presented shell window.
 ///
 /// Holds GTK objects that only the thread which ran [`init_wayland`] may touch.
@@ -507,7 +527,9 @@ impl HostWindow {
         // `adw::Window` always decorates itself and has no way to be asked not
         // to, so letting the compositor do it means not being one.
         let window: gtk::Window = if server_side {
-            gtk::Window::builder().title(title).default_width(w).default_height(h).child(&toolbar).build()
+            let window = gtk::Window::builder().title(title).default_width(w).default_height(h).build();
+            window.set_child(Some(&with_room_for_dialogs(toolbar.upcast_ref())));
+            window
         } else {
             adw::Window::builder().title(title).default_width(w).default_height(h).content(&toolbar).build().upcast()
         };

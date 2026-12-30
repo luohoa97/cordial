@@ -299,12 +299,24 @@ fn create_popup_view(
     // is inside the dialog, so a handler on the view that kept it for longer
     // would keep both, and the web process, after closing.
     let unpresented = std::cell::RefCell::new(Some(dialog.clone()));
+    let opener = parent_view.downgrade();
     view.connect_ready_to_show(move |v| {
         let Some(dialog) = unpresented.borrow_mut().take() else { return };
         let host = webview_policy::evaluate(&v.uri().map(|u| u.to_string()).unwrap_or_default()).host;
         header.set_title_widget(Some(&adw::WindowTitle::new(&host, "")));
         dialog.set_title(&host);
         present_with_size(&dialog, &chrome_parent);
+        // Closing the page raises the game again, over a pop-up left behind.
+        let opener =
+            opener.upgrade().and_then(|v| v.ancestor(adw::Dialog::static_type())).and_downcast::<adw::Dialog>();
+        if let Some(opener) = opener {
+            let popup = dialog.downgrade();
+            opener.connect_closed(move |_| {
+                if let Some(popup) = popup.upgrade() {
+                    popup.close();
+                }
+            });
+        }
     });
     // The counterpart to `create`: a page calling `window.close()` on itself.
     // Closing the dialog rather than leaving an unresponsive window up with
