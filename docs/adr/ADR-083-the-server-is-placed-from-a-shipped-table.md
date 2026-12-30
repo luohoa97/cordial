@@ -115,4 +115,3 @@ window popup's input region, so a click on one never reaches the game there.
   through, checked in two real games on 2026-12-23. It does not ask Roblox for the
   name. The launcher does that for the games in the row, so an older one that was
   only played there is not found by name in the search.
-- FPS is counted where Vulkan presents, so a session on OpenGL ES has none.

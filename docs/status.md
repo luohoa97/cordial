@@ -119,7 +119,8 @@ continues in the older notes they link.
   ([#154](https://github.com/luohoa97/cordial/issues/154)). If you still see that, add your log there.
 - **On Cordial (rosemary)**, if the mouse is not held in place on sway or KDE, or
   the cursor is not centred in first person, update Rosemary to 0.5.32 on the
-  Version page. Those fixes were only tried with a simulated mouse ([#413](https://github.com/luohoa97/cordial/issues/413)).
+  Version page. A user confirmed this on sway; on KDE it was only tried with a
+  simulated mouse ([#413](https://github.com/luohoa97/cordial/issues/413)).
 
 ## Not tested
 

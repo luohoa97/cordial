@@ -775,8 +775,10 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         // About 1800 is 60/s with input, about 30 is the engine's healthy idle
         // throttle, 0 is stopped.
         if heartbeat_at.elapsed() >= std::time::Duration::from_secs(30) {
-            // An XR engine never presents, so count its frames too.
-            let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed) + xr_frames();
+            // OpenGL ES swaps instead, and an XR engine does neither.
+            let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed)
+                + super::glcount::SWAP_BUFFERS.load(Ordering::Relaxed)
+                + xr_frames();
             let secs = heartbeat_at.elapsed().as_secs_f64();
             let drawn = now.saturating_sub(heartbeat_presents);
             tracing::info!(
