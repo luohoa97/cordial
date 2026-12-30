@@ -219,6 +219,13 @@ fn a_virtual_mouse_that_became_a_js_node_is_not_a_controller() {
     assert!(!declares_a_gamepad_button(""));
 }
 
+#[test]
+fn a_motherboards_lighting_chip_is_not_a_controller() {
+    use super::{is_known_not_a_controller, DeviceId};
+    assert!(is_known_not_a_controller(&DeviceId { vendor: 0x26ce, product: 0x01a2, version: 0x0110 }));
+    assert!(!is_known_not_a_controller(&DeviceId { vendor: 0x045e, product: 0x028e, version: 0x0114 }));
+}
+
 /// joydev indexes what a pad declares, not what a standard pad has (#113).
 /// The masks are what the kernel publishes for each shape of pad.
 #[test]
