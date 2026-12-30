@@ -29,8 +29,8 @@ or more built `.deb` files and produces:
 dists/stable/Release            # suite metadata + a SHA256/MD5Sum manifest
 dists/stable/Release.gpg        # detached signature of Release, for apt < 1.1
 dists/stable/InRelease           # Release, inline-clearsigned, for apt >= 1.1
-dists/stable/main/binary-amd64/Packages(.gz)
-pool/main/c/cordial/cordial_<version>_amd64.deb
+dists/stable/main/binary-<arch>/Packages(.gz)   # <arch> is amd64 or arm64
+pool/main/c/cordial/cordial_<version>_<arch>.deb
 cordial-archive-keyring.gpg     # the public half, for a user's sources.list
 ```
 
@@ -102,7 +102,7 @@ was just generated in and reads exactly the same bytes
 gh secret set APT_GPG_PRIVATE_KEY -R luohoa97/cordial < cordial-apt-signing-key.private.asc
 gh secret set APT_GPG_KEY_ID      -R luohoa97/cordial --body "$FPR"
 
-# Rebuild now, rather than waiting for the next push --
+# Build it now, rather than waiting for the next release tag --
 # .github/workflows/apt.yml's own workflow_dispatch trigger exists for
 # exactly this moment.
 gh workflow run apt.yml -R luohoa97/cordial
@@ -139,16 +139,14 @@ below.
 
 Three files, three jobs, in order:
 
-1. **`release.yml`**'s existing `deb` job builds `cordial_<version>_amd64.deb`
-   inside `ubuntu:24.04` (25.10 before that, until it went out of support) and uploads it as the `cordial-deb` artifact,
-   exactly as it did before this change. Nothing in that file was touched.
-2. **`apt.yml`**, new, triggers when that job's workflow finishes, downloads
-   `cordial-deb` from that specific run, and runs `build-repo.sh` against
-   it -- but only when `APT_GPG_PRIVATE_KEY` is set; otherwise it stops
-   after saying so. It does not rebuild Cordial from source: the whole point
-   of reading `release.yml`'s artifact is not compiling the workspace a
-   second time on every push. Its output is a plain `actions/upload-artifact`
-   named `cordial-apt-repo`, not a Pages deployment.
+1. **`release.yml`**'s `deb` job builds a `.deb` for `amd64` and `arm64`
+   inside `ubuntu:24.04` and uploads them as `cordial-deb-x86_64` and
+   `cordial-deb-aarch64`.
+2. **`apt.yml`** triggers when that workflow finishes for a `v*` tag,
+   downloads both from that run, and runs `build-repo.sh` against them -- but
+   only when `APT_GPG_PRIVATE_KEY` is set; otherwise it stops after saying so.
+   It does not rebuild Cordial from source. Its output is a plain
+   `actions/upload-artifact` named `cordial-apt-repo`, not a Pages deployment.
 3. **`flatpak.yml`** is the one workflow that deploys to GitHub Pages, and
    deliberately stays the only one: Pages, published through
    `actions/deploy-pages`, is one deployment for the whole site with no
@@ -163,20 +161,16 @@ Three files, three jobs, in order:
    graceful-degradation shape the existing "is `site/` there" check already
    uses.
 
-**The consequence worth knowing rather than being surprised by:** because
-step 3 reads `apt.yml`'s *latest* run rather than one from the same commit,
-the apt tree in a given Pages deploy can lag the flatpak repo beside it by
-up to one push. The two workflows run independently and neither blocks on
-the other finishing mid-run. That is a deliberate trade against a much
-larger change -- merging the two workflows so one job assembles both trees
-in a single run -- to a file (`flatpak.yml`) that has already cost real
-debugging time to get right (its own comments record three separate
-Pages-specific traps found the hard way). If the lag is ever worth
-removing, that merge is the fix; it has not been attempted here.
+**The consequence worth knowing rather than being surprised by:** step 3 reads
+the latest successful `apt.yml` run that exists when `flatpak.yml` deploys, and
+does not wait for one. A release's packages reach `/apt/` with the next
+`flatpak.yml` deployment from `main` after `apt.yml` has finished, which
+`apt.yml` does not start. Removing the lag means merging the two workflows so
+one run assembles both trees; that has not been attempted.
 
 ### Installing it, and verifying the key
 
-The README's install section (§2.3) carries the commands a user runs. The
+[`docs/install.md`](../install.md) carries the commands a user runs. The
 short version:
 
 ```bash

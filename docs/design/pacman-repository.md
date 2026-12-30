@@ -96,12 +96,8 @@ individual packages carry no signature to check, rather than silently
 failing every install the way a bare `SigLevel = Required` would once
 pacman found no per-package `.sig` to satisfy it. **This combination is
 reasoned from `pacman.conf`(5)'s documented `Package`/`Database`-prefixed
-keyword syntax, not verified against a running pacman** -- this repository's
-own development host has no `pacman` on it (see
-`packaging/pacman/build-repo.sh`'s own header for the same constraint
-against `repo-add`), so `.github/workflows/pacman.yml`'s own `container:
-archlinux:base-devel` job is the first place either gets exercised for
-real. If it is wrong, that is where it will show.
+keyword syntax, not verified against a running pacman.** `pacman.yml` runs
+`repo-add` for every release, but nothing in CI installs from the result.
 
 ### Why this repository refuses to ever publish unsigned
 
@@ -151,7 +147,7 @@ gpg --armor --export             "$FPR" > cordial-pacman-signing-key.public.asc
 gh secret set ARCH_GPG_PRIVATE_KEY -R luohoa97/cordial < cordial-pacman-signing-key.private.asc
 gh secret set ARCH_GPG_KEY_ID      -R luohoa97/cordial --body "$FPR"
 
-# 6. Rebuild the repository now, rather than waiting for the next push.
+# 6. Build the repository now, rather than waiting for the next release tag.
 gh workflow run pacman.yml -R luohoa97/cordial
 ```
 
@@ -166,22 +162,22 @@ needs a durable, access-controlled home before the scratch keyring and loose
    `packaging/aur/cordial/PKGBUILD` inside `archlinux:base-devel` and
    uploads the result as the `cordial-arch` artifact, exactly as it did
    before this change.
-2. **`.github/workflows/pacman.yml`**, new, triggers when that job's
-   workflow finishes, downloads `cordial-arch` from that specific run, and
+2. **`.github/workflows/pacman.yml`** triggers when that workflow finishes
+   for a `v*` tag, downloads `cordial-arch` from that specific run, and
    runs `build-repo.sh` against it -- but only when `ARCH_GPG_PRIVATE_KEY`
    is set. Unlike `yum.yml` and `apt.yml`, which run on the bare
    `ubuntu-latest` runner, this job's own container is
-   `archlinux:base-devel`, because `repo-add` and `pacman-key` are Arch-only
-   tools with nothing to `apt-get`.
+   `archlinux:base-devel`, because `repo-add` is an Arch-only tool with
+   nothing to `apt-get`.
 3. **`flatpak.yml`**'s "Assemble the Pages tree" step looks up
    `pacman.yml`'s latest successful run, downloads `cordial-pacman-repo`
    from it, and copies it into `pages/arch/` alongside `pages/apt/` and
    `pages/rpm/`. Absent a successful run, that step says so and publishes
    without `/arch/`.
 
-The same one-push lag `apt-repository.md` and `rpm-repository.md` each name
-applies here too, for the same reason: the assembly step reads the latest
-run rather than one from the same commit.
+The lag `apt-repository.md` describes applies here too: a release's package
+reaches `/arch/` with the next `flatpak.yml` deployment from `main` after
+`pacman.yml` has finished.
 
 ### Installing it, and verifying the key
 

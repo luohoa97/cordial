@@ -30,15 +30,8 @@
 # the refusal for inspecting the tree's shape locally; publishing what it
 # produces is the one thing that flag does not make acceptable.
 #
-# Needs: createrepo_c, gpg. createrepo_c ships from Debian/Ubuntu's
-# createrepo-c package and from Fedora's own createrepo_c package; neither is
-# on this repository's own development host (Fedora Silverblue with no
-# createrepo_c on the base image and no room on disk for an rpm-ostree layer
-# to add one -- see docs/agents/debugging.md on gdb for the same class of constraint),
-# so **the createrepo_c invocations in this script are INFERRED against its
-# documented CLI, not run**. CI's ubuntu-latest runner installs createrepo-c
-# specifically so this gets exercised for real the first time it runs there;
-# if it is wrong, that is where it will show, not here.
+# Needs: createrepo_c (Debian/Ubuntu's createrepo-c, Fedora's createrepo_c)
+# and gpg. yum.yml runs this on ubuntu-latest.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -114,8 +107,7 @@ outdir=$(cd "$outdir" && pwd)
 # the correct failure, not a gap to paper over with a "latest" symlink.
 #
 # The release number is read from each .rpm's own filename rather than
-# invoked against the package with `rpm` -- there is no `rpm` binary on this
-# repository's own apt-based development host either, and release.yml's own
+# asked of the package with `rpm`: release.yml's own
 # naming convention (packaging/rpm/make-srpm.sh's %dist tag, e.g.
 # cordial-0.12.1-1.fc44.x86_64.rpm) already carries the answer in the name a
 # real rpmbuild wrote, so parsing it here needs nothing this script does not
