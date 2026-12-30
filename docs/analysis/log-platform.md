@@ -789,7 +789,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
      Running unittests src/lib.rs (target/release/deps/cordial_runtime-c46babe52385b404)
 test result: ok. 311 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.50s
-     Running unittests src/bin/load.rs (target/release/deps/cordial_run-df3337dc06fabae5)
+     Running unittests src/bin/cordial-run/ (target/release/deps/cordial_run-df3337dc06fabae5)
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running tests/apk_read_cost.rs (target/release/deps/apk_read_cost-124096876b108917)
 test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
@@ -1176,7 +1176,7 @@ accessibility bus — Linux's TalkBack equivalent, which is what Orca and other
 screen readers actually read.
 
 **This was written and tested with no Roblox APK available in the
-environment.** `crates/cordial-runtime/src/bin/load.rs --apk` needs one the
+environment.** `crates/cordial-runtime/src/bin/cordial-run/ --apk` needs one the
 user supplies, and none was reachable — a Waydroid instance was present but
 came back from a freeze/thaw cycle with a broken guest network (`adb`: `no
 route to host`, persisting past several retries and a `waydroid show-full-ui`

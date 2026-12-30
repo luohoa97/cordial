@@ -1,5 +1,5 @@
 //! The arm64 guest's imports that engine start-up reached
-//! (docs/vr/dynarmic-design.md §9.3). The same rule as `guest_libc`: each does
+//! (docs/vr/dynarmic-design.md §9.3). The same rule as `guest::libc`: each does
 //! what bionic would or fails as documented, and none reports a success it did
 //! not have.
 
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use cordial_guest::{guest_call, Fault, Handler, Ret, Runtime, StackSpec, Ty};
 
-use crate::guest_libc::{count, errno_set, fortify_fatal};
+use crate::guest::libc::{count, errno_set, fortify_fatal};
 
 const EINVAL: c_int = 22;
 
@@ -117,7 +117,7 @@ extern "C" fn thread_start(p: *mut c_void) -> *mut c_void {
         // process would take a signal and die; this does the same, named.
         Err(f) => thread_fault(s.pc, "start routine", &f),
     };
-    if let Err(f) = crate::guest_libc::thread_exit(&s.rt) {
+    if let Err(f) = crate::guest::libc::thread_exit(&s.rt) {
         thread_fault(s.pc, "thread exit", &f);
     }
     value as *mut c_void
@@ -128,7 +128,7 @@ fn thread_fault(pc: u64, when: &str, f: &Fault) -> ! {
     for c in cordial_guest::last_fault_context() {
         eprintln!("  guest pc {:#x} lr {:#x} sp {:#x} frames {:x?}", c.pc, c.lr, c.sp, c.frames);
     }
-    crate::guest_libc::report();
+    crate::guest::libc::report();
     std::process::abort();
 }
 
@@ -557,7 +557,7 @@ fn with_host_env(name: &'static str, native: usize, args: &'static [Ty], ret: Re
     Box::new(move |c| {
         count(name);
         let mut vals = cordial_guest::collect(c, args);
-        vals[0] = crate::guest_jni::host_env_for(vals[0]).ok_or_else(|| Fault::Unsupported {
+        vals[0] = crate::guest::jni::host_env_for(vals[0]).ok_or_else(|| Fault::Unsupported {
             thunk: name.into(),
             why: "the JNIEnv* is not the guest's, or this thread has no host env".into(),
         })?;
@@ -889,7 +889,7 @@ unsafe fn host_syscall(nr: u64, a: [u64; 6]) -> i64 {
 /// failure), `None` for a number with no translation, or a fault for one
 /// that cannot return.
 pub(crate) fn arm64_syscall(nr: u64, a: [u64; 6], site: u64) -> Result<Option<i64>, Fault> {
-    use crate::guest_libc::guest_openat;
+    use crate::guest::libc::guest_openat;
     use cordial_guest::code;
     let raw = |r: Result<u64, c_int>| Some(r.map_or_else(|e| -(e as i64), |v| v as i64));
     let unit = |r: Result<(), c_int>| Some(r.map_or_else(|e| -(e as i64), |()| 0));

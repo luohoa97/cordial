@@ -120,7 +120,7 @@ impl WaylandWindow {
             g.format
         };
         // Or `AConfiguration` keeps answering the launch size through every
-        // resize. Before the EGL resize, as `load.rs` orders it.
+        // resize. Before the EGL resize, as `cordial-run` orders it.
         super::set_screen_px(pixel_width, pixel_height);
         let egl_win = *self.egl_window.lock().unwrap_or_else(|e| e.into_inner());
         if let (Some(egl), false) = (&self.egl, egl_win.is_null()) {

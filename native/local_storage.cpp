@@ -14,7 +14,7 @@
 // per-account credentials. Nothing below prints a value or a user id at any
 // verbosity, only key names and byte counts.
 //
-// The store is in Rust (`crates/cordial-runtime/src/bin/load/`, keyring first),
+// The store is in Rust (`crates/cordial-runtime/src/bin/cordial-run/`, keyring first),
 // reached through the four `cordial_local_storage_*` externs.
 //
 // **Never make a stub lie.** A value never stored, or not handed back by the
@@ -66,7 +66,7 @@ jlong identity_user_id();
 bool identity_known();
 
 // The Rust side of the secure store, exported with `#[no_mangle]` by
-// `crates/cordial-runtime/src/bin/load/`.
+// `crates/cordial-runtime/src/bin/cordial-run/`.
 //
 // All four return `0` for success (a read that found nothing included) and a
 // negative value for a reason to answer the engine with nothing.

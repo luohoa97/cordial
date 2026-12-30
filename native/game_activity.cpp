@@ -417,7 +417,7 @@ public:
 // The objects the engine calls `setState`, `setSoftKeyboardActive` and
 // `restartInput` on (docs/analysis/log-text-entry.md).
 //
-// Kept apart from the `g_textbox_*` globals in `android_classes.cpp`: `setState`
+// Kept apart from the `g_textbox_*` globals in `textbox_state.cpp`: `setState`
 // is the editing state, `showKeyboard` is which field has focus. Both are
 // written from the engine's thread and read from the input thread.
 namespace {
@@ -1054,7 +1054,7 @@ int cordial_game_activity_text_input(long handle, const char* text, int sel_star
 /// `GameActivity.setInputConnectionNative(J, InputConnection)`.
 ///
 /// Java calls this once on Android; here it is called once, early (see
-/// `bin/load/`), with `cordial::shared_input_connection`.
+/// `bin/cordial-run/`), with `cordial::shared_input_connection`.
 ///
 /// Returns 0 on success, -1 on error (`err` set), or -2 if the native is not
 /// registered yet.

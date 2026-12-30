@@ -17,16 +17,16 @@ shape as gen-guest-vk.py, and generated the same way:
 * every struct member that points at a Vulkan struct, since a
   VkInstanceCreateInfo or VkDeviceCreateInfo reached through OpenXR has to be
   translated exactly as one reached through Vulkan;
-* `crates/cordial-runtime/src/guest_xr_probe.c`: sizeof, alignof, the type
+* `crates/cordial-runtime/src/guest/xr/probe.c`: sizeof, alignof, the type
   value and every member's offsetof for every struct openxr.h and
   openxr_platform.h declare with XR_USE_PLATFORM_ANDROID and
   XR_USE_GRAPHICS_API_VULKAN -- the two platform parts the Quest build uses
   -- compiled for aarch64-linux-android and x86_64-linux-gnu by the unit test
-  `guest_xr::tests::layout_gate`, and here, which refuses to write the table
+  `guest::xr::tests::layout_gate`, and here, which refuses to write the table
   if the two differ anywhere.
 
     tools/vr/gen-guest-xr.py xr.xml third_party/openxr/include /usr/include \\
-        crates/cordial-runtime/src/guest_xr_table.rs crates/cordial-runtime/src/guest_xr_probe.c
+        crates/cordial-runtime/src/guest/xr/table.rs crates/cordial-runtime/src/guest/xr/probe.c
 
 xr.xml is Khronos's (OpenXR-SDK-Source, specification/registry/xr.xml,
 Apache-2.0), at the tag matching the host's loader; pass the tag and commit
@@ -438,14 +438,14 @@ def main():
               "XrLoaderInitInfoAndroidKHR", "XrInstanceCreateInfoAndroidKHR", "XrSwapchainImageVulkanKHR",
               "XrEventDataBaseHeader", "XrSystemProperties", "XrSystemGraphicsProperties",
               "XrEventDataInstanceLossPending", "XrDebugUtilsMessengerCreateInfoEXT",
-              # The input log (guest_xr_input.rs).
+              # The input log (guest/xr/input.rs).
               "XrActionSetCreateInfo", "XrActionCreateInfo", "XrActionSpaceCreateInfo",
               "XrReferenceSpaceCreateInfo", "XrInteractionProfileSuggestedBinding", "XrActionSuggestedBinding",
               "XrActionStateGetInfo", "XrActionStateBoolean", "XrActionStateFloat", "XrActionStateVector2f",
               "XrActionStatePose", "XrSpaceLocation", "XrViewState", "XrInteractionProfileState",
               "XrEventDataInteractionProfileChanged", "XrActionsSyncInfo", "XrActiveActionSet",
               "XrHapticActionInfo", "XrHapticVibration",
-              # The on-screen keyboard (guest_xr_keyboard.rs).
+              # The on-screen keyboard (guest/xr/keyboard.rs).
               "XrSessionActionSetsAttachInfo", "XrCompositionLayerQuad"]
     orows = [(s, mm, v) for (s, mm), v in sorted(offs.items()) if s in wanted]
     o.append(f"pub(crate) static OFFSETS: [(&str, &str, usize); {len(orows)}] = [")

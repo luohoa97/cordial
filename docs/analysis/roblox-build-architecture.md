@@ -230,7 +230,7 @@ is `com.roblox.client`, the same name as the phone build; versionName 2.740.0.92
 the only one made, and no mirror is known to serve the Quest build; Cordial
 downloads none and takes it only from the user's own headset or an APK file they
 supply. The Platform SDK it brings is answered as a host without Meta services,
-every request failing ([`guest_ovr.rs`](../../crates/cordial-runtime/src/guest_ovr.rs)),
+every request failing ([`guest/ovr.rs`](../../crates/cordial-runtime/src/guest/ovr.rs)),
 and no other Horizon OS service has stopped a recorded run. The "Dependencies" bullet's VR
 finding is about the phone build.
 

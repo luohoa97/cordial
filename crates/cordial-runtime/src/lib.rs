@@ -36,34 +36,15 @@ pub mod worker_nice;
 // Not `pub`: its two functions are the raw-pointer half of this crate's
 // message-bus entry points, and nothing outside the crate should be reaching
 // for them. See ADR-036.
+pub mod bionic;
+pub mod control;
 mod ffi_util;
 pub mod flag_reapply;
 pub mod flags;
 mod flog_shape;
 pub mod graphics;
-// The arm64 guest's half of the runtime, behind the `vr` feature (Cargo.toml
-// says why it is off by default) and x86-64 only, as the translator is.
-// `guest_dex` is plain Rust and keeps its tests on aarch64.
-pub mod bionic;
-pub mod control;
-#[cfg(all(feature = "vr", target_arch = "x86_64"))]
-pub mod guest_audio;
 #[cfg(feature = "vr")]
-pub mod guest_dex;
-#[cfg(all(feature = "vr", target_arch = "x86_64"))]
-pub mod guest_jni;
-#[cfg(all(feature = "vr", target_arch = "x86_64"))]
-pub mod guest_libc;
-#[cfg(all(feature = "vr", target_arch = "x86_64"))]
-pub mod guest_link;
-#[cfg(all(feature = "vr", target_arch = "x86_64"))]
-pub mod guest_ovr;
-#[cfg(all(feature = "vr", target_arch = "x86_64"))]
-pub mod guest_sys;
-#[cfg(all(feature = "vr", target_arch = "x86_64"))]
-pub mod guest_vk;
-#[cfg(all(feature = "vr", target_arch = "x86_64"))]
-pub mod guest_xr;
+pub mod guest;
 pub mod headless;
 pub mod identity;
 pub mod linking;

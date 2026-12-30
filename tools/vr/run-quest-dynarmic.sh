@@ -15,7 +15,7 @@
 # and CORDIAL_XR_FRAME_LOG=<file> for one line per xrEndFrame.
 # CORDIAL_XR_INPUT_LOG=1 logs, in the run log on one clock, every action
 # state, space-location flag and event that changes, each haptic call, and a
-# one-second summary (guest_xr_input.rs).
+# one-second summary (guest/xr/input.rs).
 #
 # The frame log's format, two decimal integers a line, one line per
 # xrEndFrame the engine calls: the monotonic time of that call in

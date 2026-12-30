@@ -172,7 +172,7 @@ int cordial_jni_dump_classes(const char* path) {
 }
 
 /// The calling thread's JNIEnv, attaching the thread if it has none. The arm64
-/// guest's JNI stubs (crates/cordial-runtime/src/guest_jni.rs) use this env in
+/// guest's JNI stubs (crates/cordial-runtime/src/guest/jni.rs) use this env in
 /// place of the guest's.
 void* cordial_jni_thread_env() {
     if (!g_real_vm) {

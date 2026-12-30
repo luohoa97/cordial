@@ -102,8 +102,8 @@ generic `find`; the JNI calls are all standard, guarded ones).
 
 ## 2. The live bug: Cordial is passing the entire ClientSettings document as a single flag *name*
 
-`native/init_params.cpp`'s `cordial_init_flags` (the C++ side of `cordial_init_flags`,
-called from `crates/cordial-runtime/src/bin/load.rs`) contains this, **as of this
+`native/settings_calls.cpp`'s `cordial_init_flags` (the C++ side of `cordial_init_flags`,
+called from `crates/cordial-runtime/src/bin/cordial-run/`) contains this, **as of this
 session, unedited by this investigation**:
 
 ```cpp
@@ -298,7 +298,7 @@ registration itself.** This rules it out as the missing piece.
   builds `NativeFlagsInitResult` exactly as Cordial's Java-side stub expects
   (§1), takes a `String[]` of flag *names* (not a document), and cannot itself
   call `onFlagsFailed` or crash on the input it's given.
-- `native/init_params.cpp`'s `cordial_init_flags` currently packs the entire
+- `native/settings_calls.cpp`'s `cordial_init_flags` currently packs the entire
   settings document as element 0 of that array when `--client-settings` is
   supplied, contradicting its own comment (§2) — reproduced live.
 - The sole reference to `"gameActivity_onFlagsFailed"` in the binary, its sole
@@ -330,7 +330,7 @@ registration itself.** This rules it out as the missing piece.
 
 ## 6. Recommendation
 
-1. **Fix the discrepancy in `native/init_params.cpp`'s `cordial_init_flags`
+1. **Fix the discrepancy in `native/settings_calls.cpp`'s `cordial_init_flags`
    (§2) to match its own comment** — always construct a zero-length array,
    regardless of whether `settings_json` is non-empty. This is confirmed-wrong
    today and reproducibly wastes a multi-KB log line and a hash lookup on a
@@ -3116,7 +3116,7 @@ called late instead of immediately without changing what a normal load does.
 `mcpelauncher_defer_next_ctors(1)` makes the next `dlopen` skip the
 constructor step; `mcpelauncher_run_deferred_ctors(handle)` runs it later.
 Both are new exports, called from nowhere in the default path —
-`crates/cordial-runtime/src/bin/load.rs` only reaches them behind
+`crates/cordial-runtime/src/bin/cordial-run/` only reaches them behind
 `CORDIAL_DEFER_CTORS=1` (defer past the four `NativeSettingsInterface`
 directory setters, then run constructors) and `CORDIAL_DEFER_PAST_SETTINGS=1`
 (additionally defer past a direct, out-of-band call to
@@ -3304,7 +3304,7 @@ tried first and **produced a self-contradictory result**: it reported the
 cannot exist that early — `load.rs` performs a genuine, unconditional
 `std::thread::sleep(Duration::from_millis(250))` before the `late post:
 postClientSettingsLoadedInitialization3 ok (after 250 ms)` line
-(`crates/cordial-runtime/src/bin/load.rs:2977`), and that line was already
+(`crates/cordial-runtime/src/bin/cordial-run/`), and that line was already
 present in a file read 150ms after process launch. Six lldb-instrumented runs
 (three with the trace env vars, three as a control without them) all showed
 this same impossible compression, consistently. The most likely mechanism:
@@ -3599,7 +3599,7 @@ observable and one of them controllable: `mcpelauncher_set_realpath`
 overwrites what the linker's `soinfo` reports as a loaded library's own path
 — pure metadata, nothing reopened or remapped — and `CORDIAL_TRACE_DLADDR=1`
 traces every `dladdr()` and `dl_iterate_phdr()` call. Wired into
-`crates/cordial-runtime/src/bin/load.rs` behind `CORDIAL_ANDROID_LIBPATH=1`:
+`crates/cordial-runtime/src/bin/cordial-run/` behind `CORDIAL_ANDROID_LIBPATH=1`:
 defer `libroblox.so`'s constructors, overwrite its realpath to
 `/data/app/~~cordialAAAAAAAAAAAAAA==/com.roblox.client-cordialBBBBBBBBBBBB==
 /lib/x86_64/libroblox.so`, run the deferred constructors.
@@ -4583,7 +4583,7 @@ Same build, six runs, one profile root each, 25 s apiece.
 Before the fix, the same call on the same tree gave 13 `weakRef` exceptions and
 exit 133, reproduced twice. That warning disappearing is the only direct evidence
 the engine accepted the implementation rather than taking it and failing quietly,
-and it is why `crates/cordial-runtime/src/bin/load.rs` now makes the call
+and it is why `crates/cordial-runtime/src/bin/cordial-run/` now makes the call
 unconditionally instead of behind `CORDIAL_LOCAL_STORAGE_SET_PLATFORM_IMPL`.
 Three further runs on the new default path: exit 0, `setPlatformImpl ok`, no
 djinni exception, no `LocalStorageHandler` warning.
@@ -5740,7 +5740,7 @@ report (Flatpak, also CachyOS) both hit exactly:
 
 This is §19's crash, not a new one, and §19–§23 already explain the mechanism
 in full: `nativeGameGlobalInit` (`call_globals` in
-`crates/cordial-runtime/src/bin/load.rs`) makes the engine spawn its own "Main"
+`crates/cordial-runtime/src/bin/cordial-run/`) makes the engine spawn its own "Main"
 thread, which "independently races through the same StartLuaAppDM machinery"
 Cordial's own explicit `nativeAppBridgeStartLuaAppDM` /
 `nativeAppBridgeV2StartAppWithParams` calls drive on the caller's thread — a

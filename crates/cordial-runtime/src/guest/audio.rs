@@ -226,7 +226,7 @@ mod tests {
     /// The whole path on the real host. The callback writes -120 dBFS, inaudible
     /// but non-zero. Opens a real stream:
     /// `CORDIAL_LOG=audio=trace cargo test -p cordial-runtime --lib
-    /// guest_audio -- --ignored --nocapture`.
+    /// guest::audio -- --ignored --nocapture`.
     #[test]
     #[ignore = "opens a playback stream on the host's audio server"]
     fn guest_audio_reaches_the_host_backend() {

@@ -2,7 +2,7 @@
 //!
 //! libjnivm's tables hold x86-64 code, so the guest gets its own `JavaVM` and
 //! `JNIEnv`, whose entries are stubs forwarding to libjnivm's entry of the same
-//! index (`guest_jni_table.rs`, from `tools/vr/gen-guest-jni.py`). More than a
+//! index (`guest/jni/table.rs`, from `tools/vr/gen-guest-jni.py`). More than a
 //! register move: the guest's `JNIEnv*` is swapped for the thread's host env;
 //! variadic `Call*` are read by the method descriptor, with C's promotions, into
 //! the `A` form; `RegisterNatives` registers a host entry around each guest
@@ -18,7 +18,6 @@ use std::sync::{Arc, OnceLock};
 
 use cordial_guest::{Call, Fault, Handler, Ret, Runtime, Ty, VaList};
 
-#[path = "guest_jni_table.rs"]
 mod table;
 
 /// How a table entry takes its arguments beyond the named ones.
@@ -249,7 +248,7 @@ fn native_entry(rt: &Arc<Runtime>, label: &str, pc: u64, letters: &[u8], r: u8) 
 }
 
 /// Makes `lib`'s `Java_*` exports and `JNI_OnLoad` callable by host code, through
-/// `linker::set_symbol_filter`, typing each from the dex (`guest_dex`). Anything
+/// `linker::set_symbol_filter`, typing each from the dex (`guest::dex`). Anything
 /// else is refused by name: a guest address would be run as x86.
 pub fn install_symbol_filter(
     rt: &Arc<Runtime>,
@@ -259,7 +258,7 @@ pub fn install_symbol_filter(
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    let descriptors = crate::guest_dex::native_descriptors(apk)?;
+    let descriptors = crate::guest::dex::native_descriptors(apk)?;
     let n = descriptors.len();
     let made: Mutex<HashMap<String, usize>> = Mutex::new(HashMap::new());
     let rt = rt.clone();

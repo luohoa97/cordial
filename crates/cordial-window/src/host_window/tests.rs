@@ -1,9 +1,10 @@
 #[test]
 fn opaque_claim_stops_at_the_painted_edge() {
-    assert_eq!(super::intersect_rects((0, 0, 584, 500), (0, 0, 581, 500)), (0, 0, 581, 500));
-    assert_eq!(super::intersect_rects((0, 0, 10, 10), (20, 0, 10, 10)).2, 0);
+    assert_eq!(intersect_rects((0, 0, 584, 500), (0, 0, 581, 500)), (0, 0, 581, 500));
+    assert_eq!(intersect_rects((0, 0, 10, 10), (20, 0, 10, 10)).2, 0);
 }
 
+use super::regions::{claims_whole_window, corner_safe_rects, input_region, intersect_rects, opaque_bounds};
 use super::*;
 
 /// A decimal comma reaching the engine is what overlapped the Home tiles

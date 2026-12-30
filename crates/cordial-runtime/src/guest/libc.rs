@@ -423,7 +423,7 @@ fn is_guest_object(base: u64) -> bool {
 }
 
 /// Addresses the guest's imports resolve to as data, which a guest `dlsym`
-/// may also hand back. Filled by `guest_link::build`.
+/// may also hand back. Filled by `guest::link::build`.
 pub static GUEST_DATA: OnceLock<BTreeSet<u64>> = OnceLock::new();
 
 thread_local! {
@@ -873,7 +873,7 @@ static NATIVE_OPEN: OnceLock<usize> = OnceLock::new();
 const AT_FDCWD: i64 = -100;
 
 /// `openat` with arm64's flags, for the `open` imports and the raw syscall
-/// (`guest_sys::arm64_syscall`). A guest descriptor's relative path goes to the
+/// (`guest::sys::arm64_syscall`). A guest descriptor's relative path goes to the
 /// host's `openat`, because the path layer only rewrites absolute ones.
 pub(crate) fn guest_openat(dirfd: i64, path: u64, flags: u32, mode: u32) -> Result<Result<u64, c_int>, Fault> {
     openat_via("open", NATIVE_OPEN.get().copied(), dirfd, path, flags, mode)
@@ -1161,7 +1161,7 @@ fn vprintf(name: &'static str, native: &dyn Fn(&str) -> Option<usize>) -> Handle
 // ----------------------------------------------------------------- syscall
 //
 // `syscall(nr, ...)`, arm64's numbering: the same translation the guest's own
-// `svc #0` gets (`guest_sys::arm64_syscall`), with C's -1 and errno.
+// `svc #0` gets (`guest::sys::arm64_syscall`), with C's -1 and errno.
 
 const ENOSYS: c_int = 38;
 
@@ -1170,10 +1170,10 @@ fn syscall() -> Handler {
         count("syscall");
         let nr = c.x(0);
         let args = [c.x(1), c.x(2), c.x(3), c.x(4), c.x(5), c.x(6)];
-        let r = match crate::guest_sys::arm64_syscall(nr, args, c.x(30))? {
+        let r = match crate::guest::sys::arm64_syscall(nr, args, c.x(30))? {
             Some(r) => r,
             None => {
-                crate::guest_sys::name_untranslated("syscall()", nr, &args);
+                crate::guest::sys::name_untranslated("syscall()", nr, &args);
                 -(ENOSYS as i64)
             }
         };
@@ -1448,7 +1448,7 @@ pub fn handler(
         "stat" => (stat("stat", native), "the native stat, laid out as arm64's struct stat"),
         "lstat" => (stat("lstat", native), "the native lstat, laid out as arm64's struct stat"),
         "fstat" => (stat("fstat", native), "the native fstat, laid out as arm64's struct stat"),
-        _ => return crate::guest_sys::handler(name, rt, native_of).or_else(|| utf8_handler(name)),
+        _ => return crate::guest::sys::handler(name, rt, native_of).or_else(|| utf8_handler(name)),
     })
 }
 

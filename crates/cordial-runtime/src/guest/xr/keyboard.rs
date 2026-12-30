@@ -1003,5 +1003,4 @@ fn destroy_instance(v: &mut [u64]) -> Option<Box<[u64]>> {
 }
 
 #[cfg(test)]
-#[path = "guest_xr_keyboard_tests.rs"]
 mod tests;
