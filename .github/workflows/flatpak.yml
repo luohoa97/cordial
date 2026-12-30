@@ -42,31 +42,11 @@ on:
       - '.github/scripts/flatpak_pages.sh'
   workflow_dispatch:
 
-# `actions: read` is for "Fetch the apt repository" in the build job below,
-# which reads apt.yml's artifacts from a *different* workflow run than this
-# one -- ordinary same-run artifact access does not need it.
-#
-# `contents: write` used to live here too, for an "Attach the bundle to the
-# release" step that ran inline in the build job. That step is now the
-# `publish` job below, calling the shared attach-to-release.yml -- see
-# release.yml for the drift that made sharing it worth doing -- and a
-# reusable workflow does not inherit permissions from the workflow around it,
-# so the calling job has to grant them itself. `publish` carries its own
-# `contents: write` / `id-token: write` for exactly that reason, rather than
-# this block growing to cover a job that, past that one step, never wrote
-# anything.
-#
-# **`contents: read` stays, and dropping it broke everything for a moment.**
-# Declaring this block at all sets every scope not listed to `none`, not to the
-# repository default -- so trimming it to `actions: read` alone left `build`
-# with `contents: none`, and its very first step is `actions/checkout`, which
-# authenticates with the job token and is refused rather than falling back to
-# anonymous access. That is every trigger of this workflow, not the release path
-# the change was about: main, every pull request, every tag. The reasoning that
-# removed it was about `write` and never asked what else the same scope gated.
+# Keep `contents: read`: a block sets every unlisted scope to `none`, and without
+# it checkout is refused on every trigger. `merge` and `publish` have blocks of
+# their own.
 permissions:
   contents: read
-  actions: read
 
 # Cancels the run that a new push to a pull request replaces. Every other run,
 # main and tags included, is alone in a group named after its run ID. Never give
@@ -554,7 +534,6 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           lines=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY.git" 'refs/tags/v*')
