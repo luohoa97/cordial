@@ -224,12 +224,8 @@ fn a_resize_that_holds_past_the_settle_window_is_reported() {
     assert_eq!(held, (1280, 720));
     let (reported, state) = settle_resize_extent(Some(state), (1600, 900), at + RESIZE_SETTLE, LAG);
     assert_eq!(reported, (1600, 900));
-    let (again, _) = settle_resize_extent(
-        Some(state),
-        (1600, 900),
-        at + RESIZE_SETTLE + std::time::Duration::from_millis(250),
-        LAG,
-    );
+    let (again, _) =
+        settle_resize_extent(Some(state), (1600, 900), at + RESIZE_SETTLE + std::time::Duration::from_millis(250), LAG);
     assert_eq!(again, (1600, 900));
 }
 

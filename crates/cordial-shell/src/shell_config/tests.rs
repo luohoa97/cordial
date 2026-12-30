@@ -185,8 +185,7 @@ fn a_config_with_every_setting_changed_loads_and_saves_back_unchanged() {
 #[test]
 fn an_unusable_render_scale_is_native_and_costs_no_other_setting() {
     let p = scratch("render-scale.json");
-    for (stored, expected) in [("75", 75), ("200", 200), ("0", 100), ("75.5", 100), ("\"big\"", 100), ("null", 100)]
-    {
+    for (stored, expected) in [("75", 75), ("200", 200), ("0", 100), ("75.5", 100), ("\"big\"", 100), ("null", 100)] {
         std::fs::write(&p, format!(r#"{{"appearance":"dark","render_scale":{stored}}}"#)).unwrap();
         let config = load(&p);
         assert_eq!((config.render_scale, config.appearance), (expected, AppearanceScheme::Dark), "{stored}");
@@ -365,11 +364,9 @@ fn the_combo_rows_and_the_stored_words_agree() {
 /// wrote, must load and have it ignored rather than fail to parse.
 #[test]
 fn a_config_that_still_has_the_removed_frame_rate_limit_key_loads() {
-    for old in [
-        r#"{"frame_rate_limit":"cap240"}"#,
-        r#"{"frame_rate_limit":"unlimited"}"#,
-        r#"{"frame_rate_limit":"display"}"#,
-    ] {
+    for old in
+        [r#"{"frame_rate_limit":"cap240"}"#, r#"{"frame_rate_limit":"unlimited"}"#, r#"{"frame_rate_limit":"display"}"#]
+    {
         serde_json::from_str::<ShellConfig>(old).unwrap_or_else(|e| panic!("{old}: {e}"));
     }
 }

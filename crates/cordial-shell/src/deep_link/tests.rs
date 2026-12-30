@@ -181,8 +181,7 @@ fn a_game_page_url_becomes_the_place_it_names() {
 #[test]
 fn a_private_server_link_carries_its_code_under_the_engines_name() {
     let got =
-        from_pasted("https://www.roblox.com/games/1818/Crossroads?privateServerLinkCode=12345678901234567890")
-            .unwrap();
+        from_pasted("https://www.roblox.com/games/1818/Crossroads?privateServerLinkCode=12345678901234567890").unwrap();
     assert_eq!(got.url, "roblox://experiences/start?placeId=1818&linkCode=12345678901234567890");
     assert!(got.private_server);
     // Among other parameters, in any position, and the other parameters are

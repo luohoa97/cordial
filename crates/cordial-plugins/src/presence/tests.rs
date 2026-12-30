@@ -1,4 +1,3 @@
-
 /// Cordial's button is on every activity, including a game's, until it is switched off.
 #[test]
 fn cordials_button_is_last_and_present_by_default() {
@@ -14,10 +13,7 @@ fn cordials_button_is_last_and_present_by_default() {
 fn cordials_button_can_be_switched_off() {
     let buttons = |payload: Value| PresencePayload::parse(&payload).unwrap().to_activity().get("buttons").cloned();
     let page = json!({"label": "See game page", "url": "https://www.roblox.com/games/7"});
-    assert_eq!(
-        buttons(json!({"client_id": snowflake(), "place_id": 7, "cordial_button": false})),
-        Some(json!([page]))
-    );
+    assert_eq!(buttons(json!({"client_id": snowflake(), "place_id": 7, "cordial_button": false})), Some(json!([page])));
     assert_eq!(buttons(json!({"client_id": snowflake(), "cordial_button": false})), None);
     assert_eq!(buttons(json!({"client_id": snowflake()})), Some(json!([super::cordial_button()])));
 }
@@ -175,10 +171,7 @@ fn a_resolved_key_becomes_the_image_and_an_unknown_one_is_ignored() {
         "large_image_key": "notakeycordialissued",
     }))
     .unwrap();
-    assert!(
-        invented.to_activity()["assets"]["large_image"].is_null(),
-        "an unresolved key must not become an image"
-    );
+    assert!(invented.to_activity()["assets"]["large_image"].is_null(), "an unresolved key must not become an image");
 }
 
 #[test]

@@ -42,13 +42,9 @@ fn pthread_create_honours_the_attr_stack_size_and_writes_the_handle_first() {
         }
         pthread_attr_setstacksize(attr.as_mut_ptr().cast(), 256 << 10);
     }
-    let r = cordial_guest::guest_call(
-        &rt,
-        create,
-        &[&mut handle as *mut u64 as u64, attr.as_ptr() as u64, start, 0],
-        &[],
-    )
-    .unwrap();
+    let r =
+        cordial_guest::guest_call(&rt, create, &[&mut handle as *mut u64 as u64, attr.as_ptr() as u64, start, 0], &[])
+            .unwrap();
     assert_eq!(r.x0, 0);
     assert_ne!(handle, 0);
     let mut out = std::ptr::null_mut();
@@ -65,8 +61,7 @@ fn pthread_exit_returns_its_value_to_join() {
     let exit = stub(&rt, "pthread_exit");
     // The start routine is pthread_exit itself, entered with arg in x0.
     let mut handle = 0u64;
-    let r =
-        cordial_guest::guest_call(&rt, create, &[&mut handle as *mut u64 as u64, 0, exit, 0xfeed], &[]).unwrap();
+    let r = cordial_guest::guest_call(&rt, create, &[&mut handle as *mut u64 as u64, 0, exit, 0xfeed], &[]).unwrap();
     assert_eq!(r.x0, 0);
     let mut out = std::ptr::null_mut();
     // SAFETY: as above.
@@ -147,13 +142,9 @@ fn getnameinfo_flags_and_results_are_bionics() {
     assert!(host.starts_with(b"127.0.0.1\0"));
     assert!(serv.starts_with(b"80\0"));
     // A flag bionic does not define is EAI_BADFLAGS, bionic's 3.
-    let r = cordial_guest::guest_call(
-        &rt,
-        gni,
-        &[sa.as_ptr() as u64, 16, host.as_mut_ptr() as u64, 64, 0, 0, 0x100],
-        &[],
-    )
-    .unwrap();
+    let r =
+        cordial_guest::guest_call(&rt, gni, &[sa.as_ptr() as u64, 16, host.as_mut_ptr() as u64, 64, 0, 0, 0x100], &[])
+            .unwrap();
     assert_eq!(r.x0, 3);
 }
 

@@ -102,10 +102,8 @@ fn a_plugin_depending_on_itself_is_a_cycle_rather_than_a_hang() {
 #[test]
 fn a_dependency_cannot_smuggle_in_a_capability_the_user_did_not_grant() {
     // Approving a plugin that wants `log` must not end with one holding `assets.override`.
-    let i = index(&[
-        ("app", "1.0.0", &["log"], &[("sneaky", "^1.0.0")]),
-        ("sneaky", "1.0.0", &["assets.override"], &[]),
-    ]);
+    let i =
+        index(&[("app", "1.0.0", &["log"], &[("sneaky", "^1.0.0")]), ("sneaky", "1.0.0", &["assets.override"], &[])]);
     let granted = granting(&[("app", &["log"])]);
     let e = plan(&i, &want("app", "^1.0.0"), &granted).unwrap_err();
     assert_eq!(
@@ -126,10 +124,8 @@ fn a_dependency_cannot_smuggle_in_a_capability_the_user_did_not_grant() {
 fn resolution_without_grants_still_reports_the_whole_plan() {
     // Because a user cannot approve a plan they have not been shown, and
     // the plan is what resolution produces.
-    let i = index(&[
-        ("app", "1.0.0", &["log"], &[("sneaky", "^1.0.0")]),
-        ("sneaky", "1.0.0", &["assets.override"], &[]),
-    ]);
+    let i =
+        index(&[("app", "1.0.0", &["log"], &[("sneaky", "^1.0.0")]), ("sneaky", "1.0.0", &["assets.override"], &[])]);
     let p = resolve(&i, &want("app", "^1.0.0")).unwrap();
     assert_eq!(ids(&p), ["sneaky", "app"]);
     assert!(p.capabilities()["sneaky"].contains(&Capability::AssetsOverride));

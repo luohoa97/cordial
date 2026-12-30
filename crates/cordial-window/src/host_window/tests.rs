@@ -64,8 +64,7 @@ fn the_rounded_corners_are_left_out_of_the_opaque_region() {
 
     // Every corner pixel of the window falls outside both bands, and a
     // pixel just inside the radius on both axes falls within one.
-    let inside =
-        |px: i32, py: i32| rects.iter().any(|(x, y, w, h)| px >= *x && px < x + w && py >= *y && py < y + h);
+    let inside = |px: i32, py: i32| rects.iter().any(|(x, y, w, h)| px >= *x && px < x + w && py >= *y && py < y + h);
     for (px, py) in [(20, 20), (1615, 20), (20, 890), (1615, 890)] {
         assert!(!inside(px, py), "corner ({px},{py}) must not be claimed opaque");
     }
@@ -167,11 +166,9 @@ fn a_surface_smaller_than_its_content_still_covers_the_canvas() {
 fn app_id_matches_the_desktop_entry() {
     // GTK owns the toplevel, so this constant is what reaches the wire;
     // ADR-009 is why the two must agree.
-    let desktop = include_str!("../../../packaging/io.github.luohoa97.Cordial.desktop");
-    let declared = desktop
-        .lines()
-        .find_map(|l| l.strip_prefix("StartupWMClass="))
-        .expect("desktop entry declares StartupWMClass");
+    let desktop = include_str!("../../../../packaging/io.github.luohoa97.Cordial.desktop");
+    let declared =
+        desktop.lines().find_map(|l| l.strip_prefix("StartupWMClass=")).expect("desktop entry declares StartupWMClass");
     assert_eq!(declared.trim(), APP_ID);
 }
 
@@ -182,7 +179,7 @@ fn the_webkit_id_is_a_valid_application_id_and_is_the_flatpaks() {
     // `/.flatpak-info`. `Cordial` fails the first, which is the bug.
     assert!(!libadwaita::gio::Application::id_is_valid(APP_ID));
     assert!(libadwaita::gio::Application::id_is_valid(WEBKIT_APP_ID));
-    let manifest = include_str!("../../../packaging/io.github.luohoa97.Cordial.yml");
+    let manifest = include_str!("../../../../packaging/io.github.luohoa97.Cordial.yml");
     assert!(manifest.contains(&format!("app-id: {WEBKIT_APP_ID}")));
 }
 

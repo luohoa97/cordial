@@ -418,10 +418,7 @@ fn a_preview_is_filled_with_answers_that_cannot_add_to_the_drawing() {
         fill("<g opacity=\"{{on}}\" r=\"{{ size }}\">{{names}}</g>", &values, &BTreeMap::new()),
         "<g opacity=\"1\" r=\"7\">a, b</g>"
     );
-    assert_eq!(
-        fill("<t a=\"{{note}}\"/>", &values, &BTreeMap::new()),
-        "<t a=\"&quot;/&gt;&lt;script/&gt;{{size}}\"/>"
-    );
+    assert_eq!(fill("<t a=\"{{note}}\"/>", &values, &BTreeMap::new()), "<t a=\"&quot;/&gt;&lt;script/&gt;{{size}}\"/>");
     for as_written in ["{{typo}} {{", "}} {{ {{"] {
         assert_eq!(fill(as_written, &values, &BTreeMap::new()), as_written);
     }

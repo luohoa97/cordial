@@ -278,10 +278,8 @@ fn input_event_mask_watches_for_expose() {
 fn wm_class_matches_the_desktop_entry() {
     // ADR-009: a WM_CLASS that differs from StartupWMClass errors nowhere,
     // the window just shows up nameless and iconless.
-    let desktop = include_str!("../../../../packaging/io.github.luohoa97.Cordial.desktop");
-    let declared = desktop
-        .lines()
-        .find_map(|l| l.strip_prefix("StartupWMClass="))
-        .expect("desktop entry declares StartupWMClass");
+    let desktop = include_str!("../../../../../packaging/io.github.luohoa97.Cordial.desktop");
+    let declared =
+        desktop.lines().find_map(|l| l.strip_prefix("StartupWMClass=")).expect("desktop entry declares StartupWMClass");
     assert_eq!(declared.trim(), WM_RES_CLASS);
 }

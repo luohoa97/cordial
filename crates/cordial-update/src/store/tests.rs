@@ -316,8 +316,7 @@ fn latest_ignores_what_cannot_be_launched() {
 fn latest_of_an_empty_store_is_the_first_run_state_and_of_an_unusable_one_a_refusal() {
     assert_eq!(resolve(Choice::Latest, &[]), Resolved::Refused(Refusal::Empty));
     let unusable = [fake("2.740.0.5", true, false), fake("2.739.0.1", false, true)];
-    let Resolved::Refused(Refusal::NothingUsable { incomplete, unsigned }) = resolve(Choice::Latest, &unusable)
-    else {
+    let Resolved::Refused(Refusal::NothingUsable { incomplete, unsigned }) = resolve(Choice::Latest, &unusable) else {
         panic!("expected a refusal naming what is unusable");
     };
     assert_eq!(incomplete, ["2.739.0.1"]);
@@ -339,10 +338,7 @@ fn a_pin_refuses_when_its_entry_is_missing_incomplete_or_unsigned() {
         resolve(Choice::Pinned("2.734.0.917"), &all),
         Resolved::Refused(Refusal::Incomplete("2.734.0.917".into()))
     );
-    assert_eq!(
-        resolve(Choice::Pinned("2.730.0.1"), &all),
-        Resolved::Refused(Refusal::Unsigned("2.730.0.1".into()))
-    );
+    assert_eq!(resolve(Choice::Pinned("2.730.0.1"), &all), Resolved::Refused(Refusal::Unsigned("2.730.0.1".into())));
     for refusal in [
         Refusal::Missing("2.700.0.1".into()),
         Refusal::Incomplete("2.734.0.917".into()),
@@ -420,9 +416,7 @@ fn a_slot_linked_into_the_store_or_a_store_with_a_build_has_nothing_to_migrate()
     let sober =
         PathBuf::from("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
     assert!(migration_plan(&Legacy { slot: Slot::LinkIntoStore, ..legacy() }).is_empty());
-    assert!(
-        migration_plan(&Legacy { store_has_complete_entry: true, sober_apk: Some(sober), ..legacy() }).is_empty()
-    );
+    assert!(migration_plan(&Legacy { store_has_complete_entry: true, sober_apk: Some(sober), ..legacy() }).is_empty());
 }
 
 #[test]
@@ -528,8 +522,7 @@ fn provenance_and_signer_round_trip_and_a_replaced_archive_unsigns_the_entry() {
 
 #[test]
 fn a_source_is_told_by_where_the_archive_sits() {
-    let sober =
-        Path::new("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
+    let sober = Path::new("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
     assert_eq!(Source::for_path(sober), Source::Sober);
     assert_eq!(Source::for_path(Path::new("/home/u/.local/share/sober/packages/x86_64/c/base.apk")), Source::Sober);
     assert_eq!(Source::for_path(Path::new("/home/u/Downloads/roblox.apk")), Source::File);

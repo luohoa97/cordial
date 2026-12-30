@@ -192,7 +192,8 @@ fn an_error_a_retry_cannot_help_is_returned_at_once() {
 
 #[test]
 fn the_kernel_module_version_reads_from_both_spellings() {
-    let closed = "NVRM version: NVIDIA UNIX x86_64 Kernel Module  550.163.01  Tue Jul  1 12:00:00 UTC 2025\nGCC version:  gcc";
+    let closed =
+        "NVRM version: NVIDIA UNIX x86_64 Kernel Module  550.163.01  Tue Jul  1 12:00:00 UTC 2025\nGCC version:  gcc";
     assert_eq!(parse_kernel_module_version(closed).as_deref(), Some("550.163.01"));
     let open = "NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  580.65.06  Release Build  (dvs-builder@U22-I3-B12-04-2)  Tue Jul";
     assert_eq!(parse_kernel_module_version(open).as_deref(), Some("580.65.06"));

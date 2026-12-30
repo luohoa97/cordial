@@ -323,10 +323,7 @@ fn an_upgrade_replaces_the_old_directory_whole() {
     entry.hash = ContentHash::of(&next);
     install(&next, &entry, &root).unwrap();
 
-    assert!(
-        !root.join("demo/leftover.ts").exists(),
-        "an upgrade must not leave the previous version's files behind"
-    );
+    assert!(!root.join("demo/leftover.ts").exists(), "an upgrade must not leave the previous version's files behind");
     assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "and no staging left over");
 }
 

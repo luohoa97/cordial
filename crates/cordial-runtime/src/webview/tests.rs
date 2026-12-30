@@ -150,10 +150,7 @@ fn a_jar_with_no_roblosecurity_pair_is_refused() {
 
 #[test]
 fn an_empty_roblosecurity_value_is_refused() {
-    assert_eq!(
-        extract_roblosecurity(".ROBLOSECURITY=; other=1").unwrap_err(),
-        ".ROBLOSECURITY is present but empty"
-    );
+    assert_eq!(extract_roblosecurity(".ROBLOSECURITY=; other=1").unwrap_err(), ".ROBLOSECURITY is present but empty");
 }
 
 /// The header-injection shape: a control byte or a semicolon-adjacent

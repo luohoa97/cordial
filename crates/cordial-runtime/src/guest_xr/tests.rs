@@ -69,7 +69,7 @@ fn compile_probe(target: &str, dir: &Path) -> Vec<u64> {
         std::os::unix::fs::symlink(vk.join(sub), &link).unwrap();
     }
     let src = dir.join("probe.c");
-    std::fs::write(&src, include_str!("guest_xr_probe.c")).unwrap();
+    std::fs::write(&src, include_str!("../guest_xr_probe.c")).unwrap();
     let obj = dir.join(format!("probe-{target}.o"));
     let out = Command::new("clang")
         .args([&format!("--target={target}"), "-ffreestanding", "-nostdlibinc", "-std=c11", "-w", "-c"])
@@ -82,17 +82,13 @@ fn compile_probe(target: &str, dir: &Path) -> Vec<u64> {
         .arg(&obj)
         .output()
         .expect("clang, which building Cordial already requires");
-    assert!(
-        out.status.success(),
-        "the probe did not compile for {target}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "the probe did not compile for {target}: {}", String::from_utf8_lossy(&out.stderr));
     elf_words(&obj, "cordial_xr_probe")
 }
 
 fn labels() -> Vec<String> {
     let mut words = Vec::new();
-    for line in include_str!("guest_xr_probe.c").lines().map(str::trim) {
+    for line in include_str!("../guest_xr_probe.c").lines().map(str::trim) {
         if let Some(r) = line.strip_prefix("S(") {
             let t = r.split(',').next().unwrap();
             words.extend([format!("sizeof({t})"), format!("alignof({t})"), format!("type of {t}")]);
@@ -214,10 +210,7 @@ fn layout_gate() {
     }
     assert_eq!(size_of.get("XrViewConfigurationView"), Some(&40));
     assert_eq!(size_of.get("XrView"), Some(&views::VIEW_SIZE));
-    assert_eq!(
-        off("XrCompositionLayerProjectionView", "fov"),
-        off("XrCompositionLayerProjectionView", "pose") + 28
-    );
+    assert_eq!(off("XrCompositionLayerProjectionView", "fov"), off("XrCompositionLayerProjectionView", "pose") + 28);
     assert_eq!(type_size(2).map(|t| t.0), Some("XrExtensionProperties"));
     assert_eq!(offset_of.get("XrExtensionProperties, extensionName"), Some(&16));
 }
@@ -606,7 +599,7 @@ fn each_eye_reaches_the_runtime_as_given() {
     let dir = std::env::temp_dir().join(format!("cordial-xr-frame-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (src, obj) = (dir.join("frame.c"), dir.join("frame.o"));
-    std::fs::write(&src, include_str!("guest_xr_frame.c")).unwrap();
+    std::fs::write(&src, include_str!("../guest_xr_frame.c")).unwrap();
     // No vectoriser and no stack guard: the function is taken out of the
     // object on its own, so it may not need a relocation.
     let out = Command::new("clang")

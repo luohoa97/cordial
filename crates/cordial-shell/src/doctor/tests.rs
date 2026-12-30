@@ -68,11 +68,7 @@ fn driver_files_named_by_the_environment_win() {
 fn nixos_driver_directory_is_searched() {
     let dirs = vulkan_icd_dirs(Some(PathBuf::from("/home/a/.local/share")), "/usr/local/share:/usr/share");
     assert!(dirs.contains(&PathBuf::from("/run/opengl-driver/share/vulkan/icd.d")));
-    assert_eq!(
-        dirs[0],
-        PathBuf::from("/home/a/.local/share/vulkan/icd.d"),
-        "the user's own directory is read first"
-    );
+    assert_eq!(dirs[0], PathBuf::from("/home/a/.local/share/vulkan/icd.d"), "the user's own directory is read first");
 }
 
 #[test]
@@ -202,11 +198,7 @@ fn a_cpu_only_vulkan_is_a_warning_that_says_the_gpu_is_unused() {
     assert_eq!(with_gpu.len(), 1);
     assert_eq!(with_gpu[0].level, Level::Warn);
     assert!(with_gpu[0].what.contains("llvmpipe"), "{:?}", with_gpu[0]);
-    assert!(
-        with_gpu[0].fix.contains("NVIDIA GPU") && with_gpu[0].fix.contains("not being used"),
-        "{:?}",
-        with_gpu[0]
-    );
+    assert!(with_gpu[0].fix.contains("NVIDIA GPU") && with_gpu[0].fix.contains("not being used"), "{:?}", with_gpu[0]);
     // Roblox does not render on the CPU Vulkan device (it logs "is emulated,
     // skipping" and takes OpenGL ES), so the line must not say it does.
     assert!(
@@ -553,12 +545,8 @@ fn every_check_that_warns_or_fails_says_what_to_do() {
 #[test]
 fn vr_is_one_info_line_until_somebody_sets_it_up() {
     use crate::vr::{Chosen, Readiness, Runtime};
-    let never = Readiness {
-        quest_build: None,
-        runtime: Chosen::Missing("none".into()),
-        wivrn_server: None,
-        sandboxed: false,
-    };
+    let never =
+        Readiness { quest_build: None, runtime: Chosen::Missing("none".into()), wivrn_server: None, sandboxed: false };
     let lines = vr(&never, false);
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].level, Level::Info);
@@ -585,11 +573,7 @@ fn vr_is_one_info_line_until_somebody_sets_it_up() {
     assert_eq!(lines.len(), 3, "{lines:?}");
     assert!(lines.iter().all(|c| c.level <= Level::Info), "VR is optional and must not fail the doctor");
 
-    let gone = Readiness {
-        quest_build: None,
-        runtime: Chosen::Missing("gone".into()),
-        wivrn_server: None,
-        sandboxed: false,
-    };
+    let gone =
+        Readiness { quest_build: None, runtime: Chosen::Missing("gone".into()), wivrn_server: None, sandboxed: false };
     assert!(vr(&gone, true).iter().any(|c| c.level == Level::Warn));
 }

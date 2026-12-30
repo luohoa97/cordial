@@ -240,8 +240,7 @@ fn what_the_engine_hands_out_becomes_what_it_takes_back() {
 
 #[test]
 fn a_record_that_is_not_netscape_shaped_is_skipped_and_the_rest_kept() {
-    let jar =
-        ["a=b".to_string(), "too\tfew\tfields".into(), record("", "nameless"), record("kept", "yes")].join("; ");
+    let jar = ["a=b".to_string(), "too\tfew\tfields".into(), record("", "nameless"), record("kept", "yes")].join("; ");
     assert_eq!(to_settable(&Jar::from_stored(jar)), "kept=yes");
     assert_eq!(to_settable(&Jar::from_stored(String::new())), "");
 }

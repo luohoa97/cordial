@@ -6,8 +6,8 @@ fn dir() -> PathBuf {
 
 #[test]
 fn a_manifest_parses_and_requests_capabilities() {
-    let p = parse(r#"{"id":"fps","name":"FPS","entry":"main.ts","capabilities":["flags.read","log"]}"#, &dir())
-        .unwrap();
+    let p =
+        parse(r#"{"id":"fps","name":"FPS","entry":"main.ts","capabilities":["flags.read","log"]}"#, &dir()).unwrap();
     assert_eq!(p.manifest.id, "fps");
     assert!(p.requested.contains(&Capability::FlagsRead));
     assert!(p.requested.contains(&Capability::Log));
@@ -38,8 +38,7 @@ fn a_preview_is_a_file_of_the_plugins_own_on_a_page_that_exists() {
 fn an_unknown_capability_is_refused_rather_than_skipped() {
     // Skipping would let a plugin built for a newer Cordial appear to
     // install and then misbehave.
-    let e =
-        parse(r#"{"id":"x","entry":"m.ts","capabilities":["flags.read","process.spawn"]}"#, &dir()).unwrap_err();
+    let e = parse(r#"{"id":"x","entry":"m.ts","capabilities":["flags.read","process.spawn"]}"#, &dir()).unwrap_err();
     assert!(e.contains("process.spawn"), "{e}");
 }
 
@@ -166,10 +165,8 @@ fn a_bare_version_requirement_is_refused_rather_than_guessed() {
 #[test]
 fn a_requirement_language_larger_than_two_operators_is_refused() {
     for bad in [">=1.0.0", "~1.2.0", "*", "^1.2", "^1.0.0, <2.0.0", "latest"] {
-        let text = format!(
-            r#"{{"id":"a","entry":"m.ts","dependencies":{{"b":{}}}}}"#,
-            serde_json::to_string(bad).unwrap()
-        );
+        let text =
+            format!(r#"{{"id":"a","entry":"m.ts","dependencies":{{"b":{}}}}}"#, serde_json::to_string(bad).unwrap());
         assert!(parse(&text, &dir()).is_err(), "{bad:?} should not be a requirement");
     }
 }
@@ -203,8 +200,7 @@ fn a_staging_directory_is_not_discovered_as_a_plugin() {
         r#"{"id":"half-written","entry":"main.ts","capabilities":["log"]}"#,
     )
     .unwrap();
-    std::fs::write(root.join("real/plugin.json"), r#"{"id":"real","entry":"main.ts","capabilities":["log"]}"#)
-        .unwrap();
+    std::fs::write(root.join("real/plugin.json"), r#"{"id":"real","entry":"main.ts","capabilities":["log"]}"#).unwrap();
 
     let found = discover(&root);
     assert_eq!(found.len(), 1, "only the finished plugin should be found");

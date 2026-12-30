@@ -143,8 +143,7 @@ fn a_flag_name_nothing_knows_is_pointed_out_and_still_saves() {
     pump(1500);
     let said = note().expect("an invented name is pointed out").label();
     assert!(said.contains("2.749.0.1427") && said.ends_with(": FFlagInvented"), "{said}");
-    let apply =
-        all_of::<gtk::Button>(page.upcast_ref()).into_iter().find(|b| b.label().as_deref() == Some("Apply"));
+    let apply = all_of::<gtk::Button>(page.upcast_ref()).into_iter().find(|b| b.label().as_deref() == Some("Apply"));
     assert!(apply.unwrap().is_sensitive(), "a hint never stops a save");
 
     editor.buffer().set_text(r#"{"FFlagDebugDisplayFPS": "True"}"#);

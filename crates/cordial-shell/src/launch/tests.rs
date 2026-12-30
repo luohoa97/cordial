@@ -72,7 +72,7 @@ fn stat_lines_with_awkward_names_still_give_the_parent() {
 /// GNOME 50 loads VulkanLayer 25.08; a runtime bump must revisit both.
 #[test]
 fn the_vulkan_layer_branch_follows_the_flatpak_runtime() {
-    let manifest = include_str!("../../../packaging/io.github.luohoa97.Cordial.yml");
+    let manifest = include_str!("../../../../packaging/io.github.luohoa97.Cordial.yml");
     assert!(
         manifest.lines().any(|l| l.trim() == "runtime-version: '50'"),
         "the Flatpak runtime changed; update VULKAN_LAYER_BRANCH to the VulkanLayer \
@@ -206,11 +206,8 @@ fn the_shell_actually_hands_vkbasalt_env_to_the_client() {
     let shell_config_path = root.join("shell.json");
     // SAFETY: test only, see ADR-036.
     unsafe { std::env::set_var("CORDIAL_SHELL_CONFIG", &shell_config_path) };
-    shell_config::save(
-        &shell_config_path,
-        &crate::shell_config::ShellConfig { vkbasalt: true, ..Default::default() },
-    )
-    .unwrap();
+    shell_config::save(&shell_config_path, &crate::shell_config::ShellConfig { vkbasalt: true, ..Default::default() })
+        .unwrap();
 
     let old_path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs = vec![bin_dir.clone()];

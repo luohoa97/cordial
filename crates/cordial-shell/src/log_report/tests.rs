@@ -58,7 +58,8 @@ fn nothing_that_names_a_player_a_game_or_a_server_is_sent() {
 
 #[test]
 fn a_crash_is_named_by_its_signal_and_place_and_a_quiet_game_is_not_one() {
-    let crash = "2026-12-29T15:29:39.526-05:00 [game 1] *** Cordial crashed: SIGSEGV (signal 11, code 1), address 0x8 ***\n\
+    let crash =
+        "2026-12-29T15:29:39.526-05:00 [game 1] *** Cordial crashed: SIGSEGV (signal 11, code 1), address 0x8 ***\n\
                  2026-12-29T15:29:39.526-05:00 [game 1]     at libroblox.so+0x1234567\n\
                  2026-12-29T15:29:39.526-05:00 [game 1]       libroblox.so+0x89\n\
                  2026-12-29T15:29:40.526-05:00  WARN launch: the client signal: 11 (SIGSEGV); showing the crash page\n";
@@ -68,8 +69,7 @@ fn a_crash_is_named_by_its_signal_and_place_and_a_quiet_game_is_not_one() {
     assert_eq!(sent["appVersion"], "0.37.6", "the session's version, not this one's");
     assert!(text(&sent, "stackTrace").contains("libroblox.so+0x89"));
 
-    let killed =
-        "2026-12-29T15:29:40.526-05:00  WARN launch: the client signal: 9 (SIGKILL); showing the crash page\n";
+    let killed = "2026-12-29T15:29:40.526-05:00  WARN launch: the client signal: 9 (SIGKILL); showing the crash page\n";
     assert_eq!(body(&(HEADER.to_string() + killed))["errorType"], "stopped: signal: 9 (SIGKILL)");
 
     let quiet = "2026-12-29T15:29:40.526-05:00 [game 1]  INFO audio: host backend: pipewire\n";
@@ -144,8 +144,7 @@ fn a_long_log_fits_and_keeps_both_ends() {
     let kept = text(&kept, "stackTrace");
     assert!(kept.contains("0.37.6") && kept.contains(" lines left out)") && kept.contains("number 19999"));
 
-    let short =
-        body(&(HEADER.to_string() + "2026-12-29T15:29:39.526-05:00 [game 1]  INFO vulkan: the last line\n"));
+    let short = body(&(HEADER.to_string() + "2026-12-29T15:29:39.526-05:00 [game 1]  INFO vulkan: the last line\n"));
     assert!(text(&short, "errorMessage").ends_with("vulkan: the last line"));
     assert_eq!(text(&short, "stackTrace").lines().count(), 2, "nothing left out");
 }

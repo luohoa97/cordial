@@ -42,9 +42,9 @@ fn roblox(url: &str, picture: &str) -> Option<Vec<u8>> {
         "https://thumbnails.roblox.com/v1/users/avatar?userIds=7&size=720x720&format=Png&isCircular=false" => {
             json(serde_json::json!({ "data": [{ "targetId": 7, "state": "Completed", "imageUrl": picture }] }))
         }
-        "avatar-3d of 7, signed in" => json(
-            serde_json::json!({ "targetId": 7, "state": "Completed", "imageUrl": "https://t0.rbxcdn.com/about" }),
-        ),
+        "avatar-3d of 7, signed in" => {
+            json(serde_json::json!({ "targetId": 7, "state": "Completed", "imageUrl": "https://t0.rbxcdn.com/about" }))
+        }
         "https://t0.rbxcdn.com/about" => json(serde_json::json!({
             "obj": "30DAY-obj-obj-obj", "mtl": "30DAY-mtl-mtl-mtl", "textures": [HASH],
         })),
@@ -99,8 +99,7 @@ fn a_round_that_failed_is_not_repeated_at_once() {
     let kept = dir.path().join("kept");
     let round =
         |kept: &Path| files_from(kept, |url, _| if url.contains("avatar-3d") { None } else { roblox(url, "one") });
-    for (ago, signed_in) in [(None, 1), (None, 0), (Some(BETWEEN - Duration::from_secs(60)), 0), (Some(BETWEEN), 1)]
-    {
+    for (ago, signed_in) in [(None, 1), (None, 0), (Some(BETWEEN - Duration::from_secs(60)), 0), (Some(BETWEEN), 1)] {
         if let Some(ago) = ago {
             age(&kept, ago);
         }

@@ -66,7 +66,7 @@ fn compile_probe(target: &str, dir: &Path) -> HashMap<String, Vec<u8>> {
         std::os::unix::fs::symlink(include_dir().join(sub), &link).unwrap();
     }
     let src = dir.join("probe.c");
-    std::fs::write(&src, include_str!("guest_vk_probe.c")).unwrap();
+    std::fs::write(&src, include_str!("../guest_vk_probe.c")).unwrap();
     let obj = dir.join(format!("probe-{target}.o"));
     let out = Command::new("clang")
         .args([&format!("--target={target}"), "-ffreestanding", "-nostdlibinc", "-std=c11", "-w", "-c"])
@@ -89,7 +89,7 @@ fn compile_probe(target: &str, dir: &Path) -> HashMap<String, Vec<u8>> {
 /// Labels for the probe's words and bitfield images, from its source.
 fn labels() -> (Vec<String>, Vec<String>) {
     let (mut words, mut bfs) = (Vec::new(), Vec::new());
-    for line in include_str!("guest_vk_probe.c").lines().map(str::trim) {
+    for line in include_str!("../guest_vk_probe.c").lines().map(str::trim) {
         if let Some(r) = line.strip_prefix("S(") {
             let t = r.split(',').next().unwrap();
             words.extend([format!("sizeof({t})"), format!("alignof({t})"), format!("sType of {t}")]);
@@ -135,9 +135,7 @@ fn layout_gate() {
     // other headers are skipped. `CORDIAL_VK_INCLUDE` points at matching
     // ones.
     let host = std::fs::read_to_string(include_dir().join("vulkan/vulkan_core.h")).ok().and_then(|h| {
-        h.lines()
-            .find_map(|l| l.strip_prefix("#define VK_HEADER_VERSION "))
-            .and_then(|v| v.trim().parse::<u32>().ok())
+        h.lines().find_map(|l| l.strip_prefix("#define VK_HEADER_VERSION ")).and_then(|v| v.trim().parse::<u32>().ok())
     });
     if host != Some(table::HEADER_VERSION) {
         println!(

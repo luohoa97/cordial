@@ -304,10 +304,7 @@ fn triggers_reported_as_gas_and_brake_are_triggers() {
     assert_eq!(layout.axes, [0, 1, 11, 14, 18, 17, 15, 16].map(Some), "GAS is the right trigger, BRAKE the left");
     // With RX and RY the triggers are Z and RZ, and the pedals are left out.
     let both = Layout::from_capabilities("", "3063f");
-    assert_eq!(
-        both.axes,
-        [Some(0), Some(1), Some(17), Some(11), Some(14), Some(18), None, None, Some(15), Some(16)]
-    );
+    assert_eq!(both.axes, [Some(0), Some(1), Some(17), Some(11), Some(14), Some(18), None, None, Some(15), Some(16)]);
 }
 
 /// The one table entry, and the version that decides which driver's layout

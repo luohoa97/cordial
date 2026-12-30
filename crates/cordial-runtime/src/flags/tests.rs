@@ -1,4 +1,3 @@
-
 /// The default must exist (games gate presence output on it) and the user must
 /// be able to retract it, being a fingerprinting signal.
 #[test]

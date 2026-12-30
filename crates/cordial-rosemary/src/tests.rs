@@ -173,8 +173,7 @@ fn two_starts_at_once_unpack_once() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let ai = dir.join("Rosemary.AppImage");
-    let script =
-        "#!/bin/sh\necho >> \"${0%/*}/unpacked\"\nsleep 0.2\nmkdir squashfs-root\n: > squashfs-root/AppRun\n";
+    let script = "#!/bin/sh\necho >> \"${0%/*}/unpacked\"\nsleep 0.2\nmkdir squashfs-root\n: > squashfs-root/AppRun\n";
     std::fs::write(&ai, script).unwrap();
     std::fs::set_permissions(&ai, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::thread::scope(|s| {
@@ -253,10 +252,9 @@ fn an_appimage_without_fuse_runs_extracted_and_one_with_fuse_does_not() {
 
 #[test]
 fn the_shipped_manifest_parses_and_names_this_runtime() {
-    let m = cordial_protocol::manifest::Manifest::parse(include_str!(
-        "../../../packaging/runtimes/rosemary/runtime.json"
-    ))
-    .expect("the manifest parses");
+    let m =
+        cordial_protocol::manifest::Manifest::parse(include_str!("../../../packaging/runtimes/rosemary/runtime.json"))
+            .expect("the manifest parses");
     assert_eq!(m.id, RUNTIME_ID);
     assert!(m.speaks());
     assert_eq!(m.version, env!("CARGO_PKG_VERSION"), "bump the manifest with the workspace version");
@@ -269,9 +267,8 @@ fn it_passes_the_conformance_harness_and_stop_reaches_the_flag() {
     let dir = root.join("runtime").join(cordial_protocol::socket::session_id());
     let backend = Arc::new(Rosemary::default());
     let _server = cordial_runtime_core::serve_in(&dir, backend.clone()).unwrap();
-    let mut connect = || -> std::io::Result<Link> {
-        Link::unix(cordial_protocol::socket::connect(&dir)?, Duration::from_secs(5))
-    };
+    let mut connect =
+        || -> std::io::Result<Link> { Link::unix(cordial_protocol::socket::connect(&dir)?, Duration::from_secs(5)) };
     let opts = RuntimeOpts { manifest_id: Some(RUNTIME_ID.into()), test_stop: true, ..RuntimeOpts::default() };
     let report = run_against_runtime(&mut connect, &opts);
     assert!(report.ok(), "{report}");

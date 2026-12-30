@@ -164,8 +164,7 @@ fn an_overlay_redirect_is_nul_terminated_and_refused_when_it_does_not_fit() {
     // Too small: refused, and not a byte of it written.
     let mut small = vec![0x7fu8; 8];
     // SAFETY: as above with an 8-byte buffer.
-    let miss =
-        unsafe { cordial_overlay_resolve(target.as_ptr(), 0, small.as_mut_ptr() as *mut c_char, small.len()) };
+    let miss = unsafe { cordial_overlay_resolve(target.as_ptr(), 0, small.as_mut_ptr() as *mut c_char, small.len()) };
     assert_eq!(miss, 0);
     assert_eq!(small, vec![0x7fu8; 8], "a refused answer must not be partly written");
 
@@ -590,10 +589,7 @@ fn a_symlink_leaving_the_root_never_enters_the_index() {
 
     let index = build_index(&[layer(OverlaySource::Plugin("x".into()), &dir)]);
     assert!(index.get("content/escape.png").is_none(), "a symlink out of the root must not be indexed");
-    assert!(
-        index.get("content/legit.png").is_some(),
-        "the defence is about leaving the root, not refusing everything"
-    );
+    assert!(index.get("content/legit.png").is_some(), "the defence is about leaving the root, not refusing everything");
 }
 
 #[test]
@@ -708,10 +704,7 @@ fn a_path_outside_the_asset_root_is_left_alone() {
     set_asset_root(&root);
 
     assert!(resolve_asset_path("/etc/passwd", false).is_none());
-    assert!(
-        resolve_asset_path("content/textures/wood.png", false).is_none(),
-        "a relative path is not under the root"
-    );
+    assert!(resolve_asset_path("content/textures/wood.png", false).is_none(), "a relative path is not under the root");
     assert!(
         resolve_asset_path(&root.join("content/textures/wood.png").to_string_lossy(), false).is_some(),
         "a path genuinely under the asset root still resolves"

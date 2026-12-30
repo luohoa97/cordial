@@ -287,12 +287,7 @@ fn semaphore_counts() {
 // These cover the lazy-init protocol itself, without the pointer cast.
 
 fn fresh_cond() -> BionicCond {
-    BionicCond {
-        state: AtomicU32::new(0),
-        real_lo: AtomicU32::new(0),
-        real_hi: AtomicU32::new(0),
-        _reserved: [0; 9],
-    }
+    BionicCond { state: AtomicU32::new(0), real_lo: AtomicU32::new(0), real_hi: AtomicU32::new(0), _reserved: [0; 9] }
 }
 
 fn fresh_sem() -> BionicSem {

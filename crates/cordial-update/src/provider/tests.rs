@@ -116,13 +116,7 @@ impl Provider for Never {
     fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
         Ok(Available { name: self.0.to_string(), code: 1 })
     }
-    fn fetch(
-        &self,
-        _: &Available,
-        _: &Cancel,
-        _: &Path,
-        _: &mut dyn FnMut(Progress),
-    ) -> Result<Archives, Unreachable> {
+    fn fetch(&self, _: &Available, _: &Cancel, _: &Path, _: &mut dyn FnMut(Progress)) -> Result<Archives, Unreachable> {
         panic!("a build the store already keeps must not be downloaded again")
     }
 }
@@ -137,8 +131,7 @@ fn an_update_for_a_build_the_store_already_keeps_downloads_nothing() {
     // The mirror says three components, the store keeps four: one build.
     let slot = dir.join("lib/x86_64");
     let version =
-        update_store_from(&Never("2.738.1397"), &store, &[], &slot, &|_| None, &Cancel::new(), &mut |_| {})
-            .unwrap();
+        update_store_from(&Never("2.738.1397"), &store, &[], &slot, &|_| None, &Cancel::new(), &mut |_| {}).unwrap();
     assert_eq!(version, "2.738.0.1397");
     assert!(std::fs::symlink_metadata(&slot).is_ok(), "the scratch slot was the one pointed");
     let _ = std::fs::remove_dir_all(&dir);
@@ -153,13 +146,7 @@ impl Provider for Asked {
     fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
         Ok(Available { name: self.0.to_string(), code: 1 })
     }
-    fn fetch(
-        &self,
-        _: &Available,
-        _: &Cancel,
-        _: &Path,
-        _: &mut dyn FnMut(Progress),
-    ) -> Result<Archives, Unreachable> {
+    fn fetch(&self, _: &Available, _: &Cancel, _: &Path, _: &mut dyn FnMut(Progress)) -> Result<Archives, Unreachable> {
         Err(Unreachable::NoSource { why: "asked to fetch".into() })
     }
 }
@@ -217,15 +204,9 @@ fn an_unsigned_import_leaves_the_store_empty() {
     };
     let root = dir.join("builds");
     let trusted = vec!["44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477".to_string()];
-    let refused = import_into_store_trusting(
-        &found,
-        crate::store::Source::Sober,
-        &root,
-        &trusted,
-        &Cancel::new(),
-        &mut |_| {},
-    )
-    .unwrap_err();
+    let refused =
+        import_into_store_trusting(&found, crate::store::Source::Sober, &root, &trusted, &Cancel::new(), &mut |_| {})
+            .unwrap_err();
     assert!(matches!(refused, Unreachable::Refused { .. }), "{refused}");
     assert!(crate::store::list_in(&root).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -256,13 +237,7 @@ impl Provider for Fixed {
     fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
         Ok(Available { name: self.1.to_string(), code: 0 })
     }
-    fn fetch(
-        &self,
-        _: &Available,
-        _: &Cancel,
-        _: &Path,
-        _: &mut dyn FnMut(Progress),
-    ) -> Result<Archives, Unreachable> {
+    fn fetch(&self, _: &Available, _: &Cancel, _: &Path, _: &mut dyn FnMut(Progress)) -> Result<Archives, Unreachable> {
         unreachable!("order_by_version does not fetch")
     }
 }

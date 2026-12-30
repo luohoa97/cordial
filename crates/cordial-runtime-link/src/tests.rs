@@ -141,13 +141,8 @@ fn what_only_the_state_reply_says_reaches_on_event_once_and_leaving_never() {
     ];
     let server = reporting(&dir, Vec::new(), state, after);
     let (link, heard) = open_hearing(&dir);
-    let wanted = [
-        names::ENGINE_VERSION,
-        names::GAME_JOINED,
-        names::SESSION_STATE,
-        names::GAME_PRESENCE,
-        names::GAME_PRESENCE,
-    ];
+    let wanted =
+        [names::ENGINE_VERSION, names::GAME_JOINED, names::SESSION_STATE, names::GAME_PRESENCE, names::GAME_PRESENCE];
     assert_eq!(*heard.lock().unwrap(), wanted);
     drop(link);
     server.join().unwrap();

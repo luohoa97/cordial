@@ -341,17 +341,11 @@ fn instance_helper() {
 
 /// Start [`instance_helper`] in a process of its own, optionally handing it
 /// `claim` the way `launch.rs` hands one to `cordial-run`.
-fn spawn_instance(
-    tag: &str,
-    name: &str,
-    handed: Option<&Claim>,
-    grandchild: bool,
-) -> (std::process::Child, PathBuf) {
+fn spawn_instance(tag: &str, name: &str, handed: Option<&Claim>, grandchild: bool) -> (std::process::Child, PathBuf) {
     let report = std::env::temp_dir().join(format!("cordial-shell-claim-report-{tag}"));
     let _ = std::fs::remove_file(&report);
 
-    let mut command =
-        std::process::Command::new(std::env::current_exe().expect("a test binary knows its own path"));
+    let mut command = std::process::Command::new(std::env::current_exe().expect("a test binary knows its own path"));
     command
         .args(["--exact", "profile::tests::instance_helper", "--ignored", "--test-threads=1"])
         .env("CORDIAL_TEST_CLAIM", name)
@@ -617,8 +611,7 @@ fn force_stop_refuses_a_process_it_did_not_start() {
     // Same guard as `ask_to_stop`, and worth its own test here rather than
     // trusting that the check was only copied correctly: `force_stop` is
     // the sharper signal, so a slip in this one does more damage.
-    let holder =
-        Holder { pid: 649889, command: "/usr/bin/grep -r something".into(), running_for: None, prefix: None };
+    let holder = Holder { pid: 649889, command: "/usr/bin/grep -r something".into(), running_for: None, prefix: None };
     let err = holder.force_stop().expect_err("a stranger's process must be refused");
     assert!(err.contains("not a Cordial client"), "{err}");
 }

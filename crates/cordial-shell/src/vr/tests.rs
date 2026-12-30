@@ -88,11 +88,7 @@ fn wivrn_steamvr_and_packaged_runtimes_are_found_and_resolve_by_id() {
     let root = scratch("detect");
     let mut p = places(&root);
     let flatpak = root.join("flatpak/wivrn/x86_64/stable/abc");
-    manifest(
-        &flatpak.join("files/share/openxr/1/openxr_wivrn.json"),
-        "WiVRn",
-        "../../../lib/wivrn/libopenxr_wivrn.so",
-    );
+    manifest(&flatpak.join("files/share/openxr/1/openxr_wivrn.json"), "WiVRn", "../../../lib/wivrn/libopenxr_wivrn.so");
     library(&flatpak.join("files/lib/wivrn/libopenxr_wivrn.so"));
     p.wivrn_flatpak = Some(flatpak.clone());
     manifest(&root.join("home/.local/share/Steam").join(STEAMVR_MANIFEST), "SteamVR", "/nonexistent/vrclient.so");
@@ -143,11 +139,7 @@ fn readiness_names_each_missing_piece_and_the_wivrn_server() {
     let root = scratch("ready");
     let mut p = places(&root);
     let flatpak = root.join("fp");
-    manifest(
-        &flatpak.join("files/share/openxr/1/openxr_wivrn.json"),
-        "WiVRn",
-        "../../../lib/wivrn/libopenxr_wivrn.so",
-    );
+    manifest(&flatpak.join("files/share/openxr/1/openxr_wivrn.json"), "WiVRn", "../../../lib/wivrn/libopenxr_wivrn.so");
     library(&flatpak.join("files/lib/wivrn/libopenxr_wivrn.so"));
     p.wivrn_flatpak = Some(flatpak);
 
@@ -255,11 +247,7 @@ fn a_process_is_found_by_its_comm_and_nothing_else() {
 
 #[test]
 fn only_a_vr_run_gets_the_update_hint() {
-    assert!(crash_hint(
-        "/x/cordial-run --lib-dir /b --apk /b/base.apk --host-libc --guest-arm64 --app-bridge --run 0"
-    )
-    .is_some());
-    assert!(
-        crash_hint("/x/cordial-run --lib-dir /b --apk /b/base.apk --host-libc --game-activity --run 0").is_none()
-    );
+    assert!(crash_hint("/x/cordial-run --lib-dir /b --apk /b/base.apk --host-libc --guest-arm64 --app-bridge --run 0")
+        .is_some());
+    assert!(crash_hint("/x/cordial-run --lib-dir /b --apk /b/base.apk --host-libc --game-activity --run 0").is_none());
 }

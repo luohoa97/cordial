@@ -323,8 +323,7 @@ fn a_row_from_the_archive_is_never_overridden_by_the_fallback() {
 #[test]
 fn a_slanted_file_is_refused_for_an_id_that_is_not_italic() {
     // A mispaired row: id 3 pointing at the italic file.
-    let entries =
-        vec![(3, "SourceSansPro-It.ttf".to_owned(), 0.895), (6, "SourceSansPro-It.ttf".to_owned(), 0.895)];
+    let entries = vec![(3, "SourceSansPro-It.ttf".to_owned(), 0.895), (6, "SourceSansPro-It.ttf".to_owned(), 0.895)];
     let mut faces = BTreeMap::new();
     faces.insert("SourceSansPro-It.ttf".to_owned(), source_sans("SourceSansPro-It.ttf"));
     let t = rows_to_faces(&entries, &faces);

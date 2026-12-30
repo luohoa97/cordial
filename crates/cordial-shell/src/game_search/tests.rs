@@ -75,8 +75,7 @@ fn a_game_that_cannot_be_played_makes_room_and_goes_last() {
         assert_eq!(new.len(), 2 * MOST);
         let paid = said(3, "PurchaseRequired");
         let mut answer = vec![said(2, "DeviceRestricted"), paid, said(5, "UnderReview"), said(12, "UnderReview")];
-        answer
-            .extend([1, 4, 6, 7, 8, 9, 10, 11].map(|id| Playability { is_playable: true, ..said(id, "Playable") }));
+        answer.extend([1, 4, 6, 7, 8, 9, 10, 11].map(|id| Playability { is_playable: true, ..said(id, "Playable") }));
         Some(answer)
     };
     assert_eq!(shown("a", &answer), [1, 3, 4, 6, 7, 8, 2, 5]);

@@ -192,10 +192,7 @@ fn poll_times_out_rather_than_spinning() {
     let looper = looper_prepare(0);
     assert!(!looper.is_null());
     let start = std::time::Instant::now();
-    assert_eq!(
-        looper_poll_once(50, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()),
-        POLL_TIMEOUT
-    );
+    assert_eq!(looper_poll_once(50, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), POLL_TIMEOUT);
     // A stub returning immediately would turn the engine's main loop into a
     // busy spin, which is the failure this implementation exists to avoid.
     assert!(start.elapsed().as_millis() >= 40, "pollOnce returned without waiting");

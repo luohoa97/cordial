@@ -132,10 +132,7 @@ fn a_next_launch_key_is_reported_from_the_runtimes_declaration_and_not_sent() {
     s.note_changes(&serde_json::to_value(&config).unwrap());
     let n = s.notices.back().expect("a next-launch change is reported");
     assert_eq!((n.pid, n.key.as_str()), (3, "present_mode"));
-    assert!(
-        n.text.starts_with("applies at next launch") && n.text.contains("org.example.rt 1 declares it"),
-        "{n:?}"
-    );
+    assert!(n.text.starts_with("applies at next launch") && n.text.contains("org.example.rt 1 declares it"), "{n:?}");
 
     // Control: a live key moving reports nothing, because it was sent and
     // took effect; a next-launch notice for it would be a lie the other way.

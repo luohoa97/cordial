@@ -351,11 +351,7 @@ fn the_worker_applies_after_a_refresh_and_stays_quiet_otherwise() {
     // The shared singleton would make this order-dependent against anything
     // else that touches it, so it drives its own `Shared` and a worker.
     let s: &'static Shared = Box::leak(Box::new(Shared {
-        trigger: Mutex::new(Trigger::with_timing(
-            Instant::now(),
-            Duration::from_millis(30),
-            Duration::from_secs(3600),
-        )),
+        trigger: Mutex::new(Trigger::with_timing(Instant::now(), Duration::from_millis(30), Duration::from_secs(3600))),
         wake: Condvar::new(),
     }));
     let calls = Arc::new(AtomicUsize::new(0));

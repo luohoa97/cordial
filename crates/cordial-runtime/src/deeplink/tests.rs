@@ -1,4 +1,3 @@
-
 /// Replays a launch's app loads (`L`) and sign-ins (`S`), 100 ms apart, and
 /// returns how many events had happened when the link went out.
 fn published_after(app_starts: u32, events: &str) -> Option<usize> {

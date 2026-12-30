@@ -107,11 +107,7 @@ fn fp(seed: u8) -> Fingerprint {
 }
 
 fn snap(seed: u8, granted: &[Capability], version: Option<&str>) -> Snapshot {
-    Snapshot {
-        fingerprint: fp(seed),
-        granted: granted.iter().copied().collect(),
-        version: version.map(str::to_string),
-    }
+    Snapshot { fingerprint: fp(seed), granted: granted.iter().copied().collect(), version: version.map(str::to_string) }
 }
 
 fn desired(dir: &Path, seed: u8, granted: &[Capability], version: Option<&str>) -> Desired {
@@ -284,10 +280,7 @@ fn the_approval_message_names_what_the_profile_has_not_granted() {
     let requested = BTreeSet::from([Capability::Log, Capability::UrlOpen, Capability::NotifySend]);
     let granted = BTreeSet::from([Capability::Log]);
     assert_eq!(approval_message(&requested, &granted), "Update needs approval: notify.send, url.open");
-    assert_eq!(
-        approval_message(&BTreeSet::new(), &granted),
-        "Update needs approval: it now declares no permissions"
-    );
+    assert_eq!(approval_message(&BTreeSet::new(), &granted), "Update needs approval: it now declares no permissions");
 }
 
 #[test]
