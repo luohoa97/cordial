@@ -1,12 +1,15 @@
 #!/bin/bash
+# Put the files attach_to_release.sh uploaded into the release's one SHA256SUMS
+# and sign it. Needs IDENTITY, the certificate identity of attach-to-release.yml
+# at this tag, plus RUNNER_TEMP, GITHUB_REF_NAME and what `gh` needs.
 set -euo pipefail
+
 mapfile -t files < "$RUNNER_TEMP/attached.txt"
 sha256sum "${files[@]}" | sed -E 's|  .*/|  |' > "$RUNNER_TEMP/ours"
 cd "$(mktemp -d)"
-# release.yml and flatpak.yml each call this for the same tag, so the
-# second one adds to the first one's list. Only a list this workflow
-# signed at this tag is added to: signing whatever is on the page
-# would vouch for files nobody here built.
+# release.yml and flatpak.yml both get here for one tag, so the second adds to
+# the first one's list. Only a list this workflow signed at this tag is added
+# to: signing whatever is on the page would vouch for files nobody here built.
 touch theirs
 assets=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
 if grep -qx SHA256SUMS <<< "$assets"; then
