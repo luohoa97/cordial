@@ -54,7 +54,13 @@ v0.12.1's tag run 33289851652 was cancelled while pending when a push to main
 made a newer one.
 
 Builds need no lock: each exports into a fresh directory in its own workspace and
-reads nothing published. Both tag workflows that attach to a release write one
+reads nothing published. On main a newer push stops one that is still going
+(2026-12-30): in four days 68 of 122 main runs were replaced while they built,
+1,116 of 2,296 runner minutes, and each deployed only to be deployed over. That
+group is on `build`, so it never reaches a deployment, and a re-run has one of its
+own, so the re-run that publishes a release is not stopped by a later push. While
+pushes keep coming less than a build apart, `master` waits for the last of them.
+Both tag workflows that attach to a release write one
 `SHA256SUMS`, which `attach-to-release.yml` serialises. The group now at workflow
 level only cancels a superseded pull request run (ADR-069).
 
