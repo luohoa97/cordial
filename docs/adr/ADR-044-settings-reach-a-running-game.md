@@ -298,7 +298,38 @@ What would settle it, and neither costs much: take the same input-driven count u
 
 ## Display refresh follows a fast display (2026-10-15)
 
-The 2026-10-03 measurement above is the reason Display refresh no longer means "set nothing". A 120 Hz user (issue 103) selected Display refresh, had `nativePassCurrentDisplayRefreshRate 120` in the log, and got 60, exactly as the 240 Hz run predicts: the engine takes the rate as information and paces itself on its scheduler target. When the announced rate rounds to more than 60, the frame-rate layer now holds `DFIntTaskSchedulerTargetFps` at it (`flags::frame_rate_limit_flags_for`), and `bin/load/` requests a re-apply when the rate is first announced, because the launch-time document is built before any monitor is known. At 60 Hz or below, or before a rate is known, Display still sets nothing. A number chosen by hand, or in `flags.json`, still wins. **UNVERIFIED on a fast monitor**: the unit tests cover the decision, and nobody here has run the client on a display above 60 Hz since the change.
+The 2026-10-03 measurement above is the reason Display refresh no longer means "set nothing". A 120 Hz user (issue 103) selected Display refresh, had `nativePassCurrentDisplayRefreshRate 120` in the log, and got 60, exactly as the 240 Hz run predicts: the engine takes the rate as information and paces itself on its scheduler target. When the announced rate rounds to more than 60, the frame-rate layer now holds `DFIntTaskSchedulerTargetFps` at it (`flags::display_refresh_flags`), and `bin/load/` requests a re-apply when the rate is first announced, because the launch-time document is built before any monitor is known. At 60 Hz or below, or before a rate is known, Display still sets nothing (changed by the update below). A number chosen by hand, or in `flags.json`, still wins. **UNVERIFIED on a fast monitor**: the unit tests cover the decision, and nobody here has run the client on a display above 60 Hz since the change.
+
+## Update, 2026-12-29: the rate follows the window
+
+The rate was announced at startup and when the monitor list changed, so a window
+moved from a 60 Hz monitor to a 144 Hz one, or a monitor whose mode was changed,
+kept the old target. The engine's canvas now listens for `wl_surface.enter` and
+`leave` (`android/wayland/outputs.rs`), each monitor for `notify::refresh-rate`
+(`cordial_window::refresh_watch`), and a change is announced once it has held for
+half a second.
+
+- **The canvas is asked, not GTK's toplevel.** The canvas covers the toplevel,
+  and sway then stops sending the toplevel these events: a first version that
+  watched GTK's surface followed one move and missed the way back.
+- **On two outputs the faster rate is sent.** A target too low stutters on the
+  faster monitor, and one too high only draws frames the slower one drops. It
+  also does not depend on the order the window crossed in.
+- **Until the canvas has had an `enter`**, the monitor is GTK's answer for the
+  toplevel, as before.
+- **Back at 60 Hz or below, 60 is sent** if a faster rate was announced earlier in
+  the run, because the engine keeps a target it is no longer sent until its own
+  next refresh. A rate saved by Roblox's own setting still gets 0.
+- **On no monitor, the last rate stands.** A hidden window is not a move.
+- **On X11 there is no canvas.** A mode change or hotplug of the first listed
+  monitor is followed; a move between monitors is not.
+
+Seen on a headless sway with outputs at 60 and 144 Hz, signed out: moves both
+ways, a mode change, ten quick moves (at most one announcement), a window on both
+outputs and a hidden one, each with the expected target, twice. The build without
+the change announced 60 at startup and nothing after. **Not tried** on KWin,
+Mutter or real monitors. wlroots does not count an output holding only a sliver
+of the window (`INFERRED`: 9% of it raised nothing, 26% did).
 
 ## Why MAILBOX is the default present mode
 

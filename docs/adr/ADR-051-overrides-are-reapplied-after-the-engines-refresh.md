@@ -184,7 +184,9 @@ So that a running game does not wait for the engine's next refresh, the client
 checks the file's timestamp once a second and asks for a re-apply when it changes.
 That covers any edit of the user's `flags.json`, not only the row's. As before, the
 engine does not unset a flag the document stops carrying until its own refresh,
-which matters for Automatic on a display at or below 60 Hz.
+which matters for Automatic on a display at or below 60 Hz. The exception is a run
+that has been on a faster display, which is sent 60
+([ADR-044](ADR-044-settings-reach-a-running-game.md)).
 
 Measured 2026-12-24 on 2.749.0.1427, signed out, a hidden 60 Hz KWin, pointer moving
 at 58 a second throughout, other builds running on the machine. Two-second windows

@@ -363,20 +363,24 @@ fn performance_layer() -> Layer {
     Layer { source: Source::Performance, values }
 }
 
-/// `DFIntTaskSchedulerTargetFps` for a display above 60 Hz, and nothing otherwise.
-/// Passing the refresh rate to the engine (`refresh.rs`) does not move its
+/// `DFIntTaskSchedulerTargetFps` for a display above 60 Hz, and nothing otherwise
+/// unless `raised` (see below). Passing the refresh rate to the engine (`refresh.rs`) does not move its
 /// scheduler target, so a 120 Hz output sat at 60 without this.
 ///
 /// A rate chosen in Roblox's own settings is left in charge by a target of 0, not by
 /// leaving the target out: the engine can bring back the last launch's value.
-pub fn display_refresh_flags(display_hz: Option<f32>, chosen_in_roblox: bool) -> Vec<(String, String)> {
-    match crate::refresh::target_fps_for(display_hz) {
-        Some(fps) => {
-            let target = if chosen_in_roblox { 0 } else { fps };
-            vec![("DFIntTaskSchedulerTargetFps".to_string(), target.to_string())]
-        }
-        None => Vec::new(),
-    }
+///
+/// `raised`: a faster display's target has been sent in this run. The engine keeps
+/// a target it is no longer sent until its own next refresh, so back at 60 Hz or
+/// below its own 60 has to be said.
+pub fn display_refresh_flags(display_hz: Option<f32>, chosen_in_roblox: bool, raised: bool) -> Vec<(String, String)> {
+    let fps = match crate::refresh::target_fps_for(display_hz) {
+        Some(fps) => fps,
+        None if raised => 60,
+        None => return Vec::new(),
+    };
+    let target = if chosen_in_roblox { 0 } else { fps };
+    vec![("DFIntTaskSchedulerTargetFps".to_string(), target.to_string())]
 }
 
 /// The layer [`display_refresh_flags`] contributes. See [`collect`] for where it
@@ -385,7 +389,8 @@ pub fn display_refresh_flags(display_hz: Option<f32>, chosen_in_roblox: bool) ->
 fn display_refresh_layer(setting_shown: bool) -> Layer {
     let prefs = crate::profile::engine_data().join("files/appData/GlobalBasicSettings_13.xml");
     let chosen = setting_shown && crate::frame_cap::chosen_in_roblox(&prefs);
-    let values = display_refresh_flags(crate::refresh::announced(), chosen).into_iter().collect();
+    let raised = crate::refresh::target_raised();
+    let values = display_refresh_flags(crate::refresh::announced(), chosen, raised).into_iter().collect();
     Layer { source: Source::DisplayRefresh, values }
 }
 
@@ -1044,8 +1049,17 @@ mod display_refresh_tests {
     #[test]
     fn at_or_below_60_hz_or_unknown_sets_nothing() {
         for hz in [None, Some(0.0), Some(50.0), Some(59.94), Some(60.0)] {
-            assert!(display_refresh_flags(hz, false).is_empty(), "{hz:?}");
+            assert!(display_refresh_flags(hz, false, false).is_empty(), "{hz:?}");
         }
+    }
+
+    #[test]
+    fn after_a_faster_display_sixty_is_said() {
+        let want = |n: &str| vec![("DFIntTaskSchedulerTargetFps".to_string(), n.to_string())];
+        assert_eq!(display_refresh_flags(Some(60.0), false, true), want("60"));
+        assert_eq!(display_refresh_flags(Some(50.0), false, true), want("60"), "the engine's own, not the display's");
+        assert_eq!(display_refresh_flags(Some(60.0), true, true), want("0"), "Roblox's own setting is left in charge");
+        assert_eq!(display_refresh_flags(Some(144.0), false, true), want("144"));
     }
 
     #[test]
@@ -1063,11 +1077,15 @@ mod display_refresh_tests {
 
     #[test]
     fn above_60_hz_the_target_is_the_display_rate() {
-        let v = |hz| display_refresh_flags(Some(hz), false);
+        let v = |hz| display_refresh_flags(Some(hz), false, false);
         let want = |n: &str| vec![("DFIntTaskSchedulerTargetFps".to_string(), n.to_string())];
         assert_eq!(v(120.0), want("120"));
         assert_eq!(v(143.98), want("144"));
-        assert_eq!(display_refresh_flags(Some(180.0), true), want("0"), "Roblox's own setting is left in charge");
+        assert_eq!(
+            display_refresh_flags(Some(180.0), true, false),
+            want("0"),
+            "Roblox's own setting is left in charge"
+        );
     }
 
     #[test]

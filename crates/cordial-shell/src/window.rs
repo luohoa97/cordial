@@ -31,7 +31,6 @@ use crate::window_state;
 use cordial_shell::freeze_recovery;
 use cordial_shell::host_window::HostWindow;
 use cordial_shell::profile;
-use cordial_shell::refresh_watch;
 
 mod browser_join;
 pub(crate) mod browser_sign_in;
@@ -450,10 +449,6 @@ pub fn build(
         window.fullscreen();
     }
     open_on_start(&window, &update_button, &page);
-
-    // This window only: the engine's is built by `cordial-run`, so the callback
-    // has nothing to tell (`refresh_watch.rs`).
-    refresh_watch::watch(&window, |_outputs| {});
 
     browser_shell
 }
