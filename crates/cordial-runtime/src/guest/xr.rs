@@ -17,9 +17,9 @@
 //!
 //! No guest memory is written except where a command's contract writes it.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::{c_char, c_void, CStr};
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -28,13 +28,16 @@ use cordial_guest::{Fault, Handler, Ret, Runtime, Ty};
 #[allow(dead_code)]
 mod table;
 
+mod frames;
 mod input;
 mod keyboard;
 mod keys;
 mod views;
 
-mod frames;
-use frames::{XR, LAST_PERIOD, info, note_session, note_swapchain, note_images, view_config_text, end_frame, release, note_event};
+use frames::{
+    end_frame, note_event, note_images, note_session, note_swapchain, release, view_config_text, LAST_PERIOD, XR,
+};
+pub use frames::{info, END_FRAMES};
 
 const XR_SUCCESS: i32 = 0;
 const XR_ERROR_VALIDATION_FAILURE: i32 = -1;
@@ -1201,8 +1204,6 @@ fn create_vulkan(cmd: &'static str, host: usize, sname: &'static str) -> Handler
         Ok(())
     })
 }
-
-// ----------------------------------------------------- frames and capture
 
 // ------------------------------------------------------------------ saying
 

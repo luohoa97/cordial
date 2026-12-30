@@ -5,7 +5,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
-use super::{XR_SUCCESS, off, result_name, say, say_once, type_size, views};
+
+use super::{off, result_name, say, say_once, type_size, views, XR_SUCCESS};
 
 const XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: u32 = 18;
 
@@ -13,20 +14,20 @@ const XR_TYPE_COMPOSITION_LAYER_PROJECTION: u32 = 35;
 
 const XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR: u32 = 1_000_025_000;
 
-struct Swapchain {
+pub(super) struct Swapchain {
     /// What the engine asked for.
     format: i64,
     /// What the runtime was asked for (`create_swapchain`).
-    made: i64,
+    pub(super) made: i64,
     width: u32,
     height: u32,
     array: u32,
     samples: u32,
-    images: Vec<u64>,
-    acquired: VecDeque<u32>,
+    pub(super) images: Vec<u64>,
+    pub(super) acquired: VecDeque<u32>,
     /// Whether the images may be read by a transfer, which the mirror's
     /// blit needs (`widen_swapchain_usage`).
-    transfer_src: bool,
+    pub(super) transfer_src: bool,
 }
 
 /// x, y, width, height.
@@ -36,10 +37,10 @@ type Rect = (i32, i32, u32, u32);
 type Eye = (u64, u32, Rect, [f32; 4]);
 
 #[derive(Default)]
-struct XrState {
+pub(super) struct XrState {
     /// instance, physical device, device, queue family, queue index.
-    binding: Option<(u64, u64, u64, u32, u32)>,
-    swapchains: HashMap<u64, Swapchain>,
+    pub(super) binding: Option<(u64, u64, u64, u32, u32)>,
+    pub(super) swapchains: HashMap<u64, Swapchain>,
     /// The left eye of the last projection layer submitted while a capture
     /// was pending: swapchain, array index, rect.
     target: Option<(u64, u32, Rect)>,
