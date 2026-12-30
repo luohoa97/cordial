@@ -44,6 +44,7 @@
 #include "aaudio.h"
 #include "cordial_log.h"
 #include "pipewire_backend.h"
+#include "to_jni.h"
 
 namespace cordial {
 
@@ -521,14 +522,6 @@ private:
 // ---------------------------------------------------------- WebRTC JNI plumbing
 //
 // Shared by the three classes below.
-
-/// Convert a C++ object into the `jobject` libjnivm expects, as in
-/// `init_params.cpp`: a bare `Object*` has no `clazz` and every lookup on it
-/// fails. Needed to hand `this` to a raw native function as `jobject thiz`.
-template <class T>
-static auto to_jni(ENV* env, const std::shared_ptr<T>& p) {
-    return jnivm::JNITypes<std::shared_ptr<T>>::ToJNIType(env, p);
-}
 
 /// Look up a native function pointer the *engine* registered on its own class
 /// with `RegisterNatives`.

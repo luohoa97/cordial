@@ -29,6 +29,7 @@
 
 #include "cordial_log.h"
 #include "permissions_transport.h"
+#include "to_jni.h"
 
 namespace cordial {
 
@@ -38,11 +39,6 @@ using jnivm::Object;
 using jnivm::String;
 
 jnivm::ENV* process_env();
-
-template <class T>
-static auto to_jni(jnivm::ENV* env, const std::shared_ptr<T>& p) {
-    return jnivm::JNITypes<std::shared_ptr<T>>::ToJNIType(env, p);
-}
 
 namespace {
 

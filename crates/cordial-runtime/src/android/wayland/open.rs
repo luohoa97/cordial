@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU32, 
 use std::sync::Mutex;
 
 use super::libs::{WlClient, WlEgl};
-use super::pointer::{canvas_scale, pack_pointer_position, to_pixels};
+use super::pointer::{canvas_scale, to_pixels};
 use super::pointer_lock::{drag_lock_allowed, no_drag_lock, no_pointer_lock, on_hyprland};
 use super::protocol::{
     no_canvas_clamp, RegistryListener, SeatListener, TextInputListener, TouchListener, WlInterface,
@@ -19,6 +19,7 @@ use super::protocol::{
 use super::text_input::{ImeState, PendingImeGroup, TEXT_INPUT_LISTENER};
 use super::touch::TOUCH_LISTENER;
 use super::{current, Geometry, HostWindowCell, WaylandWindow, WINDOW};
+use crate::android::input::pack_mouse_position;
 
 /// What the seat said it has, filled in by [`seat_capabilities`] before any
 /// device is asked for.
@@ -708,7 +709,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         placed_at: Mutex::new((cx, cy)),
         egl_window: Mutex::new(std::ptr::null_mut()),
         xkb: Mutex::new(None),
-        pointer_pos: AtomicU64::new(pack_pointer_position(0.0, 0.0)),
+        pointer_pos: AtomicU64::new(pack_mouse_position(0.0, 0.0)),
         pointer_buttons: AtomicI32::new(0),
         down_time_ms: AtomicI64::new(0),
         clock: std::time::Instant::now(),

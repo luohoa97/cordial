@@ -144,7 +144,7 @@ impl LogProbe {
                 return Probe::NoLog;
             }
             self.last_scan = Some(Instant::now());
-            match newest_since(&self.dir, self.since).and_then(|p| std::fs::File::open(p).ok()) {
+            match cordial_host_core::newest_log_since(&self.dir, self.since).and_then(|p| std::fs::File::open(p).ok()) {
                 Some(f) => self.file = Some(f),
                 None => return Probe::NoLog,
             }
@@ -163,25 +163,6 @@ impl LogProbe {
             }
         }
     }
-}
-
-/// The most recently modified `*.log` in `dir` that was touched at or after `since`.
-fn newest_since(dir: &Path, since: SystemTime) -> Option<PathBuf> {
-    let mut best: Option<(SystemTime, PathBuf)> = None;
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|e| e != "log") {
-            continue;
-        }
-        let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else { continue };
-        if modified < since {
-            continue;
-        }
-        if best.as_ref().is_none_or(|(t, _)| modified > *t) {
-            best = Some((modified, path));
-        }
-    }
-    best.map(|(_, p)| p)
 }
 
 /// Hold the calling thread until the first render step or giving up, and say

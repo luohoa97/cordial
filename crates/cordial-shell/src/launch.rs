@@ -888,12 +888,6 @@ fn pin_secret_store(command: &mut Command, store: Option<Store>) {
     }
 }
 
-/// Whether this process is inside a Flatpak sandbox. `/.flatpak-info` rather
-/// than `FLATPAK_ID`, which is absent under `flatpak run --command=sh`.
-pub fn in_flatpak() -> bool {
-    Path::new("/.flatpak-info").exists()
-}
-
 /// The branch of `org.freedesktop.Platform.VulkanLayer.*` that the runtime
 /// (org.gnome.Platform 50) loads. The hints name it because picking the
 /// end-of-life `stable` installs an extension that is never loaded. A test ties
@@ -999,7 +993,7 @@ pub fn adb_install_hint() -> String {
     // `--device=usb`, not granted, or `flatpak-spawn --host`, a sandbox escape
     // the manifest refuses. So the pull is done on the host and imported with
     // the file picker.
-    if in_flatpak() {
+    if cordial_plugins::sandbox::in_flatpak() {
         return "Cordial's Flatpak has no adb and cannot run the one on your computer. In a terminal, with \
                 the headset connected and allowed, run `adb shell pm path com.roblox.client`, then \
                 `adb pull` the path it prints, and choose I have the APK file in Settings → VR."
@@ -1030,7 +1024,7 @@ fn adb_install_hint_for(d: &Distro) -> String {
 /// Cordial was installed: the Flatpak extension and the host package cannot see
 /// each other, and installing the wrong one silently does nothing.
 pub fn mangohud_install_hint() -> String {
-    mangohud_install_hint_for(in_flatpak())
+    mangohud_install_hint_for(cordial_plugins::sandbox::in_flatpak())
 }
 
 fn mangohud_install_hint_for(flatpak: bool) -> String {
@@ -1076,7 +1070,7 @@ fn find_mangohud_layer_in(dirs: &[PathBuf]) -> Option<PathBuf> {
 /// What to tell somebody who has not got vkBasalt; one package, as
 /// [`mangohud_install_hint`].
 pub fn vkbasalt_install_hint() -> String {
-    vkbasalt_install_hint_for(in_flatpak())
+    vkbasalt_install_hint_for(cordial_plugins::sandbox::in_flatpak())
 }
 
 fn vkbasalt_install_hint_for(flatpak: bool) -> String {

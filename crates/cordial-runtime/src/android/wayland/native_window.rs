@@ -115,18 +115,6 @@ extern "C" fn egl_get_display(native_display: *mut c_void) -> *mut c_void {
     plain_get_display()
 }
 
-/// `eglSwapInterval`, forced to 0. Otherwise Mesa's `eglSwapBuffers` waits for a
-/// `wl_surface.frame` callback on a queue the blocked render thread is not
-/// dispatching, and the window stays blank for ever. The engine paces itself
-/// through `RenderJob`.
-extern "C" fn egl_swap_interval(dpy: *mut c_void, _interval: c_int) -> u32 {
-    type Fn_ = extern "C" fn(*mut c_void, c_int) -> u32;
-    // SAFETY: EGL's signature for this name. libEGL is in the global scope by the
-    // time the engine reaches this call.
-    let Some(f) = (unsafe { crate::bionic::host_fn::<Fn_>(c"eglSwapInterval") }) else { return 0 };
-    f(dpy, 0)
-}
-
 pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
     macro_rules! f {
         ($name:literal, $fn:expr) => {
@@ -144,7 +132,7 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
         f!("ANativeWindow_lock", native_window_lock),
         f!("ANativeWindow_unlockAndPost", native_window_unlock_and_post),
         f!("eglCreateWindowSurface", egl_create_window_surface),
-        f!("eglSwapInterval", egl_swap_interval),
+        f!("eglSwapInterval", crate::android::window::egl_swap_interval),
         f!("eglGetDisplay", egl_get_display),
     ]
 }

@@ -217,17 +217,7 @@ fn libraries_in(apk_path: &Path) -> Result<Vec<String>, Refused> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scratch;
-    use std::io::Write;
-
-    fn zip_at(path: &Path, entries: &[(&str, &[u8])]) {
-        let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
-        for (name, body) in entries {
-            w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
-            w.write_all(body).unwrap();
-        }
-        w.finish().unwrap();
-    }
+    use crate::{scratch, zip_at};
 
     /// The Quest APK a developer pulled from their own headset. Tests needing a genuine signature
     /// are skipped without it, as with `shipping_apk`.

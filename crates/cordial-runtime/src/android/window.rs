@@ -1842,7 +1842,10 @@ extern "C" fn egl_create_window_surface(
 /// (`docs/analysis/log-window-graphics.md`). Done here rather than with
 /// `vblank_mode=0`, which would affect every GL user in the process; the engine
 /// still paces itself.
-extern "C" fn egl_swap_interval(dpy: *mut c_void, _interval: c_int) -> u32 {
+///
+/// On Wayland the wait is for a `wl_surface.frame` callback that the blocked
+/// render thread never dispatches, and the window stays blank for ever.
+pub(super) extern "C" fn egl_swap_interval(dpy: *mut c_void, _interval: c_int) -> u32 {
     type Fn_ = extern "C" fn(*mut c_void, c_int) -> u32;
     // SAFETY: EGL's signature for this name. libEGL is in the global scope by the
     // time the engine reaches this call.

@@ -53,6 +53,26 @@ pub fn find_program(name: &str, path: Option<&std::ffi::OsStr>) -> Option<std::p
     std::env::split_paths(path?).map(|dir| dir.join(name)).find(|file| is_program(file))
 }
 
+/// The most recently modified `*.log` in `dir` written at or after `since`, which
+/// keeps the frozen log of a client just stopped from being read as the new one's.
+pub fn newest_log_since(dir: &std::path::Path, since: std::time::SystemTime) -> Option<std::path::PathBuf> {
+    let mut best: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "log") {
+            continue;
+        }
+        let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else { continue };
+        if modified < since {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(t, _)| modified > *t) {
+            best = Some((modified, path));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
 /// Whether this build was made with `cordial-runtime/vr`.
 pub const VR_COMPILED_IN: bool = cfg!(feature = "vr");
 
@@ -81,4 +101,24 @@ pub(crate) fn scratch(tag: &str) -> std::path::PathBuf {
 pub(crate) fn spawning() -> std::sync::MutexGuard<'static, ()> {
     static SPAWNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     SPAWNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_relaunch_does_not_read_the_log_of_the_client_it_stopped() {
+        let dir = scratch("newest-log");
+        let old = dir.join("old_last.log");
+        std::fs::write(&old, "old").unwrap();
+        std::fs::write(dir.join("notes.txt"), "not a log").unwrap();
+
+        // Everything in the directory predates the launch.
+        let after = SystemTime::now() + Duration::from_secs(60);
+        assert_eq!(newest_log_since(&dir, after), None);
+        // And before the launch the old one is found, which is why `since` exists.
+        assert_eq!(newest_log_since(&dir, SystemTime::UNIX_EPOCH), Some(old));
+    }
 }

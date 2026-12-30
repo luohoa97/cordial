@@ -298,13 +298,7 @@ static INDEX: Mutex<Option<Arc<Index>>> = Mutex::new(None);
 /// mirrors the APK's `assets/` layout, as Sober's `asset_overlay` does, and need
 /// not exist.
 pub fn user_root() -> PathBuf {
-    std::env::var_os("CORDIAL_OVERLAY").map(PathBuf::from).unwrap_or_else(|| {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .unwrap_or_else(std::env::temp_dir)
-            .join("cordial/overlay")
-    })
+    cordial_plugins::mac_stage::overlay_root()
 }
 
 /// Register a plugin's overlay root. Re-registering an id moves it to the end of
