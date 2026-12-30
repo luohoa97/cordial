@@ -1,67 +1,28 @@
-# Native packages: AppImage, .deb, .rpm and an Arch package, built on every
-# push that could break them and attached to the GitHub release on every tag. A
-# pull request builds the ones it could break: see the `scope` job.
+# Native packages: AppImage, .deb, .rpm, an Arch package and a container image.
+# Built on a push to main that could change them and on every tag, and attached
+# to the GitHub release on a tag. A pull request builds the ones it could break:
+# see the `scope` job.
 #
-# Why this exists at all, in one sentence: seven releases and zero downloadable
-# assets, because the only install route Cordial had was
-# `flatpak remote-add` against an unsigned custom remote. mocktail, a
-# comparable project started ten days later, ships five kinds of artefact on
-# its releases and gets used because of it. Flatpak already has its own
-# workflow -- .github/workflows/flatpak.yml, which additionally publishes an
-# OSTree remote to GitHub Pages -- and this file is deliberately separate from
-# it rather than a fifth job bolted on: that workflow's concurrency group
-# exists because two runs cannot safely publish to the same Pages deployment
-# at once, and nothing here shares that resource, so entangling the two would
-# only add a reason for four independent jobs to queue behind one unrelated
-# one.
+# Each package builds in an image of the distribution family it targets: Ubuntu
+# 24.04 for the AppImage and .deb, Fedora for the .rpm, archlinux:base-devel for
+# the Arch package. It is the check that dependencies are declared, not merely
+# present on whatever machine is building.
 #
-# None of the four jobs below fetch, embed or reference any Roblox material.
-# Every one of them builds Cordial's own source (plus the same third-party OSS
-# Cordial always depends on -- libbadcpu, mcpelauncher-linker, libjnivm,
-# mocktail-webview, and on x86-64 dynarmic with its externals) and nothing else; the resulting packages start, find no
-# Roblox build, and say so, exactly like every other packaging format already
-# does. See AGENTS.md, "Permanently out of scope".
+# Dependency lists are not copied here where there is a source for them: the
+# .rpm job runs `dnf builddep` on the SRPM it made, and the Arch job sources the
+# PKGBUILD. The .deb and AppImage lists are written out by hand, and
+# packaging/deb/control.in says how the .deb's run-time list was translated.
 #
-# Each job builds in a container image of the distribution family its output
-# targets -- Fedora for .rpm and the AppImage (Fedora 44 specifically, because
-# test.yml already established it as the one environment this workspace
-# proves builds gtk4 4.22/libadwaita 1.9 correctly; Fedora 43 and Ubuntu 24.04
-# are both older and fail three *-sys build scripts with a pkg-config hint
-# that reads as a missing package rather than an old one), Ubuntu for .deb,
-# archlinux:base-devel for the Arch package -- rather than cross-building on
-# one host, which is how mocktail's own packages.yml is shaped too (docker
-# run against a target image per format), and matches this project's own
-# reasoning in packaging/build-flatpak.sh for why a Flatpak is worth building
-# on every change: it is the only check that a runtime's dependencies are
-# declared rather than merely present on the machine that happens to be
-# building it.
+# **x86_64 and aarch64, except the Arch package.** GitHub's arm64 runners are
+# free for a public repository and the Ubuntu and Fedora images are multi-arch.
+# Arch Linux has no aarch64 build: Arch Linux ARM is a separate distribution with
+# its own names and images, so adding it is a decision, not a CI edit.
 #
-# Every job's own dependency list is read from one place rather than copied
-# into this file and left to drift the way packaging/cargo-sources.json can
-# drift from Cargo.lock: the .rpm job runs `dnf builddep` against the SRPM
-# it just built, and the Arch job sources its own PKGBUILD and reads
-# depends()/makedepends() out of it. The .deb job is the one exception,
-# because there is no equivalent single source of truth for a hand-built
-# .deb -- see packaging/deb/control.in's own comment on why that list is
-# translated by hand from the same soname list the other three formats
-# already carry.
+# Nothing here fetches or embeds any Roblox material (AGENTS.md, "Permanently out
+# of scope"). A package built here starts, finds no Roblox build and says so.
 #
-# **appimage, deb and rpm are matrixed over x86_64 and aarch64; arch is not.**
-# GitHub gives free arm64 runners on a public repository (`ubuntu-24.04-arm`),
-# and the two container images these jobs already use --
-# `registry.fedoraproject.org/fedora:44` and `ubuntu:24.04` -- are
-# confirmed multi-arch (`podman manifest inspect` lists an arm64 entry for
-# each), so pointing the same container at an arm64 runner is not a new
-# assumption, just an unused one until now. `archlinux:base-devel` is not: Arch
-# Linux proper ships no aarch64 build at all -- aarch64 is a separate project,
-# Arch Linux ARM, with its own repositories and its own base images, and
-# neither `podman manifest inspect` nor Docker Hub's own tag listing shows an
-# arm64 entry for `archlinux:base-devel` because there genuinely isn't one.
-# Building against ALARM's image instead would not be "the same package on a
-# different arch" the way the other three jobs are -- it is a different
-# distribution with its own package names and its own PKGBUILD conventions --
-# so the `arch` job stays x86_64-only until that is a decision somebody
-# actually wants to make, not a gap filled in by the side effect of a CI edit.
+# Separate from flatpak.yml, which also deploys to GitHub Pages and has to
+# serialise that; nothing here shares it.
 
 name: Native packages
 
@@ -69,6 +30,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # One list for both events. GitHub does not apply `paths` to tag pushes, so a
+    # tag always builds.
     paths: &paths
       - 'crates/**'
       - 'native/**'
@@ -93,40 +56,27 @@ on:
       - '.github/scripts/sign_checksums.sh'
   pull_request:
     paths: *paths
-  # **The way to start a release build by hand, and it is needed.** `paths`
-  # above applies to tag pushes as well as branch pushes, and a tag pointing at
-  # a commit already on main pushes no new commits -- so nothing matches the
-  # filter and no run happens at all. That is what left v0.11.0 tagged twice
-  # with no build and no release page.
+  # To start a build by hand. On a branch it builds every package and publishes
+  # nothing. On a `v*` tag it also does what a tag push does, except that the
+  # repository and AUR checksum workflows do not follow it (docs/releases/README.md).
   workflow_dispatch:
 
-# Read is enough for the four build jobs: they upload workflow artifacts, not
-# release assets. The `gh release upload` that needs `contents: write` lives in
-# attach-to-release.yml, called from the `publish` job below, which grants
-# `contents: write` to itself because a reusable workflow cannot hold a
-# permission its caller did not give it. This block used to say `write` for
-# every job on the grounds that the build jobs uploaded to the release; they
-# stopped doing so when the attach step moved into the shared workflow, and
-# the broad grant outlived the reason. A job added here later that must write
-# should say so in its own `permissions:` block.
+# The build jobs only upload workflow artifacts. A job that needs more says so in
+# its own `permissions:` block.
 permissions:
   contents: read
 
-# Per-ref rather than the single global group flatpak.yml uses: these four
-# jobs do not share a publish target the way a Pages deployment does, so
-# there is no reason to serialise a tag build behind an unrelated main-branch
-# build. A second push to the *same* ref supersedes the first, which is the
-# ordinary case of someone pushing twice in a hurry.
+# A second push to the same ref replaces the first. Per ref, so that a tag build
+# never waits behind, or is cancelled by, a build of main.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
 
-# Stamps every binary built here with the repository that ran the workflow, so
-# a bug report can say "Official build". A fork's own run stamps the fork's
-# name and is reported as that fork's. Triage only, and trivially spoofed:
-# crates/cordial-host-core/build.rs and version::Origin say why nothing may ever
-# read it back. The AppImage, deb and rpm scripts and makepkg inherit it; the
-# rpm and makepkg legs are INFERRED to pass it through to cargo.
+# CORDIAL_OFFICIAL_BUILD stamps the binaries with the repository that built them,
+# so a bug report can say "Official build"; a fork stamps its own name. Triage
+# only and trivially spoofed: crates/cordial-host-core/build.rs and
+# version::Origin say why nothing may read it back. The AppImage and .deb scripts
+# inherit it; the .rpm and makepkg builds are INFERRED to pass it to cargo.
 env:
   # The checkout's submodules, fetched side by side rather than in turn.
   GIT_CONFIG_COUNT: 1
@@ -175,23 +125,14 @@ jobs:
   appimage:
     needs: scope
     if: needs.scope.outputs.full == 'true'
-    # **Not Fedora, since ADR-032.** Fedora 44's glibc is 2.43, four minor
-    # versions past the 2.39 floor `check-glibc-floor.sh` declares, and glibc
-    # is backward compatible only -- so everything this job bundled came out
-    # stamped GLIBC_2.43 and refused to load anywhere older. Ubuntu 24.04's
-    # own glibc is 2.39, exactly the floor, and its GTK (4.14.5), libadwaita
-    # (1.5.0) and WebKitGTK 6.0 (2.52.6) all clear what the workspace's Cargo
-    # features now ask for after ADR-032 also found that floor was wrong.
+    # **Ubuntu 24.04, not Fedora.** glibc is only backward compatible, and 24.04's
+    # 2.39 is exactly the floor check-glibc-floor.sh declares: what a Fedora image
+    # bundles would not load on anything older (ADR-032).
     name: AppImage (Ubuntu 24.04, ${{ matrix.arch }})
     strategy:
       fail-fast: false
-      # x86_64 on the ordinary runner, aarch64 on GitHub's free arm64 runner --
-      # same container image both times (ubuntu:24.04 is confirmed multi-arch;
-      # see the header comment), so nothing about the recipe below changes
-      # between legs except what runs-on picks and what packaging/appimage/
-      # build-appimage.sh reads off `uname -m` for itself (the linuxdeploy and
-      # appimagetool downloads, and the multiarch library paths -- see that
-      # script's own comments).
+      # The same image on both, so only the runner differs. build-appimage.sh reads
+      # `uname -m` for the rest.
       matrix:
         include:
           - arch: x86_64
@@ -200,23 +141,12 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     container: ubuntu:24.04
-    # Generous rather than measured: nobody has timed a green run of this job,
-    # because authoring it did not include running it (this worktree was
-    # asked not to build, to avoid confounding a frame-rate measurement
-    # running on the same machine). test.yml's own cargo test --workspace
-    # runs in well under this on the same toolchain; linuxdeploy's dependency
-    # walk and appimagetool's squashing add to that, not replace it. Not
-    # re-measured for the aarch64 leg, which has never run at all -- if it
-    # turns out to need materially longer or shorter, that is this comment's
-    # next correction, not a reason to guess a different number now.
+    # A green run takes about 7 minutes. The limit only has to end a hang.
     timeout-minutes: 75
     steps:
       - name: Install build and packaging tools
-        # The same package names the .deb job below already uses for the
-        # workspace's own build dependencies, plus this job's packaging
-        # tools (patchelf, squashfs-tools, zsync) and rustup rather than
-        # apt's own rustc/cargo -- Ubuntu's packaged Rust trails upstream
-        # stable and can be older than the rust-version in Cargo.toml.
+        # rustup rather than apt's rustc and cargo: Ubuntu's can be older than the
+        # rust-version in Cargo.toml.
         run: |
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
@@ -239,9 +169,8 @@ jobs:
           fetch-depth: 0
           submodules: recursive
       - name: git safe.directory
-        # This container runs as root over a workspace actions/checkout left
-        # owned by the runner's UID, and git 2.35.2+ (CVE-2022-24765) refuses
-        # to operate across that boundary.
+        # The container runs as root over a checkout owned by the runner's user, and git
+        # refuses to work across that (CVE-2022-24765).
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: actions/cache for the crate registry
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -249,35 +178,20 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          # Keyed by arch as well as by Cargo.lock: the two runners are
-          # different machines with different caches, and a registry cache is
-          # source only (no compiled objects), so there is no correctness risk
-          # in sharing one -- but restore-keys falling back to the *other*
-          # arch's cache on a miss would restore nothing useful and cost the
-          # download anyway, just with an extra round trip first.
+          # Keyed by arch as well as Cargo.lock: restoring the other runner's cache would
+          # cost the download for nothing. The .deb and .rpm caches likewise.
           key: appimage-cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: appimage-cargo-${{ matrix.arch }}-
       - name: Build the AppImage
         run: packaging/appimage/build-appimage.sh --outdir dist/appimage
       - name: Refuse a tag that disagrees with Cargo.toml
-        # **The one thing that actually bites when the manifest is the version.**
-        # `Cargo.toml` is now the only source of the version -- see
-        # crates/cordial-host-core/src/version.rs -- so a `v0.11.0` tag cut against a
-        # tree whose manifest still says 0.10.0 produces a release whose binaries
-        # announce the wrong number, and nothing else would notice. Package
-        # filenames come from the tag and the binary comes from the manifest, so
-        # the two must not drift.
+        # Package names come from the tag and the binary's version from Cargo.toml
+        # (crates/cordial-host-core/src/version.rs), so a tag cut against the wrong
+        # manifest would publish binaries announcing another number.
         if: startsWith(github.ref, 'refs/tags/v')
-        # **`bash`, explicitly, and this is the step that proved it necessary.**
-        # v0.14.0's AppImage built to completion and then died here on
-        # `set: Illegal option -o pipefail`: the runner ran the step as
-        # `sh -e {0}`, and Ubuntu's /bin/sh is dash, which has no `pipefail`.
-        # The job failing took `publish` with it, so the .deb, .rpm and Arch
-        # package all built green and were attached to nothing -- the same
-        # shape of loss as v0.13.1. The two other `pipefail` steps in this file
-        # are in the Arch container, where /bin/sh *is* bash, which is why this
-        # was the only one to break and why the other two are declared below
-        # rather than left to luck.
+        # **`bash`, explicitly.** In a container the default shell is `sh`, and Ubuntu's
+        # is dash, which has no `pipefail`. A failure here takes `publish` with it, so
+        # nothing from any job is attached.
         shell: bash
         run: |
           set -euo pipefail
@@ -290,27 +204,22 @@ jobs:
           fi
           echo "tag $tag matches Cargo.toml"
       - name: Refuse a binary that needs a newer glibc than the floor
-        # One `log10f@GLIBC_2.43`, from a single `std::log10` on a float, made
-        # v0.10.0's .rpm uninstallable anywhere older than Fedora 44 and would
-        # have made the AppImage -- which bundles no libc -- run on nothing
-        # else. It was invisible because every builder and every developer
-        # machine is newer than every user. A container's glibc moving forward
-        # changes no line in this repository, so it needs a check rather than a
-        # habit.
+        # Every builder is newer than most users, and a container's glibc moving forward
+        # changes no line here. One symbol, `log10f@GLIBC_2.43`, once made a release
+        # uninstallable on anything older; check-glibc-floor.sh's header tells it.
         run: ./packaging/check-glibc-floor.sh target/release/cordial-run target/release/cordial-shell
       - name: Upload the AppImage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # Arch-suffixed so the two matrix legs' uploads do not collide --
-          # upload-artifact@v4 refuses a second upload under a name already
-          # used in this run, unlike v3's silent merge.
+          # Arch-suffixed: upload-artifact refuses a second upload under a name already
+          # used in the run.
           name: cordial-appimage-${{ matrix.arch }}
           path: dist/appimage/*.AppImage*
           if-no-files-found: error
 
-  # Opens a page in the AppImage just built, on hosts that carry no WebKitGTK,
-  # glib-networking or bubblewrap to hide behind. Three distributions because
-  # each lays out /usr/lib and /usr/libexec differently, and v0.36.2 failed
+  # Opens a page in the AppImage just built, on hosts with no WebKitGTK,
+  # glib-networking or bubblewrap to hide behind. Three distributions, because each
+  # lays out /usr/lib and /usr/libexec differently and one release failed
   # differently on each (ADR-032).
   appimage-web:
     name: AppImage web windows (${{ matrix.image }}, ${{ matrix.arch }})
@@ -361,10 +270,8 @@ jobs:
         run: python3 tools/appimage-web-check.py dist/*.AppImage
 
   deb:
-    # The oldest Ubuntu Cordial builds on, and an LTS, so the archive keeps
-    # serving its packages. This was 25.10 until five months after that release
-    # stopped being supported, when its packages could have left the archive
-    # and failed every release at `apt-get update`.
+    # Ubuntu 24.04: the oldest Cordial builds on, and an LTS. A release past its end
+    # of support can leave the archive and fail every release at `apt-get update`.
     name: .deb (Ubuntu 24.04, ${{ matrix.arch }})
     needs: scope
     if: needs.scope.outputs.aur_only != 'true'
@@ -380,12 +287,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Install build dependencies
-        # The same package names README.md §3 already documents for building
-        # Cordial on Debian/Ubuntu from source, plus the audio backends'
-        # headers and the packaging tools this job needs on top of that.
-        # rustup rather than apt's own rustc/cargo: Ubuntu's packaged Rust
-        # trails upstream stable and can be older than the rust-version in
-        # Cargo.toml.
+        # The source-build packages from README.md, the audio headers, the packaging
+        # tools and what the display test needs. rustup as in the AppImage job.
         run: |
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
@@ -409,32 +312,19 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          # See the appimage job's identical comment: keyed by arch so a miss
-          # on one runner never restores the other runner's cache.
           key: deb-cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: deb-cargo-${{ matrix.arch }}-
       - name: Validate the desktop file
-        # appstream-util's package name is not verified for Ubuntu 24.04 --
-        # unlike desktop-file-validate, which README.md and the other three
-        # formats' own %check/check() steps already exercise -- so this runs
-        # the one validation this job is confident is installed, rather than
-        # guess a package name and risk failing the whole job on tooling that
-        # was never the point.
+        # Only this validator: appstream-util's package name on Ubuntu 24.04 is not
+        # verified.
         run: desktop-file-validate packaging/io.github.luohoa97.Cordial.desktop
       - name: Build the .deb
         run: packaging/deb/build-deb.sh --outdir dist/deb
       - name: Refuse a binary that needs a newer glibc than the floor
-        # One `log10f@GLIBC_2.43`, from a single `std::log10` on a float, made
-        # v0.10.0's .rpm uninstallable anywhere older than Fedora 44 and would
-        # have made the AppImage -- which bundles no libc -- run on nothing
-        # else. It was invisible because every builder and every developer
-        # machine is newer than every user. A container's glibc moving forward
-        # changes no line in this repository, so it needs a check rather than a
-        # habit.
         run: ./packaging/check-glibc-floor.sh target/release/cordial-run target/release/cordial-shell
       - name: Test the windows on this GTK
-        # test.yml's Fedora has a newer GTK than the 4.14 here, which is also the one
-        # in the AppImage. 0.37.7 froze web pages on 4.14 only, and nothing ran on it.
+        # test.yml's Fedora has a newer GTK than the 4.14 here, which is also the one in
+        # the AppImage. A web page freeze once showed on 4.14 only.
         if: matrix.arch == 'x86_64'
         env:
           CC: clang
@@ -466,18 +356,13 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
-    # Off a quick run, %check runs the workspace's test suite inside this job (with the
-    # same three session-bus-dependent skips packaging/rpm/cordial.spec
-    # documents), on top of %build's own compile -- more than the deb and
-    # arch jobs, close to what the arch job's check() also repeats.
+    # Off a quick run, %check runs the workspace's tests in this job on top of the
+    # build.
     timeout-minutes: 75
     steps:
       - name: Install the tools make-srpm.sh itself needs
-        # Not the project's own build dependencies -- those are declared once,
-        # in packaging/rpm/cordial.spec's BuildRequires, and installed below
-        # via `dnf builddep` against the SRPM once it exists. This step only
-        # has to get as far as running make-srpm.sh, which needs git, cargo
-        # (for `cargo vendor`), rpmbuild and zstd -- see that script's header.
+        # Only what make-srpm.sh needs. The build dependencies are cordial.spec's
+        # BuildRequires, installed by `dnf builddep` once the SRPM exists.
         run: |
           dnf install -y --setopt=install_weak_deps=False \
             git cargo rust rpm-build rpmdevtools zstd
@@ -493,8 +378,6 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          # See the appimage job's identical comment: keyed by arch so a miss
-          # on one runner never restores the other runner's cache.
           key: rpm-cargo-${{ matrix.fedora }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: rpm-cargo-${{ matrix.fedora }}-${{ matrix.arch }}-
       - name: Build the binary RPM
@@ -502,28 +385,14 @@ jobs:
       - name: Upload the RPM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # rpmbuild names the file after the host's own %{_arch} already
-          # (e.g. cordial-0.17.0-1.fc44.aarch64.rpm), so the *filename* needed
-          # no change for this -- packaging/rpm/build-repo.sh already sorts by
-          # the arch it reads out of that name. Only the artifact name needs
-          # it, for the same upload-artifact@v4 collision reason the appimage
-          # and deb jobs give.
+          # rpmbuild puts the arch in the file name already, and packaging/rpm/build-repo.sh
+          # sorts by it; only the artifact name needs the suffix.
           name: cordial-rpm-fc${{ matrix.fedora }}-${{ matrix.arch }}
           path: dist/rpm/**/*.rpm
           if-no-files-found: error
 
   arch:
-    # **x86_64 only, deliberately, not yet a gap.** See the header comment for
-    # why: Arch Linux proper has no aarch64 build at all -- that is a separate
-    # project, Arch Linux ARM, with its own repositories and base images, not
-    # a drop-in substitute for `archlinux:base-devel` -- so there is no
-    # official multi-arch image to point this job's runner at the way the
-    # other three jobs' containers already are. Cross-building an Arch package
-    # with `makepkg` for a foreign architecture, or building against an
-    # unofficial ALARM image, are both real options somebody could choose, but
-    # neither is "the same recipe on a different runner" the way the rest of
-    # this file is, so neither is done here without that being an explicit
-    # decision rather than a side effect of this change.
+    # x86_64 only: see the header.
     name: Arch package (archlinux:base-devel)
     needs: scope
     if: needs.scope.outputs.full == 'true' || needs.scope.outputs.aur_only == 'true'
@@ -539,19 +408,13 @@ jobs:
         run: pacman -Syu --noconfirm --needed git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Whole history: off a tag, makepkg clones this checkout as its
+          # Whole history: when not building a tag, makepkg clones this checkout as its
           # source.
           fetch-depth: 0
           submodules: false
       - name: Install what the PKGBUILD depends on
-        # Read out of packaging/aur/cordial/PKGBUILD by sourcing it rather
-        # than copied into this file, for the same reason the .rpm job uses
-        # `dnf builddep` instead of a hand-written package list: one place to
-        # keep in step rather than two that can silently drift apart. Sourcing
-        # a PKGBUILD to read its arrays is the ordinary way to do this without
-        # a full makepkg run; it does execute the file's top-level code, which
-        # is accepted here because this is Cordial's own first-party file, not
-        # one fetched from elsewhere.
+        # Read from the PKGBUILD, so there is one list. Sourcing it runs its top-level
+        # code, which is accepted for a file of our own.
         shell: bash
         run: |
           set -euo pipefail
@@ -561,9 +424,7 @@ jobs:
           )
           pacman -Syu --needed --noconfirm git "${pkgs[@]}"
       - name: Build the package as a non-root user
-        # makepkg refuses to run as root, and the container is root by
-        # default -- the same requirement mocktail's own packages.yml states
-        # and works around the same way.
+        # makepkg refuses to run as root, which the container is.
         shell: bash
         run: |
           set -euo pipefail
@@ -682,44 +543,22 @@ jobs:
 
   publish:
     name: Attach to the release
-    # The create-if-missing / upload / sign logic used to live here entirely.
-    # It now lives in attach-to-release.yml (`on: workflow_call`), because
-    # flatpak.yml grew its own copy of half of it and let the two drift: no
-    # create-if-missing there and nothing signed, so a tag where the Flatpak
-    # build finished first failed the way this job used to fail before it
-    # grew the create-if-missing check, and the Flatpak bundle was the one
-    # artefact nobody ever signed. See that file's header for why the job
-    # runs on the bare runner rather than in a container, why the count is
-    # checked before anything is uploaded, and why signing is keyless
-    # Sigstore rather than a stored key -- none of that changed, it just does
-    # not need saying twice.
+    # The job shared with flatpak.yml: docs/adr/ADR-105.
     needs: [appimage, appimage-web, deb, rpm, arch]
     if: startsWith(github.ref, 'refs/tags/v')
-    # A reusable workflow does not inherit the permissions of the workflow
-    # that calls it -- the calling job has to grant them itself, which is why
-    # this is not left to the workflow-level grant at the top of this
-    # file, which is read-only. Neither grant is new: this job has carried both since keyless
-    # signing landed, and the only thing that changed is that the step
-    # consuming `id-token: write` now lives in attach-to-release.yml instead of
-    # inline here. The genuinely new grant is the same pair on `flatpak.yml`'s
-    # own `publish` job, which never signed anything before.
+    # A reusable workflow cannot hold a permission its caller did not give it.
     permissions:
       contents: write
       id-token: write
-      # `attach-to-release.yml` dispatches the Discord announcement when it
-      # is the job that created the release, and a reusable workflow cannot
-      # hold a permission its caller did not grant.
+      # To dispatch the Discord announcement when it creates the release.
       actions: write
     uses: ./.github/workflows/attach-to-release.yml
     with:
-      # cordial-* rather than the four names spelled out: this workflow is
-      # the only thing that uploads artifacts under that prefix in a given
-      # run, so the glob is exactly the appimage/deb/rpm/arch jobs above and
-      # nothing else, however many of them there end up being.
+      # Only this workflow uploads artifacts named cordial-* in its run, so the glob
+      # takes the AppImage, .deb, .rpm and Arch ones. A new artifact under that prefix
+      # is swept in too.
       artifact_pattern: cordial-*
       file_globs: '*.AppImage *.AppImage.zsync *.deb *.rpm *.pkg.tar.zst'
-      # appimage x2 (x86_64, aarch64), each with a .zsync, + deb x2 + rpm x4 (two
-      # Fedoras) + arch x1 (x86_64 only -- see that job's own comment) = 11.
-      # Update this arithmetic in the same commit as any change to which of the
-      # four jobs above are matrixed and over how many legs.
+      # AppImage 2, each with a .zsync (4), .deb 2, .rpm 4 (two Fedoras) and Arch 1:
+      # 11. Change this in the same commit as any of those matrices.
       expected_count: 11
