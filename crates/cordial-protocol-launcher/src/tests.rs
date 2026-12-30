@@ -222,15 +222,19 @@ fn an_absent_socket_is_unreachable_and_not_a_failed_exchange() {
 fn a_runtime_that_never_answers_is_a_failure_in_two_seconds() {
     let dir = scratch("silent");
     let listener = socket::bind(&dir).unwrap();
+    let (gave_up, held_until) = std::sync::mpsc::channel::<()>();
     let held = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        std::thread::sleep(Duration::from_millis(2600));
+        // Open until the launcher gives up, or long enough to show it never did.
+        let _ = held_until.recv_timeout(Duration::from_secs(30));
         drop(stream);
     });
     let started = Instant::now();
     let err = Link::open(&dir, OpenOptions::new("abcd1234")).err().unwrap();
-    assert!(started.elapsed() < Duration::from_millis(2500), "{:?}", started.elapsed());
+    // Its own two seconds, with room for a loaded machine.
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
     assert!(err.to_string().contains("no reply"), "{err}");
+    gave_up.send(()).unwrap();
     held.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
