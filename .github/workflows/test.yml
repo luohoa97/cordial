@@ -1,32 +1,14 @@
 # The workspace's tests, on every push to main and every pull request that
 # changes more than documentation.
 #
-# **They ran nowhere before this.** `just test` runs them and CI did not, so the
-# only thing standing between a broken test and `main` was somebody remembering
-# — and this repository's own rule is that a check which only runs when asked
-# for is a check that has silently stopped running.
+# Fedora 44 in a container rather than `ubuntu-latest`. Ubuntu 24.04's GTK is
+# new enough for the workspace (ADR-032), but nobody has run this job there. When
+# GTK is too old, three `*-sys` build scripts die with a pkg-config hint that
+# reads as a missing package rather than an old one.
 #
-# Fedora 44 in a container rather than `ubuntu-latest`. **The reason given here
-# was that the workspace pins gtk4 4.22 and libadwaita 1.9, and that is no
-# longer true** -- ADR-032 brought the floor down to `v4_12`/`v1_5`, which
-# Ubuntu 24.04's 4.14.5 already clears. What has not been established is
-# whether anything else in the workspace needs a newer base, so the container
-# stays until somebody watches this job go green on an older one. The failure
-# when the toolchain is too old is still worth knowing: three `*-sys` build
-# scripts die with a pkg-config hint that reads as a missing package rather
-# than an old one, which is a bad hour for whoever meets it first.
-# `justfile`'s `build toolbox` recipe carries the same list.
-#
-# **Matrixed over x86_64 and aarch64, both on real hardware.** GitHub gives an
-# arm64 runner (`ubuntu-24.04-arm`) free on a public repository, and
-# `registry.fedoraproject.org/fedora:44` is confirmed multi-arch, so this
-# costs nothing to add and is worth more than the emulated smoke test
-# elsewhere in this project's toolchain: it is `cargo test` actually executing
-# aarch64 code on an aarch64 CPU, not qemu standing in for one. This is
-# separate from whether *Cordial itself* runs on aarch64 -- see
-# docs/multiarch.md and packaging/rpm/cordial.spec's `ExclusiveArch` for that
-# question, which this test matrix does not answer by itself, only exercises
-# the workspace's own Rust and native code on the architecture.
+# Both architectures run on real hardware, so `cargo test` executes aarch64 code
+# rather than emulating it. Whether *Cordial itself* runs on aarch64 is another
+# question: docs/multiarch.md.
 name: test
 
 on:
@@ -109,7 +91,7 @@ jobs:
         # `cordial-runtime/vr`), which find_package()s Boost's headers on
         # x86-64; `llvm` and `lld` also build that crate's arm64 test image.
         #
-        # `unzip` is for setup-deno, below.
+        # `unzip` is for setup-deno, below, and `gdb` for tools/display-tests.sh.
         #
         # The download has a limit and a second try because a Fedora mirror can
         # stall: one held this step for 17 minutes. Finished packages are kept.
@@ -165,7 +147,7 @@ jobs:
       - name: cargo build with the default features
         # As a checkout builds: no web view and no VR. Built and linked, not
         # tested again: every test in a default-feature run is also in the one
-        # above, which has 93 more (compared by name, 2026-12-18).
+        # above (ADR-069).
         run: cargo build --workspace
       - name: How well did the compiler cache do?
         run: sccache --show-stats
@@ -257,10 +239,8 @@ jobs:
         run: deno lint && deno fmt --check
 
   # The scripts the workflows run are Python with no build step, so they get
-  # their own cheap job rather than waiting behind the Rust build. The Discord
-  # release announcer lives here: a release nobody is told about is the
-  # failure CLAUDE.md names, and this is what stands between a bad edit to it
-  # and the next release.
+  # their own cheap job rather than waiting behind the Rust build. One of them
+  # announces releases, and a mistake in it would otherwise show at the next one.
   scripts:
     runs-on: ubuntu-latest
     timeout-minutes: 10
