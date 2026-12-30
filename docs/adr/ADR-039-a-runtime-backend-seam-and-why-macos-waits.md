@@ -112,7 +112,7 @@ backends they route to — ALSA, PulseAudio, PipeWire, OSS), `accessibility.cpp`
 answering an Android accessibility-service surface that ADR-019 records as
 unused by the engine but still implemented. `android/mod.rs` documents "the
 Android NDK APIs in `libandroid.so`" across `AAsset*`, `ANativeWindow_*`,
-`ALooper_*`, `AConfiguration_*`. `cordial-linker-sys`'s own
+`ALooper_*`, `AConfiguration_*`. `cordial-native`'s own
 `Cargo.toml` description is "Rust bindings to the AOSP bionic linker, built
 for the host" — an ELF loader, not a generic one.
 
@@ -218,7 +218,7 @@ was downloaded or examined, per AGENTS.md's "no Roblox code, ever" and this
 task's own instruction not to fetch one. Everything in this section that is
 not measured against Cordial's own code is marked **INFERRED**.
 
-**Mach-O, not ELF — `cordial-linker-sys` does not carry over.** Cordial's
+**Mach-O, not ELF — `cordial-native` does not carry over.** Cordial's
 existing loader is a ported AOSP bionic linker: it mmaps and relocates an
 ELF shared object, understanding `PT_LOAD` segments, `.rela.plt` and ELF
 symbol versioning (see ADR-001's amendment on segment protection for how
@@ -227,7 +227,7 @@ different load commands, a different segment/section model, different
 relocation types, and dynamic linking normally performed by `dyld`, which
 Cordial has never had to reimplement because Android already ships glibc-
 adjacent ELF loading that a ported bionic linker resembles. **INFERRED:**
-none of `cordial-linker-sys`'s code is reusable for Mach-O; a macOS backend
+none of `cordial-native`'s code is reusable for Mach-O; a macOS backend
 needs its own loader from nothing.
 
 **No JNI-shaped framework layer to reuse.** `libjnivm` stands in for

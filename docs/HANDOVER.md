@@ -476,7 +476,7 @@ Re-run before believing that one.
 
 ## Layout
 
-    crates/cordial-linker-sys  builds the C++ side: bionic linker port, shims
+    crates/cordial-native  builds the C++ side: bionic linker port, shims
     crates/cordial-runtime   the loader, bionic shim, Android framework layer
     crates/cordial-shell     the launcher; also owns the shared window definition
     crates/cordial-plugins   registry, dependency resolution, unpacking

@@ -189,7 +189,7 @@ fn erase_from(store: Store, dir: &Path) -> std::io::Result<()> {
 
 /// Push an identity into the mirrors `native/android_classes.cpp` answers from.
 fn publish(id: &Identity) {
-    cordial_linker_sys::game_activity::identity_publish(
+    cordial_native::game_activity::identity_publish(
         id.user_id,
         &id.username,
         &id.display_name,
@@ -268,7 +268,7 @@ pub extern "C" fn observe_logout() {
         return;
     }
     let had = CURRENT.lock().map(|mut c| c.take().is_some()).unwrap_or(false);
-    cordial_linker_sys::game_activity::identity_clear();
+    cordial_native::game_activity::identity_clear();
     if had {
         crate::web_cookies::forget();
     }
@@ -330,14 +330,14 @@ pub fn restore() -> bool {
 ///
 /// `set_native` must be a live pointer to the exported `nativeSetUserId` of the
 /// loaded `libroblox.so`, the contract
-/// [`cordial_linker_sys::game_activity::call_static_strings`] documents.
+/// [`cordial_native::game_activity::call_static_strings`] documents.
 pub unsafe fn push_user_id(set_native: *mut std::ffi::c_void) -> bool {
     let Some(id) = CURRENT.lock().ok().and_then(|c| c.clone()) else {
         return false;
     };
     // SAFETY: `set_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     match unsafe {
-        cordial_linker_sys::game_activity::call_static_strings(
+        cordial_native::game_activity::call_static_strings(
             set_native,
             "com/roblox/engine/jni/NativeSettingsInterface",
             &[&id.user_id.to_string()],
@@ -354,7 +354,7 @@ pub unsafe fn push_user_id(set_native: *mut std::ffi::c_void) -> bool {
 /// Install the sinks the notification handler reports through. Separate, so that
 /// the control run differs only in whether anything is listening.
 pub fn listen() {
-    cordial_linker_sys::game_activity::identity_set_sinks(observe_login, observe_logout);
+    cordial_native::game_activity::identity_set_sinks(observe_login, observe_logout);
 }
 
 #[cfg(test)]

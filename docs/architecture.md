@@ -89,7 +89,7 @@ start reading.
 
 | Crate | What it is for | Start at |
 |---|---|---|
-| `cordial-linker-sys` | Rust bindings to all of `native/`: the bionic linker, the Java classes, the activity | `src/lib.rs`, `src/game_activity/mod.rs` |
+| `cordial-native` | Rust bindings to all of `native/`: the bionic linker, the Java classes, the activity | `src/lib.rs`, `src/game_activity/mod.rs` |
 | `cordial-guest` | Runs arm64 code on x86-64, for the Quest build in VR | `src/jit.rs` |
 
 **The launcher and a game talking to each other**
@@ -97,8 +97,8 @@ start reading.
 | Crate | What it is for | Start at |
 |---|---|---|
 | `cordial-protocol` | The messages of `cordial.runtime/1`, and its conformance tests | `README.md`, `src/msg.rs` |
-| `cordial-runtime-core` | The game's end of that protocol, shared by both runtimes | `src/lib.rs` |
-| `cordial-runtime-link` | The launcher's end of it | `src/lib.rs` |
+| `cordial-protocol-runtime` | The game's end of that protocol, shared by both runtimes | `src/lib.rs` |
+| `cordial-protocol-launcher` | The launcher's end of it | `src/lib.rs` |
 
 **Shared by the programs**
 

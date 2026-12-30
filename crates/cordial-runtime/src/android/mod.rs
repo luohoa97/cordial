@@ -195,8 +195,8 @@ pub fn px_to_dp(px: f32) -> f32 {
 /// The rectangle and font size the engine gives a text box, in canvas pixels. It
 /// answers in the same units [`px_to_dp`] sends it.
 pub fn textbox_in_px(
-    mut info: cordial_linker_sys::game_activity::RawTextBoxInfo,
-) -> cordial_linker_sys::game_activity::RawTextBoxInfo {
+    mut info: cordial_native::game_activity::RawTextBoxInfo,
+) -> cordial_native::game_activity::RawTextBoxInfo {
     for v in [&mut info.x, &mut info.y, &mut info.width, &mut info.height, &mut info.font_size] {
         *v *= density_scale();
     }
@@ -221,8 +221,8 @@ pub fn describe_display(window: &WindowHandle) {
     }
     .unwrap_or((width, height));
     let density = density_scale();
-    cordial_linker_sys::game_activity::set_display_scale(density);
-    cordial_linker_sys::game_activity::set_display_size(screen_w, screen_h);
+    cordial_native::game_activity::set_display_scale(density);
+    cordial_native::game_activity::set_display_size(screen_w, screen_h);
     set_screen_px(width, height);
     tracing::info!(
         target: "display",

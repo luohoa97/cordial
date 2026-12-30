@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-pub use cordial_runtime_core::game_log::{parse_line, Event};
+pub use cordial_protocol_runtime::game_log::{parse_line, Event};
 
 /// How often the directory is re-scanned for a newer log file. The engine writes
 /// one log per session, so this only has to notice it appearing.

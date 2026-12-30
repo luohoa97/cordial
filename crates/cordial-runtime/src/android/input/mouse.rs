@@ -51,7 +51,7 @@ pub fn deliver_mouse(
              action_button={action_button})"
         );
     }
-    match cordial_linker_sys::game_activity::touch(
+    match cordial_native::game_activity::touch(
         handle,
         action,
         x,
@@ -116,7 +116,7 @@ fn deliver_scroll(handle: i64, x: f32, y: f32, hscroll: f32, vscroll: f32, event
     if no_agdk_touch() {
         return;
     }
-    match cordial_linker_sys::game_activity::scroll(handle, x, y, hscroll, vscroll, event_time_ms) {
+    match cordial_native::game_activity::scroll(handle, x, y, hscroll, vscroll, event_time_ms) {
         Ok(Some(consumed)) => {
             super::trace(format_args!("onTouchEventNative(ACTION_SCROLL h={hscroll} v={vscroll}) -> {consumed}"))
         }
@@ -159,7 +159,7 @@ pub fn engine_wants_pointer_lock() -> Option<bool> {
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     match unsafe {
-        cordial_linker_sys::game_activity::call_static_bare_bool(f, "com/roblox/engine/jni/NativeInputInterface")
+        cordial_native::game_activity::call_static_bare_bool(f, "com/roblox/engine/jni/NativeInputInterface")
     } {
         Ok(v) => {
             if trace_mouse() {
@@ -388,7 +388,7 @@ pub(super) fn send_mouse_move(x: f32, y: f32, dx: f32, dy: f32) {
     }
     let [x, y, dx, dy] = [x, y, dx, dy].map(crate::android::px_to_dp);
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_move(f, x, y, dx, dy) };
+    let r = unsafe { cordial_native::game_activity::pass_mouse_move(f, x, y, dx, dy) };
     LAST_MOUSE_MOVE_MS.store(super::looper::clock_ms().saturating_add(1), Ordering::Relaxed);
     if trace_mouse() {
         tracing::trace!(target: "input::mouse", "nativePassMouseMove(x={x}, y={y}, dx={dx}, dy={dy}) -> {r:?}");
@@ -409,7 +409,7 @@ pub fn pass_mouse_button(x: f32, y: f32, down: bool, android_button: i32) {
     }
     let [x, y] = [x, y].map(crate::android::px_to_dp);
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_button(f, x, y, down, button) };
+    let r = unsafe { cordial_native::game_activity::pass_mouse_button(f, x, y, down, button) };
     if trace_mouse() {
         tracing::trace!(target: "input::mouse",
             "nativePassMouseButton(x={x}, y={y}, down={down}, \
@@ -443,7 +443,7 @@ pub fn wheel(handle: i64, x: f32, y: f32, hscroll: f32, vscroll: f32, event_time
     }
     let [x, y] = [x, y].map(crate::android::px_to_dp);
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let passed = (!f.is_null()).then(|| unsafe { cordial_linker_sys::game_activity::pass_mouse_wheel(f, x, y, v) });
+    let passed = (!f.is_null()).then(|| unsafe { cordial_native::game_activity::pass_mouse_wheel(f, x, y, v) });
     if trace_wheel() {
         // Which of the two paths ran matters as much as the numbers.
         tracing::trace!(target: "input::wheel",

@@ -7,7 +7,7 @@
 #
 # One line per crate, and not a `package."*"` rule for the dependencies: that
 # also changes build scripts and macros, and then nearly everything compiles
-# again. A crate missing here still works, optimised. cordial-linker-sys and
+# again. A crate missing here still works, optimised. cordial-native and
 # cordial-guest are left out on purpose, because a changed profile compiles
 # their C++ again.
 [profile.release.package]
@@ -20,8 +20,8 @@ cordial-plugins = { opt-level = 0, debug = "line-tables-only", debug-assertions 
 cordial-protocol = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
 cordial-rosemary = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
 cordial-runtime = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
-cordial-runtime-core = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
-cordial-runtime-link = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-protocol-runtime = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-protocol-launcher = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
 cordial-session = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
 cordial-shell = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
 cordial-update = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }

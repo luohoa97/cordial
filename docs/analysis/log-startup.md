@@ -898,7 +898,7 @@ documents for this engine's frames. **The wait is issued from
 the single 108MB `libroblox.so`, confirming the engine statically links its
 own C++ runtime), and not any Cordial binary.
 
-**Confirmed against `build.rs`, as asked: cordial-linker-sys compiles none of
+**Confirmed against `build.rs`, as asked: cordial-native compiles none of
 bionic's futex users.** `third_party/mcpelauncher-linker/CMakeLists.txt`'s
 `linker` target source list is `bionic/linker/*.cpp` plus a handful of the
 port's own `core/base`/`core/liblog` helpers, `bionic_call_ifunc_resolver.cpp`,

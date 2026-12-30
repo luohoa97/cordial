@@ -15,7 +15,7 @@
 //! [`find_bus_natives`] and [`report_bus_natives`] are an early diagnostic;
 //! [`arm`] subscribes later, once the AGDK handle exists.
 
-use cordial_linker_sys::game_activity::take_err;
+use cordial_native::game_activity::take_err;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::OnceLock;
@@ -67,7 +67,7 @@ pub fn read_vocabulary(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) -> V
         let name = format!("Java_com_roblox_protocols_webview_WebViewProtocol_{getter}");
         match symbol(&name) {
             // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-            Some(f) => match unsafe { cordial_linker_sys::game_activity::call_static_ret_string(f, CLASS) } {
+            Some(f) => match unsafe { cordial_native::game_activity::call_static_ret_string(f, CLASS) } {
                 Ok(v) => entries.push((*label, v)),
                 // Not an entry, or the text of the error would be used as a name.
                 // Said here because `missing` is for the ones not exported.
@@ -429,7 +429,7 @@ fn synthetic_open_window_request(url: String) -> OpenWindowRequest {
     // The same screen-based decision a real `openWindow` gets.
     // `CORDIAL_WEBVIEW_TEST_NATIVE=1` forces it on, to compare one page both
     // ways (#83).
-    let screen = cordial_linker_sys::game_activity::last_app_ready();
+    let screen = cordial_native::game_activity::last_app_ready();
     let native_bridge = std::env::var_os("CORDIAL_WEBVIEW_TEST_NATIVE").is_some_and(|v| v != "0")
         || needs_native_bridge(screen.as_deref(), &url);
     tracing::info!(
@@ -645,7 +645,7 @@ extern "C" fn on_app_bridge(kind: *const c_char, data: *const c_char) {
 /// is installed. The class hook that reports it is registered regardless, so
 /// without this the request is still logged as unheard.
 pub fn install_app_bridge_sink() {
-    cordial_linker_sys::game_activity::app_bridge_set_sink(Some(on_app_bridge));
+    cordial_native::game_activity::app_bridge_set_sink(Some(on_app_bridge));
 }
 
 /// Development trigger behind `CORDIAL_WEBVIEW_TEST_CAPTCHA=signup`, through the
@@ -656,7 +656,7 @@ pub fn dev_trigger_captcha(kind: &str) {
         tracing::warn!(target: "webview", "CORDIAL_WEBVIEW_TEST_CAPTCHA={kind:?} is not a check this trigger sends (only `signup`)");
         return;
     }
-    cordial_linker_sys::game_activity::app_bridge_test_fire(OPEN_CAPTCHA_VIEW, r#"{"captchaType":"signup"}"#);
+    cordial_native::game_activity::app_bridge_test_fire(OPEN_CAPTCHA_VIEW, r#"{"captchaType":"signup"}"#);
 }
 
 /// Tell the engine app focus is back, after a security check closed. `INFERRED`,
@@ -674,7 +674,7 @@ fn return_focus_to_engine() {
     // SAFETY: resolved under its own symbol name in `arm` and used for nothing
     // else; `call_static_strings` owns the buffers it passes for the call.
     match unsafe {
-        cordial_linker_sys::game_activity::call_static_strings(f, BROADCAST_EVENT_CLASS, &["AppInput", "", "Focused"])
+        cordial_native::game_activity::call_static_strings(f, BROADCAST_EVENT_CLASS, &["AppInput", "", "Focused"])
     } {
         Ok(()) => tracing::debug!(target: "webview", "the security check closed; the engine was told focus is back"),
         Err(e) => tracing::warn!(target: "webview", "telling the engine focus is back failed: {e}"),
@@ -731,7 +731,7 @@ extern "C" fn on_open_window(json: *const c_char) {
             // answered on the message bus, not as a security check.
             CAPTCHA_OPEN.store(false, Ordering::Release);
             let mut request = request;
-            let screen = cordial_linker_sys::game_activity::last_app_ready();
+            let screen = cordial_native::game_activity::last_app_ready();
             request.native_bridge = needs_native_bridge(screen.as_deref(), &request.url);
             let verdict = cordial_window::webview_policy::evaluate(&request.url);
             tracing::info!(
@@ -772,7 +772,7 @@ fn resolve_direct_natives(symbol: &mut impl FnMut(&str) -> Option<*mut c_void>) 
     // established: `openWindow` subscribes and fires without it.
     match symbol("Java_com_roblox_protocols_webview_WebViewProtocol_initializeAndroidWebViewProtocol") {
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        Some(f) => match unsafe { cordial_linker_sys::game_activity::protocol_init(f, CLASS) } {
+        Some(f) => match unsafe { cordial_native::game_activity::protocol_init(f, CLASS) } {
             Ok(()) => tracing::debug!(target: "webview", "initializeAndroidWebViewProtocol ok"),
             Err(e) => tracing::warn!(target: "webview", "initializeAndroidWebViewProtocol failed: {e}"),
         },
@@ -815,9 +815,7 @@ fn resolve_direct_natives(symbol: &mut impl FnMut(&str) -> Option<*mut c_void>) 
 /// `get_message_id` is `MessageBus.getMessageId` from the loaded libroblox.so.
 unsafe fn message_id(get_message_id: *mut c_void, protocol: &str, method: &str) -> Result<String, String> {
     // SAFETY: `get_message_id` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    unsafe {
-        cordial_linker_sys::game_activity::call_static_two_strings_ret_string(get_message_id, BUS, protocol, method)
-    }
+    unsafe { cordial_native::game_activity::call_static_two_strings_ret_string(get_message_id, BUS, protocol, method) }
 }
 
 /// `MessageBus.doSubscribeRaw` on `id`, with `sink` receiving each message.
@@ -1076,7 +1074,7 @@ pub fn report_window_closed() {
     // SAFETY: `publish_raw` was resolved under its own symbol name in `arm`
     // and never used for anything else; `call_static_strings` owns its own
     // buffers for the call.
-    match unsafe { cordial_linker_sys::game_activity::call_static_strings(f, BUS, &[bus_id.as_str(), "{}"]) } {
+    match unsafe { cordial_native::game_activity::call_static_strings(f, BUS, &[bus_id.as_str(), "{}"]) } {
         Ok(()) => tracing::debug!(target: "webview", "reported window closed on {bus_id}"),
         Err(e) => tracing::warn!(target: "webview", "reporting window closed on {bus_id} failed: {e}"),
     }
@@ -1160,7 +1158,7 @@ fn route_as_hybrid_launch(message: &str) -> bool {
 /// Join worked.**
 ///
 /// The native is static in Roblox 2.749.0.1427's dex, which is how
-/// [`cordial_linker_sys::game_activity::call_static_strings`] calls it.
+/// [`cordial_native::game_activity::call_static_strings`] calls it.
 ///
 /// **The message itself is never logged**, only its length, unless
 /// `CORDIAL_LOG=bridge=trace` is set: it can carry a one-time authentication
@@ -1186,7 +1184,7 @@ pub fn forward_bridge_message(message: &str) {
     // SAFETY: `native` was resolved under its own symbol name in `arm` and is
     // never used for anything else; `call_static_strings` owns the buffers it
     // passes for the duration of the call.
-    match unsafe { cordial_linker_sys::game_activity::call_static_strings(f, CLASS, &[message]) } {
+    match unsafe { cordial_native::game_activity::call_static_strings(f, CLASS, &[message]) } {
         Ok(()) => tracing::debug!(
             target: "webview",
             "forwarded a bridge message to signalJavascriptCallback ({} bytes); \

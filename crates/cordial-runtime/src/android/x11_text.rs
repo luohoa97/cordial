@@ -8,7 +8,7 @@
 //! GTK signals fire from inside [`pump`], with no borrow held.
 
 use super::text_geometry::{Placed, Resolver};
-use cordial_linker_sys::game_activity::RawTextBoxInfo;
+use cordial_native::game_activity::RawTextBoxInfo;
 use cordial_window::x11_editor::X11Editor;
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_int, c_ulong};
@@ -69,11 +69,11 @@ pub fn init(engine: c_ulong) {
     // What the user typed, back to the engine. The widget owns the text, so this
     // is the only way a keystroke reaches Roblox while a box is focused.
     editor.connect_changed(|text, caret| {
-        let Some(which) = cordial_linker_sys::game_activity::focused_textbox() else { return };
+        let Some(which) = cordial_native::game_activity::focused_textbox() else { return };
         super::input::adopt_editor_text(text, caret);
         let handle = ACTIVE_HANDLE.load(Ordering::Relaxed);
         if handle != 0 {
-            let _ = cordial_linker_sys::game_activity::text_input(handle, text, caret, caret);
+            let _ = cordial_native::game_activity::text_input(handle, text, caret, caret);
         }
         send_current_text(which);
         if handle != 0 {
@@ -83,7 +83,7 @@ pub fn init(engine: c_ulong) {
     // Enter on a single-line box is an editor action: the final text, then the
     // engine is told Enter was pressed, and what follows is the engine's.
     editor.connect_activate(|| {
-        let Some(which) = cordial_linker_sys::game_activity::focused_textbox() else { return };
+        let Some(which) = cordial_native::game_activity::focused_textbox() else { return };
         send_current_text(which);
         super::input::return_pressed(which);
     });
@@ -156,7 +156,7 @@ fn canvas() -> (i32, i32) {
 }
 
 fn sync_text_overlay(d: &Driver) {
-    let Some(_which) = cordial_linker_sys::game_activity::focused_textbox() else {
+    let Some(_which) = cordial_native::game_activity::focused_textbox() else {
         if d.visible.replace(false) {
             *d.cache.borrow_mut() = None;
             *super::wayland::LAST_EDITOR_RECT.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -168,7 +168,7 @@ fn sync_text_overlay(d: &Driver) {
     // Before the revision is read: applying the engine's text is what moves it,
     // and an engine-side clear would otherwise show a tick late.
     super::input::apply_engine_text();
-    let generation = cordial_linker_sys::game_activity::textbox_generation();
+    let generation = cordial_native::game_activity::textbox_generation();
     let revision = super::input::text_buffer_revision();
     let (info, placed) = d.resolver.resolve(generation, canvas());
     let unchanged =
@@ -186,7 +186,7 @@ fn send_current_text(which: i64) {
     let Some(d) = driver() else { return };
     let (text, caret) = super::input::text_buffer_snapshot();
     super::input::pass_text(which, &text, caret);
-    let generation = cordial_linker_sys::game_activity::textbox_generation();
+    let generation = cordial_native::game_activity::textbox_generation();
     let (info, placed) = d.resolver.resolve(generation, canvas());
     update_overlay(&d, generation, super::input::text_buffer_revision(), &text, caret, info, placed);
 }

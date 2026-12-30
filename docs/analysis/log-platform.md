@@ -769,7 +769,7 @@ answered by a comment the same change had added. What changed as a result:
   pull request exists. The real output is below.
 
 ```
-     Running unittests src/lib.rs (target/release/deps/cordial_linker_sys-d3d7578fc0a74ce5)
+     Running unittests src/lib.rs (target/release/deps/cordial_native-d3d7578fc0a74ce5)
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running unittests src/lib.rs (target/release/deps/cordial_plugins-8efeb9a8f0fbdf7f)
 test result: ok. 220 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.05s
@@ -803,7 +803,7 @@ test result: ok. 75 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; fin
 test result: ok. 136 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.12s
      Running unittests src/lib.rs (target/release/deps/cordial_update-efc58d59d56c2db1)
 test result: ok. 136 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.65s
-   Doc-tests cordial_linker_sys / cordial_plugins / cordial_runtime / cordial_shell / cordial_update
+   Doc-tests cordial_native / cordial_plugins / cordial_runtime / cordial_shell / cordial_update
    -- all "test result: ok", 0 passed or 1 ignored placeholder each, 0 failed
 ```
 

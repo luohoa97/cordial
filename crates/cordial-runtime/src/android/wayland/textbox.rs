@@ -17,7 +17,7 @@ pub(crate) static LAST_EDITOR_RECT: Mutex<Option<EditorRect>> = Mutex::new(None)
 /// The last placement the engine vouched for, to carry over while the next box's
 /// geometry has not arrived.
 pub(super) struct LastPlacement {
-    info: cordial_linker_sys::game_activity::RawTextBoxInfo,
+    info: cordial_native::game_activity::RawTextBoxInfo,
     at: std::time::Instant,
     /// The canvas it was accepted under, to spot a stale repeat
     /// ([`WaylandWindow::resolve_textbox_geometry`]).
@@ -39,11 +39,11 @@ pub(super) struct PolledTextBoxInfo {
     asked: std::time::Instant,
     /// The last answer good enough to place an editor from, if there has been
     /// one. `None` while the engine is still saying null or still mid-layout.
-    usable: Option<cordial_linker_sys::game_activity::RawTextBoxInfo>,
+    usable: Option<cordial_native::game_activity::RawTextBoxInfo>,
     /// A rectangle seen once and not yet committed. The search modal's opening
     /// animation forces an ask on every frame, and committing each one drew the
     /// editor short of and above the box, so a rectangle must repeat.
-    pending: Option<cordial_linker_sys::game_activity::RawTextBoxInfo>,
+    pending: Option<cordial_native::game_activity::RawTextBoxInfo>,
 }
 
 impl WaylandWindow {
@@ -53,7 +53,7 @@ impl WaylandWindow {
         revision: u64,
         text: &str,
         caret: i32,
-        info: cordial_linker_sys::game_activity::RawTextBoxInfo,
+        info: cordial_native::game_activity::RawTextBoxInfo,
         placed: Placed,
     ) {
         let mut cache = self.text_overlay_cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -153,7 +153,7 @@ impl WaylandWindow {
     /// Where to draw the editor when the engine never said where the box is: a
     /// bar across the lower third. Obviously a bar on purpose, since a styled
     /// editor in the wrong place would read as a rendering bug.
-    fn fallback_textbox_info(&self) -> cordial_linker_sys::game_activity::RawTextBoxInfo {
+    fn fallback_textbox_info(&self) -> cordial_native::game_activity::RawTextBoxInfo {
         let (w, h) = match self.host.0.content_rect() {
             Some((_, _, w, h)) => (w as f32, h as f32),
             // No allocation yet is not a reason to draw nothing either; a
@@ -166,7 +166,7 @@ impl WaylandWindow {
         let (w, h) = (w * scale, h * scale);
         let width = (w * 0.6).max(240.0 * scale);
         let height = 44.0 * scale;
-        cordial_linker_sys::game_activity::RawTextBoxInfo {
+        cordial_native::game_activity::RawTextBoxInfo {
             x: (w - width) / 2.0,
             y: (h * 0.72).min(h - height - 8.0).max(0.0),
             width,
@@ -191,7 +191,7 @@ impl WaylandWindow {
     /// thread, and the search modal's answer arrives within a second of focus.
     /// Polling goes on after a usable answer because the rectangle moves (the
     /// field narrows once it has text).
-    fn polled_textbox_info(&self, generation: u32) -> Option<cordial_linker_sys::game_activity::RawTextBoxInfo> {
+    fn polled_textbox_info(&self, generation: u32) -> Option<cordial_native::game_activity::RawTextBoxInfo> {
         /// Half the pump rate. See the doc comment.
         const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
@@ -201,7 +201,7 @@ impl WaylandWindow {
         }
         let mut state = self.polled_textbox_info.lock().unwrap_or_else(|e| e.into_inner());
         let now = std::time::Instant::now();
-        let property_generation = cordial_linker_sys::game_activity::textbox_property_generation();
+        let property_generation = cordial_native::game_activity::textbox_property_generation();
         match state.as_ref() {
             // Same box, no property change since, asked recently enough:
             // reuse whatever the last poll established rather than asking
@@ -227,7 +227,7 @@ impl WaylandWindow {
         let pending = state.as_ref().and_then(|p| p.pending);
         let canvas = super::canvas_size();
         // SAFETY: `native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        let fresh = match unsafe { cordial_linker_sys::game_activity::textbox_info_now(native) }
+        let fresh = match unsafe { cordial_native::game_activity::textbox_info_now(native) }
             .map(|i| i.map(crate::android::textbox_in_px))
         {
             // A zero height (the modal mid-animation: `w=42 h=0`) looks like an
@@ -268,7 +268,7 @@ impl WaylandWindow {
     /// a box lost focus. A generous margin, to catch only grossly outside.
     /// `(0, 0)`, no canvas yet, passes everything.
     fn info_fits_canvas(
-        info: &cordial_linker_sys::game_activity::RawTextBoxInfo,
+        info: &cordial_native::game_activity::RawTextBoxInfo,
         (canvas_w, canvas_h): (i32, i32),
     ) -> bool {
         if canvas_w <= 0 || canvas_h <= 0 {
@@ -287,7 +287,7 @@ impl WaylandWindow {
     pub(super) fn resolve_textbox_geometry(
         &self,
         generation: u32,
-    ) -> (cordial_linker_sys::game_activity::RawTextBoxInfo, Placed) {
+    ) -> (cordial_native::game_activity::RawTextBoxInfo, Placed) {
         /// How long the editor is held at the last box's place: long enough for
         /// the search modal, which answers about a second after focus, short
         /// enough that a box with no geometry still reaches the fallback bar.
@@ -296,8 +296,7 @@ impl WaylandWindow {
         let canvas = super::canvas_size();
         // A repeated `nativeGetTextBoxInfo` answer beats the volunteered spec,
         // which is a snapshot and does not follow a moved ancestor or a resize.
-        let volunteered = match cordial_linker_sys::game_activity::focused_textbox_info()
-            .map(crate::android::textbox_in_px)
+        let volunteered = match cordial_native::game_activity::focused_textbox_info().map(crate::android::textbox_in_px)
         {
             Some(info) if info.width > 0.0 && info.height > 0.0 && Self::info_fits_canvas(&info, canvas) => Some(info),
             _ => None,
@@ -327,7 +326,7 @@ impl WaylandWindow {
     }
 
     pub(super) fn sync_text_overlay(&self) {
-        let Some(_which) = cordial_linker_sys::game_activity::focused_textbox() else {
+        let Some(_which) = cordial_native::game_activity::focused_textbox() else {
             if self.text_overlay_visible.swap(false, Ordering::SeqCst) {
                 *self.text_overlay_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 *LAST_EDITOR_RECT.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -340,7 +339,7 @@ impl WaylandWindow {
         // what moves it -- reading first would draw the old text for one more
         // tick, and an engine-side clear would show a tick late.
         super::input::apply_engine_text();
-        let generation = cordial_linker_sys::game_activity::textbox_generation();
+        let generation = cordial_native::game_activity::textbox_generation();
         let revision = super::input::text_buffer_revision();
         // **A missing spec is not a reason to draw nothing.** The engine does not
         // paint a focused TextBox's own text

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 /// The marker a game prints ahead of the envelope, matched anywhere in the line
 /// since the engine prefixes its own timestamp and channel.
-pub const MARKER: &str = cordial_runtime_core::game_log::RPC_MARKER;
+pub const MARKER: &str = cordial_protocol_runtime::game_log::RPC_MARKER;
 
 /// Discord's limit on `details` and `state`. Clamped here as well as at the
 /// broker (`cordial_plugins::presence`, the authority), so a long field loses its

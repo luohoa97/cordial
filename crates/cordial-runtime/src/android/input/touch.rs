@@ -135,7 +135,7 @@ pub fn report_touchscreen(seat_has_touch: bool, keyboard_and_pointer: bool) {
         touchscreen_reported(seat_has_touch, keyboard_and_pointer, no_touch(), input_touch_override(), rule);
     tracing::info!(target: "input", "touchscreen: {present} ({why}); PlatformParams.isTouchDevice follows");
     TOUCHSCREEN_REPORTED.store(present, Ordering::Release);
-    cordial_linker_sys::game_activity::set_touchscreen_present(present);
+    cordial_native::game_activity::set_touchscreen_present(present);
 }
 
 /// What [`report_touchscreen`] told the engine, kept here (the native side has no
@@ -172,7 +172,7 @@ const TOUCH_UP: i32 = 2;
 /// compositor that loses an up from growing the list for ever.
 const MAX_CONTACTS: usize = 16;
 
-pub use cordial_linker_sys::game_activity::TouchContact;
+pub use cordial_native::game_activity::TouchContact;
 
 /// `action | (index << 8)`, Android's packing for the two `_POINTER_` actions.
 fn pack_pointer_action(action: i32, index: usize) -> i32 {
@@ -391,7 +391,7 @@ fn dispatch_touch(handle: i64, dispatch: Option<TouchDispatch>, surface: (i32, i
         if trace_touch() {
             tracing::trace!(target: "input::touch", "onTouchEventNative(action={:#x}) ...", d.action);
         }
-        match cordial_linker_sys::game_activity::touch_multi(handle, d.action, &d.contacts, time_ms, d.down_time_ms) {
+        match cordial_native::game_activity::touch_multi(handle, d.action, &d.contacts, time_ms, d.down_time_ms) {
             Ok(Some(consumed)) => {
                 if trace_touch() {
                     tracing::trace!(target: "input::touch",
@@ -425,7 +425,7 @@ fn dispatch_touch(handle: i64, dispatch: Option<TouchDispatch>, surface: (i32, i
         }
         let [x, y] = [contact.x, contact.y].map(crate::android::px_to_dp);
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        let r = unsafe { cordial_linker_sys::game_activity::pass_input(f, contact.id, x, y, action, w, h) };
+        let r = unsafe { cordial_native::game_activity::pass_input(f, contact.id, x, y, action, w, h) };
         if trace_touch() {
             tracing::trace!(target: "input::touch",
                 "nativePassInput(id={}, x={x}, y={y}, action={action}, w={w}, h={h}) \

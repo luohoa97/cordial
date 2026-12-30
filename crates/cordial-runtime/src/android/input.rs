@@ -127,7 +127,7 @@ pub(crate) fn report_unregistered(name: &'static str) {
 }
 
 pub fn deliver_surface_redraw(handle: i64) {
-    match cordial_linker_sys::game_activity::surface_redraw_needed(handle) {
+    match cordial_native::game_activity::surface_redraw_needed(handle) {
         Ok(Some(())) => super::trace(format_args!("onSurfaceRedrawNeededNative")),
         Ok(None) => report_unregistered("onSurfaceRedrawNeededNative"),
         Err(e) => super::trace(format_args!("onSurfaceRedrawNeededNative failed: {e}")),

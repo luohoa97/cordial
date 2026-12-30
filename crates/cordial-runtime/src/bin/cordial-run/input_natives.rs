@@ -1,6 +1,6 @@
 //! Resolving the natives Cordial's input goes through.
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 
 use crate::natives::report_native;
 

@@ -106,7 +106,7 @@ pub fn deliver_key(
     if no_agdk_key() {
         return;
     }
-    let r = cordial_linker_sys::game_activity::key(
+    let r = cordial_native::game_activity::key(
         handle,
         down,
         key_code,
@@ -151,7 +151,7 @@ pub fn report_keyboard_state(current_geometry: (i32, i32)) {
     if f.is_null() {
         return;
     }
-    let generation = cordial_linker_sys::game_activity::textbox_generation();
+    let generation = cordial_native::game_activity::textbox_generation();
     {
         let mut seen = KEYBOARD_REPORTED.lock().unwrap_or_else(|e| e.into_inner());
         if *seen == Some(generation) {
@@ -168,7 +168,7 @@ pub fn report_keyboard_state(current_geometry: (i32, i32)) {
     // (`docs/analysis/log-text-entry.md`).
     let (w, h) = current_geometry;
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::update_keyboard_size(f, false, 0, h, w, 0) };
+    let r = unsafe { cordial_native::game_activity::update_keyboard_size(f, false, 0, h, w, 0) };
     if trace_text() {
         tracing::trace!(target: "input::text", "updateKeyboardSize(visible=false, x=0, y={h}, w={w}, h=0) -> {r:?}");
     }
@@ -207,7 +207,7 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
     // box took focus would never be recorded as released.
     let would_suppress = !keys_to_game_while_typing()
         && evdev_is_text_key(evdev_code)
-        && cordial_linker_sys::game_activity::focused_textbox().is_some();
+        && cordial_native::game_activity::focused_textbox().is_some();
 
     // **A key whose press reached the engine must have its release reach it
     // too.** Chat's focus arrives asynchronously from another thread and can land
@@ -251,7 +251,7 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
         return;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::pass_key_event(f, down, key_code, modifiers, false) };
+    let r = unsafe { cordial_native::game_activity::pass_key_event(f, down, key_code, modifiers, false) };
     if trace_keys() {
         let result = match &r {
             Ok(()) => "ok".to_string(),
@@ -268,8 +268,8 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
         tracing::trace!(target: "input::text",
             "pass_key_event down={down} code={key_code} mods={modifiers:#x} \
              focus={:?} gen={}",
-            cordial_linker_sys::game_activity::focused_textbox(),
-            cordial_linker_sys::game_activity::textbox_generation(),
+            cordial_native::game_activity::focused_textbox(),
+            cordial_native::game_activity::textbox_generation(),
         );
     }
 }

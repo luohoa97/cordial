@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 use std::time::Instant;
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 use cordial_runtime::symtab;
 
 use crate::args::Options;

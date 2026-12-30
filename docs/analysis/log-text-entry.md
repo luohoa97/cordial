@@ -281,7 +281,7 @@ entry did, before trusting the vertical half of this fix.
 
 **Measured:** `cargo build --release` and `cargo test --workspace` both clean
 on this change, including three new tests and the renamed fields in
-`editor_font.rs`'s and `cordial-linker-sys`'s existing slot tests, which still
+`editor_font.rs`'s and `cordial-native`'s existing slot tests, which still
 pass under the new names -- 156/156 in `cordial-runtime`, 332/332 in
 `cordial-shell`, 0 failures workspace-wide, run twice (once at `-j4`, once at
 `-j2` after a memory advisory) with the same result both times.
@@ -523,7 +523,7 @@ closing "newlines into the single-line widget on Wayland are untested".
 in the time available -- Circuit Maker 2's assembler needs a place picked and
 blueprints pasted, which a prior session already tried and could not do
 quickly, and this one did not spend the budget re-trying it. Instead:
-`cordial_linker_sys::game_activity::test_focus_textbox`, the same round trip
+`cordial_native::game_activity::test_focus_textbox`, the same round trip
 `textbox_info_arrives_slot_for_slot` already used inside that crate to prove
 the fifteen-slot FFI layout, is now reachable from devctl as `fakefocus
 <0|1> <x> <y> <w> <h> [text]` (and `fakeblur`), added for exactly this gap.

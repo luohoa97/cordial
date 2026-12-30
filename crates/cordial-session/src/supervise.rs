@@ -6,8 +6,8 @@ use crate::relay::Relay;
 use cordial_host_core::profile::Handed;
 use cordial_plugin_host as host;
 use cordial_plugins::core_events as core;
-use cordial_runtime_core::Server;
-use cordial_runtime_link::{self as link, OpenOptions};
+use cordial_protocol_launcher::{self as link, OpenOptions};
+use cordial_protocol_runtime::Server;
 use serde_json::json;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
@@ -138,7 +138,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     let relay = Relay::new(cfg.expect_id.clone().unwrap_or_default());
     stop_on_signal(&relay);
     let server = match &cfg.outer_dir {
-        Some(outer) => match cordial_runtime_core::serve_in(outer, relay.clone()) {
+        Some(outer) => match cordial_protocol_runtime::serve_in(outer, relay.clone()) {
             Ok(s) => Some(Arc::new(s)),
             Err(e) => {
                 tracing::warn!(target: "session", "could not serve the launcher in {}: {e}", outer.display());
@@ -378,7 +378,7 @@ fn write_exit_record(path: &Path, status: &ExitStatus, state: &LinkState, tail: 
 }
 
 /// The variable a runtime reads its session directory from. Named in
-/// `cordial-runtime-core`, which this crate does not link, so it is repeated
+/// `cordial-protocol-runtime`, which this crate does not link, so it is repeated
 /// and a test pins the two together.
 fn session_dir_env() -> &'static str {
     "CORDIAL_SESSION_DIR"
@@ -394,7 +394,7 @@ fn signal_of(status: &std::process::ExitStatus) -> Option<i32> {
 mod tests {
     #[test]
     fn the_session_dir_variable_matches_the_runtime_core() {
-        assert_eq!(super::session_dir_env(), cordial_runtime_core::SESSION_DIR_ENV);
+        assert_eq!(super::session_dir_env(), cordial_protocol_runtime::SESSION_DIR_ENV);
     }
 
     #[test]

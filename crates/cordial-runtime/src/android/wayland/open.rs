@@ -759,7 +759,7 @@ fn wire_editor(host: &'static WaylandWindow) {
         let Some(w) = WINDOW.get() else { return };
         // No focused box means no editor, and a change arriving anyway is the
         // widget being cleared on blur. Nothing to tell the engine about.
-        let Some(which) = cordial_linker_sys::game_activity::focused_textbox() else { return };
+        let Some(which) = cordial_native::game_activity::focused_textbox() else { return };
         // The buffer becomes a mirror of the widget before anything reads it:
         // `send_current_text` takes its text from `text_buffer_snapshot`, so
         // this has to happen first or the engine is told the previous value.
@@ -767,7 +767,7 @@ fn wire_editor(host: &'static WaylandWindow) {
         let handle = w.active_handle.load(Ordering::Relaxed);
         if handle != 0 {
             // AGDK's text-input state, kept in step as `dispatch_key` does.
-            let _ = cordial_linker_sys::game_activity::text_input(handle, text, caret, caret);
+            let _ = cordial_native::game_activity::text_input(handle, text, caret, caret);
         }
         w.send_current_text(which);
         if handle != 0 {
@@ -780,7 +780,7 @@ fn wire_editor(host: &'static WaylandWindow) {
     // multi-line box never gets here, its Enter being a newline.
     host.host.0.connect_editor_activate(|| {
         let Some(w) = WINDOW.get() else { return };
-        let Some(which) = cordial_linker_sys::game_activity::focused_textbox() else { return };
+        let Some(which) = cordial_native::game_activity::focused_textbox() else { return };
         w.send_current_text(which);
         super::input::return_pressed(which);
     });

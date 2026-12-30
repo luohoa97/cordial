@@ -200,7 +200,7 @@ here:
 #3  pthread_cond_wait@@GLIBC_2.3.2 () from /lib64/libc.so.6
 #4  0x00007f47ceee2b9b in ?? ()                       <- inside libroblox.so
 #12 cordial_game_activity_lifecycle ()
-#13 cordial_linker_sys::game_activity::lifecycle (...) at lib.rs:1860
+#13 cordial_native::game_activity::lifecycle (...) at lib.rs:1860
 #14 cordial_runtime::android::looper::teardown (...) at looper.rs:957
 ```
 

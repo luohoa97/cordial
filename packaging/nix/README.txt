@@ -19,7 +19,7 @@ What reviewers will ask
    them as separate fetchFromGitHub inputs with the tree assembled in postUnpack;
    upstream has no preference recorded.
 
-2. The vendored C/C++ build. crates/cordial-linker-sys/build.rs compiles the
+2. The vendored C/C++ build. crates/cordial-native/build.rs compiles the
    ported AOSP bionic linker, libjnivm and native/ with CMake, and all of it is
    statically linked into the two Rust binaries (the generated stub count is
    printed as a cargo warning; that is normal). AOSP bionic does not compile with GCC

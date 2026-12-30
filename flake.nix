@@ -66,7 +66,7 @@
           # The working tree, exactly as `git ls-files` sees it — same
           # source Cargo uses for `cargo build --release` on the host.
           #
-          # `crates/cordial-linker-sys/build.rs` panics if the submodules under
+          # `crates/cordial-native/build.rs` panics if the submodules under
           # `third_party/` are not on disk. `inputs.self.submodules = true` makes
           # Nix fetch them, but only through a Git fetcher: `github:` is a
           # tarball, so the remote form is `git+https://github.com/luohoa97/cordial`.
@@ -101,7 +101,7 @@
           # `CMAKE_CXX_COMPILER_ID` and refuses anything that is not Clang.
           # `clangStdenv` alone does not guarantee a binary literally named
           # `clang`/`clang++` is what ends up on PATH under every nixpkgs
-          # configuration, and `crates/cordial-linker-sys/build.rs` passes
+          # configuration, and `crates/cordial-native/build.rs` passes
           # those two literal names to CMake rather than deferring to
           # `$CC`/`$CXX` — so `clang` is also listed explicitly below,
           # exactly as the devShell already does.
@@ -119,7 +119,7 @@
           # hit for the string anywhere in `Cargo.lock` is `wasm-bindgen`,
           # pulled in transitively by an unrelated dependency, which is a
           # different crate doing a different job and needs no libclang.
-          # `crates/cordial-linker-sys` gets its bindings from hand-written
+          # `crates/cordial-native` gets its bindings from hand-written
           # `extern "C"` declarations over the `cmake`-built static libraries
           # (see `build.rs`), not from bindgen over a header.
           buildInputs = with pkgs; [
@@ -181,7 +181,7 @@
             alsa-lib
             libpulseaudio
 
-            # `-lz` on cordial-linker-sys's native link line
+            # `-lz` on cordial-native's native link line
             # (`cargo:rustc-link-lib=dylib=z`); glibc does not bundle zlib.
             zlib
 

@@ -6,7 +6,7 @@ use std::time::Duration;
 #[test]
 fn every_setting_is_declared_unsupported_and_none_applies() {
     let r = Rosemary::default();
-    use cordial_runtime_core::Backend;
+    use cordial_protocol_runtime::Backend;
     assert!(r.declared().values().all(|a| *a == Applies::Unsupported));
     assert_eq!(r.declared().len(), cordial_protocol::settings::KEYS.len());
     assert!(r.current().is_empty());
@@ -266,7 +266,7 @@ fn it_passes_the_conformance_harness_and_stop_reaches_the_flag() {
     let _ = std::fs::remove_dir_all(&root);
     let dir = root.join("runtime").join(cordial_protocol::socket::session_id());
     let backend = Arc::new(Rosemary::default());
-    let _server = cordial_runtime_core::serve_in(&dir, backend.clone()).unwrap();
+    let _server = cordial_protocol_runtime::serve_in(&dir, backend.clone()).unwrap();
     let mut connect =
         || -> std::io::Result<Link> { Link::unix(cordial_protocol::socket::connect(&dir)?, Duration::from_secs(5)) };
     let opts = RuntimeOpts { manifest_id: Some(RUNTIME_ID.into()), test_stop: true, ..RuntimeOpts::default() };

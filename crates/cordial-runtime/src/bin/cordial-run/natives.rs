@@ -1,10 +1,10 @@
 //! Small helpers around calling the engine's exported JNI natives.
 
-use cordial_linker_sys::game_activity::take_err;
+use cordial_native::game_activity::take_err;
 
 // Two entry points of native/local_storage.cpp and its neighbours, declared here
 // because only this binary calls them. They are in the `libcordial_jni_shim.a` that
-// `cordial-linker-sys` links.
+// `cordial-native` links.
 unsafe extern "C" {
     fn cordial_local_storage_set_platform_impl(
         f: *mut std::ffi::c_void,

@@ -47,7 +47,7 @@ pub fn redeliver(app: bool, game: bool) -> Vec<String> {
         }
         // SAFETY: `ptr` was resolved by symbol lookup against the loaded
         // libroblox.so in `bin/cordial-run/` and the library is never unloaded.
-        let r = unsafe { cordial_linker_sys::game_activity::appbridge_update_surface(ptr, &assets, w, h, is_game) };
+        let r = unsafe { cordial_native::game_activity::appbridge_update_surface(ptr, &assets, w, h, is_game) };
         said.push(match r {
             Ok(()) => format!("{which}: delivered at {w}x{h}"),
             Err(e) => format!("{which}: failed: {e}"),

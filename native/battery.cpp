@@ -193,7 +193,7 @@ int cordial_report_battery_state_changed(void* fn, int status, int plugged, char
 }
 
 /// `BatteryStatus` as a flat C struct, mirrored `#[repr(C)]` in
-/// `crates/cordial-linker-sys`. A clear `has_*` flag leaves the Java field null,
+/// `crates/cordial-native`. A clear `has_*` flag leaves the Java field null,
 /// not zero.
 ///
 /// `temperature_c` is Celsius, already divided on the Rust side from sysfs's

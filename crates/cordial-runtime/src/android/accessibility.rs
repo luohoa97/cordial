@@ -1,7 +1,7 @@
 //! Republishes Roblox's accessibility tree on AT-SPI, for Orca and other Linux
 //! screen readers. `native/accessibility.cpp` mirrors the engine's
 //! `android.view.accessibility.*` calls into a registry
-//! (`cordial_linker_sys::accessibility`), and this module serves that registry
+//! (`cordial_native::accessibility`), and this module serves that registry
 //! as `org.a11y.atspi.*` objects. The mirror is empty on real builds, because
 //! Roblox exposes no accessibility tree on Android (measurements in that file).
 //!
@@ -16,7 +16,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cordial_linker_sys::accessibility as ffi;
+use cordial_native::accessibility as ffi;
 
 use zbus::{interface, Connection, OwnedObjectPath};
 

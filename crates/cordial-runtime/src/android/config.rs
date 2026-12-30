@@ -5,7 +5,7 @@
 //! and a desktop from the other. The values decide UI scale, and a wrong one does
 //! not fail: the buttons are simply the wrong size.
 
-use cordial_linker_sys::game_activity::host_locale;
+use cordial_native::game_activity::host_locale;
 use std::ffi::{c_char, c_void};
 use std::sync::Mutex;
 

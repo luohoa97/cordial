@@ -1,5 +1,5 @@
 [package]
-name = "cordial-runtime-core"
+name = "cordial-protocol-runtime"
 description = "The runtime's end of cordial.runtime/1, shared by the Android and Rosemary runtimes"
 version.workspace = true
 edition.workspace = true

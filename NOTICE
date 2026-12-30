@@ -20,7 +20,7 @@ Licensed under the MIT License.
 https://github.com/minecraft-linux/mcpelauncher-linker
 
 third_party/mcpelauncher-linker/ is the ported AOSP bionic linker Cordial loads
-libroblox.so with. crates/cordial-linker-sys/build.rs compiles bionic/linker and
+libroblox.so with. crates/cordial-native/build.rs compiles bionic/linker and
 bionic/libdl from it, so it is statically linked into every binary shipped here
 and nothing loads without it. The MIT text is kept beside it at
 third_party/mcpelauncher-linker/LICENSE.

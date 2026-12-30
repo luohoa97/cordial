@@ -1,6 +1,6 @@
 //! The app bridge: the calls that start Roblox's own Lua app.
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 
 use crate::activity::Bringup;
 use crate::args::Options;

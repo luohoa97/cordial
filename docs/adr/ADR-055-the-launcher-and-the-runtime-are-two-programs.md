@@ -299,7 +299,7 @@ redirected to scratch, release build `1e774ac89-dirty` plus the commit after it:
 it), `branding`, `nvidia`, `vulkan_probe`, `stacking_gate`, `title_bar`,
 `gamescope` and `startup_watch`. `cordial-runtime` imports it directly, and takes
 logging and the protocol's client half from `cordial-log` and
-`cordial-runtime-link`. `cordial-shell` re-exports the moved modules under their
+`cordial-protocol-launcher`. `cordial-shell` re-exports the moved modules under their
 old paths.
 
 At that step `cordial-runtime` still depended on `cordial-shell` for the code

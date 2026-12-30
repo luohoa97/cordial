@@ -19,7 +19,7 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CompilerCache.cmake)
 
 # The AOSP bionic linker, via minecraft-linux's host wrapper. Target: `linker`.
-# crates/cordial-linker-sys/build.rs passes a patched overlay of the
+# crates/cordial-native/build.rs passes a patched overlay of the
 # submodule here (patches/apply.rs); the submodule itself is the default for
 # a configure run by hand.
 if(NOT CORDIAL_LINKER_DIR)
@@ -307,7 +307,7 @@ install(TARGETS cordial_linker_shim cordial_liblog linker ARCHIVE DESTINATION li
 # and it also claims this is gated in the build; it was not, and the claim was
 # written against a Meson build this project does not use.
 #
-# Nothing links it today: `crates/cordial-linker-sys/build.rs` names six
+# Nothing links it today: `crates/cordial-native/build.rs` names six
 # archives and `badcpu` is not among them. So gating it costs exactly nothing
 # and removes the first obstacle on a port nobody has started.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")

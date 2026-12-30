@@ -186,7 +186,7 @@ fn parse_font_slot(raw: Option<&str>) -> Result<Option<u8>, String> {
 /// The value of one constructor slot, by number. A match rather than an index,
 /// so that a slot that cannot carry an id returns `None` and not a float read as
 /// an integer.
-pub fn slot_value(info: &cordial_linker_sys::game_activity::RawTextBoxInfo, slot: u8) -> Option<i32> {
+pub fn slot_value(info: &cordial_native::game_activity::RawTextBoxInfo, slot: u8) -> Option<i32> {
     match slot {
         6 => Some(info.x_alignment),
         7 => Some(info.y_alignment),
@@ -199,7 +199,7 @@ pub fn slot_value(info: &cordial_linker_sys::game_activity::RawTextBoxInfo, slot
 
 /// The font id this spec carries, under whichever slot is currently selected,
 /// or `None` when per-box fonts are switched off.
-pub fn font_id(info: &cordial_linker_sys::game_activity::RawTextBoxInfo) -> Option<i32> {
+pub fn font_id(info: &cordial_native::game_activity::RawTextBoxInfo) -> Option<i32> {
     slot_value(info, font_slot()?)
 }
 

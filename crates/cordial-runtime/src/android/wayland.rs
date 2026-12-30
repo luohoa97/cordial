@@ -86,7 +86,7 @@ unsafe impl Send for HostWindowCell {}
 unsafe impl Sync for HostWindowCell {}
 
 /// What the editor overlay was last drawn from, to skip redrawing it unchanged.
-type TextOverlayKey = (u32, u64, String, i32, cordial_linker_sys::game_activity::RawTextBoxInfo);
+type TextOverlayKey = (u32, u64, String, i32, cordial_native::game_activity::RawTextBoxInfo);
 
 pub struct WaylandWindow {
     wl: WlClient,

@@ -1,4 +1,4 @@
-//! A real `cordial-runtime-core` server standing in for the runtime, with a
+//! A real `cordial-protocol-runtime` server standing in for the runtime, with a
 //! `sleep` as its process: what is under test is the session's link, mapping,
 //! shutdown and exit record, not any engine. Every `plugin_root` is a directory
 //! that does not exist: a plugin would need a runtime of its own to start.
@@ -28,7 +28,7 @@ fn a_session_links_forwards_and_writes_an_exit_record() {
             assert!(Instant::now() < deadline, "the session never made a directory");
             std::thread::sleep(Duration::from_millis(20));
         };
-        let server = cordial_runtime_core::serve_in(&dir, Arc::new(cordial_rosemary::Rosemary::default())).unwrap();
+        let server = cordial_protocol_runtime::serve_in(&dir, Arc::new(cordial_rosemary::Rosemary::default())).unwrap();
         // Wait for the session to attach, as a real runtime's events would be
         // published after it.
         while !server.controlled() {
@@ -77,7 +77,7 @@ fn a_session_links_forwards_and_writes_an_exit_record() {
 /// runtime's events from the session, and a stop it sends ends the game.
 #[test]
 fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
-    use cordial_runtime_link::{Link, OpenOptions};
+    use cordial_protocol_launcher::{Link, OpenOptions};
     let root = std::env::temp_dir().join(format!("cordial-session-relay-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let profile = root.join("profile");
@@ -96,7 +96,7 @@ fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(20));
         };
-        let server = cordial_runtime_core::serve_in(&dir, Arc::new(cordial_rosemary::Rosemary::default())).unwrap();
+        let server = cordial_protocol_runtime::serve_in(&dir, Arc::new(cordial_rosemary::Rosemary::default())).unwrap();
         while !server.controlled() {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(20));
@@ -166,7 +166,7 @@ fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
 /// reply, and still has to reach the launcher and the plugins.
 #[test]
 fn what_was_said_before_the_session_attached_reaches_the_launcher_and_plugins() {
-    use cordial_runtime_link::{Link, OpenOptions};
+    use cordial_protocol_launcher::{Link, OpenOptions};
     let root = std::env::temp_dir().join(format!("cordial-session-late-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let profile = root.join("profile");
@@ -186,7 +186,8 @@ fn what_was_said_before_the_session_attached_reaches_the_launcher_and_plugins() 
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(20));
         };
-        let server = cordial_runtime_core::serve_in(&staging, Arc::new(cordial_rosemary::Rosemary::default())).unwrap();
+        let server =
+            cordial_protocol_runtime::serve_in(&staging, Arc::new(cordial_rosemary::Rosemary::default())).unwrap();
         // Another controller takes the events, so none is still queued when the
         // session arrives, and only then is the socket put where it looks.
         let mut o = OpenOptions::new("y");
@@ -313,7 +314,7 @@ fn a_helper_that_outlives_the_runtime_does_not_hold_the_session_open() {
 /// killed: `cordial-rosemary` has processes to end first.
 #[test]
 fn without_a_link_the_runtime_gets_a_signal() {
-    use cordial_runtime_link::{Link, OpenOptions};
+    use cordial_protocol_launcher::{Link, OpenOptions};
     let root = std::env::temp_dir().join(format!("cordial-session-nolink-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let profile = root.join("profile");

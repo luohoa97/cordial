@@ -5,7 +5,7 @@
 
 use std::process::ExitCode;
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 
 use crate::args::Options;
 use crate::bootstrap::{self, call_globals, run_bootstrap, wait_for_settings_delivery};

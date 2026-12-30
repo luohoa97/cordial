@@ -1,5 +1,5 @@
 //! The Android runtime's end of `cordial.runtime/1` (ADR-055,
-//! `docs/runtime-spec.md`). The server is `cordial-runtime-core` (ADR-066); what
+//! `docs/runtime-spec.md`). The server is `cordial-protocol-runtime` (ADR-066); what
 //! is here is the settings table, the quit door and the publishers.
 //!
 //! JSON lines on `ctl.sock` in a `0700` session directory under the profile. **The
@@ -25,7 +25,7 @@
 use cordial_protocol::msg::{self, ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
 use cordial_protocol::socket;
-pub use cordial_runtime_core::{bound, now_ms, serve_in, Backend, Server, SESSION_DIR_ENV};
+pub use cordial_protocol_runtime::{bound, now_ms, serve_in, Backend, Server, SESSION_DIR_ENV};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -33,7 +33,7 @@ use std::sync::{Arc, OnceLock};
 /// This runtime's handshake id. The launcher trusts a manifest's `id`, not this
 /// (spec section 1); the built-in runtime has no manifest, so both share a
 /// constant.
-pub use cordial_runtime_link::BUILTIN_RUNTIME_ID as RUNTIME_ID;
+pub use cordial_protocol_launcher::BUILTIN_RUNTIME_ID as RUNTIME_ID;
 
 /// The real thing: this process.
 struct Engine;
@@ -112,7 +112,7 @@ pub fn start() {
     if SERVER.get().is_some() {
         return;
     }
-    let dir = cordial_runtime_core::session_dir(&crate::profile::active());
+    let dir = cordial_protocol_runtime::session_dir(&crate::profile::active());
     match serve_in(&dir, Arc::new(Engine)) {
         Ok(server) => {
             tracing::debug!(target: "ctl", "cordial.runtime/1 listening on {}", socket::socket_path(&dir).display());

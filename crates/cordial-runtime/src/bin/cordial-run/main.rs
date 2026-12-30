@@ -101,7 +101,7 @@ mod pump_tests {
         }
         let mut control = UnixStream::connect(&socket).expect("control socket");
 
-        cordial_linker_sys::jni::create_vm().expect("JavaVM");
+        cordial_native::jni::create_vm().expect("JavaVM");
         let none = std::ptr::null_mut();
         cordial_runtime::android::input::set_input_natives(
             none,
@@ -112,7 +112,7 @@ mod pump_tests {
             none,
             none,
         );
-        let before = cordial_linker_sys::jni::local_refs();
+        let before = cordial_native::jni::local_refs();
         // Escape, which no focused text box swallows.
         writeln!(control, "tap 1").unwrap();
         let mut reply = String::new();
@@ -121,6 +121,6 @@ mod pump_tests {
         let _ = std::fs::remove_file(socket);
 
         assert_eq!(KEYS.load(Ordering::Relaxed), 2, "the tick never reached the native");
-        assert_eq!(cordial_linker_sys::jni::local_refs(), before);
+        assert_eq!(cordial_native::jni::local_refs(), before);
     }
 }

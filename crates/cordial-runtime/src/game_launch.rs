@@ -13,7 +13,7 @@
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::sync::{Mutex, OnceLock};
 
-use cordial_linker_sys::game_activity::StartGame;
+use cordial_native::game_activity::StartGame;
 
 /// `JNIExperienceProtocol.getLaunchId()`, read from both the phone build
 /// (docs/analysis/deep-links.md §4) and the Quest build 2.740.927.
@@ -155,7 +155,7 @@ fn session(armed: &Armed, which: &[usize]) {
         };
         // SAFETY: a `()V` static native of `NativeGLInterface`, resolved under
         // its own name in `arm`; the shim calls any such native the same way.
-        match unsafe { cordial_linker_sys::game_activity::appbridge_leave_game(native as *mut c_void) } {
+        match unsafe { cordial_native::game_activity::appbridge_leave_game(native as *mut c_void) } {
             Ok(()) => tracing::debug!(target: "launch", "{}", SESSION_NATIVES[i]),
             Err(e) => tracing::warn!(target: "launch", "{} failed: {e}", SESSION_NATIVES[i]),
         }
@@ -292,7 +292,7 @@ fn restart_app(armed: &Armed) {
     // SAFETY: resolved under its own name in `arm`, against the loaded
     // engine, which is never unloaded; the same call `bin/cordial-run/` makes at start.
     match unsafe {
-        cordial_linker_sys::game_activity::appbridge_start_app(
+        cordial_native::game_activity::appbridge_start_app(
             native as *mut c_void,
             &armed.assets,
             armed.width,
@@ -309,7 +309,7 @@ fn leave() {
     tracing::debug!(target: "launch", "calling nativeAppBridgeV2LeaveGame");
     // SAFETY: resolved under its own name in `arm`, against the loaded
     // engine, which is never unloaded.
-    match unsafe { cordial_linker_sys::game_activity::appbridge_leave_game(native as *mut c_void) } {
+    match unsafe { cordial_native::game_activity::appbridge_leave_game(native as *mut c_void) } {
         Ok(()) => tracing::debug!(target: "launch", "nativeAppBridgeV2LeaveGame returned"),
         Err(e) => tracing::warn!(target: "launch", "nativeAppBridgeV2LeaveGame failed: {e}"),
     }
@@ -334,7 +334,7 @@ fn start(json: &str) {
     // SAFETY: `start_game` was resolved under its own name in `arm`, against
     // the loaded engine, which is never unloaded.
     match unsafe {
-        cordial_linker_sys::game_activity::appbridge_start_game(
+        cordial_native::game_activity::appbridge_start_game(
             armed.start_game as *mut c_void,
             &armed.assets,
             armed.width,

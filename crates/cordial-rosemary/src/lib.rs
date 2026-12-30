@@ -1,7 +1,7 @@
 //! Cordial (rosemary): plays Roblox's macOS client through
 //! [Rosemary](https://github.com/microlift/rosemary) (ADR-066). Rosemary is
 //! GPL-3.0-only, and is launched, never linked or copied (ADR-050). The launcher
-//! protocol server is `cordial-runtime-core`, shared with the Android runtime,
+//! protocol server is `cordial-protocol-runtime`, shared with the Android runtime,
 //! and `cordial_update::rosemary` fetches and checks Rosemary (ADR-068).
 //!
 //! **Not done yet.** It does not download the macOS client, build a prefix or
@@ -42,7 +42,7 @@ impl Rosemary {
     }
 }
 
-impl cordial_runtime_core::Backend for Rosemary {
+impl cordial_protocol_runtime::Backend for Rosemary {
     fn apply(&self, update: &Update) -> Option<String> {
         // Not in `declared`, so a well-behaved launcher never sends one; if one
         // arrives it is reported as not applied rather than quietly accepted.

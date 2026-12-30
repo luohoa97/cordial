@@ -48,7 +48,7 @@ rustPlatform.buildRustPackage.override { stdenv = clangStdenv; } (finalAttrs: {
   cargoHash = "sha256-etdVYyzOiBTCzZ2TuQpWwD0580UjHfahLd0wZ5w7YCk=";
 
   nativeBuildInputs = [
-    cmake # driven by crates/cordial-linker-sys/build.rs, not by the setup hook
+    cmake # driven by crates/cordial-native/build.rs, not by the setup hook
     pkg-config
     wrapGAppsHook4
   ];

@@ -252,7 +252,7 @@ fn native_entry(rt: &Arc<Runtime>, label: &str, pc: u64, letters: &[u8], r: u8) 
 /// else is refused by name: a guest address would be run as x86.
 pub fn install_symbol_filter(
     rt: &Arc<Runtime>,
-    lib: cordial_linker_sys::Library,
+    lib: cordial_native::Library,
     apk: &std::path::Path,
 ) -> Result<usize, String> {
     use std::collections::HashMap;
@@ -263,7 +263,7 @@ pub fn install_symbol_filter(
     let made: Mutex<HashMap<String, usize>> = Mutex::new(HashMap::new());
     let rt = rt.clone();
     let lib = lib.as_ptr() as usize;
-    let filter = move |l: cordial_linker_sys::Library, name: &str, p: *mut c_void| -> Option<*mut c_void> {
+    let filter = move |l: cordial_native::Library, name: &str, p: *mut c_void| -> Option<*mut c_void> {
         if l.as_ptr() as usize != lib {
             return Some(p);
         }
@@ -295,7 +295,7 @@ pub fn install_symbol_filter(
             }
         }
     };
-    if !cordial_linker_sys::set_symbol_filter(Box::new(filter)) {
+    if !cordial_native::set_symbol_filter(Box::new(filter)) {
         return Err("a symbol filter is already installed".into());
     }
     Ok(n)

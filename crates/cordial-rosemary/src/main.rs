@@ -69,9 +69,9 @@ fn main() {
     // One Rosemary prefix per profile, beside the session directories, so two
     // profiles never share a macOS base system (ADR-012).
     let prefix = prefix.unwrap_or_else(|| profile.join("rosemary").join("prefix"));
-    let dir = session.unwrap_or_else(|| cordial_runtime_core::session_dir(&profile));
+    let dir = session.unwrap_or_else(|| cordial_protocol_runtime::session_dir(&profile));
     let backend = Arc::new(Rosemary::default());
-    let server = match cordial_runtime_core::serve_in(&dir, backend.clone()) {
+    let server = match cordial_protocol_runtime::serve_in(&dir, backend.clone()) {
         Ok(s) => s,
         Err(e) => fail(4, &format!("could not listen in {}: {e}", dir.display())),
     };
@@ -200,7 +200,7 @@ fn with(history: &std::sync::Mutex<Option<History>>, act: impl FnOnce(&mut Histo
 fn tee(
     source: impl std::io::Read + Send + 'static,
     to_stderr: bool,
-    server: Arc<cordial_runtime_core::Server>,
+    server: Arc<cordial_protocol_runtime::Server>,
     parser: Arc<std::sync::Mutex<cordial_rosemary::events::LineParser>>,
     history: Arc<std::sync::Mutex<Option<History>>>,
 ) -> std::thread::JoinHandle<()> {

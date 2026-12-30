@@ -526,7 +526,7 @@ registration and its tests). The coupled files are `live_settings.rs` (23) and
   `<profile>/live/settings.sock`; that becomes `settings.set` on the session,
   and the old socket stays as a v0 alias until the shell migrates.
 - A new thin **instance host** binary links the shell and a `cordial-host-core`
-  crate (the portable files above) and not `cordial-linker-sys`, spawns a
+  crate (the portable files above) and not `cordial-native`, spawns a
   third-party runtime and serves it the plugin host. The Android runtime keeps
   running its plugin host in `cordial-run`, because ADR-011 needs its window
   there, but feeds it from the same trait.

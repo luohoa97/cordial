@@ -470,7 +470,7 @@ impl WaylandWindow {
                 if down { "down" } else { "up" },
                 super::input::redacted(key.text()),
                 super::input::keysym_to_android(keysym),
-                cordial_linker_sys::game_activity::focused_textbox(),
+                cordial_native::game_activity::focused_textbox(),
             );
         }
 
@@ -526,7 +526,7 @@ impl WaylandWindow {
     /// new contents are sent too.
     fn edit_focused_textbox(&self, handle: i64, key: &KeyReading) {
         let &KeyReading { keysym, meta, .. } = key;
-        let Some(which) = cordial_linker_sys::game_activity::focused_textbox() else { return };
+        let Some(which) = cordial_native::game_activity::focused_textbox() else { return };
 
         // `CORDIAL_NO_TEXT_BUFFER=1` sends key events only and never text. A
         // shadow copy of a field Roblox owns is a design error (the caret is this
@@ -585,7 +585,7 @@ impl WaylandWindow {
         };
         if let Some((contents, caret)) = super::input::edit_text_buffer(edit) {
             if handle != 0 {
-                let _ = cordial_linker_sys::game_activity::text_input(handle, &contents, caret, caret);
+                let _ = cordial_native::game_activity::text_input(handle, &contents, caret, caret);
             }
             self.send_current_text(which);
             if handle != 0 {

@@ -90,7 +90,7 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
     let names = read_names(|getter| {
         let f = symbol(&format!("Java_{}_{getter}", CLASS.replace('/', "_")))?;
         // SAFETY: `f` is the export named above, from a libroblox.so that is never unloaded.
-        unsafe { cordial_linker_sys::game_activity::call_static_ret_string(f, CLASS) }.ok()
+        unsafe { cordial_native::game_activity::call_static_ret_string(f, CLASS) }.ok()
     });
     let names = match names {
         Ok(names) => NAMES.get_or_init(|| names),

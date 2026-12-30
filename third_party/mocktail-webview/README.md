@@ -5,7 +5,7 @@ Copyright 2026 komaruworld. Licence text in `LICENSE` beside this file.
 
 These files are **unmodified copies** kept as the reference for Cordial's own
 web window. They are not compiled. Nothing in Cordial's build reads this
-directory; `crates/cordial-linker-sys/build.rs` compiles `native/`, not here.
+directory; `crates/cordial-native/build.rs` compiles `native/`, not here.
 
 ## Why they are here rather than read from a checkout
 

@@ -1,5 +1,5 @@
 [package]
-name = "cordial-runtime-link"
+name = "cordial-protocol-launcher"
 description = "The launcher's end of cordial.runtime/1, without GTK"
 version.workspace = true
 edition.workspace = true

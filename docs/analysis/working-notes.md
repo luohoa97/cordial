@@ -188,7 +188,7 @@ delivery, not the debugger. Recorded so nobody repeats the dead ends.
   bases within one process, each an identically sized `r-xp`/`rw-p` pair. Why
   thirteen is not established and was not pursued — that is engine internals.
 - **`LD_PRELOAD` interposition cannot work on these natives, in Sober or here.**
-  Cordial's own `crates/cordial-linker-sys/src/lib.rs` resolves them through
+  Cordial's own `crates/cordial-native/src/lib.rs` resolves them through
   `cordial_linker_dlsym` — its *own* linker, off the ELF symbol table — and calls
   a raw pointer. The system dynamic linker is never asked to resolve
   `Java_com_roblox_engine_jni_NativeGLInterface_*`, so a shim shadowing that name
