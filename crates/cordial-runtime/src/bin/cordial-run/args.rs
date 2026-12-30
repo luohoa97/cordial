@@ -206,13 +206,14 @@ env:
   CORDIAL_NO_ZOOM_PACING=1           do not slow frames for a moment after a
                                      zoom. The control: with a high frame rate
                                      the avatar can then stay see-through
-  CORDIAL_FRAME_SPACING=<ms>         hold a frame that is ready early for up to
-                                     this long (0 to 8, and never over a quarter
-                                     of a frame), so frames leave evenly spaced.
-                                     Off by default: it adds about half of it as
-                                     delay, and costs about a tenth of the frame
-                                     rate where the frame limit is not reached.
-                                     Vulkan only. Try 4 at 60 fps
+  CORDIAL_FRAME_SPACING=<ms>         hold every frame that is ready early for up
+                                     to this long (0 to 8, and never over a
+                                     quarter of a frame), so frames leave evenly
+                                     spaced. Unset or auto: up to 4 ms, and only
+                                     while the game has time to spare at its
+                                     frame limit. 0: never. A number costs up to
+                                     a sixth of the frame rate where the limit is
+                                     not reached. Vulkan only
   CORDIAL_COUNT_GL=1                 count eglCreateWindowSurface/MakeCurrent/
                                      SwapBuffers/glClear/Draw*/CompileShader
                                      calls and report them after --run
