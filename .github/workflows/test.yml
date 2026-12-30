@@ -49,7 +49,38 @@ permissions:
   contents: read
 
 jobs:
+  # The Rust jobs take 16 runner minutes, so a pull request skips them when all
+  # it changes is in folders that no build and no Rust test reads. Name such
+  # folders one by one: tests do read other files under packaging/, the desktop
+  # entry and the Flatpak manifest among them. main and manual runs test always.
+  scope:
+    name: Is there code to test?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          code=true
+          if [ -n "$PR" ]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+            grep -vE '^(\.github/|tools/discord-bridge/|packaging/(aur|appimage|apt|container|deb|pacman|rpm)/|docs/(adr|agents|design|releases)/|[^/]+\.md$)' <<<"$files" ||
+              grep -xF .github/workflows/test.yml <<<"$files" || code=false
+          fi
+          echo "code to test: $code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -165,6 +196,8 @@ jobs:
   # pinned: a new release adds lints, and those must not turn unrelated pull
   # requests red. To move it, change the number and fix what the new one finds.
   clippy:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: registry.fedoraproject.org/fedora:44
