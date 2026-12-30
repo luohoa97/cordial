@@ -8,7 +8,7 @@
 //! a line at a time and hands zbus the socket afterwards.
 //! [ADR-087](../../../docs/adr/ADR-087-dbus-login-from-a-flatpak.md)
 
-use std::io::{self, BufRead, BufReader, IoSlice, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -111,7 +111,7 @@ impl ReadHalf for Half {
 #[async_trait]
 impl WriteHalf for Half {
     async fn sendmsg(&mut self, buffer: &[u8], fds: &[BorrowedFd<'_>]) -> io::Result<usize> {
-        self.0.write_with(|s| zocket::sendmsg(s, &[IoSlice::new(buffer)], fds)).await
+        self.0.write_with(|s| zocket::Socket::new(s).send(&zocket::Message::new(buffer).with_fds(fds))).await
     }
 
     async fn close(&mut self) -> io::Result<()> {
