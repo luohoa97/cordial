@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{c_char, c_int, c_void};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -84,10 +84,37 @@ struct Manager {
     /// needs `&mut`, so the lock would be held across the inflate, serialising
     /// the twenty-odd threads the engine asks from.
     archive: OnceLock<Option<zip::ZipArchive<ApkReader>>>,
-    /// Decompressed contents, keyed by path inside `assets/`. The engine reopens
-    /// the same assets, and callers assume an `AAsset_getBuffer` pointer stays
-    /// valid after the close.
+    /// Contents, keyed by path inside `assets/`: heap copies, or slices of
+    /// [`Self::mapped`]. The engine reopens the same assets, and callers assume
+    /// an `AAsset_getBuffer` pointer stays valid after the close.
     cache: Mutex<HashMap<String, &'static [u8]>>,
+    /// Whether [`may_map`] allowed this APK.
+    map_apk: bool,
+    /// The whole APK, mapped from the descriptor `archive` reads, so the offsets
+    /// cannot belong to a file renamed over it since.
+    mapped: OnceLock<&'static [u8]>,
+}
+
+/// A `base.apk` its store entry still vouches for. Its signature was checked
+/// when it was filed, so the zip's CRC is not checked again, and the store only
+/// renames over it (ADR-054), so a mapping of it is not cut short. Anything
+/// else, such as `CORDIAL_APK`, may be rewritten in place and is copied.
+fn may_map(apk: &Path) -> bool {
+    apk.file_name() == Some(cordial_update::install::BASE_APK.as_ref())
+        && apk.parent().and_then(cordial_update::store::signer_of).is_some()
+}
+
+/// Map `file` for the life of the process. Writable and private, like the heap
+/// copy it stands in for: a write by the engine copies the page and never
+/// reaches the file.
+fn map_for_ever(file: &File, len: u64) -> Option<&'static [u8]> {
+    let len = usize::try_from(len).ok().filter(|&n| n > 0)?;
+    let prot = libc::PROT_READ | libc::PROT_WRITE;
+    let flags = libc::MAP_PRIVATE | libc::MAP_NORESERVE;
+    // SAFETY: a new mapping at an address the kernel chooses.
+    let at = unsafe { libc::mmap(std::ptr::null_mut(), len, prot, flags, file.as_raw_fd(), 0) };
+    // SAFETY: `len` readable bytes, never unmapped.
+    (at != libc::MAP_FAILED).then(|| unsafe { std::slice::from_raw_parts(at.cast::<u8>(), len) })
 }
 
 impl Manager {
@@ -97,6 +124,12 @@ impl Manager {
         self.archive
             .get_or_init(|| {
                 let reader = ApkReader::open(&self.apk).ok()?;
+                if self.map_apk {
+                    match map_for_ever(&reader.file, reader.len) {
+                        Some(map) => _ = self.mapped.set(map),
+                        None => tracing::warn!(target: "assets", "could not map the APK; assets are copied"),
+                    }
+                }
                 let zip = zip::ZipArchive::new(reader).ok()?;
                 if trace_assets_enabled() {
                     tracing::trace!(target: "assets",
@@ -118,9 +151,7 @@ static MANAGER: OnceLock<Manager> = OnceLock::new();
 pub fn set_apk(path: &Path) -> Result<(), String> {
     // Fail now, with a path in the message, rather than at the first asset.
     File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    MANAGER
-        .set(Manager { apk: path.to_path_buf(), archive: OnceLock::new(), cache: Mutex::new(HashMap::new()) })
-        .map_err(|_| "an APK is already set".to_string())
+    MANAGER.set(Manager::new(path)).map_err(|_| "an APK is already set".to_string())
 }
 
 /// Read `assets/<name>` as the engine's `AAssetManager_open` does, overlays and
@@ -136,6 +167,28 @@ fn trace_assets_enabled() -> bool {
 }
 
 impl Manager {
+    fn new(apk: &Path) -> Manager {
+        Manager {
+            apk: apk.to_path_buf(),
+            archive: OnceLock::new(),
+            cache: Mutex::new(HashMap::new()),
+            map_apk: may_map(apk),
+            mapped: OnceLock::new(),
+        }
+    }
+
+    /// A stored entry's bytes where they lie in the mapping, or `None` to copy
+    /// it out.
+    fn mapped_entry(&self, entry: &zip::read::ZipFile<'_, ApkReader>) -> Option<&'static [u8]> {
+        let map: &'static [u8] = self.mapped.get()?;
+        if entry.compression() != zip::CompressionMethod::Stored || entry.size() != entry.compressed_size() {
+            return None;
+        }
+        let start = usize::try_from(entry.data_start()?).ok()?;
+        let len = usize::try_from(entry.size()).ok()?;
+        map.get(start..start.checked_add(len)?)
+    }
+
     /// Read `assets/<name>`, the overlay stack before the APK, caching whichever
     /// wins. Misses are traced too.
     fn read(&self, name: &str) -> Option<&'static [u8]> {
@@ -164,15 +217,20 @@ impl Manager {
             }
         }
 
-        let Some(bytes) = (|| -> Option<Vec<u8>> {
+        let Some(bytes) = (|| -> Option<&'static [u8]> {
             // `archive()` parses the central directory once for the process
             // and hands back a clone that shares it; this used to open the
             // APK and re-index all 1,835 entries here, per asset.
             let mut zip = self.archive()?;
             let mut entry = zip.by_name(&format!("assets/{name}")).ok()?;
+            if let Some(bytes) = self.mapped_entry(&entry) {
+                return Some(bytes);
+            }
             let mut bytes = Vec::with_capacity(entry.size() as usize);
             entry.read_to_end(&mut bytes).ok()?;
-            Some(bytes)
+            // Deliberately leaked: the engine is careless about asset lifetimes, a
+            // dangling buffer costs far more, and the total is bounded by the APK.
+            Some(Vec::leak(bytes))
         })() else {
             if trace_assets_enabled() {
                 tracing::trace!(target: "assets", "miss: {name}");
@@ -185,12 +243,8 @@ impl Manager {
             tracing::trace!(target: "assets", "hit (apk): {name}");
         }
         record(name, Served::Apk);
-
-        // Deliberately leaked: the engine is careless about asset lifetimes, a
-        // dangling buffer costs far more, and the total is bounded by the APK.
-        let leaked: &'static [u8] = Vec::leak(bytes);
-        self.cache.lock().ok()?.insert(name.to_string(), leaked);
-        Some(leaked)
+        self.cache.lock().ok()?.insert(name.to_string(), bytes);
+        Some(bytes)
     }
 }
 
@@ -981,7 +1035,8 @@ extern "C" fn asset_close(asset: *mut c_void) {
 }
 
 /// Android gives a file descriptor because assets are stored uncompressed in the
-/// APK. Cordial's are decompressed in memory, so this returns a `memfd`.
+/// APK. Cordial's may be decompressed or overlaid bytes, so this returns a
+/// `memfd` of whatever the buffer holds.
 extern "C" fn asset_open_file_descriptor(asset: *mut c_void, out_start: *mut i64, out_length: *mut i64) -> c_int {
     // SAFETY: `asset` is null or came from asset_manager_open.
     let Some(a) = (unsafe { handle_ref::<Asset>(asset) }) else {
@@ -1439,6 +1494,44 @@ mod overlay_tests {
         write(&outside, "content/a.bin", b"outside");
         assert_eq!(size(stat, &outside.join("content/a.bin")), Some(7));
         unregister_plugin_root("wrappers");
+    }
+
+    #[test]
+    fn a_vouched_for_apk_is_mapped_and_a_write_to_it_stays_private() {
+        let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        isolate("mapped");
+        let dir = scratch("mapped-apk");
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let deflated = b"deflated ".repeat(100);
+        for (name, bytes, method) in [
+            ("assets/stored.bin", b"stored bytes".as_slice(), zip::CompressionMethod::Stored),
+            ("assets/deflated.bin", deflated.as_slice(), zip::CompressionMethod::Deflated),
+        ] {
+            let options = zip::write::SimpleFileOptions::default().compression_method(method);
+            zip.start_file(name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        let zip = zip.finish().unwrap().into_inner();
+        let apk = fake_apk(&dir, "base.apk", &zip);
+
+        // With no signature record it is copied.
+        let copying = Manager::new(&apk);
+        cordial_update::store::record_signer(&dir, "ab").unwrap();
+        let mapping = Manager::new(&apk);
+        for name in ["stored.bin", "deflated.bin"] {
+            let copied = copying.read(name).expect(name);
+            assert_eq!(mapping.read(name), Some(copied), "{name}");
+        }
+        assert!(copying.mapped.get().is_none());
+        let map = mapping.mapped.get().expect("mapped").as_ptr_range();
+        let stored = mapping.read("stored.bin").unwrap();
+        assert!(map.contains(&stored.as_ptr()));
+        assert!(!map.contains(&mapping.read("deflated.bin").unwrap().as_ptr()));
+
+        // The engine was handed a writable heap copy before, so it may write.
+        // SAFETY: the mapping is writable, and nothing else reads this byte.
+        unsafe { stored.as_ptr().cast_mut().write_volatile(b'S') };
+        assert_eq!(std::fs::read(&apk).unwrap(), zip, "the write reached the file");
     }
 
     #[test]
