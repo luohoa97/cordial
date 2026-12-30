@@ -9,6 +9,7 @@ use super::{Display, HostWindow, Window};
 use crate::ffi_util::HostLibrary;
 
 pub(super) struct Xlib {
+    pub(super) init_threads: unsafe extern "C" fn() -> c_int,
     pub(super) open_display: unsafe extern "C" fn(*const c_char) -> Display,
     pub(super) default_root_window: unsafe extern "C" fn(Display) -> Window,
     pub(super) create_simple_window:
@@ -110,6 +111,7 @@ impl Xlib {
         unsafe {
             let lib = HostLibrary::open(c"libX11.so.6")?;
             Ok(Xlib {
+                init_threads: lib.function(c"XInitThreads")?,
                 open_display: lib.function(c"XOpenDisplay")?,
                 default_root_window: lib.function(c"XDefaultRootWindow")?,
                 create_simple_window: lib.function(c"XCreateSimpleWindow")?,
@@ -157,9 +159,9 @@ pub(super) struct Geometry {
     pub(super) format: i32,
 }
 
-// SAFETY: the window and display live for the process. That X11 calls never overlap is
-// assumed and not enforced: Mesa is given this display too, and nothing here calls
-// `XInitThreads`.
+// SAFETY: the window and display live for the process, and `open` calls `XInitThreads`
+// first, so Xlib locks the display for each call. A libX11 built without locking is only
+// warned about.
 unsafe impl Send for HostWindow {}
 
 // SAFETY: as `Send`.

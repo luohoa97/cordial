@@ -126,9 +126,8 @@ unsafe impl Sync for TouchStandIn {}
 
 // -------------------------------------------------------------- construction
 
-/// Globals collected while walking `wl_registry`, on the stack because there is
-/// no window yet.
-#[derive(Default)]
+/// Globals collected while walking `wl_registry`.
+#[derive(Clone, Copy, Default)]
 struct Globals {
     compositor: Option<(u32, u32)>,
     subcompositor: Option<(u32, u32)>,
@@ -278,7 +277,7 @@ fn open_toplevel(width: u32, height: u32, title: &str) -> Result<Toplevel, Strin
 struct Registry<'a> {
     wl: &'a WlClient,
     proxy: *mut c_void,
-    globals: &'static mut Globals,
+    globals: Globals,
 }
 
 impl<'a> Registry<'a> {
@@ -304,22 +303,23 @@ impl<'a> Registry<'a> {
         }
         // Leaked on purpose: the registry is never destroyed, so
         // `registry_global` can fire for the life of the process (a hotplug) and
-        // write through this pointer.
-        let globals: &'static mut Globals = Box::leak(Box::new(Globals::default()));
+        // write through this pointer. `Registry` gets a copy, so that nothing
+        // holds a reference to it meanwhile.
+        let globals = Box::into_raw(Box::new(Globals::default()));
         // SAFETY: `proxy` is the registry just made, and the listener and `globals` live
-        // for ever. `registry_global` writes through this pointer while `Registry` holds
-        // the reference: the two never run at once, but Rust's aliasing rules are not
-        // strictly met.
-        unsafe {
+        // for ever. Only `registry_global` writes to it, on this thread, and not
+        // during the read.
+        let globals = unsafe {
             (wl.add_listener)(
                 proxy,
                 &REGISTRY_LISTENER as *const RegistryListener as *const c_void,
-                globals as *mut Globals as *mut c_void,
+                globals as *mut c_void,
             );
             if (wl.roundtrip)(display) < 0 {
                 return Err("wl_display_roundtrip failed while enumerating globals".into());
             }
-        }
+            *globals
+        };
 
         Ok(Registry { wl, proxy, globals })
     }
