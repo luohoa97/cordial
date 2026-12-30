@@ -6,8 +6,7 @@
 # and packaging/rpm/build-repo.sh for `pacman -S` rather than `apt`/`dnf`
 # install. It is not packaging/aur/cordial/PKGBUILD's concern and does not
 # touch it: that directory builds the package makepkg produces (release.yml's
-# `arch` job does that, and syncs the PKGBUILD to a separate packaging
-# repository for AUR-shaped consumption); this script starts after that
+# `arch` job does that); this script starts after that
 # package already exists, the same relationship packaging/rpm/build-repo.sh
 # has to packaging/rpm/build-rpm.sh. See docs/design/pacman-repository.md for
 # what this is, how it differs from the AUR, and the procedure for the key.
@@ -27,23 +26,15 @@
 # locally; publishing what it produces is the one thing that flag does not
 # make acceptable.
 #
-# Needs: repo-add (from pacman-contrib, or pacman itself on Arch), gpg.
-# **repo-add's exact flags here are INFERRED against its documented CLI, not
-# run** -- repo-add is an Arch-only tool and this repository's own
-# development host is Fedora Silverblue, which has no pacman on it and no
-# room on disk to gain one. .github/workflows/pacman.yml runs this inside
-# archlinux:base-devel specifically so this gets exercised for real the first
-# time it runs there, the same way release.yml's own `arch` job already
-# builds packaging/aur/cordial/PKGBUILD in that image rather than trying to
-# cross-build Arch packages anywhere else; if this script is wrong, that is
-# where it will show, not here.
+# Needs: repo-add (part of pacman) and gpg. pacman.yml runs this inside
+# archlinux:base-devel.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # **Derived from this script's own path, not from `git rev-parse`.** It was the
 # latter, and it failed the first pacman run that got far enough to reach it:
 # `build-repo.sh: line 44: git: command not found`, exit 127. This workflow runs
-# in `archlinux:base-devel`, which does not ship git, and `actions/checkout@v4`
+# in `archlinux:base-devel`, which does not ship git, and `actions/checkout`
 # falls back to a REST tarball when git is absent -- so the checkout succeeded
 # and only this line noticed.
 #
@@ -59,8 +50,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # different luck.
 repo=$(cd "$here/../.." && pwd)
 
-# Fixed rather than a flag, matching packaging/apt/build-repo.sh's ARCH: this
-# repository ships one architecture today. Widen the day a second one exists.
+# Fixed rather than a flag: this repository ships one architecture today.
+# Widen the day a second one exists.
 DBNAME=cordial
 ARCH=x86_64
 
@@ -130,10 +121,8 @@ done
 
 dbfile="$destdir/$DBNAME.db.tar.gz"
 
-# repo-add's own defaults name the files-database identically to the
-# db-database but with .files.tar.gz -- both are written from one invocation,
-# which is why there is only one repo-add call here rather than a matching
-# pair the way createrepo_c's Packages/Release are two separate steps.
+# One repo-add call writes both the database and, beside it, the file list
+# (.files.tar.gz).
 if [ "$allow_unsigned" -eq 1 ]; then
     echo "==> repo-add (unsigned)"
     ( cd "$destdir" && repo-add "$dbfile" ./*.pkg.tar.zst )
@@ -145,7 +134,7 @@ else
     # packaging/apt/build-repo.sh's gpg invocations always pass
     # --local-user rather than relying on a homedir default. **Individual
     # .pkg.tar.zst are deliberately never signed here**: makepkg's own
-    # `--sign` (or `-p`) would do that, but it would rewrite nothing about
+    # `--sign` would do that, but it would rewrite nothing about
     # the package file itself, only add a sidecar .sig -- so unlike rpm
     # --addsign, package-level signing does not actually conflict with
     # cosign's release-page signature covering the same bytes. It is left

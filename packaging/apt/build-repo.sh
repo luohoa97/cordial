@@ -24,32 +24,20 @@
 # apt repository with no signature only works at all if a user adds
 # `[trusted=yes]`, which is a worse thing to hand someone than an error
 # message. --allow-unsigned overrides that refusal, loudly, for testing the
-# tree shape on a machine with no key -- see the README note beside it below.
+# tree shape on a machine with no key.
 #
 # Needs: ar, tar, gzip, and a checksum tool (sha256sum/md5sum -- GNU
 # coreutils; this script does not attempt the BSD/macOS equivalents because
 # nothing else in packaging/ runs there either). gpg only when signing.
 # apt-ftparchive, from Debian/Ubuntu's apt-utils package, is used when
 # present and produces byte-for-byte the same tool real Debian mirrors use;
-# where it is absent (this repository's own development host is Fedora
-# Silverblue, which carries no Debian packaging tools at all and cannot
-# gain them without an rpm-ostree rebuild and a reboot -- see
-# docs/agents/debugging.md for the same constraint) the script falls back to a short
-# hand-rolled equivalent using ar/tar/gzip/sha256sum, which is what this
-# script has actually been exercised against: see the report for this
-# change for the synthetic-.deb run that verified it end to end. Both
+# where it is absent the script falls back to a short hand-rolled equivalent
+# using ar/tar/gzip/sha256sum. CI takes the apt-ftparchive branch. Both
 # branches scan the whole pool/ tree rather than just the .debs passed to
 # this invocation -- an earlier version of the hand-rolled branch did not,
 # and so disagreed with apt-ftparchive about which packages a second release
 # should list; see the "reading control stanzas from the pool" step below,
 # which is what keeps that from recurring.
-#
-# **The apt-ftparchive branch is therefore INFERRED, not verified** -- it has
-# passed `bash -n` and a read-through against apt-ftparchive(1), not a run,
-# because no host available while writing this had the tool installed.
-# CI's ubuntu container installs apt-utils specifically so that branch gets
-# exercised for real the first time this runs there; if it is ever wrong,
-# CI is where that will show, not here.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
