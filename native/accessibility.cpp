@@ -20,6 +20,8 @@
 
 #include <jnivm.h>
 
+#include "to_jni.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -37,11 +39,6 @@ using jnivm::Class;
 using jnivm::ENV;
 using jnivm::Object;
 using String = jnivm::String;
-
-template <class T>
-static auto to_jni(jnivm::ENV* env, const std::shared_ptr<T>& p) {
-    return jnivm::JNITypes<std::shared_ptr<T>>::ToJNIType(env, p);
-}
 
 // ------------------------------------------------------------- the gate
 //

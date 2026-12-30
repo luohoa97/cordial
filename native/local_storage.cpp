@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 #include "cordial_log.h"
+#include "to_jni.h"
 
 namespace cordial {
 
@@ -41,13 +42,6 @@ using jnivm::Object;
 using jnivm::String;
 
 jnivm::ENV* process_env();
-
-// A copy, as elsewhere in this directory; see `to_jni` in `init_params.cpp` for
-// what a raw cast would skip.
-template <class T>
-static auto to_jni(jnivm::ENV* env, const std::shared_ptr<T>& p) {
-    return jnivm::JNITypes<std::shared_ptr<T>>::ToJNIType(env, p);
-}
 
 /// `CORDIAL_LOG=local_storage=trace`: did the engine ever call this interface?
 /// Accepting the registration does not show a later call. Never a value or a

@@ -297,11 +297,11 @@ impl MouseMotion {
     }
 }
 
-fn pack_mouse_position(x: f32, y: f32) -> u64 {
+pub(crate) fn pack_mouse_position(x: f32, y: f32) -> u64 {
     ((x.to_bits() as u64) << 32) | y.to_bits() as u64
 }
 
-fn unpack_mouse_position(position: u64) -> (f32, f32) {
+pub(crate) fn unpack_mouse_position(position: u64) -> (f32, f32) {
     (f32::from_bits((position >> 32) as u32), f32::from_bits(position as u32))
 }
 

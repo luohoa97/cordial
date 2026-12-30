@@ -178,27 +178,6 @@ pub fn logs_dir(profile_dir: &Path, build: crate::profile::Build) -> PathBuf {
         .join("files/appData/logs")
 }
 
-/// The newest `*.log` in `dir` written at or after `since`. Without `since`, a
-/// relaunch would read the frozen log of the client it just stopped and be
-/// judged frozen at once.
-fn newest_log_since(dir: &Path, since: SystemTime) -> Option<PathBuf> {
-    let mut best: Option<(SystemTime, PathBuf)> = None;
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|e| e != "log") {
-            continue;
-        }
-        let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else { continue };
-        if modified < since {
-            continue;
-        }
-        if best.as_ref().is_none_or(|(t, _)| modified > *t) {
-            best = Some((modified, path));
-        }
-    }
-    best.map(|(_, p)| p)
-}
-
 /// Read at most this much of a log. A frozen start is a few hundred lines and a
 /// healthy one a few thousand; the cap is for a log that is not either.
 const READ_CAP: u64 = 8 * 1024 * 1024;
@@ -241,7 +220,7 @@ impl Supervisor {
     pub fn poll(&mut self) -> Verdict {
         let path = match test_log() {
             Some(p) => Some(p),
-            None => newest_log_since(&self.dir, self.since),
+            None => cordial_host_core::newest_log_since(&self.dir, self.since),
         };
         let Some(path) = path else { return Verdict::Undecided };
         let Ok(file) = std::fs::File::open(&path) else { return Verdict::Undecided };

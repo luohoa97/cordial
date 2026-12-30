@@ -932,7 +932,7 @@ fn remove_with(
     Ok(Removed { keyring_unreached })
 }
 
-/// A size for a sentence.
+/// A size for a sentence: powers of ten and one decimal place.
 pub fn human_bytes(bytes: u64) -> String {
     const UNITS: [(&str, u64); 3] = [("GB", 1_000_000_000), ("MB", 1_000_000), ("kB", 1_000)];
     for (unit, scale) in UNITS {
@@ -1968,5 +1968,12 @@ mod tests {
         assert_eq!(move_legacy(&legacy, target.clone(), || false), None);
         assert!(legacy.join("cookies").is_file(), "the old one is left where it was");
         assert!(!target.join("cookies").exists());
+    }
+    #[test]
+    fn sizes_read_as_a_sentence() {
+        assert_eq!(human_bytes(0), "0 bytes");
+        assert_eq!(human_bytes(847), "847 bytes");
+        assert_eq!(human_bytes(12_400), "12.4 kB");
+        assert_eq!(human_bytes(4_200_000), "4.2 MB");
     }
 }

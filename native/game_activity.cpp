@@ -17,6 +17,7 @@
 #include "insets.h"
 #include "local_frame.h"
 #include "cordial_log.h"
+#include "to_jni.h"
 
 #include <atomic>
 #include <cstdio>
@@ -52,17 +53,6 @@ using BootstrapFn = void (*)();
 static BootstrapFn g_bootstrap = nullptr;
 BootstrapFn bootstrap_callback() { return g_bootstrap; }
 
-/// Convert a C++ object into a `jobject` the way libjnivm expects.
-///
-/// A raw `reinterpret_cast<jobject>(p.get())` looks right, since a `jobject` is
-/// libjnivm's own `Object*`, but it skips setting `obj->clazz` (every lookup then
-/// resolves against `FindClass("Invalid")`) and parking the `shared_ptr` in the
-/// local frame, which keeps the object alive for the call. The failure is
-/// silent: the engine reads nothing and takes its failure path.
-template <class T>
-static auto to_jni(jnivm::ENV* env, const std::shared_ptr<T>& p) {
-    return jnivm::JNITypes<std::shared_ptr<T>>::ToJNIType(env, p);
-}
 jnivm::ENV* process_env();
 
 using jnivm::Class;

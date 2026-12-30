@@ -3,6 +3,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
+use super::super::text_geometry::Placed;
 use super::WaylandWindow;
 
 /// The editor's rectangle and the name of the source that placed it.
@@ -12,40 +13,6 @@ pub(crate) type EditorRect = (f32, f32, f32, f32, &'static str);
 /// because it cannot be derived from outside: the engine's volunteered spec is
 /// legitimately `0x0` for a second on the search modal.
 pub(crate) static LAST_EDITOR_RECT: Mutex<Option<EditorRect>> = Mutex::new(None);
-
-/// Which source put the editor where it is. See
-/// [`WaylandWindow::resolve_textbox_geometry`].
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Placed {
-    /// The engine said where this box is, and it is there.
-    Engine,
-    /// The engine has not said yet, so the editor is being held where the last
-    /// box was until it does.
-    Carried,
-    /// Nothing has ever said, so the editor is in a bar Cordial positions.
-    Fallback,
-}
-
-impl Placed {
-    /// For the log, where a sentence reads better than a word.
-    fn source(self) -> &'static str {
-        match self {
-            Placed::Engine => "engine geometry",
-            Placed::Carried => "the previous box, while this one lays out",
-            Placed::Fallback => "fallback bar",
-        }
-    }
-
-    /// For the control socket, whose replies are whitespace-separated fields
-    /// and cannot carry a sentence.
-    fn token(self) -> &'static str {
-        match self {
-            Placed::Engine => "engine",
-            Placed::Carried => "carried",
-            Placed::Fallback => "fallback",
-        }
-    }
-}
 
 /// The last placement the engine vouched for, to carry over while the next box's
 /// geometry has not arrived.
