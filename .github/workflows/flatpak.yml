@@ -108,6 +108,7 @@ on:
   pull_request:
     paths:
       - 'packaging/**'
+      - '!packaging/aur/**'
       - '.github/workflows/flatpak.yml'
       - 'Cargo.lock'
   workflow_dispatch:

@@ -153,7 +153,8 @@ jobs:
   # gets the x86-64 .deb, which still proves that a release build links, has
   # its web view and stays under the glibc floor; test.yml covers aarch64.
   # One that can change how a package is built gets all nine, as main, tags
-  # and manual runs always do.
+  # and manual runs always do. One that only edits the AUR recipes gets the Arch
+  # package, the only one built from them.
   scope:
     name: Which packages?
     runs-on: ubuntu-latest
@@ -162,6 +163,7 @@ jobs:
       pull-requests: read
     outputs:
       full: ${{ steps.files.outputs.full }}
+      aur_only: ${{ steps.files.outputs.aur_only }}
     steps:
       - id: files
         env:
@@ -169,15 +171,17 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          full=true
+          full=true aur_only=false
           if [ -n "$PR" ]; then
             files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
               --jq '.[] | .filename, (.previous_filename // empty)')
             grep -E '^(packaging/|tools/appimage-web-check\.py$|third_party/|cmake/|Cargo\.lock$|\.github/workflows/release\.yml$)|(^|/)(Cargo\.toml|build\.rs|CMakeLists\.txt)$' \
               <<<"$files" || full=false
+            grep -qv '^packaging/aur/' <<<"$files" || full=false aur_only=true
           fi
-          echo "every package: $full"
+          echo "every package: $full, only the Arch one: $aur_only"
           echo "full=$full" >> "$GITHUB_OUTPUT"
+          echo "aur_only=$aur_only" >> "$GITHUB_OUTPUT"
 
   appimage:
     needs: scope
@@ -374,6 +378,7 @@ jobs:
     # and failed every release at `apt-get update`.
     name: .deb (Ubuntu 24.04, ${{ matrix.arch }})
     needs: scope
+    if: needs.scope.outputs.aur_only != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -532,7 +537,7 @@ jobs:
     # decision rather than a side effect of this change.
     name: Arch package (archlinux:base-devel)
     needs: scope
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' || needs.scope.outputs.aur_only == 'true'
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     timeout-minutes: 75
