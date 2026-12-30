@@ -83,9 +83,9 @@ continues in the older notes they link.
   (rosemary). To report it, close the check first, then use **Report a
   Problem → Save logs…** and add the file to an issue. It says how each press
   went and whether the check was completed.
-- **Roblox's web windows do not open on X11**, including inside gamescope. That
-  covers some sign-in checks and pages such as Marketplace. Sign in once from a
-  Wayland session.
+- **On X11, Roblox's web windows open as separate windows**, and inside gamescope
+  they cover the game until closed. Finishing a sign-in check there has not been
+  tested.
 - **The AppImage's web windows probably do not open on Ubuntu 24.04 and newer**
   (`INFERRED`), because Ubuntu blocks something they need. Use the
   [Flatpak](/install) there.

@@ -9,11 +9,11 @@ Cordial can start a game straight from the command line, with no launcher window
 cordial --profile P1 --play --fullscreen
 ```
 
-<Warning>
+<Tip>
 
-**Sign every profile in before you use it here.** Inside gamescope the game opens on X11, which has no in-app web window, so the Sign In button cannot finish. Sign each profile in once from a normal Cordial window, then start it from PartyDeck.
+**Sign every profile in before you use it here.** It is easier from a normal Cordial window. Inside gamescope a sign-in check covers that player's game until it is finished or closed, and finishing one there has not been tested.
 
-</Warning>
+</Tip>
 
 ## Set it up with PartyDeck
 
@@ -86,15 +86,15 @@ Add `--backend headless` to run with no display at all. `--expose-wayland` is no
 
 ## What is broken
 
-<Warning>
+<Note>
 
-**No sign-in inside gamescope.** The game opens on X11 there (gamescope's own Wayland server cannot host the engine's surface), and X11 has no web window. Sign in from a normal Cordial window first. A profile that does not exist yet starts signed out and says so on the console.
+**Signing in inside gamescope is untested.** Roblox's web windows open, but no real sign-in was made. A profile that does not exist yet starts signed out and says so on the console.
 
-</Warning>
+</Note>
 
 <Note>
 
-**PartyDeck guests do not work.** A guest is named `.Name`, which Cordial refuses as a profile name, and a fresh profile could not sign in anyway. Give every player a named profile.
+**PartyDeck guests do not work.** A guest is named `.Name`, which Cordial refuses as a profile name. Give every player a named profile.
 
 </Note>
 
