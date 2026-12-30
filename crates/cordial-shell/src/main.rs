@@ -134,7 +134,7 @@ fn main() -> libadwaita::glib::ExitCode {
     let code = app.run();
     // What a game started from the command line failed at, if it did: a launcher
     // that could not start the client says so on stderr and exits with it, where
-    // the interactive one raises a dialog (`window.rs`, `cli::set_status`).
+    // the interactive one raises a dialog (`window/start_game.rs`, `cli::set_status`).
     match cli::status() {
         0 => code,
         status => libadwaita::glib::ExitCode::from(status),

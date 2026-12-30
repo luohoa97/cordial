@@ -1,15 +1,16 @@
 //! Noticing that a running client stopped drawing, and offering a restart.
 
-use libadwaita::{glib, gtk};
-use libadwaita::prelude::*;
-use std::cell::Cell;
-use std::rc::Rc;
-use crate::install::self;
+use super::alert;
+use super::browser_join::PendingJoin;
+use super::start_game::{start_attempt, Attempt, LaunchLifecycle, Outcome};
+use crate::install;
 use crate::launch;
 use cordial_shell::{freeze_recovery, profile};
-use super::browser_join::PendingJoin;
-use super::{alert, build};
-use super::start_game::{Attempt, FREEZE_KILL_AFTER, FREEZE_POLL, LaunchLifecycle, Outcome, start_attempt};
+use libadwaita::prelude::*;
+use libadwaita::{glib, gtk};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
 
 /// What to do about a client the shell stopped for freezing: launch it again, or
 /// give up and say so.
@@ -60,10 +61,10 @@ pub(super) fn after_freeze(
 /// so `Cell`s are enough.
 #[derive(Clone, Default)]
 pub(super) struct FreezeState {
-    exited: Rc<Cell<bool>>,
+    pub(super) exited: Rc<Cell<bool>>,
     /// Set by the poll when it has told the client to stop, so the child watch
     /// restarts it instead of showing a crash page for a `SIGTERM`.
-    stopped: Rc<Cell<bool>>,
+    pub(super) stopped: Rc<Cell<bool>>,
 }
 
 /// The watcher for a client about to start, unless the recovery is switched off
@@ -133,3 +134,11 @@ pub(super) fn watch_for_freeze(
         }
     });
 }
+
+/// How often a new client's log is read for the startup freeze (#92). Once a
+/// second is far more often than a five-second verdict needs, and the reading
+/// stops at the first decision, which a healthy start reaches in a few seconds.
+const FREEZE_POLL: Duration = Duration::from_secs(1);
+
+/// How long a stopped client has to exit on `SIGTERM` before it is killed.
+const FREEZE_KILL_AFTER: Duration = Duration::from_secs(5);

@@ -1,17 +1,17 @@
 //! A profile another client already holds: closing that client, by force if it
 //! must be, and then launching.
 
+use super::browser_join::PendingJoin;
+use super::start_game::{activate_roblox, LaunchLifecycle};
+use super::{alert, Mode};
+use crate::shell_config::ShellConfig;
+use cordial_shell::profile;
 use libadwaita as adw;
-use libadwaita::{glib, gtk};
 use libadwaita::prelude::*;
+use libadwaita::{glib, gtk};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
-use crate::shell_config::ShellConfig;
-use cordial_shell::profile;
-use super::browser_join::PendingJoin;
-use super::{Mode, alert, build};
-use super::start_game::{LaunchLifecycle, activate_roblox};
 
 /// The refusal for a held profile. Not phrased as an error, and not "close the
 /// other window": the holder may have none. It names the process and offers to

@@ -22,7 +22,14 @@ use crate::shell_config;
 mod layers;
 mod rosemary;
 use layers::apply_layers;
-use rosemary::rosemary_unavailable_reason;
+pub use layers::{
+    adb_install_hint, gamemode_install_hint, mangohud_install_hint, mangohud_layer, vkbasalt_config_path,
+    vkbasalt_install_hint, vkbasalt_layer,
+};
+pub use rosemary::{
+    effective_runtime, rosemary_launchable, rosemary_runtime_path, rosemary_unavailable_reason, spawn_rosemary,
+    ROSEMARY_RUNTIME_ID,
+};
 
 /// The binary this shell starts. It sits beside `cordial-shell` in a checkout's
 /// `target/release` and in the Flatpak's `/app/bin` alike.
@@ -112,7 +119,7 @@ fn labelled(line: &str, game: u32) -> String {
 }
 
 /// Every client this process has spawned, so that a terminating signal can end
-/// them (see [`stop_clients`]). Filled by the two `spawn`s below, which every
+/// them (see [`stop_clients`]). Filled by `spawn` and `spawn_rosemary`, which every
 /// launch goes through. The flag says the pid leads its own process group.
 static STARTED: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
 
@@ -478,19 +485,6 @@ fn capture_output(child: &mut Child, game: u32, command_line: &str) -> Tail {
     tail
 }
 
-/// The manifest `id` the session must see in the runtime's handshake.
-pub const ROSEMARY_RUNTIME_ID: &str = "io.github.luohoa97.cordial.rosemary";
-
-/// What Play and the picker treat the stored runtime as: a Cordial (rosemary)
-/// choice made where it cannot run (a config copied from an x86_64 machine)
-/// means Cordial (android), without rewriting the saved choice.
-pub fn effective_runtime(stored: Option<&str>) -> Option<&str> {
-    match stored {
-        Some("rosemary") if rosemary_unavailable_reason().is_some() => None,
-        other => other,
-    }
-}
-
 /// Set the variable `settings_table` gives `key`, or nothing when there is no
 /// value to send. The name is looked up either way, so any launch at all finds a
 /// key that has none.
@@ -532,12 +526,6 @@ fn pin_secret_store(command: &mut Command, store: Option<Store>) {
         command.env("CORDIAL_SECRET_STORE", store.setting_value());
     }
 }
-
-/// The branch of `org.freedesktop.Platform.VulkanLayer.*` that the runtime
-/// (org.gnome.Platform 50) loads. The hints name it because picking the
-/// end-of-life `stable` installs an extension that is never loaded. A test ties
-/// it to the manifest's runtime-version.
-pub const VULKAN_LAYER_BRANCH: &str = "25.08";
 
 /// The command line quoted back when the client dies at once. It includes
 /// `--join-url`, to reproduce link-only failures, minus its private parts

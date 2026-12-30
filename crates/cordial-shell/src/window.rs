@@ -3,32 +3,22 @@
 //! way into settings; richer features belong to the UI plugin that takes over
 //! at T3.
 //!
-//! This file also makes the decision behind Play: find a build, claim a
-//! profile, refuse or explain, with every branch ending in something the user
-//! can see.
+//! Behind Play, `start_game` finds a build, claims a profile and refuses or
+//! explains, with every branch ending in something the user can see.
 
 use libadwaita as adw;
 use libadwaita::glib;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::crash;
-use crate::install::{self, NotFound};
-use crate::instructions;
-use crate::launch;
-use crate::multi_instance_warning;
 use crate::profile_switcher;
-use crate::root_warning;
-use crate::settings;
-use crate::shell_config::{ServerChoice, ShellConfig};
+use crate::shell_config::ShellConfig;
 use crate::updater;
 use crate::window_state;
-use cordial_shell::freeze_recovery;
 use cordial_shell::host_window::HostWindow;
 use cordial_shell::profile;
 
@@ -48,12 +38,14 @@ use browser_join::banner_line;
 pub use browser_join::{PendingJoin, Shell};
 
 mod actions;
-mod start_game;
 mod freeze;
 mod profile_busy;
-use actions::{primary_menu_button, offer_newest_build, settings_action, profile_action, fullscreen_action, launch_actions, join_action, report_action, about_action, bind_accels};
-use start_game::{LaunchLifecycle, open_on_start};
-use profile_busy::{busy_body, Escalation, escalation_for, stuck_diagnosis};
+mod start_game;
+use actions::{
+    about_action, bind_accels, fullscreen_action, join_action, launch_actions, open_on_start, primary_menu_button,
+    profile_action, report_action, settings_action,
+};
+use start_game::LaunchLifecycle;
 
 pub fn build(
     app: &adw::Application,
@@ -251,6 +243,33 @@ pub fn build(
     open_on_start(&window, &update_button, &page);
 
     browser_shell
+}
+
+/// Ask once whether to fetch the newest build; the caller says when.
+fn offer_newest_build(window: &adw::Window, update_button: &gtk::Button) {
+    let window = window.clone();
+    let update_button = update_button.clone();
+    glib::idle_add_local_once(move || {
+        let dialog = adw::AlertDialog::builder()
+            .heading("Cordial now keeps its own copy of Roblox")
+            .body(
+                "Cordial copied the Roblox build Sober had. From now on it changes when you \
+                     update it here, not when Sober does. Roblox refuses builds that are too \
+                     old, so check now whether there is a newer one.",
+            )
+            .build();
+        dialog.add_response("later", "Not Now");
+        dialog.add_response("check", "Check for Updates");
+        dialog.set_response_appearance("check", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("check"));
+        dialog.set_close_response("later");
+        dialog.connect_response(None, move |_, response| {
+            if response == "check" {
+                update_button.emit_clicked();
+            }
+        });
+        dialog.present(Some(&window));
+    });
 }
 
 /// Put the page under the header bar when its layout asks for that, and keep it
@@ -475,6 +494,7 @@ fn alert_line(heading: &str, body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::profile_busy::{busy_body, escalation_for, stuck_diagnosis, Escalation};
     use super::*;
     use std::time::Duration;
 

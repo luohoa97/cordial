@@ -8,7 +8,7 @@
 //! focus and what was typed.
 //!
 //! Both buttons only activate `win.launch` and `win.join`; what those mean, and
-//! refusing them, stays in `window.rs`.
+//! refusing them, stays in `window/`.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -1963,7 +1963,7 @@ fn describe_join(text: &str, pasted: &Pasted) -> (String, &'static str) {
 
 /// The third line: which Roblox Play starts, and when Cordial got it.
 fn roblox_line(config: &ShellConfig) -> String {
-    // Decided in the order `window.rs` decides what to launch.
+    // Decided in the order `window/start_game.rs` decides what to launch.
     let vr = config.game_runtime.as_deref() == Some(crate::runtime_versions::ANDROID_VR_ID);
     if !vr {
         if crate::launch::effective_runtime(config.game_runtime.as_deref()) == Some("rosemary") {

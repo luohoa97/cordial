@@ -1,17 +1,16 @@
 //! The window's menu, its actions and their shortcuts.
 
+use super::browser_join::PendingJoin;
+use super::start_game::{activate_roblox, LaunchLifecycle};
+use super::{browser_sign_in, Mode, DEFAULT_HEIGHT};
+use crate::settings;
+use crate::shell_config::{ServerChoice, ShellConfig};
 use libadwaita as adw;
-use libadwaita::{glib, gtk};
 use libadwaita::prelude::*;
+use libadwaita::{glib, gtk};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use crate::settings;
-use crate::shell_config::{ServerChoice, ShellConfig};
-use cordial_shell::profile;
-use super::browser_join::PendingJoin;
-use super::{DEFAULT_HEIGHT, Mode, build};
-use super::start_game::{LaunchLifecycle, activate_roblox};
 
 pub(super) fn primary_menu_button() -> gtk::MenuButton {
     // The primary menu holds Settings (GNOME HIG), not a gear button.
@@ -31,33 +30,6 @@ pub(super) fn primary_menu_button() -> gtk::MenuButton {
         .menu_model(&primary_menu)
         .primary(true)
         .build()
-}
-
-/// Ask once whether to fetch the newest build; the caller says when.
-pub(super) fn offer_newest_build(window: &adw::Window, update_button: &gtk::Button) {
-    let window = window.clone();
-    let update_button = update_button.clone();
-    glib::idle_add_local_once(move || {
-        let dialog = adw::AlertDialog::builder()
-            .heading("Cordial now keeps its own copy of Roblox")
-            .body(
-                "Cordial copied the Roblox build Sober had. From now on it changes when you \
-                     update it here, not when Sober does. Roblox refuses builds that are too \
-                     old, so check now whether there is a newer one.",
-            )
-            .build();
-        dialog.add_response("later", "Not Now");
-        dialog.add_response("check", "Check for Updates");
-        dialog.set_response_appearance("check", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("check"));
-        dialog.set_close_response("later");
-        dialog.connect_response(None, move |_, response| {
-            if response == "check" {
-                update_button.emit_clicked();
-            }
-        });
-        dialog.present(Some(&window));
-    });
 }
 
 pub(super) fn settings_action(
@@ -310,6 +282,64 @@ pub(super) fn bind_accels(window: &adw::Window, fullscreen_accel: &str) {
     } else {
         app.set_accels_for_action("win.fullscreen", &[fullscreen_accel]);
     }
+}
+
+/// `CORDIAL_SHELL_PRESENT=settings,settings=version,update,report,about,browser-sign-in,launch,launch-vr,bar=<text>,join=<text>,maximise,fullscreen`
+/// opens those windows at startup and sets those states: a test seam for
+/// photographing windows without synthesising input, through the same actions a
+/// click uses. `settings=<page>` takes an `AdwPreferencesPage` name; an unknown
+/// one is left to libadwaita's warning, not replaced by the first page.
+pub(super) fn open_on_start(window: &adw::Window, update_button: &gtk::Button, page: &crate::landing::Page) {
+    let Some(want) = std::env::var("CORDIAL_SHELL_PRESENT").ok().filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let window = window.clone();
+    let update_button = update_button.clone();
+    let landing = page.clone();
+    // After a beat, so the main window is mapped and photographable underneath
+    // whatever this opens on top of it.
+    glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+        for one in want.split(',').map(str::trim) {
+            // `settings` and `settings=version` are the same action with and
+            // without a page, so they are split rather than matched separately.
+            let (what, page) = one.split_once('=').unwrap_or((one, ""));
+            match what {
+                "settings" => {
+                    let _ = window.activate_action("win.settings", Some(&page.to_variant()));
+                }
+                "update" => update_button.emit_clicked(),
+                "report" => {
+                    let _ = window.activate_action("win.report", None);
+                }
+                "about" => {
+                    let _ = window.activate_action("win.about", None);
+                }
+                "browser-sign-in" => {
+                    let _ = window.activate_action(browser_sign_in::ACTION, None);
+                }
+                "launch" => {
+                    let _ = window.activate_action("win.launch", None);
+                }
+                "launch-vr" => {
+                    let _ = window.activate_action("win.launch-vr", None);
+                }
+                // The bar, open, with this in it.
+                "bar" => landing.expand(page),
+                // What the bar does with a paste, for the same reason.
+                "join" => {
+                    let _ = window.activate_action("win.join", Some(&page.to_variant()));
+                }
+                // Window states an agent may not synthesise a click for.
+                "maximise" => window.maximize(),
+                "fullscreen" => {
+                    let _ = window.activate_action("win.fullscreen", None);
+                }
+                // Read by Settings → VR itself, once that page exists.
+                "vr-pull" => {}
+                other => tracing::warn!(target: "window", "CORDIAL_SHELL_PRESENT does not know {other:?}"),
+            }
+        }
+    });
 }
 
 /// The About issue row's address, intercepted to open the report screen. A

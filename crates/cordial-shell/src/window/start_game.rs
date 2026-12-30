@@ -1,36 +1,37 @@
 //! A game from Play to its exit: starting the client, the card shown meanwhile,
 //! what an exit means and Cordial (rosemary)'s own start.
 
+use super::browser_join::PendingJoin;
+use super::freeze::{after_freeze, freeze_watch_for, watch_for_freeze, FreezeState};
+use super::profile_busy::profile_busy;
+use super::{alert, Mode};
+use crate::install::{self, NotFound};
+use crate::shell_config::ShellConfig;
+use crate::{crash, instructions, launch, multi_instance_warning, root_warning, settings};
+use cordial_shell::{freeze_recovery, profile};
 use libadwaita as adw;
-use libadwaita::{glib, gtk};
 use libadwaita::prelude::*;
+use libadwaita::{glib, gtk};
 use std::cell::{Cell, RefCell};
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use crate::{crash, instructions, launch, multi_instance_warning, root_warning, settings};
-use crate::install::{self, NotFound};
-use crate::shell_config::ShellConfig;
-use cordial_shell::{freeze_recovery, profile};
-use super::browser_join::PendingJoin;
-use super::{Mode, alert, browser_sign_in, build};
-use super::freeze::{FreezeState, after_freeze, freeze_watch_for, watch_for_freeze};
-use super::profile_busy::profile_busy;
 
 #[derive(Clone, Default)]
 pub(super) struct LaunchLifecycle {
-    active_clients: Rc<Cell<usize>>,
+    pub(super) active_clients: Rc<Cell<usize>>,
     /// The user closed the window while a game ran, which hides it.
-    closed: Rc<Cell<bool>>,
+    pub(super) closed: Rc<Cell<bool>>,
     /// The profile whose client "Close It and Launch" is stopping, and the toast
     /// that says so for as long as it takes.
-    closing: Rc<RefCell<Option<(String, adw::Toast)>>>,
+    pub(super) closing: Rc<RefCell<Option<(String, adw::Toast)>>>,
     /// The shell's own waiting link. A launch is not always handed this one:
     /// Home starts with an empty `PendingJoin`, so an exiting client that asked
     /// its own took the launcher away from a link still being looked up.
-    links: Option<PendingJoin>,
+    pub(super) links: Option<PendingJoin>,
     /// The live settings and their file, for the crash page's switch.
-    settings: Option<(Rc<RefCell<ShellConfig>>, Rc<PathBuf>)>,
+    pub(super) settings: Option<(Rc<RefCell<ShellConfig>>, Rc<PathBuf>)>,
 }
 
 impl LaunchLifecycle {
@@ -48,7 +49,7 @@ impl LaunchLifecycle {
 
     /// Whether the window is closed as far as the user is concerned. A browser
     /// start is hidden too and is not this.
-    fn dismissed(&self, window: &gtk::Window) -> bool {
+    pub(super) fn dismissed(&self, window: &gtk::Window) -> bool {
         window.application().is_none() || (self.closed.get() && !window.is_visible())
     }
 
@@ -66,7 +67,7 @@ impl LaunchLifecycle {
         self.links.as_ref().is_some_and(|links| links.peek().is_some())
     }
 
-    fn done_closing(&self) {
+    pub(super) fn done_closing(&self) {
         let closing = self.closing.take();
         if let Some((_, toast)) = closing {
             toast.dismiss();
@@ -75,13 +76,13 @@ impl LaunchLifecycle {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExitPresentation {
+pub(super) enum ExitPresentation {
     Keep,
     Close,
     Crash,
 }
 
-const fn exit_presentation(
+pub(super) const fn exit_presentation(
     crashed: bool,
     remaining_clients: usize,
     picker_visible: bool,
@@ -108,19 +109,11 @@ const ROSEMARY_STARTING_LINGER: std::time::Duration = std::time::Duration::from_
 /// How long the "Roblox got stuck starting" line stays up on a restart.
 const RECOVERY_NOTICE: std::time::Duration = std::time::Duration::from_secs(6);
 
-/// How often a new client's log is read for the startup freeze (#92). Once a
-/// second is far more often than a five-second verdict needs, and the reading
-/// stops at the first decision, which a healthy start reaches in a few seconds.
-pub(super) const FREEZE_POLL: Duration = Duration::from_secs(1);
-
-/// How long a stopped client has to exit on `SIGTERM` before it is killed.
-pub(super) const FREEZE_KILL_AFTER: Duration = Duration::from_secs(5);
-
 /// The dialog shown while the client starts. The progress bar is indeterminate
 /// because the shell holds a pid, not a progress channel. The icon is Cordial's
 /// own: Roblox's are their assets (AGENTS.md).
 #[cfg(test)]
-fn starting_dialog(parent: &gtk::Window, profile: &str, joining: bool) -> Option<gtk::Window> {
+pub(super) fn starting_dialog(parent: &gtk::Window, profile: &str, joining: bool) -> Option<gtk::Window> {
     starting_dialog_with(parent, profile, joining, None)
 }
 
@@ -229,64 +222,6 @@ impl StartingDialog {
             glib::timeout_add_local_once(linger, move || dialog.close());
         }
     }
-}
-
-/// `CORDIAL_SHELL_PRESENT=settings,settings=version,update,report,about,browser-sign-in,launch,launch-vr,bar=<text>,join=<text>,maximise,fullscreen`
-/// opens those windows at startup and sets those states: a test seam for
-/// photographing windows without synthesising input, through the same actions a
-/// click uses. `settings=<page>` takes an `AdwPreferencesPage` name; an unknown
-/// one is left to libadwaita's warning, not replaced by the first page.
-pub(super) fn open_on_start(window: &adw::Window, update_button: &gtk::Button, page: &crate::landing::Page) {
-    let Some(want) = std::env::var("CORDIAL_SHELL_PRESENT").ok().filter(|s| !s.is_empty()) else {
-        return;
-    };
-    let window = window.clone();
-    let update_button = update_button.clone();
-    let landing = page.clone();
-    // After a beat, so the main window is mapped and photographable underneath
-    // whatever this opens on top of it.
-    glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
-        for one in want.split(',').map(str::trim) {
-            // `settings` and `settings=version` are the same action with and
-            // without a page, so they are split rather than matched separately.
-            let (what, page) = one.split_once('=').unwrap_or((one, ""));
-            match what {
-                "settings" => {
-                    let _ = window.activate_action("win.settings", Some(&page.to_variant()));
-                }
-                "update" => update_button.emit_clicked(),
-                "report" => {
-                    let _ = window.activate_action("win.report", None);
-                }
-                "about" => {
-                    let _ = window.activate_action("win.about", None);
-                }
-                "browser-sign-in" => {
-                    let _ = window.activate_action(browser_sign_in::ACTION, None);
-                }
-                "launch" => {
-                    let _ = window.activate_action("win.launch", None);
-                }
-                "launch-vr" => {
-                    let _ = window.activate_action("win.launch-vr", None);
-                }
-                // The bar, open, with this in it.
-                "bar" => landing.expand(page),
-                // What the bar does with a paste, for the same reason.
-                "join" => {
-                    let _ = window.activate_action("win.join", Some(&page.to_variant()));
-                }
-                // Window states an agent may not synthesise a click for.
-                "maximise" => window.maximize(),
-                "fullscreen" => {
-                    let _ = window.activate_action("win.fullscreen", None);
-                }
-                // Read by Settings → VR itself, once that page exists.
-                "vr-pull" => {}
-                other => tracing::warn!(target: "window", "CORDIAL_SHELL_PRESENT does not know {other:?}"),
-            }
-        }
-    });
 }
 
 /// What pressing Play does. Also what the instructions window's "check again"
@@ -418,7 +353,12 @@ fn launch_now_tracked(
 }
 
 #[cfg(test)]
-fn launch_now(window: &gtk::Window, toasts: &adw::ToastOverlay, config: &Rc<RefCell<ShellConfig>>, join: &PendingJoin) {
+pub(super) fn launch_now(
+    window: &gtk::Window,
+    toasts: &adw::ToastOverlay,
+    config: &Rc<RefCell<ShellConfig>>,
+    join: &PendingJoin,
+) {
     launch_now_tracked(window, toasts, config, join, &LaunchLifecycle::default(), Mode::Phone);
 }
 
@@ -525,8 +465,8 @@ fn start(
 /// spawn.
 #[derive(Clone)]
 pub(super) struct Attempt {
-    restarts: u32,
-    carried: Option<(Option<String>, Option<cordial_shell::secrets::Store>)>,
+    pub(super) restarts: u32,
+    pub(super) carried: Option<(Option<String>, Option<cordial_shell::secrets::Store>)>,
 }
 
 impl Attempt {

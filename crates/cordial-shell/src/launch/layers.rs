@@ -1,9 +1,16 @@
 //! The optional tools a launch puts around the engine (MangoHud, vkBasalt), where
 //! the host keeps them and how to install them.
 
+use crate::shell_config;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use crate::shell_config;
+
+/// The branch of `org.freedesktop.Platform.VulkanLayer.*` that the runtime
+/// (org.gnome.Platform 50) loads. The hints name it because picking the
+/// end-of-life `stable` installs an extension that is never loaded. A test ties
+/// it to the manifest's runtime-version.
+pub(super) const VULKAN_LAYER_BRANCH: &str = "25.08";
 
 /// The layers every runtime gets the same way (ADR-071), through the
 /// environment of the process started. Written out rather than in
@@ -74,7 +81,7 @@ pub(super) fn apply_layers(command: &mut Command, config: &shell_config::ShellCo
 
 /// Which Vulkan layer a host install hint is for.
 #[derive(Clone, Copy)]
-enum Layer {
+pub(super) enum Layer {
     MangoHud,
     VkBasalt,
     /// Not a layer, but a host package an install hint names the same way.
@@ -85,7 +92,7 @@ enum Layer {
 /// `ID`, `ID_LIKE` and `VARIANT_ID`. Only read for a host (non-Flatpak) build,
 /// where the layer has to come from the host's own packages.
 #[derive(Debug, Default, Clone, PartialEq)]
-struct Distro {
+pub(super) struct Distro {
     id: String,
     like: Vec<String>,
     variant: String,
@@ -99,7 +106,7 @@ impl Distro {
             .unwrap_or_default()
     }
 
-    fn parse(text: &str) -> Distro {
+    pub(super) fn parse(text: &str) -> Distro {
         let mut d = Distro::default();
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
@@ -131,7 +138,7 @@ impl Distro {
 /// One line naming the command for this distribution, falling back to a plain
 /// sentence where the package name is not known for certain. Only package
 /// names confirmed in each distribution's main repositories are named.
-fn host_install_hint(d: &Distro, layer: Layer) -> String {
+pub(super) fn host_install_hint(d: &Distro, layer: Layer) -> String {
     let (fedora, arch, debian, suse, nix) = match layer {
         Layer::MangoHud => ("mangohud", "mangohud", "mangohud", "mangohud", "mangohud"),
         Layer::VkBasalt => ("vkBasalt", "vkbasalt", "vkbasalt", "vkbasalt", "vkbasalt"),
@@ -180,7 +187,7 @@ pub fn adb_install_hint() -> String {
     adb_install_hint_for(&Distro::here())
 }
 
-fn adb_install_hint_for(d: &Distro) -> String {
+pub(super) fn adb_install_hint_for(d: &Distro) -> String {
     if d.is("fedora") && d.is_atomic_fedora() {
         "Install it with: rpm-ostree install android-tools (then reboot)".into()
     } else if d.is("fedora") {
@@ -205,7 +212,7 @@ pub fn mangohud_install_hint() -> String {
     mangohud_install_hint_for(cordial_plugins::sandbox::in_flatpak())
 }
 
-fn mangohud_install_hint_for(flatpak: bool) -> String {
+pub(super) fn mangohud_install_hint_for(flatpak: bool) -> String {
     if flatpak {
         return format!(
             "Install the Flatpak extension: flatpak install flathub \
@@ -229,7 +236,7 @@ pub fn mangohud_layer() -> Option<PathBuf> {
 
 /// The scan, split from the search path to be tested against a made directory
 /// rather than whatever this machine has installed.
-fn find_mangohud_layer_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+pub(super) fn find_mangohud_layer_in(dirs: &[PathBuf]) -> Option<PathBuf> {
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
@@ -251,7 +258,7 @@ pub fn vkbasalt_install_hint() -> String {
     vkbasalt_install_hint_for(cordial_plugins::sandbox::in_flatpak())
 }
 
-fn vkbasalt_install_hint_for(flatpak: bool) -> String {
+pub(super) fn vkbasalt_install_hint_for(flatpak: bool) -> String {
     if flatpak {
         return format!(
             "Install the Flatpak extension: flatpak install flathub \
@@ -299,7 +306,7 @@ fn vulkan_implicit_layer_dirs() -> Vec<PathBuf> {
 /// The scan, split out for the same testing reason as
 /// [`find_mangohud_layer_in`]: built against a directory made for the test
 /// rather than whatever happens to be installed on the machine running it.
-fn find_vkbasalt_layer_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+pub(super) fn find_vkbasalt_layer_in(dirs: &[PathBuf]) -> Option<PathBuf> {
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
@@ -318,7 +325,7 @@ fn find_vkbasalt_layer_in(dirs: &[PathBuf]) -> Option<PathBuf> {
 /// vkBasalt's toggle key. Upstream's `Home` is a Roblox chat key and vkBasalt
 /// reads the keyboard globally, so typing would toggle the effect. The toggle
 /// only works where `$DISPLAY` is set (ADR-041, `docs/shaders.md`).
-const VKBASALT_TOGGLE_KEY: &str = "Scroll_Lock";
+pub(super) const VKBASALT_TOGGLE_KEY: &str = "Scroll_Lock";
 
 /// The vkBasalt config written the first time a profile turns the switch on:
 /// CAS then SMAA at upstream's own defaults (`config/vkBasalt.json.in`, zlib
@@ -364,7 +371,7 @@ pub fn vkbasalt_config_path(profile_name: &str) -> Result<PathBuf, String> {
 /// Write the generated config, never overwriting a file the user may have
 /// edited. `create_new` rather than an `exists()` check, which another launch
 /// could race.
-fn ensure_vkbasalt_config(path: &Path) -> std::io::Result<()> {
+pub(super) fn ensure_vkbasalt_config(path: &Path) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

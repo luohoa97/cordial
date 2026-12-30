@@ -1,14 +1,30 @@
 //! Starting Cordial (rosemary), the runtime that plays Roblox's macOS client.
 
+use super::layers::apply_layers;
+use super::{
+    apply_detailed_log, apply_plugin_development, apply_session_settings, capture_output, in_own_group, next_game,
+    pump, remember_client, session_dir, Instance,
+};
+use crate::shell_config;
+use cordial_shell::profile::Claim;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use cordial_shell::profile::Claim;
-use crate::shell_config;
-use super::{Instance, ROSEMARY_RUNTIME_ID, apply_detailed_log, apply_plugin_development, apply_session_settings, capture_output, in_own_group, next_game, pump, remember_client, session_dir, spawn};
-use super::layers::apply_layers;
+
+/// The manifest `id` the session must see in the runtime's handshake.
+pub const ROSEMARY_RUNTIME_ID: &str = "io.github.luohoa97.cordial.rosemary";
+
+/// What Play and the picker treat the stored runtime as: a Cordial (rosemary)
+/// choice made where it cannot run (a config copied from an x86_64 machine)
+/// means Cordial (android), without rewriting the saved choice.
+pub fn effective_runtime(stored: Option<&str>) -> Option<&str> {
+    match stored {
+        Some("rosemary") if rosemary_unavailable_reason().is_some() => None,
+        other => other,
+    }
+}
 
 /// The runtime for Roblox's macOS client, a sibling of the shell like
-/// [`loader_path`] and for the same reason.
+/// [`super::loader_path`] and for the same reason.
 pub fn rosemary_runtime_path() -> Result<PathBuf, String> {
     const NAME: &str = "cordial-rosemary";
     if let Ok(exe) = std::env::current_exe()
@@ -89,7 +105,7 @@ pub fn rosemary_launchable() -> bool {
 /// Leave `file` open in the process `command` starts, so that a lock on it lasts
 /// as long as the game and not as long as the launcher. What
 /// [`Claim::hand_to`] does for the profile's.
-fn hand_over(command: &mut Command, file: &std::fs::File) {
+pub(super) fn hand_over(command: &mut Command, file: &std::fs::File) {
     use std::os::fd::AsRawFd;
     let fd = file.as_raw_fd();
     // SAFETY: `fcntl` is async-signal-safe, and `fd` is open in the child
@@ -105,7 +121,7 @@ fn hand_over(command: &mut Command, file: &std::fs::File) {
 }
 
 /// Start the macOS client at `app` through `cordial-rosemary` (ADR-066),
-/// holding `claim`'s profile. As [`spawn`], but with no Android arguments and
+/// holding `claim`'s profile. As [`super::spawn`], but with no Android arguments and
 /// no live settings, which the runtime declares unsupported.
 ///
 /// `ROSEMARY_MENU=none` unless the user set it, or Rosemary draws the Mac menu
