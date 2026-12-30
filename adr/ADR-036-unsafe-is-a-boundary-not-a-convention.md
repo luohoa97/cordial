@@ -93,8 +93,8 @@ But three real things do belong there and have no safe wrapper available:
 `audio_devices.rs` calls the one C ABI `native/pipewire_backend.h` exposes,
 so the settings window can enumerate audio sinks the same way the client
 enumerates them, without a second implementation of "list the sinks" to
-disagree with the first (see that module's own header). `profile.rs` takes
-ADR-012's advisory lock on a profile directory with `flock`/`fcntl` and signals
+disagree with the first (see that module's own header). `profile.rs` and
+`profile/holder.rs` take ADR-012's advisory lock on a profile directory with `flock`/`fcntl` and signals
 a launched client with `kill`, all on raw fds and a raw pid, because that is
 what an advisory process lock is made of. `host_window.rs` sets
 `GDK_BACKEND` before GTK reads it, which `glib` marks unsafe because

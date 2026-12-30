@@ -84,7 +84,7 @@ silent or named as unlisted. Neither is needed until a second runtime exists.
 
 - When built: `cordial-runtime` is renamed (`cordial-android`), a
   `cordial-runtime-api` crate takes the message types and manifest, a
-  `cordial-host-core` crate takes the portable files, and `live.rs` pushes
+  `cordial-host-core` crate takes the portable files, and `live_settings.rs` pushes
   settings over the session instead of `live/settings.sock`
   ([ADR-044](/adr/ADR-044-settings-reach-a-running-game)), which stays as a
   version-0 alias until the shell migrates. The spike's section 6 has the

@@ -33,7 +33,7 @@ is about.
   Vulkan loader inserts between the application and the driver, the same
   mechanism `VK_LAYER_MESA_device_select` and validation layers use, and the
   same mechanism Cordial already ships a settings switch for: MangoHUD
-  (`crates/cordial-shell/src/launch.rs`, `mangohud_layer`/`mangohud`). The
+  (`crates/cordial-shell/src/launch/layers.rs`, `mangohud_layer`/`mangohud`). The
   loader decides whether to insert it, based on a manifest under
   `/usr/share/vulkan/implicit_layer.d` and the `ENABLE_VKBASALT` environment
   variable it declares — Cordial's part is exactly the same as `MANGOHUD=1`:
@@ -182,7 +182,7 @@ upstream ships the file as `MangoHud.json`, `MangoHud.x86_64.json` or
 **Why the overlay string is fixed.** `MANGOHUD_CONFIG` is set by Cordial rather
 than left to MangoHud's default, so what the switch turns on is a known overlay
 and not whatever config file happens to be lying around. It is set unconditionally
-in `crates/cordial-shell/src/launch.rs`, so a `MANGOHUD_CONFIG` exported in the
+in `crates/cordial-shell/src/launch/layers.rs`, so a `MANGOHUD_CONFIG` exported in the
 user's own environment is replaced, not merged.
 
 **INFERRED, not run:** MangoHud's documentation says a config file

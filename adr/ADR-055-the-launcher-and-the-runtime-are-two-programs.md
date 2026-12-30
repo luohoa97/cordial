@@ -346,7 +346,7 @@ the launcher stops hearing it.
   moves with it or into a small crate of its own. That is the last step, not the
   first.
 - The launcher gains a session object: a child, a socket, a plugin host, a
-  state snapshot. It already has most of it in `live.rs` and `launch.rs`.
+  state snapshot. It already has most of it in `live_settings.rs` and `launch.rs`.
 - A plugin's behaviour on a launcher crash changes (above), and a release note
   for the step that moves the host should say so.
 - Hot-swap latency is unchanged: the launcher polls the same files once a
