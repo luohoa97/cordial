@@ -27,6 +27,9 @@ and the .rpm and Arch ones compiled and ran the test suite again.
   respects the glibc floor. Touching `packaging/`, `third_party/`, `cmake/`,
   `Cargo.lock`, a `Cargo.toml`, a `build.rs` or a `CMakeLists.txt` gets all
   seven. Of the last 50 pull requests that started packaging, 15 would have.
+- **A pull request that only edits the AUR recipes builds the Arch package**
+  (2026-12-30), the one package made from them, and no Flatpak. The checksum
+  pull request after each release is one: #638 cost 131 runner minutes.
 - **A change to documentation alone builds nothing** (2026-12-22). `test` and
   Flatpak's runs for main skip a commit that touches only Markdown and `docs/`.
   The files there that a build or a test reads still count:
@@ -34,6 +37,10 @@ and the .rpm and Arch ones compiled and ran the test suite again.
   Tags always build, because GitHub does not apply `paths` to them. A tag put on
   a documentation-only commit has no main run to move Flatpak's stable channel,
   so tag the version bump.
+- **A pull request without code does not build or lint it** (2026-12-30). The
+  Rust jobs of `test.yml` are skipped when every changed file is in a folder that
+  no build and no Rust test reads: `.github/`, the Discord bridge, the package
+  recipes. The folders are listed by name in the `scope` job. main tests always.
 - **The test suite runs in `test.yml`.** The .rpm and Arch jobs repeat it only
   on main and tags. Their other checks run everywhere, which is why the .rpm
   uses a `%bcond` around the one line and not `rpmbuild --nocheck`.
