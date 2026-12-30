@@ -84,10 +84,14 @@ pub fn install_method() -> String {
 /// `PRETTY_NAME` out of `/etc/os-release`, which is the one field every
 /// distribution sets and the one a human recognises.
 fn distro() -> String {
+    distro_in(&["/etc/os-release", "/usr/lib/os-release"])
+}
+
+fn distro_in(paths: &[&str]) -> String {
     // `/etc/os-release` first and `/usr/lib/os-release` second, which is the
     // order the spec gives: the first is the local override and the second is
     // the vendor's, and an image-based system may have only the latter.
-    for path in ["/etc/os-release", "/usr/lib/os-release"] {
+    for path in paths {
         let Ok(text) = std::fs::read_to_string(path) else { continue };
         for line in text.lines() {
             if let Some(value) = line.strip_prefix("PRETTY_NAME=") {
@@ -315,9 +319,8 @@ mod tests {
     /// An unreadable `os-release` is `unknown`, not a panic and not a blank.
     #[test]
     fn a_missing_field_says_unknown_rather_than_nothing() {
-        // The first assertion compares two literals, so it checks neither `distro` nor
-        // `uname`.
-        assert_eq!("unknown", "unknown");
+        assert_eq!(distro_in(&["/nonexistent/os-release"]), "unknown");
+        assert_eq!(uname("--not-an-option"), "unknown");
         let m = install_method();
         assert!(!m.is_empty(), "install_method must always answer something");
     }
