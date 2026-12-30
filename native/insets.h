@@ -12,6 +12,8 @@
 
 #include <memory>
 
+#include "to_jni.h"
+
 namespace cordial {
 
 class Insets : public jnivm::Object {
@@ -23,9 +25,7 @@ public:
 
     static std::shared_ptr<Insets> Create(jnivm::ENV* env) {
         auto p = std::make_shared<Insets>();
-        // Spelled out: each .cpp has a private `to_jni`, and a third copy is
-        // worse than the call.
-        jnivm::JNITypes<std::shared_ptr<Insets>>::ToJNIType(env, p);
+        to_jni(env, p);
         return p;
     }
 

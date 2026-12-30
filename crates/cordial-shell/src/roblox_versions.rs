@@ -250,13 +250,13 @@ fn repopulate_soon(view: &Weak<View>) {
 
 /// The tick on the active row, and an invisible one of the same size on every
 /// other row so the titles line up in a column rather than jumping sideways.
-fn tick(active: bool) -> gtk::Image {
+pub(crate) fn tick(active: bool) -> gtk::Image {
     let image = gtk::Image::from_icon_name("object-select-symbolic");
     image.set_opacity(if active { 1.0 } else { 0.0 });
     image
 }
 
-fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
+pub(crate) fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
     let button = gtk::Button::from_icon_name(icon);
     button.set_valign(gtk::Align::Center);
     button.add_css_class("flat");

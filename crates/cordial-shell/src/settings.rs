@@ -28,6 +28,7 @@ mod version;
 
 use fastflags::build_fastflags_page;
 use general::build_general_page;
+pub(crate) use general::send_logs_row;
 use graphics::build_graphics_page;
 use plugins::{add_developer_group, add_get_plugins_groups, build_plugins_page, PluginsPage};
 pub(crate) use roblox::build_build_row;

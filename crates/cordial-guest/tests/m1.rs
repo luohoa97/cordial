@@ -440,16 +440,25 @@ fn m1_llsc_ignore_global_monitor() {
 
 /// The control for the three above: the same loop with a plain load and
 /// store would lose increments. Not run as guest code -- the point is only
-/// that 64 x N is not a total any racy counter reaches by luck.
+/// that 64 x N is not a total any racy counter reaches by luck. Every thread
+/// reads before any writes: on a busy machine each could otherwise finish
+/// before the next started, and lose nothing.
 #[test]
 #[cfg_attr(cordial_guest_no_image, ignore = "no arm64 test image here; cordial-guest's build warning says why")]
 fn m1_llsc_control_racy_counter_loses_updates() {
     let mut counter = 0i64;
     let p = &mut counter as *mut i64 as usize;
+    let all_read = std::sync::Arc::new(std::sync::Barrier::new(64));
     let hs: Vec<_> = (0..64)
         .map(|_| {
+            let all_read = all_read.clone();
             std::thread::spawn(move || {
-                for _ in 0..100_000 {
+                // SAFETY: as below.
+                let seen = unsafe { (p as *const i64).read_volatile() };
+                all_read.wait();
+                // SAFETY: as below.
+                unsafe { (p as *mut i64).write_volatile(seen + 1) };
+                for _ in 1..100_000 {
                     // SAFETY: deliberately racy volatile read-modify-write.
                     unsafe {
                         let q = p as *mut i64;

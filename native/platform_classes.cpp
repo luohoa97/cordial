@@ -14,6 +14,8 @@
 
 #include <jnivm.h>
 
+#include "to_jni.h"
+
 #include <memory>
 #include <mutex>
 #include <string>
@@ -24,13 +26,6 @@ using jnivm::Class;
 using jnivm::ENV;
 using jnivm::Object;
 using jnivm::String;
-
-// A copy, as elsewhere in this directory; see `to_jni` in `init_params.cpp` for
-// what a raw cast would skip.
-template <class T>
-static auto to_jni(jnivm::ENV* env, const std::shared_ptr<T>& p) {
-    return jnivm::JNITypes<std::shared_ptr<T>>::ToJNIType(env, p);
-}
 
 namespace {
 std::shared_ptr<String> S(const char* v) {

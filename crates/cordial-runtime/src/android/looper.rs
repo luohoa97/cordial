@@ -1044,11 +1044,60 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     INPUT_PUMP_WAITING.store(false, Ordering::Release);
     INPUT_PUMP_WAKE_FD.store(-1, Ordering::Release);
     crate::cookies::flush("teardown");
-    // Closing the window in a game ends the run without the engine leaving it.
+    // The game log is not polled again, so a game left at close ends here.
     crate::play_session::finish();
     if let Some(handle) = game_activity_handle {
         teardown(handle);
     }
+}
+
+/// `nativeAppBridgeV2LeaveGame`, once [`arm_leave_on_close`] has found it.
+static LEAVE_ON_CLOSE: OnceLock<usize> = OnceLock::new();
+
+/// Have [`teardown`] leave a game before it closes. Called once the app bridge
+/// is up, and not in VR, which has no teardown. `CORDIAL_NO_LEAVE_ON_CLOSE=1`
+/// is the control.
+pub fn arm_leave_on_close(symbol: impl Fn(&str) -> Option<*mut c_void>) {
+    if std::env::var_os("CORDIAL_NO_LEAVE_ON_CLOSE").is_some() {
+        return;
+    }
+    match symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2LeaveGame") {
+        Some(native) => {
+            let _ = LEAVE_ON_CLOSE.set(native as usize);
+        }
+        None => tracing::warn!(
+            target: "looper",
+            "nativeAppBridgeV2LeaveGame is not exported; settings changed in a game are lost on close"
+        ),
+    }
+}
+
+/// Roblox saves its in-game settings when a game is left and not at shutdown,
+/// so leave first. The file is written by the time the call returns, so nothing
+/// is waited for. The app is not restarted, as the process is closing.
+fn leave_before_closing() {
+    let Some(&native) = LEAVE_ON_CLOSE.get() else { return };
+    let started = std::time::Instant::now();
+    let left = leave_if_in_game(cordial_linker_sys::game_activity::in_experience(), || {
+        // SAFETY: a `()V` static native of `NativeGLInterface`, resolved under
+        // its own name against the loaded engine, which is never unloaded.
+        unsafe { cordial_linker_sys::game_activity::appbridge_leave_game(native as *mut c_void) }
+    });
+    match left {
+        Ok(false) => {}
+        Ok(true) => {
+            tracing::info!(target: "looper", "left the game before closing, in {} ms", started.elapsed().as_millis())
+        }
+        Err(e) => tracing::warn!(target: "looper", "leaving the game before closing failed: {e}"),
+    }
+}
+
+/// Call `leave` only in a game, and say whether it was.
+fn leave_if_in_game(in_game: bool, leave: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
+    if in_game {
+        leave()?;
+    }
+    Ok(in_game)
 }
 
 static INPUT_PUMP_WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
@@ -1110,11 +1159,11 @@ const PUMP_ACTIVE_WINDOW: std::time::Duration = std::time::Duration::from_millis
 const TEARDOWN_LIFECYCLE_SEQUENCE: [&str; 4] =
     ["onPauseNative", "onSurfaceDestroyedNative", "onStopNative", "terminateNativeCode"];
 
-/// Android's shutdown order: focus lost, pause, surface destroyed, stop,
-/// `terminateNativeCode`, back to back as `cordial_game_activity_start` does
-/// bring-up. `terminateNativeCode` is not exported: AGDK registers it
-/// dynamically, so it is looked up by name like the others
-/// (`game_activity.cpp`).
+/// Leave a game, then Android's shutdown order: focus lost, pause, surface
+/// destroyed, stop, `terminateNativeCode`, back to back as
+/// `cordial_game_activity_start` does bring-up. `terminateNativeCode` is not
+/// exported: AGDK registers it dynamically, so it is looked up by name like the
+/// others (`game_activity.cpp`).
 fn teardown(handle: i64) {
     use cordial_linker_sys::game_activity;
 
@@ -1166,6 +1215,9 @@ fn teardown(handle: i64) {
             );
         }
     }
+
+    // Inside the watchdog, and before the engine is paused.
+    leave_before_closing();
 
     step("onWindowFocusChangedNative(false)", game_activity::window_focus(handle, false));
     for name in TEARDOWN_LIFECYCLE_SEQUENCE {
@@ -1853,6 +1905,13 @@ mod tests {
             TEARDOWN_LIFECYCLE_SEQUENCE,
             ["onPauseNative", "onSurfaceDestroyedNative", "onStopNative", "terminateNativeCode"]
         );
+    }
+
+    #[test]
+    fn closing_leaves_only_a_game() {
+        assert_eq!(leave_if_in_game(false, || panic!("nothing to leave")), Ok(false));
+        assert_eq!(leave_if_in_game(true, || Ok(())), Ok(true));
+        assert_eq!(leave_if_in_game(true, || Err("no".into())), Err("no".to_string()));
     }
 
     #[test]

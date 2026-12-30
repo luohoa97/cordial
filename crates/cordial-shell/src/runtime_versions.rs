@@ -16,6 +16,7 @@ use libadwaita::prelude::*;
 use cordial_update::provider::{Cancel, Progress};
 
 use crate::download_progress::{download_button, Meter, MeterRow};
+use crate::roblox_versions::{icon_button, tick};
 use crate::shell_config::ShellConfig;
 
 /// One kept build, as a row.
@@ -208,20 +209,6 @@ pub(crate) fn status_row() -> adw::ActionRow {
 fn add(state: &Rc<Section>, widget: &impl IsA<gtk::Widget>) {
     state.row.add_row(widget);
     state.rows.borrow_mut().push(widget.clone().upcast());
-}
-
-fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
-    let button = gtk::Button::from_icon_name(icon);
-    button.set_valign(gtk::Align::Center);
-    button.add_css_class("flat");
-    button.set_tooltip_text(Some(tooltip));
-    button
-}
-
-fn tick(active: bool) -> gtk::Image {
-    let image = gtk::Image::from_icon_name("object-select-symbolic");
-    image.set_opacity(if active { 1.0 } else { 0.0 });
-    image
 }
 
 fn show_status(state: &Section, title: &str, detail: &str) {

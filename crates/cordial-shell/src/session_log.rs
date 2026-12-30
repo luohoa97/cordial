@@ -155,8 +155,9 @@ pub fn session_files(dir: &std::path::Path) -> Vec<PathBuf> {
 fn prune(dir: &std::path::Path, keep: usize, age: Duration, bytes: u64) {
     let mut total = 0;
     for (n, log) in session_files(dir).into_iter().enumerate() {
-        let files = [log.with_extension("log.start"), log.with_extension("log.1"), log.clone()];
-        total += files.iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum::<u64>();
+        let beside = ["log.start", "log.1", "log.due"].map(|name| log.with_extension(name));
+        let files = beside.into_iter().chain([log.clone()]);
+        total += files.clone().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum::<u64>();
         let modified = log.metadata().and_then(|m| m.modified()).ok();
         let old = modified.and_then(|t| t.elapsed().ok()).is_some_and(|e| e > age);
         if n >= keep && (old || total > bytes) {
@@ -205,13 +206,27 @@ fn file_line(line: &str, redactor: &crate::log_export::Redactor) -> String {
     format!("{when} {}\n", redactor.redact_line(what))
 }
 
+/// The session file, opened on first use.
+fn opened() -> std::sync::MutexGuard<'static, Option<SessionFile>> {
+    let st = state();
+    let mut guard = st.file.lock().unwrap_or_else(|e| e.into_inner());
+    st.opened.get_or_init(|| *guard = open_session_file().ok());
+    guard
+}
+
+/// Where this session is being written, or `None` if it is not.
+pub fn current_file() -> Option<PathBuf> {
+    if std::env::var_os("CORDIAL_NO_LOG_CAPTURE").is_some() {
+        return None;
+    }
+    opened().as_ref().map(|session| session.path.clone())
+}
+
 /// Append one line to the session file, stamped and redacted. Silent on
 /// failure: this runs on the thread that forwards stderr, so a complaint
 /// printed from here would come straight back through it.
 fn write_line(line: &str) {
-    let st = state();
-    let mut guard = st.file.lock().unwrap_or_else(|e| e.into_inner());
-    st.opened.get_or_init(|| *guard = open_session_file().ok());
+    let mut guard = opened();
     let Some(session) = guard.as_mut() else { return };
     let text = session.repeat.write(&file_line(line, redactor()), Instant::now());
     if session.append(&text, ROLL_BYTES).is_err() {

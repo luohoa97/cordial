@@ -9,8 +9,8 @@
 //! `bin/load/`. Do not write a second copy; the one this module had was never
 //! called, and `cordial-run` ran unlocked.
 
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use cordial_host_core::profile::{move_legacy, restrict_to_owner};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 /// Where profiles live. Delegated to `cordial_host_core::profile`, where the lock
@@ -93,61 +93,19 @@ pub fn dir(name: &str) -> Result<PathBuf, String> {
     cordial_host_core::profile::dir(name)
 }
 
-/// Make a profile directory readable only by its owner: it holds a live session,
-/// and the umask's `0755` would let other accounts take it. Best-effort.
-fn restrict_to_owner(path: &Path) {
-    if let Ok(meta) = std::fs::metadata(path) {
-        let mut perms = meta.permissions();
-        if perms.mode() & 0o077 != 0 {
-            perms.set_mode(0o700);
-            let _ = std::fs::set_permissions(path, perms);
-        }
-    }
-}
-
 /// Move a pre-ADR-012 layout (`cordial/instances/default/run`) into place, once,
 /// only if the old path exists and the new does not.
 ///
-/// **Deliberately not `cordial_host_core::profile`'s copy**, which defers while
-/// any `cordial-run` is up: called from `cordial-run` it would find itself.
+/// `cordial_host_core::profile::migrate_legacy_layout` defers while any
+/// `cordial-run` is up. Called from `cordial-run` it would find itself, so this
+/// one does not ask.
 pub fn migrate_legacy_layout() -> Option<PathBuf> {
     let legacy = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(std::env::temp_dir)
         .join("cordial/instances/default");
-    let target = root().join("default");
-    if !legacy.is_dir() || target.exists() {
-        return None;
-    }
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).ok()?;
-    }
-    match std::fs::rename(&legacy, &target) {
-        Ok(()) => {
-            // The legacy directory was created with the old umask, so tighten it
-            // on the way in rather than inheriting a world-readable cookie.
-            restrict_to_owner(&target);
-            tracing::info!(
-                target: "profile",
-                "moved {} to {} (ADR-012)",
-                legacy.display(),
-                target.display()
-            );
-            Some(target)
-        }
-        // A cross-device rename is the one plausible failure. Leaving the old
-        // directory in place and saying so beats a half-copied login.
-        Err(e) => {
-            tracing::warn!(
-                target: "profile",
-                "could not move {} to {} ({e}); the old location is untouched",
-                legacy.display(),
-                target.display()
-            );
-            None
-        }
-    }
+    move_legacy(&legacy, root().join("default"), || false)
 }
 
 /// Profiles that exist, for the launcher's switcher.
@@ -158,6 +116,7 @@ pub fn list() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
 
     /// `CORDIAL_PROFILE_ROOT` is process-wide and tests run in parallel.

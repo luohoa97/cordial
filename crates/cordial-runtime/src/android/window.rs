@@ -1073,6 +1073,10 @@ const KEY_PRESS: c_int = 2;
 const KEY_RELEASE: c_int = 3;
 const MOTION_NOTIFY: c_int = 6;
 const FOCUS_OUT: c_int = 10;
+/// `XFocusChangeEvent.mode` when another client grabs the keyboard and when it
+/// lets go, as a desktop does for a media key.
+const NOTIFY_GRAB: c_int = 1;
+const NOTIFY_UNGRAB: c_int = 2;
 const BUTTON_PRESS: c_int = 4;
 const BUTTON_RELEASE: c_int = 5;
 const EXPOSE: c_int = 12;
@@ -1200,6 +1204,16 @@ impl XEventBuf {
     fn configure(&self) -> &XConfigureEvent {
         // SAFETY: as `input`.
         unsafe { &*self.0.as_ptr().cast() }
+    }
+
+    /// Whether an `XFocusChangeEvent` only says that another client grabbed the
+    /// keyboard or let go of it. The focus itself has not moved: a change made
+    /// during a grab has another mode. Letting go sends a `FocusOut` too, to the
+    /// window under the pointer.
+    fn is_keyboard_grab(&self) -> bool {
+        // `mode` follows the window at 32.
+        let mode = c_int::from_ne_bytes(std::array::from_fn(|i| self.0[40 + i]));
+        matches!(mode, NOTIFY_GRAB | NOTIFY_UNGRAB)
     }
 
     /// `message_type` and the first data word of an `XClientMessageEvent`.
@@ -1648,11 +1662,17 @@ impl HostWindow {
                     self.dispatch_key(handle, &mut buf, event_type == KEY_PRESS);
                 }
                 FOCUS_OUT => {
-                    self.release_pointer_lock();
+                    // A media key must not drop the camera lock or a held button.
+                    let pointer_stays = buf.is_keyboard_grab();
+                    if !pointer_stays {
+                        self.release_pointer_lock();
+                    }
 
                     let stranded = {
                         let mut state = self.input.lock().unwrap_or_else(|e| e.into_inner());
-                        state.buttons = 0;
+                        if !pointer_stays {
+                            state.buttons = 0;
+                        }
                         std::mem::take(&mut state.held_keys)
                     };
 
@@ -1842,7 +1862,10 @@ extern "C" fn egl_create_window_surface(
 /// (`docs/analysis/log-window-graphics.md`). Done here rather than with
 /// `vblank_mode=0`, which would affect every GL user in the process; the engine
 /// still paces itself.
-extern "C" fn egl_swap_interval(dpy: *mut c_void, _interval: c_int) -> u32 {
+///
+/// On Wayland the wait is for a `wl_surface.frame` callback that the blocked
+/// render thread never dispatches, and the window stays blank for ever.
+pub(super) extern "C" fn egl_swap_interval(dpy: *mut c_void, _interval: c_int) -> u32 {
     type Fn_ = extern "C" fn(*mut c_void, c_int) -> u32;
     // SAFETY: EGL's signature for this name. libEGL is in the global scope by the
     // time the engine reaches this call.
@@ -2040,6 +2063,19 @@ mod tests {
         assert!(!pointer_lock_decision(false, BUTTON_PRIMARY, false, false));
         // The forced override, alone.
         assert!(pointer_lock_decision(false, 0, false, true));
+    }
+
+    #[test]
+    fn only_a_keyboard_grab_leaves_the_pointer_alone() {
+        // X.h: NotifyNormal 0, NotifyGrab 1, NotifyUngrab 2, NotifyWhileGrabbed 3.
+        for (mode, stays) in [(0, false), (1, true), (2, true), (3, false)] {
+            let mut e = XEventBuf::new();
+            e.put(0, FOCUS_OUT.to_ne_bytes());
+            e.put(32, (0x0012_3456 as c_ulong).to_ne_bytes());
+            e.put(40, (mode as c_int).to_ne_bytes());
+            e.put(44, (3 as c_int).to_ne_bytes()); // detail: NotifyNonlinear
+            assert_eq!(e.is_keyboard_grab(), stays, "mode {mode}");
+        }
     }
 
     #[test]

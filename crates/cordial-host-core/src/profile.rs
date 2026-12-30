@@ -932,7 +932,7 @@ fn remove_with(
     Ok(Removed { keyring_unreached })
 }
 
-/// A size for a sentence.
+/// A size for a sentence: powers of ten and one decimal place.
 pub fn human_bytes(bytes: u64) -> String {
     const UNITS: [(&str, u64); 3] = [("GB", 1_000_000_000), ("MB", 1_000_000), ("kB", 1_000)];
     for (unit, scale) in UNITS {
@@ -959,7 +959,8 @@ pub fn migrate_legacy_layout() -> Option<PathBuf> {
 
 /// [`migrate_legacy_layout`] with its paths and its question passed in, so a
 /// test neither moves a real profile nor depends on whether a game is open.
-fn move_legacy(legacy: &Path, target: PathBuf, client_running: fn() -> bool) -> Option<PathBuf> {
+/// `cordial-run` passes its own question: asked here, it would find itself.
+pub fn move_legacy(legacy: &Path, target: PathBuf, client_running: fn() -> bool) -> Option<PathBuf> {
     if !legacy.is_dir() || target.exists() {
         return None;
     }
@@ -1030,7 +1031,7 @@ fn is_client_binary(exe: &Path) -> bool {
 /// `create_dir_all` applies the umask, usually `0755`, which lets any other
 /// account read it (ADR-012). Best effort: a filesystem without Unix permissions
 /// is no reason not to launch.
-fn restrict_to_owner(path: &Path) {
+pub fn restrict_to_owner(path: &Path) {
     if let Ok(meta) = std::fs::metadata(path) {
         let mut perms = meta.permissions();
         if perms.mode() & 0o077 != 0 {
@@ -1967,5 +1968,12 @@ mod tests {
         assert_eq!(move_legacy(&legacy, target.clone(), || false), None);
         assert!(legacy.join("cookies").is_file(), "the old one is left where it was");
         assert!(!target.join("cookies").exists());
+    }
+    #[test]
+    fn sizes_read_as_a_sentence() {
+        assert_eq!(human_bytes(0), "0 bytes");
+        assert_eq!(human_bytes(847), "847 bytes");
+        assert_eq!(human_bytes(12_400), "12.4 kB");
+        assert_eq!(human_bytes(4_200_000), "4.2 MB");
     }
 }

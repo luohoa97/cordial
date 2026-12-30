@@ -1,5 +1,7 @@
 //! Small helpers around calling the engine's exported JNI natives.
 
+use cordial_linker_sys::game_activity::take_err;
+
 // Two entry points of native/local_storage.cpp and its neighbours, declared here
 // because only this binary calls them. They are in the `libcordial_jni_shim.a` that
 // `cordial-linker-sys` links.
@@ -18,11 +20,6 @@ unsafe extern "C" {
     ) -> std::os::raw::c_int;
 }
 
-fn take_c_err(err: Vec<u8>) -> String {
-    let end = err.iter().position(|&b| b == 0).unwrap_or(err.len());
-    String::from_utf8_lossy(&err[..end]).into_owned()
-}
-
 /// `ILocalStorageHandlerCore.setPlatformImpl(IPlatformLocalStorageHandler)`. See
 /// native/local_storage.cpp for what the object answers.
 pub(crate) fn local_storage_set_platform_impl(f: *mut std::ffi::c_void) -> Result<(), String> {
@@ -34,7 +31,7 @@ pub(crate) fn local_storage_set_platform_impl(f: *mut std::ffi::c_void) -> Resul
     if rc == 0 {
         Ok(())
     } else {
-        Err(take_c_err(err))
+        Err(take_err(err))
     }
 }
 
@@ -48,7 +45,7 @@ pub(crate) fn update_screen_orientation(f: *mut std::ffi::c_void, width: i32, he
     if rc == 0 {
         Ok(())
     } else {
-        Err(take_c_err(err))
+        Err(take_err(err))
     }
 }
 

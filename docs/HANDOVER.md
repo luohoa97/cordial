@@ -143,6 +143,29 @@ time before the keys existed; their "The key" sections are current.
 are pushed by hand with `packaging/aur/push.sh`. `packaging/aur/PUBLISHING.md`
 is the procedure.
 
+### Secrets and repository settings
+
+Anyone with write access can read every Actions secret, the Cloudflare deploy
+token and the Discord webhook included, by editing a workflow. Keep write access
+to people you trust.
+
+`publish-arch-packaging.yml` passes without updating anything: it skips its push
+while `PACKAGING_REPO_TOKEN` is not set, and on 2026-12-29 it was not. Until then
+`luohoa97/cordial-pkgbuild` keeps the release it last held.
+
+GitHub Actions are pinned to commit SHAs and nothing updates them: Dependabot is
+not configured.
+
+### The Rosemary fork
+
+Cordial downloads Rosemary from `luohoa97/rosemary`, branch `cordial`, a patch
+series on `microlift/rosemary`. `cordial-release.yml` there builds the AppImages.
+`cordial-upstream-sync.yml` rebases it weekly, opening a pull request when the
+rebase is clean and an issue naming the patch when it is not. Both repositories
+are in the original author's account, and the download is only as trustworthy as
+who can publish releases there
+([Sigstore review](analysis/rosemary-sigstore-review.md)).
+
 ## Per-profile network egress (ADR-016), and what is still missing
 
 A profile's `network.json` can now say `"mode": "vpn-required"`, which refuses
@@ -467,14 +490,6 @@ Re-run before believing that one.
 it before disassembling anything. Note that the startup log is gzipped, so a
 plain `grep -r` silently misses it — use `zgrep`, and do not read a zero hit as
 evidence of absence.
-
-## The two profile modules
-
-`cordial_shell::profile` and `cordial_runtime::profile` implement the same
-contract twice. That is not a design; `cordial-runtime` depends on
-`cordial-shell` for `host_window`, so the dependency cannot be inverted without
-a cycle. The shell's copy is the live one — `cordial-run` never calls its own.
-Unifying them is a genuinely good first contribution.
 
 ## A whole class of bug: hooks that register and never bind
 

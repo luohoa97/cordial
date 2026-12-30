@@ -1,0 +1,62 @@
+diff --git a/src/jnivm/internal/method.cpp b/src/jnivm/internal/method.cpp
+index 78f1122..01ff930 100644
+--- a/src/jnivm/internal/method.cpp
++++ b/src/jnivm/internal/method.cpp
+@@ -9,6 +9,9 @@ jmethodID jnivm::GetMethodID(JNIEnv *env, jclass cl, const char *str0, const cha
+     std::shared_ptr<Method> next;
+     std::string sname = str0 ? str0 : "";
+     std::string ssig = str1 ? str1 : "";
++    auto same = [&sname, &ssig](std::shared_ptr<Method> &namesp) {
++        return namesp->_static == isStatic && AllowNative == (bool)namesp->native && namesp->name == sname && namesp->signature == ssig;
++    };
+     auto cur = JNITypes<std::shared_ptr<Class>>::JNICast(ENV::FromJNIEnv(env), cl);
+     if(cur) {
+         // Rewrite init to Static external function
+@@ -26,11 +29,7 @@ jmethodID jnivm::GetMethodID(JNIEnv *env, jclass cl, const char *str0, const cha
+         else {
+             std::lock_guard<std::mutex> lock(cur->mtx);
+             std::string &classname = cur->name;
+-            auto ccl =
+-                    std::find_if(cur->methods.begin(), cur->methods.end(),
+-                                            [&sname, &ssig](std::shared_ptr<Method> &namesp) {
+-                                                return namesp->_static == isStatic && AllowNative == (bool)namesp->native && namesp->name == sname && namesp->signature == ssig;
+-                                            });
++            auto ccl = std::find_if(cur->methods.begin(), cur->methods.end(), same);
+             if (ccl != cur->methods.end()) {
+                 next = *ccl;
+             }
+@@ -60,15 +59,22 @@ jmethodID jnivm::GetMethodID(JNIEnv *env, jclass cl, const char *str0, const cha
+             return nullptr;
+         }
+         next = std::make_shared<Method>();
++        next->name = sname;
++        next->signature = ssig;
++        next->_static = isStatic;
+         if(cur) {
++            // Appended complete and under the lock. Another thread may have added
++            // the same method since the search above, and both must get that one.
++            std::lock_guard<std::mutex> lock(cur->mtx);
++            auto ccl = std::find_if(cur->methods.begin(), cur->methods.end(), same);
++            if (ccl != cur->methods.end()) {
++                return (jmethodID)ccl->get();
++            }
+             cur->methods.push_back(next);
+         } else {
+             // For Debugging purposes without valid parent class
+             JNITypes<std::shared_ptr<Method>>::ToJNIType(ENV::FromJNIEnv(env), next);
+         }
+-        next->name = std::move(sname);
+-        next->signature = std::move(ssig);
+-        next->_static = isStatic;
+ #ifdef JNI_DEBUG
+         Declare(env, next->signature.data());
+ #endif
+@@ -169,6 +175,8 @@ static Method* findNonVirtualOverload(Class*cl, Method*mid) {
+     if(!cl) {
+         return mid;
+     }
++    // Another thread's GetMethodID may be appending, which moves the vector.
++    std::lock_guard<std::mutex> lock(cl->mtx);
+     auto res = std::find_if(cl->methods.begin(), cl->methods.end(), [mid](auto&& m) {
+         return !m->_static && mid->name == m->name && mid->signature == m->signature && m->nativehandle;
+     });

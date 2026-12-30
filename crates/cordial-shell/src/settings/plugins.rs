@@ -197,7 +197,10 @@ fn confirm_remove(
     // Only when there is something to delete.
     let also_delete = (!footprint.is_empty()).then(|| {
         let label = if footprint.bytes > 0 {
-            format!("Also delete its settings and permissions ({})", plugin_data::human_bytes(footprint.bytes))
+            format!(
+                "Also delete its settings and permissions ({})",
+                cordial_shell::profile::human_bytes(footprint.bytes)
+            )
         } else {
             // Grants and the off switch are entries in shared documents, so no
             // size, rather than "0 bytes".

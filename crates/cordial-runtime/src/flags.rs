@@ -216,18 +216,6 @@ pub fn write_plugin_layer(id: &str, values: &BTreeMap<String, String>) -> Result
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Parse the text of a user flags document as [`read_layer`] would. The rule lives
-/// in `cordial_plugins::flag_document` so the settings window, which cannot depend
-/// on this crate (ADR-055), validates identically.
-pub fn parse_user_text(text: &str) -> Result<BTreeMap<String, String>, String> {
-    cordial_plugins::flag_document::parse(text)
-}
-
-/// Replace the user's own `flags.json` for `profile_dir`.
-pub fn write_user_layer(profile_dir: &Path, values: &BTreeMap<String, String>) -> Result<(), String> {
-    cordial_plugins::flag_document::write(&user_path_in(profile_dir), values)
-}
-
 fn config_dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -659,8 +647,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        let values = parse_user_text(r#"{"FFlagA": "True", "DFIntB": 12}"#).unwrap();
-        write_user_layer(&dir, &values).expect("write");
+        let values = cordial_plugins::flag_document::parse(r#"{"FFlagA": "True", "DFIntB": 12}"#).unwrap();
+        cordial_plugins::flag_document::write(&user_path_in(&dir), &values).expect("write");
 
         let layer = read_layer(&user_path_in(&dir), Source::User).expect("read back");
         assert_eq!(layer.values, values);

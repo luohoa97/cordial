@@ -29,6 +29,7 @@ mod landing;
 mod launch;
 mod launch_wrapper;
 mod live;
+mod log_report;
 mod migration;
 mod multi_instance_warning;
 mod played;
@@ -477,6 +478,7 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
     }
 
     usage::count(&config.borrow());
+    log_report::start(&config.borrow());
 
     // Applied before the window exists so the very first paint already
     // matches whatever the user last chose in Appearance, rather than

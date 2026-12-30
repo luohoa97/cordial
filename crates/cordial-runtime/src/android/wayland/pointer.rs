@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use super::lock_state::LOCK;
 use super::protocol::{PointerListener, WL_POINTER_SET_CURSOR, WL_SEAT_GET_POINTER};
 use super::{current, WaylandWindow};
+use crate::android::input::{pack_mouse_position, unpack_mouse_position};
 
 // ------------------------------------------------------------------ pointer
 //
@@ -64,14 +65,6 @@ pub(super) fn canvas_scale(host: &cordial_window::host_window::HostWindow, viewp
 /// `wp_fractional_scale_v1` asks for so the compositor need not resample.
 pub(super) fn to_pixels(logical: i32, scale: f32) -> i32 {
     ((logical as f64 * scale as f64).round() as i32).max(1)
-}
-
-pub(super) fn pack_pointer_position(x: f32, y: f32) -> u64 {
-    ((x.to_bits() as u64) << 32) | y.to_bits() as u64
-}
-
-fn unpack_pointer_position(position: u64) -> (f32, f32) {
-    (f32::from_bits((position >> 32) as u32), f32::from_bits(position as u32))
 }
 
 /// `wl_pointer.button` reports evdev `BTN_*` codes; see `window.rs`'s table for
@@ -147,11 +140,11 @@ impl WaylandWindow {
     }
 
     pub(super) fn set_pointer_position(&self, x: f32, y: f32) {
-        self.pointer_pos.store(pack_pointer_position(x, y), Ordering::Release);
+        self.pointer_pos.store(pack_mouse_position(x, y), Ordering::Release);
     }
 
     pub(super) fn pointer_position(&self) -> (f32, f32) {
-        unpack_pointer_position(self.pointer_pos.load(Ordering::Acquire))
+        unpack_mouse_position(self.pointer_pos.load(Ordering::Acquire))
     }
 
     pub(super) fn canvas_centre(&self) -> (f32, f32) {
@@ -741,8 +734,8 @@ mod tests {
 
     #[test]
     fn pointer_positions_and_side_buttons_keep_their_meaning() {
-        let position = pack_pointer_position(123.5, -45.25);
-        assert_eq!(unpack_pointer_position(position), (123.5, -45.25));
+        let position = pack_mouse_position(123.5, -45.25);
+        assert_eq!(unpack_mouse_position(position), (123.5, -45.25));
 
         assert_eq!(linux_button_to_android(0x110), Some(super::super::input::BUTTON_PRIMARY));
         assert_eq!(linux_button_to_android(0x111), Some(super::super::input::BUTTON_SECONDARY));

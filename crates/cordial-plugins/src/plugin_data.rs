@@ -141,17 +141,6 @@ fn dir_bytes(dir: &Path) -> u64 {
     total
 }
 
-/// A size for a sentence: powers of ten and one decimal place.
-pub fn human_bytes(bytes: u64) -> String {
-    const UNITS: [(&str, u64); 3] = [("GB", 1_000_000_000), ("MB", 1_000_000), ("kB", 1_000)];
-    for (unit, scale) in UNITS {
-        if bytes >= scale {
-            return format!("{:.1} {unit}", bytes as f64 / scale as f64);
-        }
-    }
-    format!("{bytes} bytes")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,13 +232,5 @@ mod tests {
         let dir = scratch("bad-id");
         assert!(footprint(&dir, "../etc").is_empty());
         assert!(forget(&dir, "../etc").is_err());
-    }
-
-    #[test]
-    fn sizes_read_as_a_sentence() {
-        assert_eq!(human_bytes(0), "0 bytes");
-        assert_eq!(human_bytes(847), "847 bytes");
-        assert_eq!(human_bytes(12_400), "12.4 kB");
-        assert_eq!(human_bytes(4_200_000), "4.2 MB");
     }
 }

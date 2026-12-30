@@ -8,11 +8,8 @@ findings.md
 framework-api-inventory.md
 base-evaluation.md
 browser-account-routing.md
-queue-*.md
 analysis/
 traces/
-outreach/
-posts/
 design/
 vr/dynarmic-design.md
 vr/play-button.md

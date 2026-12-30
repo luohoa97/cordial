@@ -157,6 +157,9 @@ env:
                                      process — the old behaviour, kept as the
                                      control for the close path. SIGTERM and
                                      --run are unaffected
+  CORDIAL_NO_LEAVE_ON_CLOSE=1        do not leave a game before shutting down.
+                                     The control: settings changed in the game
+                                     are then lost
   CORDIAL_SIGNIN_PROBE=1             ask the engine whether login is Lua-rendered
   CORDIAL_DEEPLINK_PROBE=1           with --join-url, print the linking
                                      protocol's own message and field names,
@@ -200,6 +203,9 @@ env:
                                      with few. Off by default: on two cores it
                                      traded fewer long freezes for more short
                                      hitches. Restart the client to undo it
+  CORDIAL_NO_ZOOM_PACING=1           do not slow frames for a moment after a
+                                     zoom. The control: with a high frame rate
+                                     the avatar can then stay see-through
   CORDIAL_FRAME_SPACING=<ms>         hold a frame that is ready early for up to
                                      this long (0 to 8, and never over a quarter
                                      of a frame), so frames leave evenly spaced.

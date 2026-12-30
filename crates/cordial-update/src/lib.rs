@@ -111,6 +111,28 @@ fn first_line(body: &str) -> String {
     }
 }
 
+/// The engine literal this crate's own scanner looks for, in bytes a test wrote.
+/// Nothing here comes from Roblox.
+#[cfg(test)]
+pub(crate) fn engine_bytes(version: &str) -> Vec<u8> {
+    let mut v = b"\0not an engine, just the shape of one\0".to_vec();
+    v.extend_from_slice(version.as_bytes());
+    v.push(0);
+    v
+}
+
+/// A zip at `path` holding `entries`.
+#[cfg(test)]
+pub(crate) fn zip_at(path: &std::path::Path, entries: &[(&str, &[u8])]) {
+    use std::io::Write;
+    let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (name, body) in entries {
+        w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(body).unwrap();
+    }
+    w.finish().unwrap();
+}
+
 /// An empty directory under the temp dir for one test. The same test gets the
 /// same one on every run, so that nothing piles up in a `/tmp` that is RAM, and
 /// another checkout gets its own, so that two testing at once cannot empty each

@@ -144,24 +144,7 @@ fn version_in(archives: &Archives) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scratch;
-    use std::io::Write;
-
-    fn zip_at(path: &Path, entries: &[(&str, &[u8])]) {
-        let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
-        for (name, body) in entries {
-            w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
-            w.write_all(body).unwrap();
-        }
-        w.finish().unwrap();
-    }
-
-    fn engine_bytes(version: &str) -> Vec<u8> {
-        let mut v = b"\0not an engine, just the shape of one\0".to_vec();
-        v.extend_from_slice(version.as_bytes());
-        v.push(0);
-        v
-    }
+    use crate::{engine_bytes, scratch, zip_at};
 
     /// A directory holding neither half is not a build, and saying so must not
     /// involve a network request or a panic.

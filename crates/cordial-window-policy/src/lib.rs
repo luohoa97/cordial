@@ -186,10 +186,6 @@ impl Throttle {
     }
 }
 
-/// How far apart a throttled game's presents are held, for a host that slows a
-/// game by pacing them.
-pub const THROTTLED_PRESENT_INTERVAL_MS: u64 = 100;
-
 /// Whether a locked camera takes the compositor's accelerated motion, from the
 /// words `CORDIAL_POINTER_ACCEL` carries: only `unlocked` asks for raw motion.
 pub fn camera_is_accelerated(word: Option<&str>) -> bool {

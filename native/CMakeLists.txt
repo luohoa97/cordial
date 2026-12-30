@@ -413,4 +413,12 @@ add_custom_command(TARGET cordial_jnivm_env_test POST_BUILD
   COMMENT "Running JNIEnv lifetime checks")
 add_dependencies(cordial_jni_shim cordial_jnivm_env_test)
 
+add_executable(cordial_jnivm_method_test EXCLUDE_FROM_ALL jnivm_method_test.cpp)
+target_compile_options(cordial_jnivm_method_test PRIVATE -UNDEBUG)
+target_link_libraries(cordial_jnivm_method_test PRIVATE jnivm)
+add_custom_command(TARGET cordial_jnivm_method_test POST_BUILD
+  COMMAND cordial_jnivm_method_test
+  COMMENT "Running libjnivm concurrent method lookup checks")
+add_dependencies(cordial_jni_shim cordial_jnivm_method_test)
+
 install(TARGETS cordial_jni_shim jnivm logger ARCHIVE DESTINATION lib)

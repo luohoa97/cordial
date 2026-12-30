@@ -10,6 +10,9 @@
 //! It stays deliberately thin. Settings, themes and plugin views belong to the
 //! UI plugin, not here.
 
+use crate::editor::{
+    cursor, editor_colour_sheet, gtk_justification, gtk_xalign, multiline_placement, pango_weight, vertical_placement,
+};
 use gdk4_wayland::prelude::*;
 use libadwaita as adw;
 use libadwaita::glib;
@@ -204,8 +207,8 @@ fn single_line_editor(
     // **No pointer over a focused box.** Roblox draws its own cursor into the
     // frame, and the editor's rectangle is unioned into the parent's input region,
     // so GDK owns the pointer there and would otherwise show a system cursor.
-    // `canvas_cursor` is `none`.
-    editor.set_cursor_from_name(canvas_cursor());
+    // `cursor` is `none`.
+    editor.set_cursor_from_name(cursor());
 
     {
         let sink = activated.clone();
@@ -248,7 +251,7 @@ fn multiline_editor(
     let editor_multiline = gtk::TextView::new();
     editor_multiline.add_css_class("cordial-editor-multiline");
     editor_multiline.set_overflow(gtk::Overflow::Hidden);
-    editor_multiline.set_cursor_from_name(canvas_cursor());
+    editor_multiline.set_cursor_from_name(cursor());
     let editor_multiline_scroll = gtk::ScrolledWindow::new();
     editor_multiline_scroll.set_child(Some(&editor_multiline));
     editor_multiline_scroll.set_has_frame(false);
@@ -497,30 +500,6 @@ pub struct TextOverlay<'a> {
     pub text_wrapped: bool,
 }
 
-/// GTK's alignment fraction for Roblox's `xAlignment`. **The ordinals are
-/// `Left=0, Right=1, Center=2`**, not alphabetical (Roblox's published
-/// `TextXAlignment`). Which slot carries it comes from mocktail's
-/// `NativeTextBoxInfo` constructor order (`src/jnivm/jnivm.cc`, Apache-2.0).
-fn gtk_xalign(x_alignment: i32) -> f32 {
-    match x_alignment {
-        1 => 1.0,
-        2 => 0.5,
-        // `0` (Left) and anything this build has never seen: Roblox's own
-        // default, and the one value this project has actually observed.
-        _ => 0.0,
-    }
-}
-
-/// [`gtk_xalign`] for [`HostWindow::editor_multiline`], since `gtk::TextView` has
-/// only `set_justification`. Same ordinals; change both together.
-fn gtk_justification(x_alignment: i32) -> gtk::Justification {
-    match x_alignment {
-        1 => gtk::Justification::Right,
-        2 => gtk::Justification::Center,
-        _ => gtk::Justification::Left,
-    }
-}
-
 /// The rectangle an opaque region should cover, or `None` without a usable size.
 /// It is the window's, not the GTK surface's, which includes the decoration
 /// shadow: an opaque shadow drags a stale halo and loses the rounded corners.
@@ -562,70 +541,6 @@ fn corner_safe_rects(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Vec<Rect> {
     vec![(x + radius, y, w - radius * 2, h), (x, y + radius, w, h - radius * 2)]
 }
 
-/// Where to place the single-line editor vertically, as `(y, height)`.
-/// `gtk::Text` centres its line, so `Center` needs nothing; `Top` and `Bottom`
-/// shrink it to its natural line height at that edge. Both are `UNVERIFIED` on a
-/// live box.
-fn vertical_placement(y_alignment: i32, box_y: i32, box_h: i32, natural_h: i32) -> (i32, i32) {
-    let h = natural_h.clamp(1, box_h.max(1));
-    match y_alignment {
-        0 => (box_y, h),
-        2 => (box_y + (box_h - h).max(0), h),
-        // `1` (Centre), and anything this build has never seen: unchanged
-        // from before this function existed.
-        _ => (box_y, box_h),
-    }
-}
-
-/// The multi-line editor always takes the box's whole rectangle; `yAlignment` is
-/// not consulted.
-fn multiline_placement(box_y: i32, box_h: i32) -> (i32, i32) {
-    (box_y, box_h)
-}
-
-/// The stylesheet giving the focused box's colour to both editors.
-///
-/// **A `GtkTextView` takes its colour from its own node, not only the `text`
-/// child.** Styling the child alone drew the multi-line editor in the theme's
-/// colour, black on black over a dark game under a light theme (#86).
-fn editor_colour_sheet(rgb: &str) -> String {
-    format!(
-        ".cordial-editor, .cordial-editor-multiline, .cordial-editor-multiline text \
-         {{ color: {rgb}; caret-color: {rgb}; }}"
-    )
-}
-
-/// Pango's `Weight` for an OpenType weight number, rounding down. A match, because
-/// `Weight::__Unknown` is `doc(hidden)`.
-fn pango_weight(open_type: i32) -> gtk::pango::Weight {
-    use gtk::pango::Weight;
-    match open_type {
-        ..=149 => Weight::Thin,
-        150..=249 => Weight::Ultralight,
-        250..=324 => Weight::Light,
-        325..=364 => Weight::Semilight,
-        365..=389 => Weight::Book,
-        390..=449 => Weight::Normal,
-        450..=549 => Weight::Medium,
-        550..=649 => Weight::Semibold,
-        650..=749 => Weight::Bold,
-        750..=849 => Weight::Ultrabold,
-        850..=949 => Weight::Heavy,
-        _ => Weight::Ultraheavy,
-    }
-}
-
-/// The cursor over the engine's canvas and the editor on it. `"none"` draws
-/// nothing, for a surface Roblox paints its own pointer into; `None` would inherit
-/// the window's cursor. `CORDIAL_SHOW_CURSOR=1` restores the host's.
-fn canvas_cursor() -> Option<&'static str> {
-    if std::env::var_os("CORDIAL_SHOW_CURSOR").is_some() {
-        None
-    } else {
-        Some("none")
-    }
-}
-
 /// The compact header bar, in its own provider so the preference can change while
 /// the window is up (ADR-044). 30 px is a 24 px button with 3 px all round; much
 /// under that the controls are clipped or crowd the edge. Default stays the
@@ -663,7 +578,7 @@ impl HostWindow {
         // `hide_pointer` in `wayland::pointer::pointer_enter`, which must stay.
         // This covers only the moments GDK does own the pointer here, such as
         // before the engine's subsurface exists.
-        canvas.set_cursor_from_name(canvas_cursor());
+        canvas.set_cursor_from_name(cursor());
         let host = Self::build(title, width, height + chrome_height, &canvas, server_side);
         host.toolbar.set_reveal_top_bars(reveals_own_bar(server_side, title_bar, false));
         host.window.set_decorated(!server_side || title_bar.revealed(false));
@@ -2086,56 +2001,6 @@ mod tests {
         ((1280, 720), (0, 47, 1280, 673), (332, 10, 592, 36))
     }
 
-    /// fontconfig's weight scale is not Pango's (Regular is 80 against 400). The
-    /// numbers are what fontconfig reports for fonts Roblox ships.
-    #[test]
-    fn shipped_weights_reach_the_pango_face_they_name() {
-        use gtk::pango::Weight;
-        // BuilderSans-Regular.otf, Arimo-Regular.ttf and 36 others.
-        assert_eq!(pango_weight(400), Weight::Normal);
-        // BuilderSans-Medium.otf, Montserrat-Medium.ttf.
-        assert_eq!(pango_weight(500), Weight::Medium);
-        // SourceSansPro-Semibold.ttf.
-        assert_eq!(pango_weight(600), Weight::Semibold);
-        // BuilderSans-Bold.otf, Arimo-Bold.ttf, ComicNeue-Angular-Bold.ttf.
-        assert_eq!(pango_weight(700), Weight::Bold);
-        // BuilderSans-ExtraBold.otf and Montserrat-Black.ttf, both of which
-        // fontconfig reads as 210 and converts to 900 -- so ExtraBold arrives
-        // as Heavy, which is the face that exists rather than the name.
-        assert_eq!(pango_weight(900), Weight::Heavy);
-    }
-
-    /// A weight fontconfig failed to report must not become Thin. It arrives
-    /// as 400 from `query_face`, and 400 has to be Normal for that fallback to
-    /// mean anything.
-    #[test]
-    fn an_unknown_weight_falls_back_to_normal_not_thin() {
-        assert_eq!(pango_weight(400), gtk::pango::Weight::Normal);
-        assert_ne!(pango_weight(400), gtk::pango::Weight::Thin);
-    }
-
-    /// `TextXAlignment` ordinals are `Left=0, Right=1, Center=2`; see
-    /// [`gtk_xalign`]. This only checks the match arms, so the ordinals themselves
-    /// rest on Roblox's reference.
-    #[test]
-    fn xalign_maps_every_ordinal_and_defaults_left() {
-        assert_eq!(gtk_xalign(0), 0.0, "Left, the only value ever measured");
-        assert_eq!(gtk_xalign(1), 1.0, "Right");
-        assert_eq!(gtk_xalign(2), 0.5, "Center");
-        // A build that renumbers the enum, or a slot this project has the
-        // wrong one for, must draw left rather than somewhere arbitrary.
-        assert_eq!(gtk_xalign(99), 0.0);
-    }
-
-    /// [`gtk_justification`] must agree with [`gtk_xalign`] for every ordinal.
-    #[test]
-    fn justification_maps_every_ordinal_and_defaults_left() {
-        assert_eq!(gtk_justification(0), gtk::Justification::Left);
-        assert_eq!(gtk_justification(1), gtk::Justification::Right);
-        assert_eq!(gtk_justification(2), gtk::Justification::Center);
-        assert_eq!(gtk_justification(99), gtk::Justification::Left);
-    }
-
     /// **A window with no size must claim nothing opaque, not everything**: the
     /// surface carries the shadow. `GtkWindow::width` reads zero while unmapped, as
     /// when minimised.
@@ -2191,49 +2056,6 @@ mod tests {
         assert_eq!(corner_safe_rects(0, 0, 400, 400, 0), vec![(0, 0, 400, 400)]);
     }
 
-    /// `Center` is the only alignment measured, so it must pass `y`/`h` through
-    /// untouched; `Top` and `Bottom` are checked against the arithmetic only and
-    /// are UNVERIFIED on a real box.
-    #[test]
-    fn vertical_placement_centre_is_untouched_top_and_bottom_anchor() {
-        assert_eq!(
-            vertical_placement(1, 10, 22, 13),
-            (10, 22),
-            "Centre must pass y/h through unchanged -- this is the measured case"
-        );
-        assert_eq!(vertical_placement(0, 10, 22, 13), (10, 13), "Top anchors the natural height at the box's own top");
-        assert_eq!(
-            vertical_placement(2, 10, 22, 13),
-            (19, 13),
-            "Bottom anchors it at the box's own bottom: 10 + (22 - 13)"
-        );
-        // An unrecognised ordinal must be as inert as Centre, not stretch or
-        // shrink the widget to something nobody asked for.
-        assert_eq!(vertical_placement(99, 10, 22, 13), (10, 22));
-    }
-
-    /// A multi-line box gets the whole rectangle, whatever it aligns to.
-    #[test]
-    fn editor_multiline_fills_its_whole_box() {
-        for align in [0, 1, 2, 99] {
-            assert_eq!(
-                multiline_placement(10, 88),
-                (10, 88),
-                "yAlignment {align} is not consulted -- a multi-line box always fills its rectangle"
-            );
-        }
-        // And the single-line function it replaced for this box is unchanged.
-        assert_eq!(vertical_placement(0, 10, 88, 13), (10, 13));
-    }
-
-    /// A line taller than its box must clamp, not draw outside it or give `Bottom` a
-    /// negative offset.
-    #[test]
-    fn vertical_placement_clamps_a_natural_height_taller_than_the_box() {
-        assert_eq!(vertical_placement(0, 10, 22, 40), (10, 22));
-        assert_eq!(vertical_placement(2, 10, 22, 40), (10, 22));
-    }
-
     /// While a dialog is up the whole window takes clicks: an `AdwDialog` is drawn
     /// over the canvas.
     #[test]
@@ -2265,20 +2087,6 @@ mod tests {
         assert!(!claims_whole_window(false, true, true));
         assert!(claims_whole_window(true, false, true));
         assert!(claims_whole_window(true, true, true));
-    }
-
-    #[test]
-    fn the_box_colour_reaches_the_multiline_widget_itself() {
-        // A `GtkTextView` draws its text in its own node's colour, so a rule
-        // that names only the `text` child leaves the theme's colour on it --
-        // near-black under a light theme, on a dark game.
-        let sheet = editor_colour_sheet("#d5d5dd");
-        let selectors = sheet.split('{').next().unwrap();
-        let named: Vec<&str> = selectors.split(',').map(str::trim).collect();
-        for want in [".cordial-editor", ".cordial-editor-multiline", ".cordial-editor-multiline text"] {
-            assert!(named.contains(&want), "{want} must be coloured, selectors were {named:?}");
-        }
-        assert!(sheet.contains("color: #d5d5dd;") && sheet.contains("caret-color: #d5d5dd;"));
     }
 
     #[test]

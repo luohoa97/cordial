@@ -102,22 +102,6 @@ fn only_an_explicit_value_turns_the_recovery_off() {
     assert!(!enabled(Some("true")));
 }
 
-#[test]
-fn a_relaunch_does_not_read_the_log_of_the_client_it_stopped() {
-    let dir = std::env::temp_dir().join(format!("cordial-freeze-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let old = dir.join("old_last.log");
-    std::fs::write(&old, FROZEN).unwrap();
-    std::fs::write(dir.join("notes.txt"), "not a log").unwrap();
-
-    // Everything in the directory predates the launch.
-    let after = SystemTime::now() + Duration::from_secs(60);
-    assert_eq!(newest_log_since(&dir, after), None);
-    // And before the launch the old one is found, which is why `since` exists.
-    assert_eq!(newest_log_since(&dir, SystemTime::UNIX_EPOCH), Some(old));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// Runs the classifier over every engine log under the colon-separated
 /// directories in `CORDIAL_FREEZE_CORPUS` and prints how many land where:
 /// `cargo test -p cordial-shell --lib freeze_corpus -- --ignored --nocapture`.

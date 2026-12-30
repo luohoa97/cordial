@@ -15,6 +15,7 @@
 //! set up, so only acting on a message differs.
 //! `CORDIAL_LOG=clipboard=trace` reports transfers by size and direction.
 
+use cordial_linker_sys::game_activity::take_err;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -57,11 +58,6 @@ unsafe extern "C" {
         err: *mut c_char,
         n: usize,
     ) -> c_int;
-}
-
-fn take_err(err: Vec<u8>) -> String {
-    let end = err.iter().position(|&b| b == 0).unwrap_or(err.len());
-    String::from_utf8_lossy(&err[..end]).into_owned()
 }
 
 // ------------------------------------------------------------------ the payload

@@ -36,6 +36,7 @@ pub mod x11_text;
 // VR only: it mirrors the guest engine's OpenXR left eye into the window.
 #[cfg(feature = "vr")]
 pub mod xr_mirror;
+mod zoom_pacing;
 
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -382,8 +383,11 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
         Backend::Wayland => wayland::overrides(),
         Backend::X11 => window::overrides(),
     });
+    // The counting wrapper paces too, so there is one `eglSwapBuffers` either way.
     if std::env::var_os("CORDIAL_COUNT_GL").is_some() {
         v.extend(glcount::overrides());
+    } else {
+        v.extend(zoom_pacing::overrides());
     }
     v
 }

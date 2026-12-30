@@ -276,7 +276,7 @@ pub fn file_into_store(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scratch;
+    use crate::{engine_bytes, scratch};
     use std::io::Write;
 
     /// A zip holding whatever entries are named. Not an APK and not a Roblox
@@ -298,15 +298,6 @@ mod tests {
     /// A `Cancel` nobody has stopped, for tests that are not about stopping.
     fn no_cancel() -> crate::provider::Cancel {
         crate::provider::Cancel::new()
-    }
-
-    /// The engine literal this crate's own scanner looks for, in a file this
-    /// test wrote. Nothing here comes from Roblox.
-    fn engine_bytes(version: &str) -> Vec<u8> {
-        let mut v = b"\0not an engine, just the shape of one\0".to_vec();
-        v.extend_from_slice(version.as_bytes());
-        v.push(0);
-        v
     }
 
     /// An engine that scans as `version` and differs from `engine_bytes`

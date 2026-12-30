@@ -297,11 +297,11 @@ impl MouseMotion {
     }
 }
 
-fn pack_mouse_position(x: f32, y: f32) -> u64 {
+pub(crate) fn pack_mouse_position(x: f32, y: f32) -> u64 {
     ((x.to_bits() as u64) << 32) | y.to_bits() as u64
 }
 
-fn unpack_mouse_position(position: u64) -> (f32, f32) {
+pub(crate) fn unpack_mouse_position(position: u64) -> (f32, f32) {
     (f32::from_bits((position >> 32) as u32), f32::from_bits(position as u32))
 }
 
@@ -430,6 +430,10 @@ pub fn pass_mouse_button(x: f32, y: f32, down: bool, android_button: i32) {
 pub fn wheel(handle: i64, x: f32, y: f32, hscroll: f32, vscroll: f32, event_time_ms: i64) {
     let scale = wheel_scale();
     let (h, v) = (hscroll * scale, vscroll * scale);
+    // Vertical only: that is what zooms.
+    if v != 0.0 {
+        crate::android::zoom_pacing::scrolled();
+    }
     if handle != 0 {
         deliver_scroll(handle, x, y, h, v, event_time_ms);
     }
