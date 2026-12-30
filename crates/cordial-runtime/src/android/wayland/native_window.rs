@@ -7,7 +7,7 @@ use super::{current, WaylandWindow, WINDOW};
 
 // ------------------------------------------------------------- ANativeWindow_*
 //
-// The same shape as `window.rs`'s X11 versions; see its comments.
+// The same shape as `x11/native_window.rs`'s X11 versions; see its comments.
 
 fn handle_ptr() -> *mut c_void {
     WINDOW.get().map_or(std::ptr::null_mut(), |w| w as *const WaylandWindow as *mut c_void)
@@ -132,7 +132,7 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
         f!("ANativeWindow_lock", native_window_lock),
         f!("ANativeWindow_unlockAndPost", native_window_unlock_and_post),
         f!("eglCreateWindowSurface", egl_create_window_surface),
-        f!("eglSwapInterval", crate::android::window::egl_swap_interval),
+        f!("eglSwapInterval", crate::android::x11::egl_swap_interval),
         f!("eglGetDisplay", egl_get_display),
     ]
 }

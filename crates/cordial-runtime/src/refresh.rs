@@ -5,7 +5,7 @@
 //! nativePassCurrentDisplayRefreshRate(F)V  the one in force now
 //! ```
 //!
-//! `bin/load/`'s `wire_refresh_rate` calls both at startup, and again when the
+//! `bin/cordial-run/`'s `wire_refresh_rate` calls both at startup, and again when the
 //! window changes monitor, a monitor changes mode, or one is added or removed.
 //! Telling the engine does not change its frame rate, which follows its scheduler
 //! target (ADR-044). The two-monitor path has been run on sway alone.

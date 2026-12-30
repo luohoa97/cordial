@@ -411,7 +411,7 @@ pub struct Target {
     pub format: u32,
 }
 
-/// The capture an OpenXR frame takes (`guest_xr`): an image the engine has
+/// The capture an OpenXR frame takes (`guest::xr`): an image the engine has
 /// just finished rendering into, read before it is released to the runtime.
 /// Same one-at-a-time request as the present path's.
 #[cfg(all(feature = "vr", target_arch = "x86_64"))]

@@ -1,3 +1,7 @@
+use super::device::format_family;
+use super::present_mode::{resolve_present_mode, PresentModeChoice, PRESENT_MODE_KEY};
+use super::swapchain::{settle_resize_extent, RESIZE_MAX_LAG, RESIZE_SETTLE};
+use super::types::{VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR};
 use super::*;
 
 /// What nothing-set resolves to. Named rather than spelled out at each

@@ -9,7 +9,7 @@
 **Wayland remains the primary backend and the window remains GTK4 + libadwaita.
 None of that changes.** What changes is the sentence beneath it.
 
-X11 is a supported backend. `crates/cordial-runtime/src/android/window.rs` is
+X11 is a supported backend. `crates/cordial-runtime/src/android/x11.rs` is
 not deleted when the Wayland path reaches sign-in, and the focused-TextBox
 editor is brought to it rather than being a thing Wayland has and X11 does not.
 
@@ -52,7 +52,7 @@ whole of the reversal.
 
 This is not a wiring change and nobody should start it believing otherwise.
 
-`window.rs` opens a raw Xlib toplevel through a `dlopen`'d libX11, before GTK
+`x11.rs` opens a raw Xlib toplevel through a `dlopen`'d libX11, before GTK
 exists in the process, and `cordial_shell::host_window::HostWindow` — which owns
 the `gtk::Text` — is never constructed on that path. `init_wayland` forces
 `GDK_BACKEND=wayland`, so it currently cannot be. Bringing the editor over means:
@@ -113,6 +113,6 @@ Wayland is the answer.
 ## What would change this
 
 If X11 users disappear, or if XWayland becomes good enough that a Wayland-only
-Cordial serves them, this reverts to ADR-011 and `window.rs` goes. The trigger
+Cordial serves them, this reverts to ADR-011 and `x11.rs` goes. The trigger
 that would justify that is evidence about users, since that is the evidence that
 justified reversing it — not an appeal to how much simpler one backend is.

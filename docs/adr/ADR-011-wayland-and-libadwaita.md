@@ -1,7 +1,7 @@
 # ADR-011: Wayland is the display backend, and the window is libadwaita
 
 **Status:** superseded in part by [ADR-024](ADR-024-x11-is-supported-again.md), which restores X11 as a supported backend. Everything else here stands: Wayland is still primary, and the window is still GTK4 + libadwaita, except that the game window is a plain GTK4 window where the compositor draws title bars ([ADR-074](ADR-074-the-compositor-draws-the-game-windows-title-bar.md)).
-**Supersedes:** the X11-first choice recorded in [`android/window.rs`](../../crates/cordial-runtime/src/android/window.rs)
+**Supersedes:** the X11-first choice recorded in [`android/x11.rs`](../../crates/cordial-runtime/src/android/x11.rs)
 **Related:** [ADR-002](ADR-002-core-shell-and-ui-handoff.md), [ADR-009](ADR-009-capture-yes-overlay-injection-no.md)
 
 ## Decision
@@ -13,7 +13,7 @@ X11 is not developed further.
 
 ## Why this reverses the earlier choice
 
-`window.rs` opens by explaining that X11 came first because
+`x11.rs` opens by explaining that X11 came first because
 `eglCreateWindowSurface` takes an X `Window` directly, whereas Wayland needs a
 `wl_egl_window` and a surface role — "more moving parts for the same first
 frame". That was a correct judgement about reaching a first frame fastest. It is
@@ -161,12 +161,12 @@ neither; and the shared `android/input.rs` means a rotting X11 path drags shared
 editing logic with it rather than rotting in isolation.
 
 So the condition is mechanical. When the Wayland backend can reach sign-in,
-`window.rs` and its `Backend::X11` arm go in the same commit. A change that makes
+`x11.rs` and its `Backend::X11` arm go in the same commit. A change that makes
 Wayland work and leaves X11 in place has not finished. Until that point X11 is
 not a fallback, it is the *only* working backend and is load-bearing — the risk
 described here starts the day that stops being true.
 
-Removal is cheap by construction: what remains in `window.rs` is X-specific
+Removal is cheap by construction: what remains in `x11.rs` is X-specific
 surface and event plumbing, because the display-independent parts already moved
 to `input.rs`. Nothing else has to be untangled first.
 

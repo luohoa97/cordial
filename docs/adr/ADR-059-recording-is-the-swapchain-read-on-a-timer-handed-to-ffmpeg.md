@@ -62,7 +62,7 @@ On 2026-10-15, PipeWire, ffmpeg 8.1.2 with libx264, a signed-out client on the l
 
 - **The engine's own sound.** The engine opens no output stream on the signed-out landing page, so what the tap would record from a real game is not measured. The checks above use a stream of Cordial's own through the same wrapper and backend; that the engine's AAudio streams reach it the same way is `INFERRED` from there being one `make_output_stream()` call site.
 - **The OpenSL ES copy and the other backends.** `PlaybackStream::process` and the PulseAudio, ALSA and OSS backends share the code that was tested but were not themselves exercised. Surround output is folded to stereo by a plain mix that was only tested against synthetic data.
-- **The X11 hotkey and title.** The key is taken in `window.rs` by the same function; it was not run. The title marker is Wayland only.
+- **The X11 hotkey and title.** The key is taken in `x11.rs` by the same function; it was not run. The title marker is Wayland only.
 - **A live toggle from Settings.** `record_session` and `record_audio` stay `NextLaunch` in `live_settings.rs`: switching them live is a new `settings.set` key and a protocol change (ADR-052, ADR-055). F9 covers the use.
 - **A microphone track.**
 - **A hardware encoder.** `h264_vaapi` and the NVENC encoders are listed by the Flatpak's `ffmpeg` and not used.
@@ -72,6 +72,6 @@ On 2026-10-15, PipeWire, ffmpeg 8.1.2 with libx264, a signed-out client on the l
 
 `capture.rs` changes shape: `copy_to_png` now builds a `Readback`, reads once and drops it, which is what it did before; `frame_target` is shared. **Destroying a `Readback` after the engine has torn its Vulkan device down crashed the process** (a segfault in `vkDestroyCommandPool`, every time, found with gdb), so the exit path leaks it on purpose.
 
-Someone about to change this should know that the first frame starts the encoder because only then is its input size known, and that `finish_at_exit` in `bin/load/` is what finishes a recording before `_exit`, which runs nothing.
+Someone about to change this should know that the first frame starts the encoder because only then is its input size known, and that `finish_at_exit` in `bin/cordial-run/` is what finishes a recording before `_exit`, which runs nothing.
 
 The audio tap adds `native/record_tap.h`, a small C surface (`cordial_record_tap_*`, `cordial_audio_dev_tone`) in `pipewire_backend.cpp`, and one `devctl` verb. `cordial_record_tap_inject` and `cordial_audio_dev_tone` exist for tests and the control surface and are called by nothing in the engine's own path. Someone changing the tap should know that its reader and its producer disagree about the time unless both use the steady clock, and that the pump's 80 ms lag is what makes burst delivery gapless: shortening it reintroduces holes that no unit test of the ring alone will show.

@@ -6,7 +6,7 @@
 //!
 //! **The one-instance lock is not here**: it is
 //! `cordial_host_core::profile::claim_for_instance`, called by `main` in
-//! `bin/load/`. Do not write a second copy; the one this module had was never
+//! `bin/cordial-run/`. Do not write a second copy; the one this module had was never
 //! called, and `cordial-run` ran unlocked.
 
 use cordial_host_core::profile::{move_legacy, restrict_to_owner};

@@ -626,10 +626,10 @@ fn info_line() -> String {
 
 /// The guest engine's OpenXR frames, when it has any: an XR engine never
 /// calls `vkQueuePresentKHR`, so `presents` stays 0 and `xr_frames` counts
-/// `xrEndFrame` instead (`guest_xr`).
+/// `xrEndFrame` instead (`guest::xr`).
 fn xr_info() -> String {
     #[cfg(all(feature = "vr", target_arch = "x86_64"))]
-    if let Some(s) = crate::guest_xr::info() {
+    if let Some(s) = crate::guest::xr::info() {
         return format!(" {s}");
     }
     String::new()

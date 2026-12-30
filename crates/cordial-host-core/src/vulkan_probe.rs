@@ -148,7 +148,7 @@ pub enum Failure {
 
 /// Whether Cordial should ask Mesa RADV to emulate ETC2/EAC on the GPU with
 /// `vk_require_etc2=true`. Desktop AMD GPUs lack ETC2 in hardware, which
-/// otherwise puts `vulkan_etc` on CPU decoding; other drivers ignore the
+/// otherwise puts `etc_emulation` on CPU decoding; other drivers ignore the
 /// variable.
 ///
 /// No if the user set `vk_require_etc2` to anything, or set

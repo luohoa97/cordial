@@ -11,7 +11,7 @@ use super::{current, WaylandWindow};
 
 // -------------------------------------------------------------------- pump
 //
-// Like `window.rs`'s pump it must never block: it runs inside `looper::pump`'s
+// Like `x11`'s pump it must never block: it runs inside `looper::pump`'s
 // timeout loop on the engine's message pump thread.
 
 #[repr(C)]
@@ -22,7 +22,7 @@ struct PollFd {
 }
 const POLLIN: i16 = 0x001;
 
-// `*mut c_void` as in `window.rs`, or two `poll` externs trip
+// `*mut c_void` as in `x11`, or two `poll` externs trip
 // `clashing_extern_declarations`.
 unsafe extern "C" {
     fn poll(fds: *mut c_void, nfds: u64, timeout_ms: c_int) -> c_int;
@@ -139,7 +139,7 @@ impl WaylandWindow {
 
         let mut pfd = PollFd { fd: self.conn_fd, events: POLLIN, revents: 0 };
         // SAFETY: `pfd` is a live value for the call; a 0ms timeout makes
-        // this a pure non-blocking check, exactly as in `window.rs`.
+        // this a pure non-blocking check, exactly as in `x11`.
         let ready = unsafe { poll(&mut pfd as *mut PollFd as *mut c_void, 1, 0) };
         if ready > 0 {
             // SAFETY: `prepare_read` above succeeded, so this is the read it

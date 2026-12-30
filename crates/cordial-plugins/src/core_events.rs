@@ -40,7 +40,7 @@ impl CoreEvent {
     }
 }
 
-/// The client was asked to start. Published by `bin/load/` once the plugins are
+/// The client was asked to start. Published by `bin/cordial-run/` once the plugins are
 /// running, which is the first moment there is anybody to tell.
 pub const CLIENT_LAUNCH: &str = "client.launch";
 /// The engine reported itself ready.
@@ -49,15 +49,15 @@ pub const CLIENT_LAUNCH: &str = "client.launch";
 /// but nothing sends one, so the `discord-presence` branch on this is unreachable. Whoever adds a
 /// publisher deletes this and the note in `Capability::LifecycleRead`'s arm.
 pub const CLIENT_READY: &str = "client.ready";
-/// The client stopped, however it stopped. Published by `bin/load/` on the way
+/// The client stopped, however it stopped. Published by `bin/cordial-run/` on the way
 /// out, and waited for -- see `plugin_host::flush_core_events`.
 pub const CLIENT_SHUTDOWN: &str = "client.shutdown";
-/// The engine's version, once it is known. Published by `bin/load/` beside
+/// The engine's version, once it is known. Published by `bin/cordial-run/` beside
 /// `CLIENT_LAUNCH`.
 pub const ENGINE_VERSION: &str = "engine.version";
 /// The window Roblox draws into changed size.
 ///
-/// **Declared, and published by nothing.** Only `android::window::dispatch_configure` knows, and
+/// **Declared, and published by nothing.** Only `android::x11::events::dispatch_configure` knows, and
 /// it fires in a stream during an interactive drag; what a plugin receiving that does is
 /// unmeasured, so it is left unwired.
 pub const WINDOW_RESIZED: &str = "window.resized";

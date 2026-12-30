@@ -79,7 +79,7 @@ pub(crate) fn present_canvas<R>(present: impl FnOnce() -> R) -> R {
 
 impl WaylandWindow {
     /// A resize GTK has already settled with the compositor: resize the EGL
-    /// window and tell the engine. Mirrors `window.rs::dispatch_configure`.
+    /// window and tell the engine. Mirrors `x11/events.rs::dispatch_configure`.
     fn apply_resize(&self, width: i32, height: i32) {
         // Instrumentation for issue #7 (`CORDIAL_INSTR=1`): tells "never called
         // at this size" from "returned early".
@@ -120,7 +120,7 @@ impl WaylandWindow {
             g.format
         };
         // Or `AConfiguration` keeps answering the launch size through every
-        // resize. Before the EGL resize, as `load.rs` orders it.
+        // resize. Before the EGL resize, as `cordial-run` orders it.
         super::set_screen_px(pixel_width, pixel_height);
         let egl_win = *self.egl_window.lock().unwrap_or_else(|e| e.into_inner());
         if let (Some(egl), false) = (&self.egl, egl_win.is_null()) {

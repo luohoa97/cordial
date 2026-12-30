@@ -1008,7 +1008,7 @@ extern "C" void cordial_app_bridge_set_sink(void (*on_notification)(const char*,
 }
 
 /// Deliver an app-bridge notification as the engine would, for the development
-/// trigger in `bin/load/`: a real security check needs an account's
+/// trigger in `bin/cordial-run/`: a real security check needs an account's
 /// credentials.
 extern "C" void cordial_app_bridge_test_fire(const char* kind, const char* payload) {
     cordial::NativeGLJavaInterface::dispatchAppBridge(kind ? kind : "", payload ? payload : "");

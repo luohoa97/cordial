@@ -29,7 +29,7 @@ below: Cordial should prefer the RADV path where available rather than force
 its own decoder. Mesa documents the option as implementing emulated ETC2 on
 hardware that does not support it: https://docs.mesa3d.org/drivers/radv.html.
 
-`cordial-run` sets `vk_require_etc2=true` once in `crates/cordial-runtime/src/bin/load/`,
+`cordial-run` sets `vk_require_etc2=true` once in `crates/cordial-runtime/src/bin/cordial-run/`,
 before Vulkan probing or worker threads are started. It does not override an
 explicit caller-provided `vk_require_etc2` value. `CORDIAL_NO_GPU_ETC2=1`
 opts out of this RADV request. The existing `CORDIAL_NO_ETC_EMULATION=1` and
@@ -51,7 +51,7 @@ as though it were true and serves the engine's ETC2 and EAC images itself:
   buffer and copies that instead, re-checking at submit that the source did not
   change after recording.
 
-The decoder is `etc_decode.rs` and the shim is `vulkan_etc.rs`.
+The decoder is `etc_decode.rs` and the shim is `etc_emulation.rs`.
 
 **The source is read with streaming loads (#534).** The engine uploads from
 `HOST_VISIBLE | HOST_COHERENT` memory without `HOST_CACHED`, so an ordinary

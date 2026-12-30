@@ -217,9 +217,9 @@ from.
 
 | Generated file | From | Licence of the source |
 |---|---|---|
-| `crates/cordial-runtime/src/guest_vk_table.rs`, `guest_vk_probe.c` | `vk.xml`, Vulkan-Headers v1.4.341 | Apache-2.0 OR MIT |
-| `crates/cordial-runtime/src/guest_xr_table.rs`, `guest_xr_probe.c` | `xr.xml`, OpenXR-SDK-Source release-1.1.47 | Apache-2.0 OR MIT |
-| `crates/cordial-runtime/src/guest_gl_table.rs` | `gl.xml` (OpenGL-Registry) and `egl.xml` (EGL-Registry) | Apache-2.0 |
+| `crates/cordial-runtime/src/guest/vk/table.rs`, `guest/vk/probe.c` | `vk.xml`, Vulkan-Headers v1.4.341 | Apache-2.0 OR MIT |
+| `crates/cordial-runtime/src/guest/xr/table.rs`, `guest/xr/probe.c` | `xr.xml`, OpenXR-SDK-Source release-1.1.47 | Apache-2.0 OR MIT |
+| `crates/cordial-runtime/src/guest/link/gl_table.rs` | `gl.xml` (OpenGL-Registry) and `egl.xml` (EGL-Registry) | Apache-2.0 |
 
 ```
 Copyright 2013-2026 The Khronos Group Inc.
