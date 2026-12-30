@@ -1,55 +1,25 @@
 # Announce a published release in the Cordial Discord.
 #
-# The gap this closes is the one CLAUDE.md already names: "a change that is not
-# in a release has not reached anybody", and a release nobody is told about is
-# the same failure one step later. The Discord server is linked from the top of
-# the README and is where people actually ask for help, so it is where a new
-# version should turn up without anyone remembering to paste a link.
+# .github/scripts/discord_release.py waits for the packages, builds the post and
+# sends it, and has unit tests. It trims the notes to Discord's limits (4096
+# characters for the description, 6000 for the whole embed), which Cordial's
+# notes often exceed, and fails on any non-2xx answer: Discord answers an
+# over-length embed with a 400 and posts nothing.
 #
-# The post is built and sent by .github/scripts/discord_release.py, which has
-# unit tests. It used to be a third-party action, `tenedev/releasify-action`,
-# replaced on 2026-10-15 because that repository disappeared and the v0.28.0
-# and v0.29.0 announcements failed with "Unable to resolve action".
-#
-# **Discord's limits are applied before sending, and any non-2xx answer fails
-# the step.** An embed description is capped at 4096 characters and the whole
-# embed at 6000. Cordial's release notes are long on purpose -- they carry a
-# what-is-broken section -- and four of the last five were over the cap:
-# v0.12.1 5,376, v0.12.0 6,593, v0.11.0 9,657, v0.9.0 5,064. Discord answers an
-# over-length embed with a 400 and posts nothing, and the old action logged the
-# status code without failing the step, so the whole thing went green while the
-# server stayed silent. The script trims the notes to fit, and prints Discord's
-# error body (never the webhook URL) if it is refused anyway.
-#
-# No thumbnail or avatar is set. The only icons this project ships are SVG
-# (packaging/icons/hicolor/scalable/), Discord does not render SVG in an embed,
-# and a deliberate default beats a broken image.
+# No thumbnail or avatar is set: the project's icons are SVG, which Discord does
+# not render in an embed.
 
 name: Announce a release on Discord
 
 on:
-  # **This trigger does not fire on its own, and that is measured.** GitHub
-  # does not start a workflow from an event created by the repository's own
-  # `GITHUB_TOKEN`, and the release is created by one: attach-to-release.yml
-  # runs `gh release create` with `github.token`. v0.13.0 published at
-  # 06:37:43 and nothing here ran; the announcement went out by hand from the
-  # dispatch path below.
-  #
-  # It is kept because a release *published by a person* -- through the web
-  # UI, or a `gh release create` run from a laptop -- does fire it, and that
-  # is a real path somebody will take. attach-to-release.yml now dispatches
-  # this workflow explicitly for the automated path, so the two together cover
-  # both without double-posting: only the job that creates the release
-  # dispatches, and a release created by hand was never a `GITHUB_TOKEN`
-  # event in the first place.
+  # For a release published by a person. It does not fire for the automated
+  # one: GitHub starts no workflow from an event made with `GITHUB_TOKEN`, so
+  # attach-to-release.yml dispatches this file when it creates the release.
+  # Only one of the two ever happens, so nothing is posted twice. It dispatches
+  # with `--ref <tag>`, so this file and the script are the tag's versions.
   release:
     types: [published]
-  # **A hand-run path, because this project has already lost a release to a
-  # workflow that did not fire.** release.yml carries the same escape hatch and
-  # says why: a `paths` filter silently matched nothing on a tag and left
-  # v0.11.0 tagged twice with no build. An announcement that was missed, or one
-  # sent before the notes were finished, should be re-sendable without
-  # inventing a tag.
+  # Also for re-sending an announcement that was missed or sent too early.
   workflow_dispatch:
     inputs:
       tag:
@@ -57,8 +27,7 @@ on:
         required: true
         type: string
 
-# Read is enough. Nothing here writes to the repository; the only outbound
-# write is to Discord, and that authority is the webhook, not the token.
+# The only outbound write is to Discord, and its authority is the webhook.
 permissions:
   contents: read
 
@@ -70,18 +39,12 @@ jobs:
   announce:
     name: Post the release to Discord
     runs-on: ubuntu-latest
-    # Long because the job spends nearly all of it asleep -- see "Wait for the
-    # packages" below. release.yml's four build jobs each allow 75 minutes and
-    # run in parallel with flatpak.yml, so the assets this waits for can be the
-    # better part of an hour and a half behind the release being published.
+    # Mostly asleep: the wait step below allows 90 minutes.
     timeout-minutes: 110
     steps:
       - name: Refuse to run without a webhook, loudly
-        # **Failing here rather than skipping is deliberate.** A skipped job is
-        # a green tick that says the release was announced when it was not,
-        # which is the same lie as the empty embed above with the evidence
-        # removed. AGENTS.md: never make a stub lie -- reporting failure keeps
-        # the gap where somebody can find it.
+        # Fail, do not skip: a skipped job is a green tick on a release that was
+        # never announced.
         env:
           WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: |
@@ -97,35 +60,18 @@ jobs:
       - name: Check out, for the assembling script below
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # This job reads one Python file and no history. `sparse-checkout`
-          # rather than a full clone because a submodule-less shallow checkout
-          # of this repository is still tens of megabytes to post a chat
-          # message with.
+          # Only the script is needed, not tens of megabytes of tree.
           fetch-depth: 1
           submodules: false
           sparse-checkout: .github/scripts
           sparse-checkout-cone-mode: false
 
       - name: Wait for the packages to finish attaching
-        # **A release is published before it has anything on it, and announcing
-        # at that moment sends people to an empty page.** attach-to-release.yml
-        # runs `gh release create` and only then `gh release upload`, so the
-        # `release: published` event fires with an assets array of length zero
-        # -- and the embed's whole Source Code field would be a ZIP and a TAR of
-        # the source. The same is true, for longer, when a human creates the
-        # release by hand and lets CI catch up.
-        #
-        # So poll until the count settles rather than guessing a delay. Settled
-        # means non-zero and unchanged across three consecutive reads a minute
-        # apart, which distinguishes "all four packages are on" from "the first
-        # job to finish has uploaded one". On the hand-run path the assets are
-        # years old and it settles on the third read.
-        #
-        # A timeout announces anyway, with a warning, because a release that
-        # went out with one package missing is still worth telling people about
-        # -- and silence would be indistinguishable from this workflow being
-        # broken.
-        id: wait
+        # A release is published before anything is attached to it, so this
+        # polls until the package count holds still. Still is not complete:
+        # attach-to-release.yml uploads the Flatpaks first and release.yml's
+        # packages about a quarter of an hour later, so an automated release is
+        # announced with the Flatpaks only.
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -133,18 +79,8 @@ jobs:
         run: python3 .github/scripts/discord_release.py wait
 
       - name: Fetch the release history, for the compare link
-        # The Compare Changes link answers "what changed since the last
-        # release", so the previous tag goes on the left of the three dots. A
-        # link of the form `compare/main...v0.12.1` answers "what is in the
-        # release that is not on main", which is nothing once the tag is an
-        # ancestor of main.
-        #
-        # Only the fetch happens here; picking the previous tag out of the list
-        # is the script's job, where it is a tested function rather than a
-        # second copy of the same logic in a shell heredoc.
-        #
-        # Failing soft: with no usable history the script leaves the field out
-        # rather than emitting `compare/...v1.0.0`.
+        # For the Compare Changes link; the script picks the previous tag.
+        # Failing soft: with no history the link is left out.
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -156,21 +92,11 @@ jobs:
           fi
 
       - name: Work out who to ping, and say so when the answer is nobody
-        # **`@updates` typed as text pings nobody**, and that is the whole
-        # reason this step exists rather than a literal string in the post step
-        # below. Discord only turns a role into a notification when the
-        # content carries `<@&ROLE_ID>`; anything else -- including the role's
-        # own name with an at sign in front of it -- renders as grey text that
-        # looks exactly like a working mention to whoever wrote it and reaches
-        # nobody. That is the silent-success shape AGENTS.md rules out for
-        # stubs, and it is worse here because the failure is invisible on the
-        # only screen anyone checks.
-        #
-        # So the id lives in a repository variable rather than this file: it is
-        # not a secret, a role can be changed without touching the workflow,
-        # and a fork announcing to its own server should not inherit ours. The
-        # warnings turn both failure modes -- unset, and set to something
-        # Discord will not parse -- into something visible in the run summary.
+        # **`@updates` typed as text pings nobody.** Discord notifies only for
+        # `<@&ROLE_ID>` (or `@here`, `@everyone`) and shows anything else as
+        # plain text, so an unset or malformed value is warned about. The id is
+        # a repository variable: it is not secret, and a fork should not
+        # inherit ours.
         id: mention
         env:
           RAW: ${{ vars.DISCORD_RELEASE_MENTION }}
@@ -179,7 +105,7 @@ jobs:
           raw="${RAW:-}"
           if [ -z "$raw" ]; then
             echo "::warning::DISCORD_RELEASE_MENTION is not set, so this announcement will not ping anyone. To ping the updates role: turn on Discord's Developer Mode (User Settings > Advanced), right-click the role in Server Settings > Roles and Copy Role ID, then add a repository variable DISCORD_RELEASE_MENTION set to <@&THAT_ID>."
-          elif ! printf '%s' "$raw" | grep -qE '^(@here|@everyone|<@&[0-9]+>)$'; then
+          elif ! grep -qE '^(@here|@everyone|<@&[0-9]+>)$' <<< "$raw"; then
             echo "::warning::DISCORD_RELEASE_MENTION is '$raw', which Discord renders as plain text and will not ping. A role must be written <@&ROLE_ID>, with the numeric id -- the role's name will not do. If it is already in that form and still does not notify, check the role is mentionable in Server Settings > Roles."
           else
             echo "pinging $raw"
@@ -187,14 +113,9 @@ jobs:
           echo "value=$raw" >> "$GITHUB_OUTPUT"
 
       - name: Post it
-        # The webhook is the only authority this step has, and it is passed in
-        # the environment so it never appears in a command line. The script
-        # prints Discord's status line, or its error body, and nothing else
-        # about the request.
+        # The webhook goes through the environment, never a command line.
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-          # Checked and warned about in the step above rather than read raw,
-          # because the way this goes wrong is silent.
           DISCORD_RELEASE_MENTION: ${{ steps.mention.outputs.value }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: python3 .github/scripts/discord_release.py release.json releases.json
