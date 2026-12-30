@@ -1,57 +1,30 @@
-# Build Cordial's own APT repository and hand it to flatpak.yml to publish.
+# Build Cordial's own APT repository from the .debs "Native packages"
+# (release.yml) built for a release, and hand it to flatpak.yml to publish.
+# Nothing is rebuilt. See docs/design/apt-repository.md.
 #
-# "Publish Cordial to a Debian repo" has two readings, and this workflow is
-# the one Cordial controls today: a `dists/`+`pool/` tree at a stable URL a
-# user adds to sources.list, not an upload into Debian proper. See
-# docs/design/apt-repository.md for both readings written out, including why
-# the second one is not attempted here.
+# It stops at upload-artifact because Pages is one deployment for the whole site:
+# a deploy-pages here would replace the site flatpak.yml publishes, not add to
+# it. flatpak.yml looks up the latest successful run of this file, by file and
+# artifact name, when it next deploys from main. It neither waits for that run
+# nor is started by it.
 #
-# Why this file does not build a .deb: the "Native packages" workflow
-# (release.yml) already does, in its `deb` job, inside ubuntu:24.04 -- which is
-# where that job has been shown to build, though no longer the only container
-# that could: the gtk4 floor came down to 4.12 in ADR-032 and the LTS now
-# clears it (see that file's own comment on why the base has not moved
-# anyway). This workflow triggers off that job finishing and downloads what it
-# already built rather than compiling Cordial a second time on every push.
-#
-# Why this file does not deploy to Pages itself: GitHub Pages, published
-# through actions/deploy-pages, is one deployment for the whole site -- there
-# is no per-path incremental publish. flatpak.yml already owns that
-# deployment (the OSTree remote, the landing page, the .flatpakrepo). A
-# second workflow calling actions/deploy-pages independently would not add
-# to that site; it would *replace* it, and whichever of the two workflows
-# ran more recently would silently erase the other's output. So this
-# workflow stops at a plain `actions/upload-artifact`, and flatpak.yml's own
-# "Assemble the Pages tree" step reaches across and pulls in the latest
-# green run of this one -- see the comment there for the one consequence
-# that follows from doing it this way: the apt tree in a given Pages deploy
-# can lag the flatpak repo by up to one push, because the two workflows run
-# independently rather than one waiting on the other mid-run.
-#
-# Nothing here fetches, embeds or references any Roblox material -- see
-# AGENTS.md, "Permanently out of scope". This workflow's job is entirely
-# about a .deb Cordial already built of its own source.
+# apt.yml, yum.yml and pacman.yml repeat their steps instead of sharing a script
+# or composite action: each runs the default branch's copy but checks out the
+# release's commit, so anything shared would come from the tag. Only
+# packaging/*/build-repo.sh does.
 
 name: APT repository
 
 on:
-  # The ordinary path: release.yml's `deb` job finishes building a fresh
-  # .deb and this workflow picks it up. `workflow_run` deliberately reads the
-  # *default branch's* copy of this file regardless of which ref triggered
-  # release.yml, which is what makes it safe to also fire for a
-  # pull-request run of release.yml without handing that PR's branch any
-  # access to APT_GPG_PRIVATE_KEY it would not otherwise have -- the job
-  # below still checks github.event.workflow_run.event and refuses anything
-  # that is not a push, so a PR touching packaging/deb/** gets its .deb
-  # built and checked by release.yml as before but never reaches this
-  # workflow's signing step.
+  # workflow_run runs the default branch's copy of this file whatever ref
+  # release.yml ran on, pull requests included. The job's `if` is what keeps a
+  # PR run away from the signing key.
   workflow_run:
     workflows: ["Native packages"]
     types: [completed]
-  # A manual re-publish -- rebuilding the repository tree from the most
-  # recent successful push build without waiting for a new one, for example
-  # right after a maintainer adds the signing secrets for the first time and
-  # wants the remote to start existing without pushing an empty commit.
+  # Republish by hand, for instance after first adding the secrets. run_id is
+  # not checked and that commit's build-repo.sh runs with the signing key, so
+  # give it a tag's run only.
   workflow_dispatch:
     inputs:
       run_id:
@@ -62,21 +35,13 @@ on:
 
 permissions:
   contents: read
-  # download-artifact needs to read a *different* run's artifacts than the
-  # one this job is executing in -- ordinary same-run artifact access does
-  # not need this, but this workflow's whole reason to exist is reading
-  # release.yml's run instead of its own.
+  # To download another run's artifacts.
   actions: read
 
-# One at a time, and cancel a stale one outright: unlike flatpak.yml's
-# publish target, nothing here is a partially-written OSTree repository that
-# a cancelled run could leave corrupt. A second push superseding an
-# in-flight run just means the newer .deb is the one that ends up built.
-#
 # Only a run that will build joins the group. Every finished "Native packages"
-# run starts this workflow, pull requests included, and one that was about to be
-# skipped cancelled v0.37.3's pacman and RPM builds. Same condition as the job's
-# `if` below: change both together.
+# run starts this workflow, pull requests included, and a run about to be skipped
+# would cancel a real one. Same condition as the job's `if` below: change both
+# together. Cancelling is safe, as nothing here is left half-written.
 concurrency:
   group: >-
     ${{ (github.event_name != 'workflow_run' ||
@@ -88,25 +53,16 @@ concurrency:
 
 jobs:
   build:
-    # Only a push build of release.yml is eligible to reach the signing
-    # step; a pull_request-triggered run of it is not (see the comment on
-    # `workflow_run` above). workflow_dispatch and workflow_call are always
-    # eligible because something asked for this directly -- a human in the
-    # first case, a future single publish-everything workflow in the second.
-    # **A tag, not every push to main.** This used to publish from any
-    # successful "Native packages" run, and since that workflow runs on every
-    # push to main, the apt repository tracked main rather than releases --
-    # every commit reached `apt upgrade` without a release being cut or notes
-    # being written. `workflow_run` carries no `ref_type`, so the tag is read
-    # off `head_branch`, which holds the tag name for a tag push and the branch
-    # name otherwise.
+    # A tag push or a dispatch, not every push to main, or `apt upgrade` would
+    # follow main instead of releases. workflow_run has no ref_type, so the tag
+    # is read from head_branch: main is the only branch whose push starts
+    # release.yml, so a "v" there is a tag. A pull request's head_branch is its
+    # branch name, which is why the event is checked too.
     #
-    # The dispatch and call arms stay, and are load-bearing rather than
-    # decorative: release.yml has a `paths` filter, and a tag pointing at a
-    # commit already on main pushes no new commits, so it can produce no run to
-    # publish from at all. That is what left v0.11.0 tagged twice with no
-    # build, and with publishing now tag-only it would mean a release that
-    # never reaches apt. `workflow_dispatch` with a `run_id` is the way out.
+    # A tag can end up with no successful release run (v0.11.0 was tagged twice
+    # with no build). Dispatch with a run_id is the way out. A release.yml run
+    # started by hand is not a push, so pass its id: left blank, an older tag's
+    # run is picked.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.event == 'push' &&
@@ -128,26 +84,12 @@ jobs:
           elif [ "${{ github.event_name }}" = "workflow_run" ]; then
             run_id="${{ github.event.workflow_run.id }}"
           else
-            # workflow_dispatch with no run_id given: the most recent
-            # successful build **of a tag**, which is what this workflow now
-            # publishes.
-            #
-            # This took the newest main build until publishing became
-            # tag-only. That was right while every main push published and is
-            # wrong now: it would let one press of "Run workflow" put a main
-            # build into the repository the gate above exists to keep out.
-            #
-            # `gh run list` has no tag filter, but a tag-triggered run carries
-            # the tag in headBranch, so the list is filtered on that. The limit
-            # is large because main pushes outnumber tags and the last tag can
-            # sit well down the list; when it does not reach, pass run_id.
-            #
-            # The null check is not padding. jq aborts the whole expression on
-            # `null | startswith`, so a single run with no headBranch would turn
-            # this hatch into an error at the moment somebody is reaching for it
-            # because something else already went wrong. Measured against a list
-            # containing a null: unguarded dies with "startswith() requires
-            # string inputs", guarded returns the tag run.
+            # No run_id: the most recent successful run of a **tag**, as the
+            # newest run is usually a main build, which must not be published.
+            # `gh run list` has no tag filter, but a tag run's headBranch is the
+            # tag. Main pushes far outnumber tags, hence the limit; if the last
+            # tag is further down than that, pass run_id. The null check is not
+            # padding: jq aborts the whole expression on `null | startswith`.
             run_id=$(gh run list --workflow=release.yml \
                         --status=success --event=push --limit=100 \
                         --json databaseId,headBranch \
@@ -167,11 +109,9 @@ jobs:
           ref: ${{ steps.source.outputs.head_sha }}
           submodules: false
 
-      # Absent secret means this job stops here, cleanly. Unlike flatpak.yml,
-      # where an unsigned remote is still a meaningful (if weaker) thing to
-      # publish, packaging/apt/build-repo.sh itself refuses to build an
-      # unsigned apt repository at all -- see that script's header -- so
-      # there is nothing downstream of a missing key for this job to do.
+      # No secret: the job stops here, successfully, and publishes nothing.
+      # build-repo.sh refuses to write an unsigned tree, which would install
+      # only for a user who adds [trusted=yes].
       - name: Import the signing key
         id: gpg
         env:
@@ -196,16 +136,9 @@ jobs:
           echo "gpghome=$home" >> "$GITHUB_OUTPUT"
 
       - name: Download the .debs release.yml already built
-        # release.yml's `deb` job is matrixed over x86_64 and aarch64 and
-        # uploads one artifact per arch (cordial-deb-x86_64, cordial-deb-
-        # aarch64) rather than one shared name, so upload-artifact@v4's own
-        # collision refusal is what forces `pattern` here instead of `name` --
-        # a single fixed name would only ever match one leg. merge-multiple
-        # flattens both artifacts' files into one dist/deb directory rather
-        # than nesting each under its own artifact-name subdirectory, which is
-        # what packaging/apt/build-repo.sh below expects: it sorts the .debs
-        # it is handed by the Architecture field inside each one, not by which
-        # directory they arrived in.
+        # release.yml uploads one artifact per architecture (cordial-deb-<arch>),
+        # hence `pattern`; merge-multiple leaves the files flat in dist/deb.
+        # build-repo.sh sorts them by the Architecture field inside each.
         if: steps.gpg.outputs.signing == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -215,15 +148,8 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ steps.source.outputs.run_id }}
 
-      # apt-utils carries apt-ftparchive, which packaging/apt/build-repo.sh
-      # prefers when present -- see that script's header for what it does
-      # instead when apt-ftparchive is missing, which is the branch this
-      # step exists to avoid exercising here. This is the one place in this
-      # repository's CI that can actually run apt-ftparchive at all: every
-      # other job touching Debian tooling builds inside an Ubuntu
-      # *container* (release.yml's `deb` job), and this one runs on the
-      # bare ubuntu-latest runner, which is Ubuntu but ships neither
-      # apt-utils nor dpkg-dev by default.
+      # build-repo.sh prefers apt-ftparchive over its own fallback, and the
+      # runner does not ship it.
       - name: Install apt-ftparchive
         if: steps.gpg.outputs.signing == 'true'
         run: |
