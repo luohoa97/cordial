@@ -8,6 +8,7 @@
 //! keeping up with its frame limit, the wait costs about a tenth of the frame
 //! rate.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,16 @@ const WINDOW: usize = 128;
 const FOLLOW: f64 = 0.02;
 /// Longer than this is a freeze or the idle throttle, not a frame.
 const GAP_MS: f64 = 100.0;
+
+/// `switch framespacing off` on the development control socket sends frames as
+/// they come again, to compare both inside one game (ADR-019).
+pub static HOLD: AtomicBool = AtomicBool::new(true);
+
+/// Why [`HOLD`] would change nothing in this run.
+pub fn inert() -> Option<&'static str> {
+    let ms = configured(std::env::var(ENV).ok().as_deref()).0;
+    (ms == 0.0).then_some("start the client with CORDIAL_FRAME_SPACING=<ms>")
+}
 
 /// Times are milliseconds from any fixed point.
 struct Spacer {
@@ -103,6 +114,9 @@ pub fn wait() {
         })
     });
     let Some((base, spacer)) = spacer else { return };
+    if !HOLD.load(Ordering::Relaxed) {
+        return;
+    }
     let now = base.elapsed().as_secs_f64() * 1000.0;
     let at = spacer.lock().unwrap_or_else(|e| e.into_inner()).release(now);
     if at > now {
