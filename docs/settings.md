@@ -9,7 +9,7 @@ under **Marketplace**.
 
 | Tab | What is on it |
 |---|---|
-| General | Appearance, input and sound, the session, and **Advanced**: a launch wrapper, environment variables and the reported device. Last are the [usage count](usage-count.md) and [log reports](log-reports.md) |
+| General | Appearance, input and sound, the session, and **Advanced**: a launch wrapper, environment variables and the reported device. Last are the [usage count](usage-count.md) and [crash and performance reports](log-reports.md) |
 | Graphics | Frame rate, render scale, frame pacing, renderer, graphics card, overlays |
 | Roblox | Which server you join, the saved sign-in and stored data |
 | Version | The game runtime, the builds kept for each, and updates |

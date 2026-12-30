@@ -10,7 +10,7 @@ Few people test a release, and most who hit a problem do not report it.
 
 ## Decision
 
-With **Send logs to Cordial's developers** on, the launcher sends one report on each
+With **Send crash and performance reports** on, the launcher sends one report on each
 session to Aptabase's error endpoint. It is off by default, and is offered in Settings and
 on the crash page, never in a dialog of its own. `Report` in
 `crates/cordial-shell/src/log_report.rs` decides all of it. A new field or log target means

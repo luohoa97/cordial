@@ -458,14 +458,15 @@ pub(crate) fn send_logs_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<
     let counted = crate::usage::counted_here();
     let row = adw::SwitchRow::builder()
         .name("send_logs")
-        .title("Send logs to Cordial's developers")
-        .subtitle("A report on each session, to find problems nobody has told us about.")
+        .title("Send crash and performance reports")
+        .subtitle("Helps find and fix crashes and slowdowns.")
         .active(counted && config.borrow().send_logs)
         .build();
     if counted {
         row.add_suffix(&detail(
-            "Sent to Aptabase the next time Cordial starts: crashes, warnings, performance, and your system and \
-             graphics card. Your account, the games you play and what you type are left out.\n\nA copy of the last \
+            "At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, warnings, \
+             performance, and your system and graphics card. Your account, the games you play and what you type are \
+             left out.\n\nA copy of the last \
              report is kept in Cordial's state folder as last-log-report.txt.",
         ));
         save_switch(&row, config, config_path, |config, on| {

@@ -1,12 +1,12 @@
-# Log reports
+# Crash and performance reports
 
-<!-- description: An optional report on each session that shows Cordial's developers crashes and slowdowns, and what is in it. -->
+<!-- description: Optional reports that show Cordial's developers crashes and slowdowns, and what is in them. -->
 <!-- icon: file-waveform -->
 
-Cordial can send its developers a short report on each session, so that they see crashes
+Cordial can send its developers short reports on your sessions, so that they see crashes
 and slowdowns nobody has told them about. It is off unless you turn it on.
 
-**To turn it on**, use **Send logs to Cordial's developers** at the bottom of **Settings →
+**To turn it on**, use **Send crash and performance reports** at the bottom of **Settings →
 General**, or on the page Cordial shows after a crash. The session you turn it on in is the
 first one reported, that crash included.
 

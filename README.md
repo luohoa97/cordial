@@ -95,7 +95,7 @@ main menu. Both [check your system](docs/doctor.md) and say what to fix.
 
 **Privacy.** Cordial sends [one anonymous message a day](docs/usage-count.md) to count its users.
 You can turn it off at the bottom of **Settings → General**, and turn on
-[log reports](docs/log-reports.md) there to help find bugs.
+[crash and performance reports](docs/log-reports.md) there to help find bugs.
 
 ## How it works
 

@@ -1529,7 +1529,15 @@ fn report_exit(
             let send_logs = lifecycle.settings.as_ref().filter(|_| crate::usage::counted_here());
             let send_logs = send_logs.map(|(config, path)| {
                 let row = settings::send_logs_row(config, path);
-                row.set_subtitle("Reports this crash, and each session after it, the next time Cordial starts.");
+                let describe = |row: &adw::SwitchRow| {
+                    row.set_subtitle(if row.is_active() {
+                        "This crash will be reported the next time Cordial starts."
+                    } else {
+                        "Turn on to report this crash the next time Cordial starts. Later sessions are reported too."
+                    });
+                };
+                describe(&row);
+                row.connect_active_notify(describe);
                 row
             });
             crash::present(
