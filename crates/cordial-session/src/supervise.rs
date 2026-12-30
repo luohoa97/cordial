@@ -317,11 +317,9 @@ fn spawn_linker(
     })
 }
 
-/// Wait for the runtime to exit, stopping it if a stop is asked for.
-///
-/// Polled so a stop is noticed. The runtime is asked through the protocol, or
-/// with SIGTERM with no link, and killed after [`STOP_GRACE`]. The system
-/// `kill` because this crate has no unsafe code (ADR-036).
+/// Wait for the runtime to exit, polling for a stop request. The runtime is asked through
+/// the protocol, or with SIGTERM without a link, and killed after [`STOP_GRACE`]. Uses
+/// the system `kill` because this crate has no unsafe code (ADR-036).
 fn wait_for_runtime(child: &mut Child, relay: &Relay) -> std::io::Result<ExitStatus> {
     let mut asked_at: Option<std::time::Instant> = None;
     loop {

@@ -1,16 +1,12 @@
 //! One dropdown (**Roblox updates**: download automatically, ask first, or only when asked) and one toggle
 //! (**Download on metered connection**).
 //!
-//! There is one connection switch because NetworkManager's `Metered` asks one question: who pays
-//! for the bytes. A second Wi-Fi switch governed the same bit, and with both off nothing could ever
-//! download. Do not reintroduce it.
+//! There is one connection switch because NetworkManager's `Metered` asks one question, who pays
+//! for the bytes. Do not add a Wi-Fi switch: it governs the same bit, and with both off nothing
+//! could download. What counts as metered is in `crate::metered`.
 //!
-//! NetworkManager's guess-yes counts as metered and its guess-no does not (`crate::metered`): an
-//! ordinary desktop answers guess-no, so the default settings download there.
-//!
-//! [`UpdateSettings::plan`] maps every combination to exactly one [`Plan`]. Nothing here is GTK:
-//! the shell binds an `AdwComboRow` to [`Automatic::index`], so that position is all the two files
-//! must agree on.
+//! [`UpdateSettings::plan`] maps every combination to one [`Plan`]. The shell binds an
+//! `AdwComboRow` to [`Automatic::index`], so that position is all the two must agree on.
 
 use crate::metered::Metered;
 use serde::{Deserialize, Serialize};
@@ -109,8 +105,7 @@ impl UpdateSettings {
         }
     }
 
-    /// Whether the download may run now, or a sentence saying why not: it reaches the user, and
-    /// [`Metered::describe`] says which of NetworkManager's answers it was.
+    /// Whether the download may run now, or a sentence for the user saying why not.
     pub fn may_download(self, metered: Metered) -> Result<(), String> {
         // The switch is only about spending a data allowance, so an unmetered link is never in
         // question.
@@ -229,7 +224,7 @@ mod tests {
         let text = serde_json::to_string(&s).unwrap();
         assert!(text.contains("\"ask\""), "{text}");
         assert_eq!(serde_json::from_str::<UpdateSettings>(&text).unwrap(), s);
-        // A settings file written before this existed must not refuse to load.
+        // A settings file without these keys must not refuse to load.
         assert_eq!(serde_json::from_str::<UpdateSettings>("{}").unwrap(), UpdateSettings::default());
         // Nor one written while the switches were still a single enum.
         assert_eq!(

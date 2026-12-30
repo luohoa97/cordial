@@ -447,10 +447,9 @@ pub struct FlagsLiveReply {
 
 // ---- assets.overlay ---------------------------------------------------------
 
-/// `assets.overlay.set`: **the one message that carries a path.** `root` is an
-/// absolute directory the launcher has canonicalised, checked to sit inside a
-/// plugin's install directory, and confirmed to exist. The runtime treats it as
-/// read-only and confines its reads to it.
+/// `assets.overlay.set`: **the one message that carries a path.** `root` is absolute,
+/// canonicalised by the launcher, inside a plugin's install directory and existing.
+/// The runtime treats it as read-only and confines its reads to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetsOverlaySet {
     pub plugin: String,

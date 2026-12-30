@@ -1,20 +1,16 @@
 //! The on-disk shape of a flags file, shared by the launcher and the client.
 //!
-//! **It is in `cordial-plugins` for a dependency reason, so do not move it back** to
-//! `cordial_runtime::flags`: `cordial-runtime` depends on `cordial-shell`, so the settings window
-//! cannot depend on the runtime. Two implementations would be the bug, a window saying "Saved 40
-//! flags" over a game with none.
+//! **Here for a dependency reason, so do not move it to** `cordial_runtime::flags`:
+//! `cordial-runtime` depends on `cordial-shell`, so the settings window cannot depend on the
+//! runtime, and two implementations would disagree about what was saved.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::de::{Deserializer as _, Error as _, IgnoredAny, MapAccess, Visitor};
 
-/// Where a profile's own flags document lives, defined here so the window and the client name the
-/// same file.
-///
-/// `CORDIAL_FLAGS` makes one file serve every profile. It is a development switch, honoured here
-/// because one that half the program obeys is worse than none.
+/// Where a profile's own flags document lives, for window and client alike. The development
+/// switch `CORDIAL_FLAGS` makes one file serve every profile.
 pub fn path_in(profile_dir: &Path) -> PathBuf {
     std::env::var_os("CORDIAL_FLAGS").map(PathBuf::from).unwrap_or_else(|| profile_dir.join("flags.json"))
 }
@@ -43,10 +39,9 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
     Ok(values)
 }
 
-/// `why` with the line of `text` that `key` is on in front. A parsed document has
-/// no positions, so this reads it again and stops with an error right after the
-/// name, since an error is what serde_json gives a line to. A repeated name is
-/// reported where it comes last, which is the value serde_json keeps.
+/// `why` with the line `key` is on in front. A parsed document has no positions, so this
+/// reads it again and errors right after the name, since serde_json gives errors a line.
+/// A repeated name is reported where it comes last, the value serde_json keeps.
 fn on_its_line(text: &str, key: &str, why: String) -> String {
     struct StopAfter<'a>(&'a str, usize);
 
@@ -342,11 +337,9 @@ pub fn summary(imported: &Imported, added: usize, changed: usize) -> String {
     text
 }
 
-/// Write a flags document to `path`, through a temporary and a rename: the client ignores a
-/// half-written one, losing every flag.
-///
-/// An empty set writes `{}` rather than deleting: "somebody cleared it" differs from "never
-/// written" when a flag stops working.
+/// Write a flags document through a temporary and a rename: the client ignores a
+/// half-written one, losing every flag. An empty set writes `{}`, so "cleared" stays
+/// distinct from "never written".
 pub fn write(path: &Path, values: &BTreeMap<String, String>) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;

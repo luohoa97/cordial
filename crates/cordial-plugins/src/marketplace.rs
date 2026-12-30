@@ -1,14 +1,12 @@
 //! Turning an index source into an install, without a second install path
 //! ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
 //!
-//! This resolves a request against an index ([`crate::resolve`]), fetches the archives the plan
-//! needs and hands each to [`crate::unpack::install`]. It never parses an archive, checks a path
-//! or writes a plugin file, and no new extraction path belongs here.
+//! Resolves against an index ([`crate::resolve`]), fetches the plan's archives and hands each
+//! to [`crate::unpack::install`]. No new extraction path belongs here.
 //!
 //! **Verification is required to install.** [`open`] parses an index with no key
-//! ([`Trust::Unconfigured`]) so a UI can browse it, and [`install`] refuses, before fetching a
-//! byte, one without a verified signature: a content hash from an unverified index vouches for
-//! nothing. See `crate::sign` for why no key is configured by default.
+//! ([`Trust::Unconfigured`]) so a UI can browse it, but [`install`] refuses it before fetching
+//! a byte: a content hash from an unverified index vouches for nothing.
 
 use crate::capability::Capability;
 use crate::manifest::{self, Dependency};
@@ -22,10 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// What to check an opened index's signature against, if anything.
-///
-/// Cordial ships no default key on purpose (ADR-014): that would pick whose index is trusted out
-/// of the box. Nothing upgrades `Unconfigured` to trusted; see [`install`].
+/// What to check an index's signature against. Cordial ships no default key (ADR-014), which
+/// would pick whose index is trusted. Nothing upgrades `Unconfigured` to trusted.
 #[derive(Debug, Clone, Copy)]
 pub enum Trust<'a> {
     Unconfigured,
@@ -116,12 +112,9 @@ impl fmt::Display for InstallRefusal {
     }
 }
 
-/// Resolve `wanted` against `opened.index`, refuse anything the plan asks for that `granted` does
-/// not cover, then fetch and [`crate::unpack::install`] each step [`Plan::pending`] says is
-/// missing from `plugin_root`.
-///
-/// `plugin_root` is machine-wide ([`crate::manifest::plugin_root`]), since installing is a
-/// machine-level act and approving an account-level one (ADR-013). Grants nothing.
+/// Resolve `wanted`, refuse any plan asking for more than `granted` covers, then install each
+/// step [`Plan::pending`] says is missing from `plugin_root`. Grants nothing: installing is
+/// machine-wide, approving is per account (ADR-013).
 pub fn install(
     source: &dyn IndexSource,
     opened: &Opened,

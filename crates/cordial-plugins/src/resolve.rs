@@ -3,12 +3,11 @@
 //!
 //! The order is also the start order of
 //! [ADR-006](../../../docs/adr/ADR-006-plugin-events-and-first-party.md) (a subscriber whose
-//! declarer has not started is refused), so keep it one order. [`Plan::pending`] drops steps
-//! already installed, but the full order keeps them, as they must still start first.
+//! declarer has not started is refused), so installed steps stay in it.
 //!
-//! [`resolve`] builds a plan and [`Plan::refuse_ungranted`] refuses it, separately because a user
-//! cannot approve a plan they have not seen. An installer should call [`plan`], which does both:
-//! installing A must never quietly bring in B holding `assets.override`.
+//! [`resolve`] and [`Plan::refuse_ungranted`] are separate because a user cannot approve a
+//! plan they have not seen. An installer should call [`plan`], which does both: installing A
+//! must never quietly bring in B holding `assets.override`.
 
 use crate::capability::Capability;
 use crate::manifest::{Dependency, Requirement};
@@ -97,8 +96,8 @@ impl<'a> Plan<'a> {
         self.steps.iter().find(|e| e.dependencies.iter().any(|d| d.id == id)).map(|e| e.id.clone())
     }
 
-    /// Refuse the plan if any step asks for something not in `granted` (what the user approved for
-    /// this profile, including just now). Nothing here widens it, dependencies included.
+    /// Refuse the plan if any step, dependencies included, asks for something not in `granted`,
+    /// what the user approved for this profile.
     pub fn refuse_ungranted(&self, granted: &BTreeMap<String, BTreeSet<Capability>>) -> Result<(), Refusal> {
         let empty = BTreeSet::new();
         for step in &self.steps {
@@ -128,11 +127,9 @@ pub fn plan<'a>(
     Ok(plan)
 }
 
-/// Resolve `wanted` against `index` without consulting grants, so a UI can show
-/// the user what an install would contain before asking them to approve it.
-///
-/// [`newest`] refuses some sets that can be installed, so its refusal stands
-/// only when [`search`] finds nothing either.
+/// Resolve `wanted` without consulting grants, so a UI can show what an install would
+/// contain. [`newest`] refuses some installable sets, so its refusal stands only when
+/// [`search`] finds nothing either.
 pub fn resolve<'a>(index: &'a Index, wanted: &[Dependency]) -> Result<Plan<'a>, Refusal> {
     newest(index, wanted).or_else(|refusal| {
         let roots: BTreeSet<String> = wanted.iter().map(|d| d.id.clone()).collect();

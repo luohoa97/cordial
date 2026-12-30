@@ -1,13 +1,10 @@
 //! A plugin's own configuration, held by Cordial and never handed over.
 //!
-//! A plugin has no file access (ADR-003) and may not be given a path (ADR-007), so Cordial owns
-//! the file and the plugin exchanges a document. It is per profile,
-//! `<profile>/plugins/<id>/settings.json`: what a plugin remembered about one account must not
-//! follow into another.
+//! A plugin has no file access (ADR-003) and is given no path (ADR-007), so Cordial owns the
+//! file, per profile at `<profile>/plugins/<id>/settings.json`, and they exchange a document.
 //!
-//! **The plugin id is never read out of a request.** Functions take the id Cordial holds for the
-//! process on the pipe, and [`serve`] ignores any `plugin` field, which a plugin could set to
-//! somebody else's name.
+//! **The plugin id is never read out of a request**, which a plugin could set to somebody
+//! else's name: it is the id Cordial holds for the process on the pipe.
 
 use crate::capability::Capability;
 use crate::manifest;
@@ -90,11 +87,9 @@ impl Store {
     }
 }
 
-/// Answer one already-authorised `settings.*` call.
-///
-/// `plugin_id` is Cordial's record of which process is on the pipe. These methods deliberately
-/// take no id: that absent parameter is the whole isolation between plugins' settings, and it
-/// cannot be reordered away as a check could.
+/// Answer one authorised `settings.*` call. `plugin_id` is Cordial's record of the process
+/// on the pipe. The methods take no id: that absent parameter is the whole isolation between
+/// plugins' settings.
 pub fn serve(store: Option<&Store>, plugin_id: &str, req: &Request) -> Response {
     let Some(store) = store else {
         // No profile means no file, and saying so beats answering `Ok` with
@@ -121,11 +116,9 @@ pub fn serve(store: Option<&Store>, plugin_id: &str, req: &Request) -> Response 
     }
 }
 
-/// The handshake line, carrying this plugin's settings so the common case costs no round trip.
-///
-/// `settings` is `null` without `settings.read` (or with no profile) and `{}` when nothing is
-/// saved yet. **Never deliver it without the capability:** this path has no request for the broker
-/// to check.
+/// The handshake line, carrying this plugin's settings to save a round trip. `settings` is
+/// `null` without `settings.read` or a profile, `{}` when nothing is saved. **Never deliver
+/// it without the capability:** the broker sees no request here.
 pub fn init_push(
     store: Option<&Store>,
     fields: &[crate::preferences::Declaration],

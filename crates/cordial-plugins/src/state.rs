@@ -1,13 +1,11 @@
-//! What the client is doing right now, kept by Cordial and read by plugins, so they do not each
-//! fold the event stream into their own copy. `cordial_runtime::game_log` derives it from the
-//! engine's log and publishes the core events from the same updates, so the two cannot drift.
+//! What the client is doing right now, so plugins need not fold the event stream themselves.
+//! `cordial_runtime::game_log` derives it and the core events from the same updates.
 //!
-//! Deliberately absent: **username and display name** (only the numeric id is logged; a name would
-//! need a request to `users.roblox.com` on the player's behalf); **a server location** (the
-//! launcher's table, `cordial_runtime::server_place`, ADR-083, is partial and goes stale, so
-//! plugins get [`SessionState::server_address`] and no guess); and **anything the engine did not
-//! say** (frame rate, memory, player list), which needs introspection ADR-001 and ADR-003 rule
-//! out.
+//! Deliberately absent: **username and display name** (a name would need a request to
+//! `users.roblox.com` on the player's behalf), **a server location**
+//! (`cordial_runtime::server_place`'s table is partial and goes stale, ADR-083), and
+//! **anything the engine did not log** (frame rate, memory, player list), which needs
+//! introspection ADR-001 and ADR-003 rule out.
 
 use serde::{Deserialize, Serialize};
 

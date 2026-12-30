@@ -110,11 +110,10 @@ pub fn start_all() -> usize {
     started
 }
 
-/// Turn one attempt's outcome into what the reconciler reads next tick, log it,
-/// and return whether it started. A failure goes into [`Shared::blocked`] and is
-/// not retried until [`cordial_plugins::reconcile::Blocked::allows_retry`] says
-/// so. Plugins waiting for Deno are reported by [`announce_waiting`] instead,
-/// and unpacked ones are reported but never recorded.
+/// Record and log one start attempt, and return whether it started. A failure goes into
+/// [`Shared::blocked`] until [`cordial_plugins::reconcile::Blocked::allows_retry`].
+/// Plugins waiting for Deno are reported by [`announce_waiting`] instead, and unpacked
+/// ones are reported but never recorded.
 pub(super) fn settle(
     shared: &Shared,
     want: &cordial_plugins::reconcile::Desired,
@@ -161,10 +160,9 @@ pub(super) fn settle(
 /// How long a plugin has to run for a crash to count as the first and not the next.
 const SETTLED: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Record that a plugin ended without being asked to, `after` it started, so
-/// that the next tick does not start it again. Called before `serve` takes it
-/// out of [`Shared::running`]. Nothing for a plugin that is being stopped, or
-/// that the reconciler does not run.
+/// Record that a plugin ended unasked, `after` it started, so the next tick does not
+/// start it again. Call before `serve` takes it out of [`Shared::running`]. Ignores a
+/// plugin being stopped, or one the reconciler does not run.
 pub(super) fn note_ended(shared: &Shared, id: &str, finished: bool, after: std::time::Duration, health_path: &Path) {
     use cordial_plugins::reconcile::{BlockKind, Blocked};
     if shared.stopping.lock().unwrap_or_else(|e| e.into_inner()).contains(id) {
@@ -263,11 +261,8 @@ pub(super) fn spawn_one(
             // pid rather than a handle on `proc` itself.
             let pid = proc.pid();
 
-            // The handshake, so the plugin's first read of its configuration
-            // costs no round trip. Best effort. It goes through the `Pump` and
-            // goes first: this is client start-up, and a direct write of a
-            // large settings document blocked it for as long as the plugin did
-            // not read its stdin.
+            // The handshake, first and through the `Pump`: this is client start-up, and a direct
+            // write of a large settings document blocks it while the plugin does not read stdin.
             let pump = Pump::start(proc.writer());
             pump.offer(settings::init_push(Some(store), &plugin.manifest.preferences, &id, &effective_granted));
 
@@ -276,9 +271,8 @@ pub(super) fn spawn_one(
             // on their way, since a publish does not go through the `Pump`.
             shared.writers.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), proc.writer());
 
-            // The core bus's end, registered now so a `client.launch` published
-            // as soon as `start_all` returns finds it. A `Pump`, so the
-            // publishing client thread never touches the pipe.
+            // Registered now so a `client.launch` published as soon as `start_all` returns
+            // finds it. A `Pump`, so the publishing client thread never touches the pipe.
             shared
                 .listeners
                 .lock()
@@ -355,13 +349,11 @@ pub(super) fn spawn_one(
     }
 }
 
-/// Register every enabled plugin's `overlay/` with the asset resolver before the
-/// engine asks for anything. A shipped overlay needs no capability, because
-/// enabling the plugin is the consent; `assets.override` gates a running process
-/// registering a directory of its choosing (ADR-007, ADR-021).
+/// Register every enabled plugin's `overlay/` before the engine asks for anything. A
+/// shipped overlay needs no capability, because enabling the plugin is the consent;
+/// `assets.override` gates a running process naming a directory (ADR-007, ADR-021).
 ///
-/// Same order as `flags::collect`, system then user, sorted, no shadowing of
-/// first-party ids. Later registrations win.
+/// System then user, sorted, no shadowing of first-party ids. Later registrations win.
 pub fn register_static_overlays() -> usize {
     let profile = env().profile();
     let mut claimed: std::collections::BTreeSet<String> = Default::default();

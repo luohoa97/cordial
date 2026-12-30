@@ -5,15 +5,15 @@
 //! [ADR-001](../../../docs/adr/ADR-001-in-process-hooking.md). The design is
 //! [ADR-026](../../../docs/adr/ADR-026-the-core-event-bus.md).
 //!
-//! **Events are observations and are never cancellable.** A plugin able to veto a socket or path
-//! event would have in-process control of the client, so delivery is one-way; a plugin that wants
-//! an effect asks through a capability Cordial performs (ADR-007). Making Cordial's *own*
-//! decisions (a toast, opening a URL) vetoable would need its own name and ADR.
+//! **Events are observations and are never cancellable.** A plugin able to veto a socket or
+//! path event would have in-process control of the client; one that wants an effect asks
+//! through a capability Cordial performs (ADR-007). Making Cordial's *own* decisions (a
+//! toast, opening a URL) vetoable would need its own name and ADR.
 //!
-//! **Delivery is lossy, and the loss is counted.** A plugin that stops reading fills its stdin
-//! pipe (64 KiB) and would then block the publisher, a thread the client waits on. So each has a
-//! bounded queue and writer, and a publish that finds it full drops the event and counts it.
-//! Requests and responses do not go this way: a lost answer is a hung plugin.
+//! **Delivery is lossy, and the loss is counted.** A plugin that stops reading fills its
+//! 64 KiB stdin pipe and would block the publisher, a thread the client waits on, so each
+//! has a bounded queue. Requests and responses do not go this way: a lost answer is a hung
+//! plugin.
 //!
 //! **Names are closed.** Every event is a `&'static str` from this file, never built from anything
 //! a plugin said, under `cordial/`, which [`crate::events`] reserves as
@@ -50,25 +50,23 @@ pub const CLIENT_LAUNCH: &str = "client.launch";
 /// publisher deletes this and the note in `Capability::LifecycleRead`'s arm.
 pub const CLIENT_READY: &str = "client.ready";
 /// The client stopped, however it stopped. Published by `bin/cordial-run/` on the way
-/// out, and waited for -- see `plugin_host::flush_core_events`.
+/// out, and waited for with `plugin_host::flush_core_events`.
 pub const CLIENT_SHUTDOWN: &str = "client.shutdown";
 /// The engine's version, once it is known. Published by `bin/cordial-run/` beside
 /// `CLIENT_LAUNCH`.
 pub const ENGINE_VERSION: &str = "engine.version";
 /// The window Roblox draws into changed size.
 ///
-/// **Declared, and published by nothing.** Only `android::x11::events::dispatch_configure` knows, and
-/// it fires in a stream during an interactive drag; what a plugin receiving that does is
-/// unmeasured, so it is left unwired.
+/// **Declared, and published by nothing.** The window backends see resizes in a stream during
+/// an interactive drag, and what that does to a plugin receiving them is unmeasured.
 pub const WINDOW_RESIZED: &str = "window.resized";
 
-/// A running experience set its own Rich Presence, through BloxstrapRPC.
+/// A running experience set its own Rich Presence, through BloxstrapRPC: it prints a
+/// `[BloxstrapRPC]` marker into the engine's log, which `cordial_runtime::game_log` reads.
+/// The payload is the merged presence so far.
 ///
-/// **The game is the author, not Cordial:** it `print`s a `[BloxstrapRPC]` marker into the
-/// engine's log, which `cordial_runtime::game_log` and `bloxstrap_rpc` read. Nothing is injected.
-///
-/// Gated on `PresenceSet`, not `LifecycleRead`: knowing the client started must not tell a plugin
-/// what the player does inside an experience. The payload is the merged presence so far.
+/// Gated on `PresenceSet`, not `LifecycleRead`: knowing the client started must not tell a
+/// plugin what the player does inside an experience.
 pub const GAME_PRESENCE: &str = "game.presence";
 
 /// Every core event, with the capability that gates it. A closed table, not a prefix convention
@@ -82,11 +80,9 @@ pub const ALL: &[(&str, Capability)] = &[
     (GAME_PRESENCE, Capability::PresenceSet),
 ];
 
-/// Which capability a plugin needs to hear `name`, or `None` if unknown.
-///
-/// **Per event family, not one grant for the whole bus.** Likely additions (paths opened,
-/// addresses connected to, text typed) must not reach a plugin granted `lifecycle.read` for a
-/// Discord status.
+/// Which capability a plugin needs to hear `name`, or `None` if unknown. **Per event
+/// family**: likely additions (paths opened, addresses connected to, text typed) must not
+/// reach a plugin granted `lifecycle.read` for a Discord status.
 pub fn capability_for(name: &str) -> Option<Capability> {
     ALL.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
 }

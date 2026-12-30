@@ -3,13 +3,10 @@ use super::*;
 /// Tell every plugin entitled to hear it that Cordial observed `name`, a
 /// `&'static str` from `cordial_plugins::core_events`.
 ///
-/// Called from the client's own threads, so it **never blocks**: each plugin has
-/// a `Pump` with a bounded queue, and a full queue drops and counts the event
-/// ([ADR-026](../../../docs/adr/ADR-026-the-core-event-bus.md)). The capability
-/// for an event comes from the closed table `core_events::capability_for`, so an
-/// event with no entry reaches nobody.
-///
-/// Returns how many heard it and how many were too slow.
+/// Called from the client's own threads, so it **never blocks**: a full plugin queue
+/// drops and counts the event
+/// ([ADR-026](../../../docs/adr/ADR-026-the-core-event-bus.md)). An event with no
+/// entry in `core_events::capability_for` reaches nobody.
 pub fn publish_core(name: &'static str, payload: serde_json::Value) -> Delivered {
     // The launcher hears the same facts over `cordial.runtime/1` (ADR-055).
     // Mirrored here so the two cannot drift, through a queue with a thread of its

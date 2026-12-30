@@ -528,8 +528,7 @@ fn the_source_row_reports_the_refusal_it_was_given() {
     // Not a second copy of the reasoning: whatever `Source::configured`
     // decides is what the row says, including the half-configured cases.
     let refused = source_line(&Source::configured());
-    // It said "Google Play" while that was where a user had to go. The row
-    // now reports where Cordial actually gets a build.
+    // The row reports where Cordial gets a build, not Google Play.
     assert!(refused.contains("APKPure"), "{refused}");
 
     let hash = Sha256Hash::parse(&format!("sha256:{}", "ab".repeat(32))).unwrap();

@@ -1,12 +1,9 @@
 //! The event registry: who may publish what, and who is listening.
 //!
-//! ADR-006 requires ownership: the registry records which plugin declared each type and refuses a
-//! publish from anyone else. A declaration is always `{plugin}/{name}`, with `{plugin}` the
-//! caller's id as Cordial knows it, never from the request, so no plugin can type its way into
-//! another's namespace. `cordial` is reserved for core events and cannot be claimed.
-//!
-//! `subscribe` refuses a type nobody has declared, so a subscriber must start after its
-//! dependency.
+//! The registry refuses a publish from anyone but the type's declarer (ADR-006). A type is
+//! `{plugin}/{name}` with `{plugin}` the id Cordial knows, never one from the request, and
+//! `cordial` is reserved for core events. `subscribe` refuses an undeclared type, so a
+//! subscriber must start after its dependency.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -41,10 +41,9 @@ pub(super) fn read_keyring_with(ask: &dyn Fn(Ask) -> Answer, attrs: &HashMap<Str
         Some(stored) if stored.starts_with(ENCODED_PREFIX) => {
             decode_keyring(&stored).map(Some).ok_or_else(|| "the stored session has an invalid encoding".to_string())
         }
-        // Older releases wrote the body directly. Keep those values readable
-        // (identity is a single-line JSON value); cookie stores that were
-        // truncated by the service will simply parse as empty and be replaced
-        // after the next sign-in.
+        // A value stored without the encoding is the body itself, and stays readable
+        // (identity is a single-line JSON value). A cookie store the service truncated
+        // parses as empty and is replaced after the next sign-in.
         Some(stored) => Ok(Some(stored)),
         None => Ok(None),
     }

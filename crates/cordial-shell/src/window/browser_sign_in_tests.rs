@@ -80,7 +80,7 @@ fn a_link_alone_signs_nobody_in() {
     glib::MainContext::default().block_on(task).unwrap();
     assert!(sessions(&root).is_empty());
     assert_eq!((launches.get(), shell.config.borrow().profile.as_str()), (0, "last-used"));
-    // As before this was offered: the link waits, without its ticket.
+    // The link waits, without its ticket.
     assert_eq!(shell.join.peek().as_deref(), Some("roblox-player:1+launchmode:play+placelauncherurl:x"));
     assert!(shell.join.banner.title().contains("choose a profile"));
     shell.window.close();

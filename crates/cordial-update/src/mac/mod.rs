@@ -1,8 +1,7 @@
 //! Roblox's macOS client, for the Rosemary runtime (ADR-066): which build is current, where it
 //! comes from, how it is unpacked and verified.
 //!
-//! Nothing here runs anything, and none of it is shared with [`crate::download`], which has a
-//! published hash to check. The macOS archive publishes none
+//! Nothing here runs anything. The macOS archive has no published hash
 //! (`docs/analysis/macos-runtime.md`), so the code signature ([`codesign`]) is the only
 //! integrity check there can be.
 

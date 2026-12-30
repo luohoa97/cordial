@@ -1,11 +1,8 @@
-//! The bounded event queue between a runtime's engine threads and the socket
-//! (spec section 2). **A launcher that stops reading must never stall the
-//! engine**, so a producer never blocks: at capacity the newest event is dropped
-//! and counted, and `events.dropped {count}` goes out ahead of the next event
-//! that gets through.
-//!
-//! The counter `n` is assigned when an event leaves the queue, so the launcher
-//! sees no gaps.
+//! The bounded event queue between a runtime's engine threads and the socket (spec
+//! section 2). **A launcher that stops reading must never stall the engine**: at
+//! capacity the newest event is dropped and counted, and `events.dropped {count}` goes
+//! out ahead of the next event that gets through. The counter `n` is assigned on
+//! leaving the queue, so the launcher sees no gaps.
 
 use crate::frame::Event;
 use serde_json::{json, Value};

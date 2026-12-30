@@ -436,8 +436,7 @@ fn an_unkeyed_slot_is_filed_from_the_archive_its_stamp_names() {
     assert_eq!(plan, [Step::File { apk: managed, source: Source::Legacy }]);
 }
 
-/// Sober was what the old launch ran when the slot is a real directory that
-/// names nothing else: the fallback after the stamp's own archive.
+/// A real slot directory naming nothing else means the old launch ran Sober's.
 #[test]
 fn a_slot_with_no_archive_of_its_own_falls_back_to_sober() {
     let sober =
@@ -458,9 +457,8 @@ fn sober_alone_is_never_imported_without_being_asked() {
     assert!(migration_plan(&legacy()).is_empty());
 }
 
-/// The 0.24.1 Flatpak's shape: an engine-only entry kept from Sober's directory and a slot
-/// that no longer resolves. Without the orphan archive the first launch after the upgrade
-/// refuses every launch and files nothing.
+/// The 0.24.1 Flatpak's shape: an engine-only entry and a dangling slot. Without the orphan
+/// archive every launch is refused and nothing is filed.
 #[test]
 fn an_entry_kept_without_its_archives_is_completed_from_the_archive_it_names() {
     let sober =

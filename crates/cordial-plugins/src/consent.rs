@@ -1,10 +1,10 @@
 //! What the user is asked at install, and when they are asked nothing
 //! ([ADR-021](../../../docs/adr/ADR-021-everything-is-a-plugin.md)).
 //!
-//! **A plugin with no code and no capabilities gets no prompt**: there is nothing to run or reach,
-//! and prompting for every import teaches people to dismiss the one that matters. Code starts
-//! disabled regardless of the answer ([`crate::enablement`]). Every capability is spelled out as
-//! an effect ([`Capability::consequence`]), never as `flags.write` or "wants to run code".
+//! **A plugin with no code and no capabilities gets no prompt**: prompting for every import
+//! teaches people to dismiss the one that matters. Code starts disabled whatever the answer
+//! ([`crate::enablement`]). Capabilities are spelled out as effects
+//! ([`Capability::consequence`]), never as `flags.write` or "wants to run code".
 
 use crate::capability::Capability;
 use crate::manifest::Plugin;
@@ -74,9 +74,8 @@ impl Prompt {
     }
 }
 
-/// The ways out that `capabilities` add up to, as one sentence, or `None` when there are none.
-///
-/// A settings page can ask for anything, so what matters is whether the answer can leave
+/// The ways out that `capabilities` add up to, as one sentence, or `None`. A settings page
+/// can ask for anything, so what matters is whether the answer can leave
 /// ([ADR-096](../../../docs/adr/ADR-096-plugin-pages.md)).
 pub fn outbound(capabilities: impl IntoIterator<Item = Capability>) -> Option<String> {
     let mut ways: Vec<&str> = Vec::new();
@@ -107,22 +106,16 @@ pub fn verdict(plugin: &Plugin) -> Verdict {
     })
 }
 
-/// Whether a freshly installed plugin should be written into `plugin-enabled.json` as off.
-///
-/// **A plugin with code starts disabled, whatever the answer to the prompt.** "Absence means
-/// enabled" would make OK both grant and start, two acts in one. Data-only plugins have nothing to
-/// start and stay on.
+/// Whether a fresh install should be written into `plugin-enabled.json` as off. **A plugin
+/// with code starts disabled**, or, since absence means enabled, OK on the prompt would
+/// both grant and start it.
 pub fn starts_disabled(plugin: &Plugin) -> bool {
     plugin.has_code()
 }
 
-/// Whether a built-in's first-appearance question is due now, and what it says if so.
-///
-/// All three must hold: the plugin is switched on (one that is off has nothing to be silently
-/// denied, e.g. `fps-flex`, `enablement::SHIPS_DISABLED`), this profile has not been
-/// asked, and something it requested is not yet granted.
-///
-/// This only decides whether to *ask*. Nothing here writes a grant.
+/// A built-in's first-appearance question, if due: the plugin is switched on (one that is
+/// off has nothing to be silently denied), this profile has not been asked, and something
+/// it requested is not granted. Writes no grant.
 pub fn builtin_due(plugin: &Plugin, enabled: bool, granted: &BTreeSet<Capability>, asked: bool) -> Option<Prompt> {
     if asked || !enabled {
         return None;
@@ -136,10 +129,8 @@ pub fn builtin_due(plugin: &Plugin, enabled: bool, granted: &BTreeSet<Capability
     }
 }
 
-/// Which built-in plugins a profile has already been asked about, per profile like grants
-/// (ADR-013). A built-in has no install moment, so it has to be recorded.
-///
-/// It records that the plugin was asked, not the answer: declining is complete, not pending.
+/// Where a profile records which built-ins it has been asked about (ADR-013), since a
+/// built-in has no install moment. Not the answer: declining is complete, not pending.
 pub fn seen_path_in(profile_dir: &Path) -> PathBuf {
     profile_dir.join("plugin-consent-seen.json")
 }

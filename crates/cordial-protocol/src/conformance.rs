@@ -1,14 +1,11 @@
-//! Shared conformance cases, behind the `conformance` feature: line vectors, and
-//! a harness either side can run against a peer over any `Read`/`Write` pair.
-//! A launcher author runs [`run_against_runtime`], a runtime author
-//! [`run_against_launcher`], and both run [`run_vectors`] on their decoder. The
-//! vectors are plain files (`vectors/accept.jsonl`, `vectors/reject.jsonl`) so
-//! other languages can read them.
+//! Conformance cases, behind the `conformance` feature. A launcher author runs
+//! [`run_against_runtime`], a runtime author [`run_against_launcher`], and both run
+//! [`run_vectors`] on their decoder. The vectors are plain files
+//! (`vectors/accept.jsonl`, `vectors/reject.jsonl`) so other languages can read them.
 //!
-//! The harness talks through a [`Link`], covering the codec in-process
-//! ([`duplex`]) and a Unix socket ([`Link::unix`]). **Give the link a read
-//! timeout**: a read that times out is how "no reply" is observed, and without
-//! one a silent peer hangs the run.
+//! The harness talks through a [`Link`], in-process ([`duplex`]) or over a Unix socket
+//! ([`Link::unix`]). **Give the link a read timeout**: that is how "no reply" is
+//! observed, and without one a silent peer hangs the run.
 
 use crate::error::Code;
 use crate::frame::{decode_line, encode_line, DecodeError, Event, Frame, Reply, Request};

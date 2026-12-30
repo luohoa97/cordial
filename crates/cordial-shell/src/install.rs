@@ -31,11 +31,10 @@ pub const APK_OVERRIDE: &str = "CORDIAL_APK";
 /// disagree.
 use cordial_update::apk::LIBRARY_IN_APK;
 
-/// The APK that used to be chosen in Settings. Legacy, and read exactly once:
-/// [`crate::migration`] files it in the store, pins every profile that had no
-/// pin to the result and clears this field. Nothing else may read or write it,
-/// or it is a launch source again. An old `lib_dir` key in `shell.json` is
-/// skipped by serde and dropped at the next save.
+/// Legacy: the APK chosen in Settings. [`crate::migration`] reads it, files it in the
+/// store, pins every unpinned profile to the result and clears this field. Nothing
+/// else may use it, or it is a launch source again. An old `lib_dir` key in
+/// `shell.json` is skipped by serde and dropped at the next save.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RobloxInstall {
@@ -299,9 +298,8 @@ fn locate_verified(apk: PathBuf) -> Result<Build, NotFound> {
             if let Err(e) = cordial_update::cache::write_stamp(&cache, &apk) {
                 tracing::warn!(target: "update", "extracted {LIBRARY} but could not stamp the cache: {e}");
             }
-            // The extracted engine, not the archive `from` names: scanning the
-            // archive finds nothing -- measured, `split_config.x86_64.apk`
-            // gives `None` where the engine out of it gives `2.738.0.1397`.
+            // The extracted engine, not the archive `from` names: scanning the archive finds
+            // no version.
             match cordial_update::engine::version_of(&cache.join(LIBRARY)) {
                 Some(version) => {
                     if let Err(e) = cordial_update::cache::record_version(&cache, &version) {

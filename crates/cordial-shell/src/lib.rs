@@ -1,12 +1,12 @@
 //! What the shell has that is not only the shell's.
 //!
-//! `cordial-shell` is a binary — see `main.rs` — and everything about the
-//! landing page, settings and shell configuration stays inside it. The library half
-//! is what `--doctor` and the tests reach.
+//! `cordial-shell` is a binary (`main.rs`), and everything about the landing page,
+//! settings and shell configuration stays inside it. The library half is what
+//! `--doctor` and the tests reach.
 //!
-//! What the runtime needs too is in crates of its own, so that `cordial-run`
-//! does not depend on the launcher (ADR-055): `cordial-host-core` without GTK
-//! and `cordial-window` with it. Both are re-exported here under the old paths.
+//! What the runtime needs too is in crates of its own, so that `cordial-run` does not
+//! depend on the launcher (ADR-055): `cordial-host-core` without GTK and
+//! `cordial-window` with it. Both are re-exported here under the old paths.
 
 // The launcher's library modules make a few `libc` calls, syscalls or externs
 // with no safe wrapper. A hand-rolled shim to satisfy `deny(unsafe_code)` would

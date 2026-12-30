@@ -1,14 +1,12 @@
 //! Fetching the plugin interpreter, for the hosts that cannot get one.
 //!
 //! Plugins are Deno programs
-//! ([ADR-008](../../../docs/adr/ADR-008-plugins-are-typescript-on-deno.md)) and Fedora and Debian
-//! do not package Deno. A Flatpak user cannot install one either: `PATH` is the runtime's, and
-//! `flatpak-spawn --host` needs a permission ADR-002 refuses. One fetch covers every format, where
-//! bundling would turn a Deno CVE into four re-releases. Arch never fetches: its package is a
-//! dependency and `PATH` is searched first.
+//! ([ADR-008](../../../docs/adr/ADR-008-plugins-are-typescript-on-deno.md)), Fedora and Debian
+//! do not package Deno, and a Flatpak cannot reach the host's (`flatpak-spawn --host` needs a
+//! permission ADR-002 refuses). Fetched, not bundled, so a Deno CVE is not four re-releases.
 //!
-//! The version **and** its hash are constants, so nothing asks the network what is current and
-//! `download` checks the hash before the file gets its name.
+//! The version **and** its hash are constants, and `download` checks the hash before the file
+//! gets its name.
 
 use crate::download::{self, Progress, Refusal, Source};
 use crate::sha256::Sha256Hash;
@@ -39,11 +37,9 @@ fn url() -> String {
 /// Where the archive says the interpreter is, inside itself.
 const ENTRY: &str = "deno";
 
-/// Fetch and install the interpreter into `dir`, returning the binary's path. Already installed is
-/// success, so a caller may run this unconditionally.
-///
-/// `dir` comes from the caller (`cordial_plugins::sandbox::managed_deno_dir`) so the path has one
-/// definition without a dependency between the two crates.
+/// Fetch and install the interpreter into `dir`, returning the binary's path; already installed
+/// is success. `dir` comes from the caller (`cordial_plugins::sandbox::managed_deno_dir`), so
+/// the path has one definition without a dependency between the two crates.
 pub fn install(dir: &Path, progress: Progress<'_>) -> Result<PathBuf, String> {
     let binary = dir.join(ENTRY);
     if binary.is_file() {

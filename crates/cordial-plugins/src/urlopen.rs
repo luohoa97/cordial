@@ -1,8 +1,7 @@
 //! `url.open`: open a URL in the user's browser, through the portal.
 //!
-//! `http` and `https` only, checked before the URL reaches `org.freedesktop.portal.OpenURI`:
-//! otherwise a plugin could reach `file://` or whatever handler the desktop registers for another
-//! scheme, some of which run local programs with their own argument parsing.
+//! `http` and `https` only, checked before the portal sees it: other schemes reach `file://`
+//! or handlers that run local programs with their own argument parsing.
 
 use std::collections::HashMap;
 use zbus::{OwnedObjectPath, Variant};

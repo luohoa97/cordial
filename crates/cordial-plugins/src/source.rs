@@ -1,9 +1,9 @@
 //! Where an index's bytes come from, so a local checkout and a future HTTPS fetch look the same
 //! to readers.
 //!
-//! [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md) does not say who hosts
-//! an index, so this crate adds no HTTP client. [`LocalFileSource`] is real use, not a stub: a
-//! `git clone` of an index pointed at directly.
+//! [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md) does not say who
+//! hosts an index, so this crate adds no HTTP client. [`LocalFileSource`] is real use, not a
+//! stub: a `git clone` of an index.
 
 use crate::registry::Entry;
 use std::fmt;

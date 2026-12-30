@@ -309,9 +309,9 @@ fn present_for(
     // one, so the press started another download and then stopped the first.
     let running = std::rc::Rc::new(std::cell::RefCell::new(None::<std::sync::Arc<cordial_update::provider::Cancel>>));
     let screen = Screen { window: window.clone(), meter, running: running.clone(), retry };
-    // Off while a download runs: a press then took the download's place in
-    // `running`, and Cancel and closing the window no longer reached it.
-    // Weak, because the copy's handler holds the download button.
+    // Off while a download runs: a press would take the download's place in `running`,
+    // out of reach of Cancel and of closing the window. Weak, because the copy's
+    // handler holds the download button.
     let copy_button = copy.as_ref().map(|(_, button)| button.downgrade()).unwrap_or_default();
     window.connect_close_request({
         let running = running.clone();

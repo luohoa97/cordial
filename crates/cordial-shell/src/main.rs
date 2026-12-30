@@ -369,11 +369,10 @@ fn connect_application(app: &libadwaita::Application) {
 }
 
 fn quit_on_signal(app: &libadwaita::Application) {
-    // Signalled, the shell has no window to come back to, so its games are
-    // asked to stop (#270, `launch::stop_clients`). The flag is polled on the
-    // GTK loop, as a handler can do little else safely. The conditional
-    // shutdown is registered first, so a second signal ends a shell too wedged
-    // to poll.
+    // A signalled shell has no window to come back to, so its games are asked to stop
+    // (#270, `launch::stop_clients`). The GTK loop polls the flag, as a handler can do
+    // little else safely. The conditional shutdown is registered first, so a second
+    // signal ends a shell too wedged to poll.
     {
         let signalled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {

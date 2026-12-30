@@ -33,11 +33,9 @@ pub struct PresencePayload {
     #[serde(default)]
     pub end: Option<i64>,
     /// The big picture, as **a token Cordial minted**, never a URL: a free string would let a
-    /// plugin publish an arbitrary link under Cordial's name and icon. An unresolved key shows no
-    /// picture.
-    ///
-    /// An empty string means the game cleared it; absent means Cordial's own. See
-    /// `bloxstrap_rpc::Presence::to_payload`.
+    /// plugin publish any link under Cordial's name. An unresolved key shows no picture, empty
+    /// means the game cleared it and absent means Cordial's own
+    /// (`bloxstrap_rpc::Presence::to_payload`).
     #[serde(default)]
     pub large_image_key: Option<String>,
     #[serde(default)]
@@ -199,10 +197,9 @@ fn long_enough(text: &Option<String>) -> Option<&str> {
     text.as_deref().filter(|t| t.chars().count() >= 2)
 }
 
-/// Pictures Cordial has resolved, by asset id. **A plugin names an id and never supplies a URL**:
-/// only Cordial writes this, from Roblox's thumbnail service, so no plugin string becomes a link
-/// under Cordial's name. A host allow-list would still let a URL cross. A map, because a presence
-/// has two picture slots.
+/// Pictures Cordial has resolved, by asset id. **A plugin never supplies a URL**: only
+/// Cordial writes this, from Roblox's thumbnail service. A host allow-list would still let
+/// a plugin's URL cross.
 static RESOLVED_IMAGES: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
     std::sync::Mutex::new(None);
 
@@ -238,13 +235,13 @@ fn cordial_button() -> Value {
     json!({ "label": "Cordial on GitHub", "url": "https://github.com/luohoa97/cordial" })
 }
 
-/// The buttons under an activity: at most one about the game, then Cordial's unless the user
-/// switched it off, since Discord allows two.
+/// The buttons under an activity (Discord allows two): the join link or else the game page,
+/// then Cordial's unless switched off.
 ///
-/// The join link if there is one, else the game page. **No join button without a job id**: a
-/// `placeId` alone launches a new server. Cordial does not know whether the server is public, so
-/// Roblox refuses a clicker who cannot join. The URL shape is adapted from Bloxstrap (MIT,
-/// Bloxstrap Labs): `roblox://experiences/start?placeId=…&gameInstanceId=…`.
+/// **No join button without a job id**: a `placeId` alone launches a new server. Whether the
+/// server is public is unknown, so Roblox refuses a clicker who cannot join. The URL shape is
+/// adapted from Bloxstrap (MIT, Bloxstrap Labs):
+/// `roblox://experiences/start?placeId=…&gameInstanceId=…`.
 fn buttons_for(place_id: Option<u64>, job_id: Option<&str>, cordial: bool) -> Vec<Value> {
     let mut buttons = Vec::with_capacity(2);
     if let Some(place) = place_id {
@@ -350,9 +347,7 @@ impl DiscordPresence {
             if connected_id == client_id {
                 return Ok(());
             }
-            // A different client_id: drop the old connection rather than
-            // hold two, since Cordial only ever brokers one presence at a
-            // time in practice and a stale handle left open would leak.
+            // A different client_id: drop the old connection rather than hold two.
             self.connected = None;
         }
         let Some(runtime_dir) = &self.runtime_dir else {

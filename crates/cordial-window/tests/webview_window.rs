@@ -139,7 +139,7 @@ fn web_windows_name_the_language_of_the_desktop() {
     assert_eq!(ask(&page_in(&dialog), "navigator.language"), "fr-CA");
 }
 
-/// The second window of a run used to look blank where the desktop publishes no
+/// The second window of a run must not look blank where the desktop publishes no
 /// font resolution, as on a headless display.
 #[test]
 #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
@@ -437,7 +437,7 @@ fn visit(window: &gtk4::Window, login: Option<&str>, script: &str) -> String {
     answer
 }
 
-/// Each window used to start as a visitor no page had met before.
+/// A later window must not start as a visitor no page has met.
 #[test]
 #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
 fn web_windows_share_cookies_until_the_account_changes() {

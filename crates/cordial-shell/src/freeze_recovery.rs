@@ -1,16 +1,15 @@
-//! Recognising the signed-in startup freeze (#92) from the engine's own log,
-//! and deciding how often to restart.
+//! Recognising the signed-in startup freeze (#92) from the engine's own log, and
+//! deciding how often to restart.
 //!
-//! A frozen client logs `Forcing finalize` and then nothing: no output, no CPU,
-//! no exit. A healthy run logs `[Graphics] RenderView destroyed[1]` before that
-//! line, and `~UgcExperienceController` within about 0.1 s after it
-//! (`docs/analysis/startup-freeze-capture.md`), so five seconds is a wide
-//! margin. Nothing is hooked: the engine writes this file into a directory
-//! Cordial made. The reader repeats `cordial_runtime::game_log`, whose crate
-//! depends on this one.
+//! A frozen client logs `Forcing finalize` and then nothing: no output, no CPU, no
+//! exit. A healthy run logs `[Graphics] RenderView destroyed[1]` before that line, and
+//! `~UgcExperienceController` within about 0.1 s after it
+//! (`docs/analysis/startup-freeze-capture.md`), so five seconds is a wide margin.
+//! Nothing is hooked: the engine writes this file into a directory Cordial made. The
+//! reader repeats `cordial_runtime::game_log`, since the shell does not link the runtime.
 //!
-//! Restarting does not fix the race, whose cause is still INFERRED, and a
-//! recovery says nothing about how often it is lost.
+//! Restarting does not fix the race, whose cause is still INFERRED, and a recovery says
+//! nothing about how often it is lost.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};

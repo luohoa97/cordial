@@ -3,13 +3,12 @@
 //! and what hangs off it live here rather than in the launcher (ADR-055).
 //! `cordial-shell` re-exports each module under its old path.
 
-// ADR-036. The unsafe here is `setenv` before GTK reads it (`host_window.rs`,
-// `gtk_renderer.rs`) and Xlib calls (`x11_editor.rs`), none of which has a safe
-// wrapper.
+// ADR-036. The unsafe here is environment and locale setup (`host_window.rs`,
+// `gtk_renderer.rs`), disposing a closed pop-up (`webview/navigation.rs`) and
+// Xlib calls (`x11_editor.rs`), none of which has a safe wrapper.
 #![allow(unsafe_code)]
 
-// The modules below name these as `crate::`, as they did when both halves were
-// one library.
+// The modules below name these as `crate::`.
 use cordial_host_core::{branding, nvidia, startup_watch, title_bar, version, vulkan_probe};
 
 pub mod editor;

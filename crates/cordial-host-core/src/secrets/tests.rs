@@ -78,10 +78,8 @@ fn nothing_here_can_stop_a_client_starting() {
 
 #[test]
 fn a_stored_body_is_not_readable_by_other_users() {
-    // The profile directory is already 0700, so this is the second lock on
-    // the same door. It is worth having because a profile directory can be
-    // copied, archived or synced by something that does not preserve the
-    // directory's mode, and the file's own mode travels with it.
+    // The profile directory is already 0700, but it can be copied, archived or synced by
+    // something that does not keep that mode, and the file's own mode travels with it.
     let dir = scratch("perms");
     save(Store::File, &dir, Kind::Cookies, "a=b\n").unwrap();
     let mode = std::fs::metadata(dir.join("cookies")).unwrap().permissions().mode();

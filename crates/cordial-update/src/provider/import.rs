@@ -1,14 +1,12 @@
 //! A build already on this machine, taken into the store on request.
 //!
-//! This module finds, and the caller decides: it runs only when the user asks (first-run screen,
-//! Settings), files the build with `source=sober` and then forgets Sober, because reading it in
-//! place made Cordial's builds change when Sober's did
+//! Only when the user asks. The build is copied into the store and Sober is then forgotten,
+//! because reading it in place would change Cordial's builds when Sober's change
 //! ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)). Nothing here writes
-//! to, moves or deletes anything of Sober's. It looks in both the Flatpak and native package
-//! directories.
+//! to, moves or deletes anything of Sober's.
 //!
-//! A file under `$HOME` could have been written by anything running as the user, so an import
-//! takes the same [`crate::apk_signature`] check as a download.
+//! Anything running as the user could have written a file under `$HOME`, so an import takes the
+//! same [`crate::apk_signature`] check as a download.
 
 use super::Archives;
 use std::path::{Path, PathBuf};
@@ -71,10 +69,8 @@ pub fn from_dir(dir: &Path) -> Result<Found, String> {
     finish(dir, archives)
 }
 
-/// A build named by its `base.apk` (or a monolithic APK).
-///
-/// A split build's engine is beside `base.apk` in [`crate::install::SPLIT_APK`]. If neither has
-/// it, the error names the missing file.
+/// A build named by its `base.apk` or a monolithic APK; a split's engine is looked for beside
+/// it, in [`crate::install::SPLIT_APK`].
 pub fn from_file(apk: &Path) -> Result<Found, String> {
     if !apk.is_file() {
         return Err(format!("{} is not a file", apk.display()));

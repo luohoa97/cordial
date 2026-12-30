@@ -167,8 +167,7 @@ fn a_handshake_with_another_runtime_than_the_one_started_is_refused() {
     assert!(err.to_string().contains("someone-else"), "{err}");
     server.join().unwrap();
 
-    // The control: the same exchange with the right id is accepted, so it
-    // was the id that was refused and not the exchange.
+    // Control: with the right id the same exchange is accepted.
     let server = answering(&dir, |id| hello_reply(id, 1, BUILTIN_RUNTIME_ID));
     let link = Link::open(&dir, OpenOptions::new("abcd1234")).expect("accepted");
     assert_eq!(link.established().runtime.id, BUILTIN_RUNTIME_ID);

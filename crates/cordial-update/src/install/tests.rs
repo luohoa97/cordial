@@ -140,8 +140,8 @@ fn a_damaged_engine_is_replaced_by_the_same_build_downloaded_again() {
     assert_eq!(std::fs::read(&library).unwrap(), good);
 }
 
-/// The launcher refuses such an entry and says to download Roblox again,
-/// which used to keep the damaged archive because one was there.
+/// The launcher refuses such an entry and says to download Roblox again, so filing must
+/// replace the damaged archive.
 #[test]
 fn an_archive_nothing_vouches_for_is_replaced_by_the_one_just_checked() {
     let dir = scratch("file-repair-archive");

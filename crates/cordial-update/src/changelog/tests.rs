@@ -52,9 +52,7 @@ fn the_rendering_marks_whatever_is_not_live_yet() {
         Entry { text: "Not out yet.".into(), kind: "Improvements".into(), status: "Pending".into() },
     ];
     let out = render_entries(&entries);
-    // Pending is the useful distinction: a Live note describes the build
-    // you can be running now and a Pending one does not. Live is unmarked
-    // because marking the ordinary case is noise on every line.
+    // Only Pending is marked: marking the ordinary Live case is noise on every line.
     assert!(out.contains("Not out yet. <i>(Pending)</i>"), "{out}");
     assert!(!out.contains("(Live)"), "{out}");
 }
@@ -70,9 +68,7 @@ fn markdown_becomes_pango_markup_and_a_code_span_keeps_its_stars() {
         markdown_to_pango("Fixes a bug where types were replaced with `**error-type**`."),
         "Fixes a bug where types were replaced with <tt>**error-type**</tt>."
     );
-    // The case the old pairing rule got wrong: it searched for the next
-    // `**`, matched the stars in an exponent against an unrelated marker
-    // later in the line, and deleted everything between them.
+    // The stars in an exponent are not a bold marker.
     assert_eq!(markdown_to_pango("A 2 ** 8 shift"), "A 2 ** 8 shift");
 }
 
@@ -142,9 +138,8 @@ fn a_data_url_is_the_build_id_and_the_site_path_joined() {
     );
 }
 
-/// The tail of the real shell page's `__NEXT_DATA__`, fetched 2026-08-28.
-/// The rest of that blob is the whole site's navigation tree -- over
-/// 100 kB -- and none of it is the field this is pinning.
+/// The tail of the real shell page's `__NEXT_DATA__`, fetched 2026-08-28, without the
+/// site's navigation tree.
 const DOCS_SHELL_TAIL: &str = r#"{"props":{"pageProps":{}},"page":"/updates","query":{},"buildId":"LkiE_NqiUYTmYBZV17_Xx","assetPrefix":"https://assets.create.roblox.com/docs/93e5457f3047d1f35c22c74cf428dec3fa9f2006","isFallback":false,"isExperimentalCompile":false,"gsp":true,"scriptLoader":[]}"#;
 
 #[test]

@@ -1,13 +1,11 @@
 //! Asking Roblox what the current build is, never synchronously: a slow network must delay the
 //! answer and not the window.
 //!
-//! **Roblox serves no version for the Android build.** `AndroidApp` answers 500 where an
-//! unrecognised name answers 400, so it is the right name and simply not covered. The table is in
-//! [`docs/design/updating-roblox.md`](../../../docs/design/updating-roblox.md).
-//!
-//! So the check fails today and says so, naming the URL (ADR-015), rather than reporting "up to
-//! date". It stays wired for the day it works; meanwhile [`changelog`](crate::changelog) gives the
-//! newest engine major and [`engine`](crate::engine) the installed version.
+//! **Roblox serves no version for the Android build** (`AndroidApp` answers 500, an unknown
+//! name 400; see [`docs/design/updating-roblox.md`](../../../docs/design/updating-roblox.md)), so
+//! the check fails and says so, naming the URL (ADR-015), rather than reporting "up to date".
+//! Meanwhile [`changelog`](crate::changelog) gives the newest engine major and
+//! [`engine`](crate::engine) the installed version.
 
 use crate::http;
 use crate::Unreachable;
@@ -45,11 +43,8 @@ pub fn numeric(version: &str) -> Vec<u64> {
     version.split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).collect()
 }
 
-/// The two numbers that identify a Roblox build: its major, and its build.
-///
-/// Do not compare element-wise: the engine records `2.734.0.917` and the mirror says `2.734.917`
-/// for one build, which would read as an update. The major is second and the build last in both
-/// shapes.
+/// A build's major (second component) and build (last). Do not compare element-wise: the engine
+/// says `2.734.0.917` and the mirror `2.734.917` for one build.
 pub(crate) fn major_and_build(version: &str) -> Option<(u64, u64)> {
     let parts = numeric(version);
     match parts.len() {

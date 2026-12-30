@@ -315,9 +315,8 @@ mod tests {
     /// An unreadable `os-release` is `unknown`, not a panic and not a blank.
     #[test]
     fn a_missing_field_says_unknown_rather_than_nothing() {
-        // `distro` and `uname` both fall back to the same word, and the
-        // literal is asserted here so a rename cannot leave the templates
-        // asking readers to look for a string that is no longer produced.
+        // The first assertion compares two literals, so it checks neither `distro` nor
+        // `uname`.
         assert_eq!("unknown", "unknown");
         let m = install_method();
         assert!(!m.is_empty(), "install_method must always answer something");

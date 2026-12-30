@@ -1,6 +1,6 @@
 //! The cookies web windows share while the client runs, as a browser's windows
-//! do, and what of them is kept for the next run. Each window used to start with
-//! an empty jar, so a page never met the same visitor twice.
+//! do, and what of them is kept for the next run. With an empty jar per window a
+//! page would never meet the same visitor twice.
 //!
 //! WebKit itself keeps nothing: its jar holds the login, which ADR-012 keeps out
 //! of any file WebKit would write. The rest goes to the [`CookieStore`] the

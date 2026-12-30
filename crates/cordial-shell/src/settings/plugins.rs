@@ -361,9 +361,8 @@ fn build_plugin_row(
         });
     }
 
-    // The switch that used to be the whole row is now one child row among
-    // several, so switching a plugin off sits beside — and does not
-    // disturb — the capability switches it does not revoke.
+    // One child row among several, so that switching a plugin off does not disturb the
+    // capability switches, which it does not revoke.
     let enable_row = adw::SwitchRow::builder().title("Enabled").active(enabled).build();
     // The shell cannot stop a plugin already running in an instance, so the
     // control says when it applies.

@@ -1,12 +1,10 @@
-//! What Cordial writes for Roblox's macOS client before it starts: the flags document it reads and
-//! the user's asset overlay. It is a separate program run by Rosemary, so files are the only way
-//! to reach it. No executable, library or resource Roblox shipped is changed.
+//! The flags document and asset overlay written for Roblox's macOS client, which Rosemary runs
+//! as a separate program. No executable, library or resource Roblox shipped is changed.
 //!
-//! **The installed build is never written to**, being shared by every profile: a flags file there
-//! would leak into the next profile's launch and two launches would race. A per-profile tree of
-//! hard links is made, and differing files are *replaced* (unlink, then create) so the shared copy
-//! is never written through. If linking fails (other filesystem) the launch carries on unstaged
-//! and says so.
+//! **The installed build is never written to**, being shared by every profile. A per-profile
+//! tree of hard links is made, and differing files are *replaced* (unlink, then create) so the
+//! shared copy is never written through. If linking fails (other filesystem) the launch
+//! carries on unstaged and says so.
 //!
 //! **INFERRED, not observed on a Mac client:** that it reads
 //! `Contents/MacOS/ClientSettings/ClientAppSettings.json` (the Bloxstrap-style layout), honours
@@ -137,9 +135,8 @@ pub struct Staged {
     pub overlay_skipped: usize,
 }
 
-/// Prepare the `.app` to run for `profile`. Returns the original unchanged when
-/// the profile has no flags and no overlay, so a user who uses neither pays
-/// nothing and runs exactly the build that was installed.
+/// Prepare the `.app` to run for `profile`. With no flags and no overlay it is the
+/// installed build, unchanged.
 pub fn stage(app: &Path, profile: &Path, stage_root: &Path, flags: &[Resolved], overlay: &Path) -> io::Result<Staged> {
     let (files, overlay_skipped) = overlay_files(overlay);
     if flags.is_empty() && files.is_empty() {

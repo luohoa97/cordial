@@ -1,27 +1,21 @@
 //! Which URLs Cordial will connect to, and how a redirect is followed.
 //!
-//! [`crate::apk_signature`] checks the bytes and says nothing about where Cordial connected or
-//! what it sent, so a URL a provider hands back is a string chosen by somebody else
-//! ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)). A client that
-//! follows redirects validates the first URL and then goes anywhere, so [`walk`] turns that off
-//! and re-checks every target in full.
+//! [`crate::apk_signature`] says nothing about where Cordial connected or what it sent, and a
+//! provider's URL is a string somebody else chose
+//! ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)). Automatic
+//! redirects would go anywhere, so [`walk`] follows them itself and re-checks each.
 
 use crate::Unreachable;
 use http::Uri;
 use std::time::Duration;
 
-/// Which hosts a URL may name, and whether subdomains of them count.
-///
-/// Built by whoever makes the request (see [`crate::provider::mirror::Mirror`]), so a user who
-/// configures another endpoint can list its hosts. The user writes the list and never the mirror:
-/// a `302` to an unlisted host is refused.
+/// Which hosts a URL may name. The user writes the list, never the mirror
+/// ([`crate::provider::mirror::Mirror`]): a `302` to an unlisted host is refused.
 #[derive(Debug, Clone)]
 pub struct Allowed {
     pub hosts: Vec<String>,
-    /// Whether a subdomain of an allowed name is also allowed.
-    ///
-    /// True for downloads, whose CDN hostnames cannot be listed in advance. False for metadata:
-    /// nothing signs the version list, so the host that gives it is kept exact.
+    /// Whether subdomains count. True for downloads, whose CDN hostnames cannot be listed; false
+    /// for metadata, since nothing signs the version list.
     pub subdomains: bool,
 }
 
@@ -109,21 +103,16 @@ impl Rejected {
     }
 }
 
-/// Does `candidate` name the same host as `allowed`, or one under it?
-///
-/// A label boundary is required: a substring match would accept `evilapkpure.com` for
-/// `apkpure.com`.
+/// Does `candidate` name `allowed` or a host under it? On a label boundary, or
+/// `evilapkpure.com` would pass for `apkpure.com`.
 fn host_matches(candidate: &str, allowed: &str, subdomains: bool) -> bool {
     let c = candidate.trim_end_matches('.').to_ascii_lowercase();
     let a = allowed.to_ascii_lowercase();
     c == a || (subdomains && c.ends_with(&format!(".{a}")))
 }
 
-/// Check one URL against `allowed`, and return its host.
-///
-/// Parsed with [`http::Uri`], not searched as a string: `https://api.pureapk.com@evil.example/`
-/// reads as the allowed host and its host is `evil.example`. Userinfo is refused outright, since
-/// no URL fetched here has business carrying it.
+/// Check one URL against `allowed`, and return its host. Parsed, not string-searched:
+/// `https://api.pureapk.com@evil.example/` has host `evil.example`. Userinfo is refused.
 pub fn check(url: &str, allowed: &Allowed) -> Result<String, Rejected> {
     let uri: Uri = url.parse().map_err(|_| Rejected::Unparseable { url: url.to_string() })?;
 
@@ -161,11 +150,8 @@ pub fn host_of(url: &str) -> Result<String, Unreachable> {
     })
 }
 
-/// The client used for everything in this module.
-///
-/// Redirects are off, because [`walk`] follows them itself and a client that did too would defeat
-/// the checks. https is required at the transport as well as in [`check`]. Status codes are not
-/// errors: a `302` is not a failure here, and a `503`'s body is read.
+/// The client for this module. Redirects are off, or they would bypass [`walk`]'s checks.
+/// https is required at the transport too, and status codes are not errors.
 pub fn agent(connect: Duration, transfer: Duration) -> ureq::Agent {
     let config = ureq::config::Config::builder()
         .http_status_as_error(false)
@@ -178,10 +164,8 @@ pub fn agent(connect: Duration, transfer: Duration) -> ureq::Agent {
     ureq::Agent::new_with_config(config)
 }
 
-/// GET `url`, following redirects by hand and re-checking every one.
-///
-/// A final 4xx or 5xx comes back as a response, not an error, so the caller can name the host
-/// that refused: "mirror down" and "your network is broken" look the same from inside.
+/// GET `url`, re-checking every redirect. A final 4xx or 5xx is a response, not an error, so
+/// the caller can name the host that refused.
 pub fn walk(
     agent: &ureq::Agent,
     url: &str,
@@ -233,11 +217,8 @@ pub(crate) fn walk_within(
     Err(Rejected::TooManyRedirects { url: url.to_string() }.into())
 }
 
-/// Resolve one redirect's `Location` against the hop it came from.
-///
-/// An `https://` target is taken as it is (and checked by [`walk`]), and an origin-relative one,
-/// which CDNs use and which cannot change host, is joined to the hop. Anything else is refused.
-/// Split out so tests can match the [`Rejected`] variant without a server.
+/// Resolve one redirect's `Location`: `https://` as is (then checked by [`walk`]), origin-relative
+/// joined to the hop (it cannot change host), anything else refused. Separate for testing.
 fn resolve_redirect(current: &str, target: String) -> Result<String, Rejected> {
     if target.starts_with("https://") {
         Ok(target)

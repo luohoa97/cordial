@@ -1,21 +1,17 @@
-//! Unpacking a plugin, on the assumption that it is hostile. A distribution archive is a
-//! `.tar.zst` of the plugin directory's contents; tar because zip's Unix mode bits differ between
-//! producers ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
+//! Unpacking a plugin archive (`.tar.zst`) on the assumption that it is hostile
+//! ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
 //!
-//! Every rule refuses by name rather than skipping the entry. Only regular files and directories
-//! are allowed: every symlink and hard link is refused even if it looks like it stays inside,
-//! because `a -> .` then `a/b` escapes in two entries and telling safe links apart means
-//! simulating the filesystem, and device nodes and FIFOs are refused too. A pax global header,
-//! which `git archive` writes, names no file and is passed over. A path has no `..`, is
-//! not absolute and lands inside the destination once normalised. Setuid and setgid are refused,
-//! not stripped, and files are written `0644` and directories `0755` whatever the archive asked,
-//! since Cordial executes nothing out of a plugin directory. Entry count and total uncompressed
-//! size are capped, because zstd turns gigabytes of zeroes into a few hundred bytes.
+//! Every rule refuses by name rather than skipping the entry. Only regular files and
+//! directories are allowed: even links that look contained are refused, because `a -> .` then
+//! `a/b` escapes and telling safe ones apart means simulating the filesystem. A pax global
+//! header (from `git archive`) names no file and is passed over. Paths are relative, with no
+//! `..`. Setuid and setgid are refused, not stripped, and modes are forced to `0644`/`0755`.
+//! Entry count and uncompressed size are capped, because zstd turns gigabytes of zeroes into
+//! a few hundred bytes.
 //!
-//! The content hash is checked **before anything is decompressed**, so a tampered download never
-//! reaches the tar parser. Extraction goes into a dot-prefixed staging directory that
-//! `manifest::discover` ignores, renamed into place only once the whole archive is read and its
-//! manifest matches the index entry.
+//! The content hash is checked **before anything is decompressed**. Extraction goes into a
+//! dot-prefixed staging directory, renamed into place only once the whole archive is read and
+//! its manifest matches the index entry.
 
 use crate::manifest;
 use crate::registry::{ContentHash, Entry};
@@ -137,11 +133,8 @@ pub fn install_with(archive: &[u8], entry: &Entry, root: &Path, limits: Limits) 
     }
 }
 
-/// Unpack an archive the user supplied directly, with no index entry to check it against.
-///
-/// Only the hash check is absent; everything [`extract_into`] enforces applies. Returns the
-/// manifest so a caller can show what the plugin requests before granting anything: nothing is
-/// written to `plugin-grants.json` (ADR-003's default deny).
+/// Unpack an archive the user supplied, with no index entry: only the hash check is absent.
+/// Grants nothing (ADR-003), and returns the manifest so a caller can show what it requests.
 pub fn install_local(archive: &[u8], root: &Path) -> Result<(manifest::Plugin, PathBuf), Refusal> {
     install_local_with(archive, root, Limits::default())
 }
@@ -182,10 +175,8 @@ pub fn install_local_with(archive: &[u8], root: &Path, limits: Limits) -> Result
     }
 }
 
-/// Remove an installed plugin's directory, and nothing else.
-///
-/// Grants, enablement and the plugin's settings live in profiles and are left, deliberately
-/// (ADR-013): reinstalling the same id finds them waiting.
+/// Remove an installed plugin's directory and nothing else: grants, enablement and settings
+/// stay in the profiles for a reinstall (ADR-013).
 pub fn uninstall(root: &Path, id: &str) -> Result<(), String> {
     if !manifest::is_valid_id(id) {
         return Err(format!("{id:?} is not a usable plugin id"));
@@ -202,11 +193,8 @@ pub fn uninstall(root: &Path, id: &str) -> Result<(), String> {
     std::fs::remove_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))
 }
 
-/// Where a half-built install lives until it is whole.
-///
-/// The leading dot matters: a killed process removes nothing, leaving a real `plugin.json` beside
-/// a truncated entry module, and `discover` skips dot names. `is_valid_id` forbids a dot, so it
-/// cannot collide with a plugin's directory.
+/// Where a half-built install lives. `discover` skips dot names, so what a killed process
+/// leaves is never loaded, and ids cannot contain a dot, so it collides with no plugin.
 fn staging_path(root: &Path, id: &str) -> PathBuf {
     root.join(format!(".{}-{}", id, nonce()))
 }
@@ -400,12 +388,9 @@ pub fn extract_into(archive_bytes: &[u8], dest: &Path, limits: Limits) -> Result
 /// per-entry budget gives the precise answer.
 const SLACK: u64 = 8 * 1024 * 1024;
 
-/// The single directory every entry sits inside, when stripping it is all that stands between
-/// this archive and a valid plugin, as with `tar` of a folder or a GitHub tag tarball.
-///
-/// Narrow, so no archive that installs without it behaves differently: no `plugin.json` at the
-/// root, every entry sharing one first component (so nothing is merged), and `plugin.json` at the
-/// root after stripping. Otherwise `None` and the caller refuses.
+/// The single directory wrapping the plugin, as with `tar` of a folder or a GitHub tag
+/// tarball: no `plugin.json` at the root, every entry sharing one first component, and
+/// `plugin.json` at the root once stripped. Otherwise `None`.
 fn wrapper_dir(archive_bytes: &[u8], limits: Limits) -> Option<PathBuf> {
     let decoder = zstd::stream::read::Decoder::new(io::Cursor::new(archive_bytes)).ok()?;
     let mut capped = Capped::new(decoder, limits.max_total_bytes.saturating_add(SLACK));

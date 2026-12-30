@@ -1,8 +1,7 @@
-//! The session's own `cordial.runtime/1` server, which the launcher connects to
-//! instead of the runtime (ADR-070 decision 5). Heard events are republished and
-//! only `lifecycle.stop` is passed on: a launcher connected to the runtime itself
-//! would supersede the session and silence its plugins. Settings are declared
-//! unsupported, because nothing applies one.
+//! The session's own `cordial.runtime/1` server, which the launcher connects to instead
+//! of the runtime (ADR-070 decision 5), since a launcher connected to the runtime would
+//! supersede the session and silence its plugins. Events are republished, only
+//! `lifecycle.stop` is passed on and settings are declared unsupported.
 
 use cordial_protocol::msg::{self, names, ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};

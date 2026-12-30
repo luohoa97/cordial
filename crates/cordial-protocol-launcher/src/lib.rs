@@ -1,16 +1,15 @@
 //! The launcher's end of `cordial.runtime/1` (ADR-055, `docs/runtime-spec.md`).
 //!
-//! One [`Link`] is one persistent connection to one runtime, which listens on
-//! `ctl.sock`, so a restarted launcher can find it again. [`Link::open`] is one
-//! attempt; the caller retries while the runtime loads (ADR-044).
+//! One [`Link`] is one connection to one runtime, which listens on `ctl.sock`, so a
+//! restarted launcher can find it again. [`Link::open`] is one attempt; the caller
+//! retries while the runtime loads (ADR-044).
 //!
-//! **Everything the runtime sends is bounded and validated here**, because it may
-//! be hostile (spec section 2): a non-frame closes the connection, an
-//! out-of-range value is dropped and counted, an event whose counter did not rise
-//! is dropped, and another major or runtime id is refused. **No reply is a
-//! failure**, never a success. A runtime's exit is learned from the child's wait
-//! status; this type only learns that the connection ended, which is kept apart
-//! ([`Link::alive`], [`Link::bye`]).
+//! **Everything the runtime sends is bounded and validated here**, because it may be
+//! hostile (spec section 2): a non-frame closes the connection, an out-of-range value
+//! is dropped and counted, an event whose counter did not rise is dropped, and another
+//! major or runtime id is refused. **No reply is a failure**, never a success. This
+//! type only learns that the connection ended; the runtime's exit comes from the
+//! child's wait status.
 
 use cordial_protocol::msg::{self, caps, names, ClientIdent, Hello, HelloReply, Kind, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
@@ -599,8 +598,8 @@ fn adopt(inner: &Inner, mut reply: msg::StateSnapshot, on_event: &(dyn Fn(&Event
 /// Validate an event and fold it into the snapshot. `false` for one that was
 /// thrown away.
 fn event_in(inner: &Inner, ev: &Event) -> bool {
-    // The counter has to go up. One that does not is a runtime that is wrong or
-    // replaying, and what it says is not trusted to be current.
+    // A counter that did not rise means a wrong or replaying runtime, so the event
+    // is not trusted to be current.
     let last = inner.last_n.load(Ordering::SeqCst);
     if ev.n <= last {
         inner.rejected.fetch_add(1, Ordering::SeqCst);

@@ -1,14 +1,10 @@
 //! Which Roblox engine is on this disk, read out of `libroblox.so`.
 //!
-//! [`changelog`](crate::changelog) says what Roblox has published; this says what is here. The
-//! version is an ASCII literal in the binary, found by string search as `strings` would, not by
-//! disassembly.
-//!
-//! **`None` when the match is not unique is the point:** a wrong version told to the server is
-//! worse than claiming none.
+//! The version is an ASCII literal in the binary, found as `strings` would. **`None` when the
+//! match is not unique is the point:** a wrong version told to the server is worse than none.
 //!
 //! The scan takes maximal runs of `[0-9.]`, 9 to 20 characters, four numeric parts, the first
-//! `2`, so that OIDs such as `2.16.840.1.101.3.4.2.1` do not offer candidates from inside. It
+//! `2`, so that OIDs such as `2.16.840.1.101.3.4.2.1` offer no candidates from inside. It
 //! streams in blocks, carrying the run across the boundary, because the engine is 117 MB.
 
 use std::io::Read;
@@ -22,12 +18,9 @@ pub const LIBRARY: &str = "libroblox.so";
 const MAX_RUN: usize = 20;
 const MIN_RUN: usize = 9;
 
-/// The version of the engine extracted into `lib_dir`, if it can be read.
-///
-/// Answered from a stamp file keyed on the library's length and mtime, because the scan was 8.8%
-/// of startup CPU and must reach EOF to notice a second candidate
-/// (`docs/analysis/startup-and-idle-cost.md`). [`version_of`] is there for anything that must not
-/// trust the stamp.
+/// The version of the engine in `lib_dir`, from a stamp keyed on the library's length and mtime:
+/// the scan must reach EOF and cost 8.8% of startup CPU
+/// (`docs/analysis/startup-and-idle-cost.md`). Use [`version_of`] to not trust the stamp.
 pub fn installed_version(lib_dir: &Path) -> Option<String> {
     let library = lib_dir.join(LIBRARY);
     let stamp = stamp_of(&library);
@@ -71,9 +64,8 @@ fn cached_version(lib_dir: &Path, stamp: &str) -> Option<String> {
 fn remember(lib_dir: &Path, stamp: &str, version: &str) {
     let path = lib_dir.join(VERSION_STAMP);
     let tmp = path.with_extension("new");
-    // Written and renamed like every other document this project keeps, so a
-    // process killed mid-write leaves the old stamp rather than a torn one
-    // that would be read back as a version.
+    // Written and renamed, so a kill mid-write cannot leave a torn stamp that reads
+    // back as a version.
     if std::fs::write(&tmp, format!("{stamp}\n{version}\n")).is_ok() {
         let _ = std::fs::rename(&tmp, &path);
     }
@@ -253,9 +245,7 @@ mod tests {
 
     #[test]
     fn two_different_candidates_answer_nothing() {
-        // The rule that keeps this honest. A build where the shape is no longer
-        // unique is a build this cannot read, and picking one would put a
-        // number in front of the user that nothing established.
+        // Two candidates mean the build cannot be read; picking one would invent a fact.
         let mut v = haystack("2.734.0.917");
         v.extend_from_slice(b"2.700.1.2\0");
         assert_eq!(scan(&v[..]), None);
@@ -309,10 +299,9 @@ mod tests {
 
 #[cfg(test)]
 mod scan_the_real_build {
-    /// The version is in the extracted engine and not findable in the APK: a caller that scanned
-    /// the archive recorded none, so "is there an update" answered no for ever. Do not merge the
-    /// two scans. Ignored: needs a Roblox build, named by `CORDIAL_TEST_APK` and
-    /// `CORDIAL_TEST_LIB`.
+    /// The version is findable in the extracted engine and not in the APK, so scan the engine: a
+    /// scan of the archive records none. Ignored: needs a Roblox build, named by
+    /// `CORDIAL_TEST_APK` and `CORDIAL_TEST_LIB`.
     #[test]
     #[ignore = "needs a Roblox build; set CORDIAL_TEST_APK and CORDIAL_TEST_LIB"]
     fn the_version_is_in_the_engine_and_not_in_the_archive_around_it() {

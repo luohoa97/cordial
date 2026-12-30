@@ -2,12 +2,10 @@
 //! broker live in `cordial-plugins`; this serves the methods plugins call,
 //! backed by Cordial's real state.
 //!
-//! One thread per plugin, each blocking on its plugin's stdout. [`Shared`] holds
-//! what is shared between them: the event registry (ADR-006), every plugin's
-//! writable stdin (delivering an event writes into another plugin's pipe from
-//! the publisher's thread), and every plugin's core-event queue and grant, since
-//! the core bus (ADR-026) is published by the client, on threads that never see
-//! a plugin.
+//! One thread per plugin blocks on its stdout. [`Shared`] holds the event registry
+//! (ADR-006), every plugin's stdin (an event is written from the publisher's thread)
+//! and every plugin's core-event queue and grant, since the client publishes the core
+//! bus (ADR-026) on threads that never see a plugin.
 
 use cordial_plugins::broker::Broker;
 use cordial_plugins::capability::Capability;
@@ -84,11 +82,10 @@ struct Shared {
     /// plugin has none: it is Deno's to restart, and one that the reconciler does
     /// not find among the installed ones would be stopped.
     running: Arc<Mutex<BTreeMap<String, RunningPlugin>>>,
-    /// Ids `stop_one` has signalled but not yet seen leave `running`. A kill can
-    /// outlast the wait, and a plugin re-enabled meanwhile would otherwise read
-    /// as unchanged and never start again (ADR-038). Such an id is left out of
-    /// both sides of the next `diff`, since two processes must never share one,
-    /// and `reconcile_tick` re-sends `SIGKILL` on every tick.
+    /// Ids `stop_one` has signalled but not yet seen leave `running`. A kill can outlast
+    /// the wait, and a plugin re-enabled meanwhile would read as unchanged and never start
+    /// again (ADR-038). Left out of both sides of `diff`, since two processes must never
+    /// share an id, and `reconcile_tick` re-sends `SIGKILL` every tick.
     stopping: Arc<Mutex<BTreeSet<String>>>,
     /// Wanted plugins that failed to start or have ended by themselves, and what
     /// they ran with, so they are not retried every second
@@ -96,15 +93,12 @@ struct Shared {
     /// [`note_ended`], and pruned for ids the profile no longer wants. A running
     /// plugin's record of earlier crashes stays, to count the next one with.
     blocked: Arc<Mutex<BTreeMap<String, BlockedEntry>>>,
-    /// Plugins whose files changed during this run, whether they were running or
-    /// had already ended. However many ticks it takes, one may only be started
-    /// with the grant narrowed to what its new manifest requests: after the old
-    /// process stops the next tick sees a plain `Start`, which would hand it the
-    /// raw grant. Inserted before the old process is stopped, or when
-    /// [`Shared::blocked`] shows an ended one was recorded with other files, and
-    /// pruned for ids the profile no longer wants. Not removed when a spawn
-    /// succeeds, because a plugin that crashes later is started again by the same
-    /// plain `Start`.
+    /// Plugins whose files changed during this run. However many ticks it takes, one may
+    /// only be started with the grant narrowed to what its new manifest requests, since a
+    /// later tick sees a plain `Start`, which would hand it the raw grant. Inserted before
+    /// the old process is stopped, or when [`Shared::blocked`] shows an ended one had other
+    /// files. Kept after a successful spawn (a crash leads to the same plain `Start`), and
+    /// pruned for ids the profile no longer wants.
     updating: Arc<Mutex<BTreeSet<String>>>,
 }
 

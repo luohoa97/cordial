@@ -241,12 +241,9 @@ pub fn settle() -> Option<Decision> {
     match &decision {
         Decision::Cairo(_) | Decision::CairoBesideNvidia(_) | Decision::CairoForMangoHud => {
             let (why, cost) = decision.cairo().expect("all three arms are cairo");
-            // SAFETY: `g_setenv` is not thread-safe against a concurrent
-            // `getenv`, and the engine's threads are already running here --
-            // the same compromise `init_wayland` makes for `GDK_BACKEND`, and
-            // for the same reason: nothing in `libroblox.so` reads this
-            // variable, GTK reads it once at realisation, and this is the
-            // last moment before that.
+            // SAFETY: not guaranteed. The engine's threads are running, and a
+            // `getenv` of any variable on one of them can race this. GTK reads the
+            // variable at realisation, so this is the last moment to set it.
             match unsafe { gtk4::glib::setenv(ENV, "cairo", true) } {
                 Ok(()) => tracing::info!(
                     target: "display",

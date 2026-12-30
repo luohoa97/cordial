@@ -123,9 +123,8 @@ pub(super) fn check_outcome(checked: &Checked) -> (String, bool) {
             ),
             false,
         ),
-        // The ordinary state, and the one that must not be rounded to "up to
-        // date". It still reports that the check happened and what it learned,
-        // which is the half that was missing.
+        // The ordinary state, which must not be rounded to "up to date". It still says
+        // the check happened and what it learned.
         (None, Some(latest)) => (
             format!(
                 "Checked just now: Roblox's newest release notes are for engine {latest}. \

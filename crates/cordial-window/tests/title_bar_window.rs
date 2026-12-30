@@ -310,9 +310,9 @@ fn the_compositor_draws_the_game_windows_bar_where_it_can() {
 }
 
 /// A game window has one bar, and it is Cordial's or the desktop's. labwc set
-/// to let clients decorate offers the protocol and prefers not to use it, and
-/// the window came up with GTK's own bar, which the Title bar setting cannot
-/// reach (ADR-074).
+/// to let clients decorate offers the protocol and prefers not to use it, which
+/// must not leave GTK's own bar: the Title bar setting cannot reach that
+/// (ADR-074).
 #[test]
 #[ignore = "requires a Wayland display; launch without CORDIAL_TITLE_BAR"]
 fn the_game_window_never_gets_gtks_own_bar() {

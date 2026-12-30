@@ -17,8 +17,7 @@ fn good_archive(manifest: &str) -> Vec<u8> {
 }
 
 /// **The archive `plugins/README.md` tells an author to make installs.**
-/// `tar --zstd -cf x.tar.zst -C dir .` writes a `./` entry for the root
-/// before the files, and that entry used to be refused as having no path.
+/// `tar --zstd -cf x.tar.zst -C dir .` writes a `./` entry for the root before the files.
 #[test]
 fn an_archive_made_with_tar_dash_c_dot_installs() {
     let mut b = tar::Builder::new(Vec::new());
@@ -76,10 +75,8 @@ fn archive_of(kind: tar::EntryType, path: &str, mode: u32) -> Vec<u8> {
     compress(tar)
 }
 
-/// Overwrite the first entry's stored path, checksum and all.
-///
-/// `tar::Header::set_path` refuses `..` and a leading `/`, so a fixture built through it could
-/// never fail. Patching the name field is what a hostile producer does.
+/// Overwrite the first entry's stored path, checksum and all. `tar::Header::set_path` refuses
+/// `..` and a leading `/`, so a fixture built through it could never fail.
 fn rewrite_first_path(tar: &mut [u8], path: &str) {
     assert!(path.len() < 100, "the fixture writes into the old-style name field");
     tar[0..100].fill(0);

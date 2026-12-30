@@ -1,7 +1,6 @@
-//! Feral GameMode for Cordial (rosemary), requested through `gdbus` because this
-//! crate links no D-Bus and has no unsafe code (ADR-036). A refusal is reported,
-//! not fatal. The `rosemary run` process is registered, which is the game itself;
-//! what it starts later inherits the CPU limit.
+//! Feral GameMode for Cordial (rosemary), requested through `gdbus` because this crate
+//! links no D-Bus and has no unsafe code (ADR-036). A refusal is not fatal. The
+//! `rosemary run` process, the game itself, is registered.
 
 use std::process::Command;
 

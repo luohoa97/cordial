@@ -154,9 +154,8 @@ impl Runtime {
                             } else {
                                 (self.n.fetch_add(1, Ordering::SeqCst), self.n.fetch_add(1, Ordering::SeqCst))
                             };
-                            // One write, numbered before it. Sent one at a time,
-                            // the next controller could say hello on the reply,
-                            // and its `bye` take a number before these events yet
+                            // One write, numbered before it. Sent one at a time, the next controller could
+                            // say hello on the reply and its `bye` take a number before these events yet
                             // reach the wire after them.
                             let greeting: String = [
                                 Frame::Reply(msg::reply_ok(req.id, &answer)),

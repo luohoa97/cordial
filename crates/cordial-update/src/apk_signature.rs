@@ -32,13 +32,9 @@ const BLOCK_MAGIC: &[u8; 16] = b"APK Sig Block 42";
 const BLOCK_ID_V2: u32 = 0x7109_871a;
 const BLOCK_ID_V3: u32 = 0xf053_68c0;
 
-/// The stripping-protection attribute, carried in v2 signed data and holding the highest scheme
-/// version the same signer also applied.
-///
-/// This is the only downgrade protection. An archive signed with v2 and v3 verifies under either,
-/// so deleting the v3 block leaves a genuinely v2-signed file, and preferring v3 does not help
-/// once it is gone. The signed v2 data saying "I also signed with 3" cannot be edited without
-/// breaking the v2 signature.
+/// The stripping-protection attribute in v2 signed data: the highest scheme the same signer
+/// also applied. This is the only downgrade protection, since deleting the v3 block leaves a
+/// genuinely v2-signed file, and this attribute cannot be edited without breaking v2.
 const ATTR_STRIPPING_PROTECTION: u32 = 0xbeef_f00d;
 
 /// Signature algorithm ids, from the specification, which also name the content digest each one
@@ -324,11 +320,9 @@ fn verify_signature(alg: u32, key_der: &[u8], signed: &[u8], sig: &[u8]) -> Resu
     result.map_err(|_| Refusal::SignatureInvalid("the signature does not match the signed data"))
 }
 
-/// The highest scheme version the v2 signer says it also applied, if it said.
-///
-/// `sd` must be positioned just past the certificate sequence. A missing or malformed attribute
-/// is `None`, not an error: it is optional and older signers omit it. Present and naming a higher
-/// scheme than the block here is [`Refusal::SchemeStripped`].
+/// The highest scheme the v2 signer says it also applied. `sd` must be just past the
+/// certificate sequence. A missing or malformed attribute is `None`, since older signers omit
+/// it. A higher scheme than the block found is [`Refusal::SchemeStripped`].
 fn stripping_protection(sd: &mut Reader<'_>) -> Option<u32> {
     let mut attributes = sd.sized()?;
     while attributes.remaining() > 0 {
@@ -341,11 +335,9 @@ fn stripping_protection(sd: &mut Reader<'_>) -> Option<u32> {
     None
 }
 
-/// Verify `path` and report who signed it.
-///
-/// Consults no pin: it establishes that the archive is intact and self-consistent. Whether the
-/// certificate is Roblox's is [`verify_signed_by`]'s job, so that an error can tell "tampered
-/// with" from "fine, but not Roblox's".
+/// Verify that `path` is intact and self-consistent, and report who signed it. Consults no
+/// pin: that is [`verify_signed_by`]'s job, so an error can tell "tampered with" from "fine,
+/// but not Roblox's".
 pub fn verify(path: &Path) -> Result<Signer, Refusal> {
     use sha2::{Digest, Sha256};
     let mut file = File::open(path).map_err(|e| Refusal::Io(e.to_string()))?;
@@ -407,10 +399,8 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
     let mut signatures = after.sized().ok_or(Refusal::MalformedSigningBlock("no signatures"))?;
     let public_key = after.sized().ok_or(Refusal::MalformedSigningBlock("no public key"))?.buf;
 
-    // The first signature whose algorithm is one this verifies. The scheme
-    // permits several; one that checks out is proof, and an algorithm this does
-    // not know is skipped rather than treated as a pass. Every algorithm is
-    // still listed, to be compared with the signed list below.
+    // One signature that checks out is proof; an unknown algorithm is skipped, not
+    // passed. Every algorithm is still listed, to compare with the signed list below.
     let mut verified = false;
     let mut signature_algorithms = Vec::new();
     let mut last = Refusal::SignatureInvalid("no signature used a supported algorithm");
@@ -501,25 +491,19 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
 }
 
 /// The certificates Cordial accepts Roblox builds from, compiled in from
-/// `packaging/trust/roblox-signing-certificates.json` so a shipped binary carries its own trust
-/// and the list can be audited. The file's header says why adding a digest is a decision.
+/// `packaging/trust/roblox-signing-certificates.json`, whose header says why adding one is a
+/// decision. `CORDIAL_TRUSTED_CERTIFICATES` names a file to use instead (audit, or a key
+/// rotation that cannot wait); whoever can set it could replace the binary anyway.
 ///
-/// `CORDIAL_TRUSTED_CERTIFICATES` names a file to use instead, for auditing or a key rotation
-/// that cannot wait for a release. Only someone already running Cordial as this user can set it,
-/// and they could replace the binary anyway.
-///
-/// An unreadable or empty list yields an empty set, and [`verify_signed_by`] refuses everything
-/// against that: trusting nothing stops a download, trusting everything installs whatever a
-/// mirror serves.
+/// An unreadable or empty list yields an empty set, against which [`verify_signed_by`] refuses
+/// everything: trusting everything would install whatever a mirror serves.
 pub fn pinned() -> Vec<String> {
     pinned_under("certificates")
 }
 
-/// The certificates Cordial accepts a Quest build from.
-///
-/// The Quest build is signed with a key of its own (measured on 2.740.0.927), kept in a separate
-/// list because a digest in `certificates` is one every mirror download is accepted against. Only
-/// [`crate::quest::import`] reads this, for a file the user supplied from their own headset.
+/// The certificates a Quest build is accepted from; it has its own key (measured on
+/// 2.740.0.927). Separate, because a digest in `certificates` is accepted for every mirror
+/// download. Only for [`crate::quest::import`], a file from the user's own headset.
 pub fn pinned_quest() -> Vec<String> {
     pinned_under("quest_certificates")
 }
@@ -633,11 +617,10 @@ mod tests {
     }
 
     /// The downgrade attack on the real file: delete the v3 pair from the signing block. The v2
-    /// signature still verifies, since the digest substitutes the block's offset and is blind to
-    /// its size, and only the signed `0xbeeff00d = 3` attribute catches it.
+    /// signature still verifies and only the signed `0xbeeff00d = 3` attribute catches it.
     ///
-    /// Asserts the exact refusal, not merely that one occurred: with the offset substitution wrong,
-    /// the stripped archive would fail on the digest and pass for the wrong reason.
+    /// Asserts the exact refusal: with the offset substitution wrong, the stripped archive would
+    /// fail on the digest and pass for the wrong reason.
     #[test]
     fn stripping_the_v3_block_is_caught_by_the_attribute_that_survives_it() {
         let Some(apk) = shipping_apk() else {

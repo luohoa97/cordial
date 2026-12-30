@@ -2,8 +2,8 @@
 //! restart exactly the plugins that moved
 //! ([ADR-038](../../../docs/adr/ADR-038-plugin-hot-swap.md)).
 //!
-//! Everything here is pure (read the disk, compare snapshots); the plugin host acts on the
-//! answer, so [`diff`] is testable without Deno, `bwrap` or a client.
+//! This only reads the disk and compares snapshots, and the plugin host acts on the answer,
+//! so [`diff`] is testable without Deno, `bwrap` or a client.
 //!
 //! [`desired_state`] repeats the discovery of `plugin_host::start_all`, silently, because it runs
 //! once a second. **The rule must stay the same in both:** system root first, then the user root
@@ -84,11 +84,9 @@ impl Desired {
     }
 }
 
-/// Every plugin this profile would run if Cordial launched now, keyed by id: discovered, has
-/// code, enabled, and granted at least one capability (see the module doc).
-///
-/// Reads a few small files per plugin, fine once a second but not on every request, which is why
-/// the reconciler polls on its own timer.
+/// Every plugin this profile would run if Cordial launched now, keyed by id: has code,
+/// enabled, and granted at least one capability. Reads several files per plugin, so not for
+/// every request.
 pub fn desired_state(system_root: &Path, user_root: &Path, profile_dir: &Path) -> BTreeMap<String, Desired> {
     let mut found: Vec<Plugin> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -172,12 +170,9 @@ pub fn diff(previous: &BTreeMap<String, Snapshot>, desired: &BTreeMap<String, De
     out
 }
 
-/// What a hot-swapped plugin may use once its replacement starts: the profile's grant, narrowed
-/// to what the **new** manifest requests.
-///
-/// Elsewhere the grants file is not intersected with the manifest, which is safe while the files
-/// are the ones the user approved. Once they change, an update that drops a capability must not
-/// keep what the old version earned
+/// The profile's grant, narrowed to what the **new** manifest requests, for a hot-swapped
+/// replacement. Elsewhere grants are not intersected with the manifest, which is safe only
+/// while the files are the ones approved: an update that drops a capability must not keep it
 /// ([ADR-038](../../../docs/adr/ADR-038-plugin-hot-swap.md)).
 pub fn intersect_for_restart(
     profile_granted: &BTreeSet<Capability>,
@@ -205,11 +200,9 @@ pub enum BlockKind {
     /// Not a failure: it ran and ended without an error, so it has done what it was for. Lifts
     /// only when the plugin's own files or grant change.
     Finished,
-    /// Not a failure: an update asks for nothing this profile has granted. Lifts only when the
-    /// grant or the files change.
-    ///
-    /// Without this record the next tick would read it as a plain `Start` and hand over the raw
-    /// grants-file entry, exactly what ADR-038 says an update must not inherit.
+    /// Not a failure: an update asks for nothing this profile has granted. Without this
+    /// record the next tick reads a plain `Start` and hands over the raw grant, which
+    /// ADR-038 says an update must not inherit. Lifts when the grant or files change.
     NeedsApproval,
 }
 

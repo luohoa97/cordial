@@ -1,7 +1,7 @@
 //! What the user has actually approved.
 //!
-//! A manifest *requests* capabilities; what was *granted* lives in a separate file with a
-//! different owner, so installing is never enough to grant.
+//! A manifest *requests* capabilities; what was *granted* lives in a separate file, so
+//! installing is never enough to grant.
 //!
 //! ```json
 //! {
@@ -13,9 +13,8 @@
 //! Default deny. A plugin absent from the file gets nothing, and there is deliberately no "grant
 //! everything" entry to paste from a forum.
 //!
-//! **The file lives inside the profile, and that is a security property:** a global list would
-//! make an approval in a throwaway profile hold on the account somebody plays on (ADR-003,
-//! ADR-013).
+//! **The file is per profile, a security property:** a global list would make an approval in
+//! a throwaway profile hold on the account somebody plays on (ADR-003, ADR-013).
 
 use crate::capability::Capability;
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,9 +64,8 @@ fn migrate(legacy: &Path, target: PathBuf, profile_dir: &Path) -> Option<PathBuf
             );
             Some(target)
         }
-        // A cross-device rename is the plausible failure. Saying so and leaving
-        // the old file alone beats a half-written grants document, which would
-        // be read as granting nothing at all.
+        // Most plausibly cross-device. Leave the old file alone rather than risk a
+        // half-written one, which reads as granting nothing.
         Err(e) => {
             tracing::warn!(
                 target: "plugins",

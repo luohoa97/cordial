@@ -293,9 +293,8 @@ fn a_desktop_that_answers_is_still_followed_live() {
     }
 }
 
-/// Files written while the launcher still had an audio picker, a recorder
-/// and a sign-in ticket switch carry keys that no longer exist. They must
-/// load, not reset the rest of the file.
+/// A `shell.json` with keys for an audio picker, a recorder or a sign-in ticket
+/// switch must load, not reset the rest of the file.
 #[test]
 fn a_file_with_removed_keys_still_loads() {
     let p = scratch("removed-keys.json");
@@ -359,9 +358,8 @@ fn the_combo_rows_and_the_stored_words_agree() {
     }
 }
 
-/// The Frame rate row writes a FastFlag now and not this key. A
-/// `shell.json` that still carries the key, in any spelling an earlier build
-/// wrote, must load and have it ignored rather than fail to parse.
+/// The Frame rate row writes a FastFlag, not this key. A `shell.json` that carries
+/// the key, in any spelling a build has written, must load and ignore it.
 #[test]
 fn a_config_that_still_has_the_removed_frame_rate_limit_key_loads() {
     for old in
@@ -371,8 +369,8 @@ fn a_config_that_still_has_the_removed_frame_rate_limit_key_loads() {
     }
 }
 
-/// A saved config no longer carries the removed key, so a downgrade does not
-/// find a stale cap.
+/// A saved config must not carry the removed key, so that a downgrade does not find
+/// a stale cap.
 #[test]
 fn a_saved_config_does_not_write_the_removed_key() {
     let text = serde_json::to_string(&ShellConfig::default()).unwrap();

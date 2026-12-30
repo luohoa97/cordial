@@ -10,9 +10,8 @@ use std::process::Command;
 /// The package Roblox installs as, on the Quest as on a phone.
 pub const PACKAGE: &str = "com.roblox.client";
 
-/// Meta's own page on turning on developer mode. Checked to exist and to
-/// describe the Meta Horizon app's toggle and the developer-organisation
-/// requirement, 2026-10-01.
+/// Meta's own page on turning on developer mode in the Meta Horizon app, and on the
+/// developer-organisation requirement.
 pub const DEVELOPER_MODE_DOCS: &str =
     "https://developers.meta.com/horizon/documentation/native/android/mobile-device-setup/";
 

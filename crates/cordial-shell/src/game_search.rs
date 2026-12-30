@@ -30,7 +30,7 @@ const PICTURE_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 const LIMIT: Duration = Duration::from_secs(5);
 
 /// The longest Roblox may ask to be left alone for the search to be tried again.
-/// It said five seconds on 2026-12-22. Trying sooner than it says is no use.
+/// Trying sooner than it says is no use.
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 
 /// How long a profile's VPN check may take before it counts as failed.

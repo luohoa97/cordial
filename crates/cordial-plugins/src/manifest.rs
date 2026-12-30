@@ -34,20 +34,15 @@ pub struct Manifest {
     pub id: String,
     #[serde(default)]
     pub name: String,
-    /// The module to run, if this plugin runs anything.
-    ///
-    /// **Its absence is what makes a plugin data** (a texture pack, a flag preset), with no `type`
-    /// key that could disagree
-    /// ([ADR-021](../../../docs/adr/ADR-021-everything-is-a-plugin.md)). The install prompt is
-    /// gated on it too ([`crate::consent`]).
+    /// The module to run. **Its absence is what makes a plugin data** (a texture pack, a flag
+    /// preset), with no `type` key that could disagree
+    /// ([ADR-021](../../../docs/adr/ADR-021-everything-is-a-plugin.md)).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub entry: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
-    /// A semantic version, `major.minor.patch`.
-    ///
-    /// Optional on purpose: requiring it would make [`discover`] refuse every plugin installed
-    /// before versions existed. An unversioned one loads but cannot be published or depended on.
+    /// A semantic version, `major.minor.patch`. Optional, so [`discover`] still loads plugins
+    /// without one; those cannot be published or depended on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     /// Other **Cordial plugins** this one needs, by id, each with a
@@ -149,10 +144,9 @@ impl Plugin {
         !self.manifest.entry.is_empty()
     }
 
-    /// The entry module, resolved inside the plugin's own directory. The
-    /// manifest arrives with the plugin and is hostile, so
-    /// `"../../../etc/shadow"` must not resolve, nor `"link/main.ts"` where `link` leads out: the
-    /// folder holding the entry is what [`crate::sandbox`] shows the plugin and lets it import from.
+    /// The entry module, resolved inside the plugin's own directory. The manifest is hostile,
+    /// so neither `..` nor a link leading out may resolve: the entry's folder is what
+    /// [`crate::sandbox`] shows the plugin and lets it import from.
     pub fn entry_path(&self) -> Result<PathBuf, String> {
         if self.manifest.entry.is_empty() {
             return Err(format!("{:?} declares no entry module, so there is nothing to run", self.manifest.id));
@@ -182,11 +176,9 @@ impl Plugin {
     }
 }
 
-/// Plugin folders loaded from wherever they are, for development ("load unpacked").
-///
-/// `CORDIAL_UNPACKED_PLUGINS`, colon-separated; the launcher sets it in Developer mode. **Each
-/// entry is one plugin's own folder**, not a folder of plugins. Being named confers no trust: it
-/// parses through [`parse`] and starts with no grants (ADR-003).
+/// Development plugin folders from `CORDIAL_UNPACKED_PLUGINS`, colon-separated, which the
+/// launcher sets in Developer mode. **Each entry is one plugin's own folder.** Being named
+/// confers no trust: it parses through [`parse`] and starts with no grants (ADR-003).
 pub fn unpacked_dirs() -> Vec<PathBuf> {
     let Some(raw) = std::env::var_os("CORDIAL_UNPACKED_PLUGINS") else {
         return Vec::new();
@@ -249,11 +241,8 @@ pub fn system_plugin_root() -> PathBuf {
     PathBuf::from("/app/share/cordial/plugins")
 }
 
-/// Whether a string may be used as a plugin id.
-///
-/// An id names directories (the install, and `<profile>/plugins/<id>/`) and keys the broker,
-/// events and grants, so `..` and `/` fail here and nothing downstream sanitises it. One
-/// definition on purpose, or two path checks would drift.
+/// Whether a string may be used as a plugin id. Ids name directories and nothing downstream
+/// sanitises them, so `..` and `/` fail here. Keep one definition.
 pub fn is_valid_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
@@ -306,12 +295,10 @@ pub fn parse(text: &str, dir: &Path) -> Result<Plugin, String> {
 /// Every plugin under `root`, one subdirectory each. One that fails to parse is reported and
 /// skipped.
 ///
-/// **Ids must be unique across the root.** Grants, the broker and the event namespace (ADR-006)
-/// are keyed by id, so a second claimant would inherit what was approved for the first. The first
-/// in sorted directory order wins.
+/// **Ids must be unique:** grants, the broker and events are keyed by id, so a second
+/// claimant would inherit the first's approvals. The first in sorted directory order wins.
 ///
-/// **A directory beginning with `.` is not looked at:** `unpack` stages installs in one, and a
-/// half-written copy must stay invisible.
+/// **Directories beginning with `.` are skipped:** `unpack` stages installs in one.
 pub fn discover(root: &Path) -> Vec<Plugin> {
     let mut found = Vec::new();
     let mut seen_ids = BTreeSet::new();

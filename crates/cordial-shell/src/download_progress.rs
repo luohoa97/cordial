@@ -21,10 +21,8 @@ pub struct Meter {
     root: gtk::Box,
     bar: gtk::ProgressBar,
     status: gtk::Label,
-    /// The file arriving and when its first byte did, so a slow provider lookup
-    /// or the file before it does not drag the average down and produce an
-    /// estimate that is wrong in the pessimistic direction for the whole
-    /// transfer.
+    /// The file arriving and when its first byte did. Timed per file, so a slow provider
+    /// lookup or the file before it does not drag the estimate down.
     transfer: RefCell<Option<(String, Instant)>>,
     pulse: RefCell<Option<glib::SourceId>>,
 }
@@ -156,9 +154,8 @@ impl Meter {
             Step::Verifying { .. } => {
                 self.stop_pulsing();
                 self.bar.set_fraction(1.0);
-                // The file name is not shown. "Checking split_config.x86_64.apk
-                // is signed by Roblox" was on screen for one measured run, and
-                // it is Cordial's vocabulary rather than anybody else's.
+                // The file name is not shown: `split_config.x86_64.apk` is Cordial's vocabulary
+                // rather than anybody else's.
                 self.status.set_label("Checking it was signed by Roblox…");
             }
         }

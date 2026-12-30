@@ -1,12 +1,11 @@
 //! Fetch, unpack, verify and keep one macOS Player build.
 //!
-//! Nothing reaches the build directory until the main executable's pages hash as recorded **and**
-//! its signature chains to Apple's root for Roblox's team ([`super::codesign::verify_slice`]), so
-//! [`installed_app`] can trust the marker written last.
+//! Nothing reaches the build directory until the main executable's pages hash as recorded
+//! **and** its signature chains to Apple's root for Roblox's team
+//! ([`super::codesign::verify_slice`]), so [`installed_app`] can trust the marker written last.
 //!
 //! "Verified" covers the main executable only. Nested apps and dylibs are not checked (ADR-066),
-//! so tampering outside `Contents/MacOS/RobloxPlayer` would pass, and only TLS to Roblox's own
-//! hosts stands between that and a user.
+//! so only TLS to Roblox's own hosts stands between tampering there and a user.
 
 use super::chain::Trust;
 use super::codesign::{self, Report, VerifyError};
@@ -79,12 +78,11 @@ pub fn installed_app(root: &Path, upload: &str) -> Option<PathBuf> {
     (dir.join(MARKER).is_file() && dir.join(APP_NAME).join(EXECUTABLE).is_file()).then(|| dir.join(APP_NAME))
 }
 
-/// Marks the kept build `app` belongs to as in use until every copy of the returned file is
-/// closed. Hand one to the client: with nothing to stage it runs out of this directory, which
-/// [`remove`] would delete under it.
+/// Marks `app`'s kept build in use until every copy of the returned file is closed. Hand one to
+/// the client, which may run out of this directory while [`remove`] deletes it.
 ///
-/// The directory itself is locked, because a lock file made in it would change the mtime [`kept`]
-/// sorts by. A bare file and not [`crate::store::Held`], whose unlock on drop would release the
+/// Locks the directory itself, because a lock file in it would change the mtime [`kept`] sorts
+/// by. A bare file, not [`crate::store::Held`], whose unlock on drop would release the
 /// client's copy too.
 pub fn hold_in_use(app: &Path) -> std::io::Result<std::fs::File> {
     let dir = std::fs::File::open(app.parent().unwrap_or(app))?;
@@ -114,11 +112,10 @@ pub fn remove(root: &Path, upload: &str) -> std::io::Result<()> {
     std::fs::remove_dir_all(dir)
 }
 
-/// Takes Roblox's own updater out of the kept bundle `app`, so that Cordial is
-/// the only thing that updates it. With it there, an old client downloads the
-/// new build into the profile, and the next start hands over to the updater and
-/// exits. Without it the client logs "Updater not found. Skipping update" and
-/// plays. Not part of what [`verify_app`] checks.
+/// Takes Roblox's own updater out of the kept bundle `app`. With it, an old client downloads
+/// the new build into the profile and the next start hands over to it and exits; without it
+/// the client logs "Updater not found. Skipping update" and plays. [`verify_app`] does not
+/// check it.
 pub fn remove_updater(app: &Path) -> std::io::Result<()> {
     match std::fs::remove_dir_all(app.join(UPDATER)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -126,11 +123,9 @@ pub fn remove_updater(app: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Files `upload` as downloaded by an automatic update, then removes older
-/// builds that were too, at about 300 MB each. Keeps the newest, the pinned, any
-/// a client is running and one spare, as [`crate::store`] does for Android. A
-/// build somebody downloaded by hand is never removed: Roblox no longer serves
-/// it, so this may be the only copy.
+/// Marks `upload` as an automatic download, then removes older such builds (about 300 MB
+/// each), keeping the newest, the pinned, any in use and one spare, as [`crate::store`] does.
+/// A hand-downloaded build is never removed: it may be the only copy left.
 pub fn filed_automatically(root: &Path, upload: &str, pinned: Option<&str>) {
     if let Err(e) = std::fs::write(root.join(upload).join(AUTOMATIC), "") {
         tracing::warn!(target: "update", "could not mark {upload} as an automatic download: {e}");
@@ -214,9 +209,8 @@ pub(crate) fn install_archive(
     result
 }
 
-/// Download `version`, verify it as Roblox's and keep it under `root`. A kept build is returned
-/// without a download unless its executable no longer passes, or Download could only repeat the
-/// refusal.
+/// Download `version`, verify it as Roblox's and keep it under `root`. A kept build is reused
+/// only while its executable still passes, or Download could only repeat the refusal.
 pub fn install_player(
     root: &Path,
     version: &ClientVersion,

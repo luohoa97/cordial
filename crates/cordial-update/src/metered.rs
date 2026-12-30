@@ -1,10 +1,9 @@
 //! Whether this connection is one somebody pays for by the megabyte, from NetworkManager's
 //! `Metered` property on the system bus.
 //!
-//! It has five values, and a phone hotspot commonly reports *guess-yes*. **`NO` and `GUESS_NO`
-//! allow a background download; yes, guess-yes, unknown and any unrecognised number count as
-//! metered**. NetworkManager answers guess-no for an ordinary link with no explicit setting, so
-//! holding the download there meant it rarely ran (ADR-015).
+//! **`NO` and `GUESS_NO` allow a background download; yes, guess-yes (common for a phone
+//! hotspot), unknown and any unrecognised number count as metered.** An ordinary link reads
+//! guess-no, so holding the download there would mean it rarely runs (ADR-015).
 //!
 //! A Flatpak needs `--system-talk-name=org.freedesktop.NetworkManager`, or [`current`] returns
 //! [`Metered::Unknown`]. The `NetworkMonitor` portal needs no grant but reports only a boolean.
@@ -54,9 +53,7 @@ impl Metered {
             Metered::No => "This connection is not metered".into(),
             Metered::GuessYes => "This connection looks metered, such as a phone hotspot".into(),
             Metered::GuessNo => "This connection is probably not metered, but that is a guess".into(),
-            // Still carries the number. Somebody meeting this has hit a value
-            // added to NetworkManager since this was written, and the number is
-            // the whole of what they need to fix it.
+            // Keep the number: it is all somebody needs to add a new NetworkManager value.
             Metered::Unrecognised(n) => {
                 format!("Cordial does not recognise what this connection reported ({n})")
             }

@@ -2,12 +2,10 @@
 //! `docs/runtime-spec.md`), shared by every first-party runtime. Engine knowledge
 //! stays behind [`Backend`], and no engine, GTK or native code is linked.
 //!
-//! **Events never block an engine thread**: they go into [`EventQueue`], and a
-//! pump thread does the blocking write with a timeout, so a launcher that stops
-//! reading costs the connection. **Closing the socket does not stop the
-//! runtime**, and **a line that does not parse closes the connection, never the
-//! runtime** (spec sections 2 and 9). The verb set is closed (ADR-001,
-//! ADR-003).
+//! **Events never block an engine thread**: they go into [`EventQueue`], and a pump
+//! thread does the blocking write with a timeout. **Closing the socket does not stop
+//! the runtime**, and **a line that does not parse closes the connection, never the
+//! runtime** (spec sections 2 and 9). The verb set is closed (ADR-001, ADR-003).
 
 use cordial_protocol::msg::{self, caps, names, to_value, ClientIdent, Hello, HelloReply, LifecycleStop, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
@@ -153,8 +151,7 @@ impl Shared {
         {
             let mut st = self.state();
             st.game_joined = Some(joined.clone());
-            // A new join supersedes a previous `left`: the snapshot says where
-            // the game is now, not the order things happened in.
+            // A new join clears a previous `left`: the snapshot is the present, not history.
             st.game_left = None;
         }
         self.publish(names::GAME_JOINED, to_value(&joined));

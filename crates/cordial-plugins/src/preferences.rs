@@ -17,10 +17,10 @@
 //!
 //! A plugin has a page exactly when it declares a field; there is no separate flag to disagree.
 //!
-//! **Cordial is the only writer, and this is not `settings.json`.** [`crate::settings`] is
-//! replaced whole by the plugin's `settings.set`, which would lose what a user typed. Preferences
-//! live beside it at `<profile>/plugins/<id>/preferences.json` (ADR-013) with deliberately no
-//! `preferences.set`: a plugin that rewrote them could show its own choice back as the user's.
+//! **Cordial is the only writer, and this is not `settings.json`**, which the plugin's
+//! `settings.set` replaces whole. Preferences live beside it in `preferences.json` (ADR-013),
+//! with deliberately no `preferences.set`: a plugin that rewrote them could show its own
+//! choice back as the user's.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,11 +40,9 @@ pub const MAX_ITEMS: usize = 32;
 /// How large a preview file may be. It is read and drawn on the GTK thread.
 pub const MAX_PREVIEW_BYTES: u64 = 256 * 1024;
 
-/// One declared field, as it appears in `plugin.json`.
-///
-/// `title` and `description` are the author's words shown in Cordial's own window, so
-/// [`Declaration::check`] refuses control characters: a row that can draw outside itself is what
-/// ADR-020 exists to prevent.
+/// One declared field in `plugin.json`. `title` and `description` are shown in Cordial's own
+/// window, so [`Declaration::check`] refuses control characters: a row drawing outside itself
+/// is what ADR-020 prevents.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Declaration {
     pub key: String,
@@ -100,10 +98,8 @@ pub enum Field {
         #[serde(default)]
         default: bool,
     },
-    /// `AdwSpinRow`. `minimum` and `maximum` bound it; without them the row
-    /// still needs an adjustment, so [`Field::bounds`] supplies a range rather
-    /// than leaving the renderer to invent one per call site. With `slider` it is a slider, which
-    /// needs both.
+    /// `AdwSpinRow`, or with `slider` a slider, which needs both bounds. Missing bounds
+    /// come from [`Field::bounds`].
     Int {
         #[serde(default)]
         default: i64,
@@ -152,11 +148,9 @@ impl Field {
         }
     }
 
-    /// The spin range for an `Int`, with the declared default inside it; `None` for every other
-    /// shape.
-    ///
-    /// Decided here rather than in the renderer so that what a row can produce and what a plugin
-    /// can be handed agree. A missing bound is wide but keeps the arithmetic within `i32`.
+    /// The spin range for an `Int`, containing the default; `None` for other shapes. Here
+    /// rather than in the renderer so what a row produces and what a plugin is handed agree.
+    /// A missing bound is wide but keeps the arithmetic within `i32`.
     pub fn bounds(&self) -> Option<(i64, i64)> {
         let Field::Int { default, minimum, maximum, .. } = self else {
             return None;
@@ -342,11 +336,9 @@ pub fn check_all(fields: &[Declaration]) -> Result<(), String> {
     Ok(())
 }
 
-/// The keys of the rows that are on the page, given the answers. A row that waits for one that is
-/// itself hidden is hidden too.
-///
-/// Only the page asks. A hidden row keeps its answer and the plugin still gets it, or turning a
-/// switch off and on would lose what was set behind it.
+/// The keys of the rows on the page, given the answers; a row waiting on a hidden one is
+/// hidden too. A hidden row keeps its answer and the plugin still gets it, or toggling a
+/// switch would lose what was set behind it.
 pub fn shown<'a>(fields: &'a [Declaration], values: &BTreeMap<String, serde_json::Value>) -> BTreeSet<&'a str> {
     let mut out = BTreeSet::new();
     for field in fields {
@@ -447,12 +439,9 @@ fn escape_into(out: &mut String, value: &serde_json::Value) {
     }
 }
 
-/// The complete, valid set of answers for `fields`, given whatever is saved: every declared key is
-/// present and fits, so a plugin never has to default or type-check.
-///
-/// A saved value that no longer fits (a narrowed range, a renamed option) falls back to the
-/// default and is **reported**, since a silent revert looks like one that never saved. Keys that
-/// nothing declares are dropped.
+/// Every declared key with a value that fits, so a plugin never has to default or type-check.
+/// A saved value that no longer fits falls back to the default and is **reported**, since a
+/// silent revert looks like one that never saved. Undeclared keys are dropped.
 pub fn effective(
     fields: &[Declaration],
     saved: &serde_json::Value,
@@ -508,10 +497,8 @@ impl Store {
         Ok(self.profile_dir.join("plugins").join(plugin_id).join("preferences.json"))
     }
 
-    /// What is saved for this plugin, or an empty document.
-    ///
-    /// A missing file is a first launch. A present but unreadable one is an error, because "nothing
-    /// saved" invites the caller to write over what the user had.
+    /// What is saved, or an empty document if there is no file. An unreadable file is an error,
+    /// or the caller would write over what the user had.
     pub fn read(&self, plugin_id: &str) -> Result<serde_json::Value, String> {
         let path = self.path_for(plugin_id)?;
         let text = match std::fs::read_to_string(&path) {
@@ -545,10 +532,8 @@ impl Store {
         Ok(values)
     }
 
-    /// Save one answer, leaving every other key alone: the writer is one row and knows one key,
-    /// so replacing the document would discard the rest.
-    ///
-    /// Refuses a value the declaration would not accept.
+    /// Save one answer, leaving other keys alone. Refuses a value the declaration would not
+    /// accept.
     pub fn set(
         &self,
         plugin_id: &str,
@@ -589,10 +574,8 @@ impl Store {
         self.write_document(plugin_id, &document)
     }
 
-    /// Forget every answer for this plugin.
-    ///
-    /// Deletes the file rather than writing the defaults, so a plugin that later changes a default
-    /// still governs what the user never set.
+    /// Forget every answer. Deletes the file rather than writing defaults, so a later change of
+    /// default still applies.
     pub fn reset(&self, plugin_id: &str) -> Result<(), String> {
         let path = self.path_for(plugin_id)?;
         match std::fs::remove_file(&path) {
@@ -619,11 +602,8 @@ impl Store {
     }
 }
 
-/// Answer one already-authorised `preferences.get`.
-///
-/// There is no `preferences.set` and there will not be one (module documentation); writing is
-/// [`Store::set`], reached only from a row the user touched. `plugin_id` is Cordial's record of
-/// which process is on the pipe, never a field of the request.
+/// Answer one authorised `preferences.get`. There is no `preferences.set` (module docs).
+/// `plugin_id` is Cordial's record of the process on the pipe, never a request field.
 pub fn serve(
     store: Option<&Store>,
     fields: &[Declaration],

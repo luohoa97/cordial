@@ -23,25 +23,13 @@ fn hybrid_launch_prelude() -> String {
       if (!game || typeof game.launchGame !== "function") {{ return false; }}
       if (game.launchGame.__cordialIntercepted) {{ __cordialHybridArmed = true; return true; }}
       const original = game.launchGame;
-      // Runs the page's own `launchGame` exactly as before -- its callback,
-      // its analytics, its own promise resolution -- and additionally posts
-      // the identical JSON payload through `executeRoblox`, the bridge this
-      // file already owns end-to-end. This is Cordial implementing the layer
-      // the page is already calling, not a patch to the page's own code: the
-      // original function is never removed, only wrapped.
+      // Runs the page's own `launchGame` unchanged, callback and promise
+      // included, and also posts its payload through `executeRoblox`.
       const intercepted = function(payload, callback) {{
         try {{
           const bridge = window.__globalRobloxAndroidBridge__;
-          // **Measured, not assumed:** round 6's own capture logged this
-          // argument as a JSON-quoted string, which looked like proof it
-          // always arrives pre-stringified -- but that capture went through
-          // the diagnostic probe's own `__cordialDescribeArg`, which calls
-          // `JSON.stringify` on anything that is not *already* a string, so
-          // an object argument and a string argument were indistinguishable
-          // in that log. A live call here, checked with a direct `typeof`,
-          // arrived as a plain object, not a string. `executeRoblox` needs a
-          // string (its own implementation calls `JSON.parse` on it), so
-          // both shapes are handled rather than assuming either.
+          // Seen live as a plain object. `executeRoblox` parses a string, so
+          // both are handled.
           let json = null;
           if (typeof payload === "string") {{
             json = payload;
@@ -58,10 +46,7 @@ fn hybrid_launch_prelude() -> String {
             );
           }}
         }} catch (e) {{
-          // Logged, not swallowed silently -- AGENTS.md's rule against a stub
-          // that lies applies here exactly: a call that looks like it
-          // reached the bridge but actually threw must not read the same as
-          // one that succeeded.
+          // Logged, so a call that threw does not read as one that worked.
           __cordialHybridLog("launchGame's own bridge post threw: " + String(e && e.message));
         }}
         return original.apply(this, arguments);
@@ -76,26 +61,10 @@ fn hybrid_launch_prelude() -> String {
       return false;
     }}
   }};
-  // `Hybrid` on the `Roblox` object gets the identical present-or-watch
-  // treatment `Roblox` itself gets below, one level in: the website assigns
-  // `Roblox` as one object literal with `Hybrid` already inside it in every
-  // run measured so far, so the immediate check almost always succeeds --
-  // but "almost always" is exactly the case this defends against, not the
-  // common one.
-  //
-  // **Every backing store below is a closure-captured variable, never
-  // `this.<something>`.** Measured directly on 2026-09-18: a first version
-  // stored the watched value on `this` inside the getter (`this.
-  // __cordialRobloxValue`), and `bundleVerifier.js` -- the same script round
-  // 5 already found sensitive to exactly this kind of accessor -- calls the
-  // installed getter with a receiver that is not `window`, or with none at
-  // all, throwing `TypeError: undefined is not an object (evaluating
-  // 'this.__cordialRobloxValue')` from inside the getter every time it did.
-  // The diagnostic probe's own equivalent code never had this bug because it
-  // takes a different shape on write (it replaces the accessor with a plain
-  // data property immediately, so there is no getter left for anything to
-  // call oddly); this needs the accessor to persist so a *later* read still
-  // reports through it, so the fix is to stop depending on `this` at all.
+  // `Hybrid` may not be on `Roblox` yet, so it is watched as `Roblox` is below.
+  // **The backing stores are closure variables, never `this.<something>`:**
+  // `bundleVerifier.js` calls the getter with a receiver that is not `window`,
+  // or none, and it would throw.
   const __cordialArmHybrid = (roblox) => {{
     if (!roblox || typeof roblox !== "object") {{ return; }}
     if (__cordialTryIntercept(roblox.Hybrid)) {{ return; }}
@@ -168,24 +137,9 @@ fn probe_prelude() -> String {
       reason: (e.reason && e.reason.stack) ? String(e.reason.stack) : String(e.reason),
     }});
   }});
-  // `window.webkit.messageHandlers` is WebKit's own readonly IDL attribute,
-  // not a plain data property -- reassigning it while "use strict" is active
-  // (the whole shim runs strict, from the IIFE's own top line) throws a
-  // TypeError, uncaught, right here, before a single line below this block
-  // ever runs. Measured directly on 2026-09-18: with no try/catch, the very
-  // first probe message on every popup was a same-origin-scrubbed
-  // `{{"message":"Script error.","filename":"","lineno":0,"colno":0}}` --
-  // the signature WebKit gives an exception thrown inside a UserScript's own
-  // isolated world -- and the shim's remaining lines, including the bridge
-  // install below, never executed at all. A follow-up Join click on that same
-  // popup then produced `free(): corrupted unsorted chunks` in Cordial's own
-  // log and the client stopped answering its devctl socket. Whether that
-  // second failure is this throw or WebKitGTK's own handling of a Proxy over
-  // a native host object is not established -- but an uncaught throw here is
-  // reason enough on its own to guard it, since it was silently disabling the
-  // bridge this switch exists to diagnose. `write` on the descriptor is
-  // checked first so the common case (a build where this rejects) never
-  // pays for a throw/catch at all.
+  // `messageHandlers` is a readonly attribute, so assigning it in strict mode
+  // can throw. Uncaught, that ends the script before the bridge is installed,
+  // hence the descriptor check and the `try`.
   if (window.webkit && window.webkit.messageHandlers) {{
     const desc = Object.getOwnPropertyDescriptor(window.webkit, "messageHandlers");
     const replaceable = !desc || desc.writable || typeof desc.set === "function";
@@ -211,60 +165,18 @@ fn probe_prelude() -> String {
       __cordialProbePost("messageHandlers.wrap-skipped", {{ reason: "not configurable/writable on this build" }});
     }}
   }}
-  // Widened for issue #40 after `executeRoblox`/`RobloxWKHybrid` and
-  // `__globalRobloxAndroidBridge__` all came back silent on a real Join
-  // click: the analytics beacon Join fires
-  // (`evt=playGameClicked`/`gamePlayIntent`, then
-  // `privateServerJoin_Success`) proves the page believes it handed the join
-  // off *successfully*, which rules out a dropped call and points at a
-  // contract this file had never named at the time. That contract is now
-  // known and implemented directly by [`hybrid_launch_enabled`]
-  // (`Roblox.Hybrid.Game.launchGame`) -- found by watching `window.Roblox`
-  // itself here, one level deep, until the page's own call to it was
-  // visible. That `Roblox`/`Hybrid`/`Game`-specific wrapping is gone from
-  // this probe now that the contract it found is shipped as the fix: keeping
-  // two independent watchers on one page object, with the silent-conflict
-  // wart the two used to have (see [`bridge_shim`]'s own doc), would be a
-  // trap for the next person to read this file rather than a diagnostic
-  // worth keeping. What is still here is the generic candidate-name sweep
-  // below, which answers a different, still-open question -- whether the
-  // page ever reaches for some *other* native-sounding global this file has
-  // not yet named.
-  //
-  // Every name below is watched two ways: a name currently absent gets a
-  // logging accessor installed in its place (a read is reported instead of
-  // silently coming back `undefined`, which is the whole point -- a page
-  // probing for a name Cordial never registered would otherwise look
-  // identical to one not probing at all); a name already present gets
-  // wrapped in a `Proxy` the same guarded way `messageHandlers` is above,
-  // so reads of *its* properties are visible too.
+  // Reports whether the page looks for a native global we have not named
+  // (issue #40). A missing name gets a logging accessor, or a page probing for
+  // it would look the same as one that is not. An existing one is only reported.
   {{
     const CANDIDATES = [
       "RobloxWKHybrid", "AndroidBridge", "JSBridge", "ReactNativeWebView",
       "AndroidInterface", "NativeInterface", "WebViewJavascriptBridge",
       "Bridge", "external",
     ];
-    // **The getter below must carry a setter, and this is not optional.**
-    // Measured directly on 2026-09-18: a first version installed a bare
-    // `get()` with no `set()` on every currently-absent name, including
-    // `window.Roblox` below. `window.Roblox` is not a native candidate at
-    // all -- it is the page's *own* namespace object, initialised by its own
-    // bootstrap with something in the shape of `Roblox = Roblox || {{}}`. A
-    // getter with no setter makes that assignment a silent no-op in
-    // non-strict code (the property has no `[[Set]]`, so nothing is stored,
-    // and the getter goes on returning `undefined` forever after). Every
-    // later reference the page's own bootstrap makes to `Roblox.<anything>`
-    // then throws `TypeError: undefined is not an object`, and the page dies
-    // rendering a blank popup -- which round 4 first read as "the site
-    // serves a broken bundle under an Android UA" before noticing the same
-    // crash also now hit the default Windows identity, which round 3 had
-    // exercised repeatedly with no such failure. The break was never the
-    // page or the UA; it was this probe's own missing setter, installed one
-    // round earlier. Every name below gets a real setter now: it replaces
-    // the accessor with a plain, writable, configurable data property
-    // holding whatever the page assigned, so a legitimate write behaves
-    // exactly as it would with no probe installed at all, and is logged
-    // rather than silently allowed to look identical to one that was not.
+    // **The getter must carry a setter.** Without one the page's own
+    // assignment to the name is silently lost outside strict mode, and its later
+    // reads throw. The setter puts back a plain data property.
     for (const name of CANDIDATES) {{
       try {{
         const desc = Object.getOwnPropertyDescriptor(window, name);
@@ -289,9 +201,7 @@ fn probe_prelude() -> String {
         __cordialProbePost("global.probe-failed", {{ name, message: String(e && e.message) }});
       }}
     }}
-    // Free, per the switch's own doc: settles whether a user-agent gate
-    // could be why Join never reaches for any of the above, without needing
-    // to catch a read of it in the act.
+    // Settles whether a user-agent gate is why the page asks for none of these.
     __cordialProbePost("navigator.userAgent", {{ value: String(navigator.userAgent) }});
   }}
 "#,

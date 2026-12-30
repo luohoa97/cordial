@@ -1,9 +1,8 @@
 //! Unpacking Roblox's macOS archive without letting it write outside the directory it is given.
 //!
-//! It is unpacked before its signature is checked, so entry names are hostile: absolute paths,
-//! `..`, a symlink pointing out of the tree and a name passing through a symlink the archive made
-//! are refused, not normalised. A `.app` may hold symlinks (framework versions), so those staying
-//! inside are created. How much it may unpack to is limited for the same reason.
+//! Unpacked before its signature is checked, so entry names are hostile: absolute paths, `..`,
+//! a symlink out of the tree and a name passing through a symlink are refused, not normalised.
+//! Symlinks staying inside are created, since a `.app` holds them. The unpacked size is limited.
 
 use std::fmt;
 use std::io::{self, Read};
@@ -72,12 +71,10 @@ fn link_stays_inside(link: &Path, target: &Path) -> bool {
     true
 }
 
-/// Whether any part of `rel` under `root` is already a symlink.
-///
-/// [`link_stays_inside`] counts depth by name, which holds only while every directory on the way
-/// is real. After `A.app/d -> .`, the link `A.app/d/esc -> ../..` lands at `A.app/esc`, one level
-/// shallower than counted, and a file under it escapes `into`. A real bundle writes nothing
-/// through a link.
+/// Whether any part of `rel` under `root` is already a symlink. [`link_stays_inside`] counts
+/// depth by name, which holds only while every directory on the way is real: after
+/// `A.app/d -> .`, the link `A.app/d/esc -> ../..` lands one level shallower than counted and
+/// escapes `into`. A real bundle writes nothing through a link.
 fn through_symlink(root: &Path, rel: &Path) -> bool {
     let mut at = root.to_path_buf();
     rel.components().any(|c| {

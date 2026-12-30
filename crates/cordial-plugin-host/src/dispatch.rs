@@ -178,11 +178,10 @@ fn events_publish(id: &str, req: &Request, shared: &Shared) -> Response {
         let allowed = |s: &String| listeners.get(s).is_some_and(|l| l.granted.contains(&Capability::EventsSubscribe));
         subscribers.into_iter().filter(allowed).collect()
     };
-    // Straight down the `Writer`, not through the core bus's `Pump`: the
-    // publisher is the plugin's own serving thread, so blocking holds up nothing
-    // else and publishes are not lossy. The writers are cloned out so no write
-    // happens under the map's lock, which a subscriber that stops reading would
-    // otherwise hold against every start, exit and publish.
+    // Straight down the `Writer`, not through a `Pump`: blocking the publisher's own
+    // serving thread holds up nothing else, and publishes stay lossless. Writers are
+    // cloned out so a subscriber that stops reading cannot hold the map's lock against
+    // every start, exit and publish.
     let writers: Vec<_> = {
         let writers = shared.writers.lock().unwrap_or_else(|e| e.into_inner());
         subscribers.iter().filter_map(|subscriber| writers.get(subscriber).cloned()).collect()
@@ -228,10 +227,9 @@ pub(super) fn append_plugin_log_capped(profile_dir: &Path, id: &str, message: &s
     let _ = file.write_all(text.as_bytes());
 }
 
-/// A subdirectory of `base`. `rel` is attacker-controlled (it comes from a
-/// plugin's `assets.override`), so anything naming somewhere else is refused,
-/// not rewritten, as in `manifest::Plugin::entry_path`. So is a link to somewhere
-/// else, which would make a folder outside the plugin the overlay's root.
+/// A subdirectory of `base`. `rel` comes from a plugin's `assets.override`, so anything
+/// naming somewhere else is refused, not rewritten, as in `manifest::Plugin::entry_path`,
+/// including a link out, which would root the overlay outside the plugin.
 pub(super) fn resolve_within(base: &Path, rel: &str) -> Result<PathBuf, String> {
     let rel_path = Path::new(rel);
     if rel_path.is_absolute() || rel_path.components().any(|c| c.as_os_str() == "..") {

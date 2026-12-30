@@ -130,7 +130,7 @@ fn wayland_is_ok_and_x11_is_a_warning_with_a_reason() {
 
 #[test]
 fn inside_gamescope_the_game_is_x11_whichever_way_wayland_display_is_set() {
-    // Without --expose-wayland: set, and empty. Measured 2026-10-15.
+    // Without --expose-wayland: set, and empty.
     let blank = Env {
         wayland_display: None,
         display: Some(":2".into()),

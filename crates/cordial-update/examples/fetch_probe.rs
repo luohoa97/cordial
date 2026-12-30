@@ -1,8 +1,8 @@
 //! Fetch the newest Roblox build a mirror offers, and say what it is.
 //!
-//! For triaging a `roblox_update.yml` report: which build is current, and what does it import
-//! that the stub table does not know. Downloads into the directory you name and touches nothing
-//! else. The signature check is `provider::obtain`'s; this example must not do its own.
+//! For triaging a `roblox_update.yml` report: which build is current, and what it imports that
+//! the stub table does not know. Downloads only into the directory you name. The signature
+//! check is `provider::obtain`'s; this example must not do its own.
 //!
 //! ```text
 //! cargo run --release -p cordial-update --example fetch_probe -- /tmp/probe

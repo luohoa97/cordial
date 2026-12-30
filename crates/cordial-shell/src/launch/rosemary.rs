@@ -120,14 +120,14 @@ pub(super) fn hand_over(command: &mut Command, file: &std::fs::File) {
     }
 }
 
-/// Start the macOS client at `app` through `cordial-rosemary` (ADR-066),
-/// holding `claim`'s profile. As [`super::spawn`], but with no Android arguments and
-/// no live settings, which the runtime declares unsupported.
+/// Start the macOS client at `app` through `cordial-rosemary` (ADR-066), holding
+/// `claim`'s profile. As [`super::spawn`], but with no Android arguments and no live
+/// settings, which the runtime declares unsupported.
 ///
-/// `ROSEMARY_MENU=none` unless the user set it, or Rosemary draws the Mac menu
-/// bar in the window. `ROSEMARY_DECORATIONS` is left alone: `server` made
-/// Rosemary's libdecor load GTK 3 beside WebKit's GTK 4 and the client died in
-/// `libgtk-4` on opening a web view.
+/// `ROSEMARY_MENU=none` unless the user set it, or Rosemary draws the Mac menu bar in
+/// the window. `ROSEMARY_DECORATIONS` is left alone: `server` makes Rosemary's libdecor
+/// load GTK 3 beside WebKit's GTK 4, and the client dies in `libgtk-4` on opening a
+/// web view.
 pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Result<Instance, String> {
     if let Err(refusal) = cordial_shell::network::ensure_launchable(claim.profile_dir()) {
         return Err(refusal.to_string());

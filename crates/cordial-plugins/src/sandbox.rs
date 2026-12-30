@@ -6,9 +6,9 @@
 //! Nor does a sandbox narrow a channel. Handing a confined plugin the Discord IPC socket still
 //! hands it the whole connection, so do not let this file become an argument for opening one.
 //!
-//! A missing `bwrap` is a downgrade, not a hole, and requiring it would make a packaging detail
-//! into a permission. But never imply a layer that is not there: [`Sandbox::describe`] is printed
-//! at spawn, and [`bubblewrap_works`] probes, since an installed `bwrap` can still be refused.
+//! A missing `bwrap` is a downgrade, not a hole, so it is not required. But never imply a
+//! layer that is not there: [`Sandbox::describe`] is printed at spawn, and
+//! [`bubblewrap_works`] probes, since an installed `bwrap` can still be refused.
 //!
 //! **A Flatpak gets no OS layer, deliberately.** `bwrap` cannot run there, and
 //! `flatpak-spawn --sandbox` needs `--talk-name=org.freedesktop.Flatpak`, the same name that
@@ -99,11 +99,8 @@ fn interpreter_at(found: PathBuf, private: &[PathBuf]) -> (PathBuf, Vec<PathBuf>
     (real, binds)
 }
 
-/// Whether `deno` can be found at all.
-///
-/// Checked before spawning: under `bwrap`, `Command::spawn` succeeds as soon as bwrap starts, so
-/// a missing interpreter fails out of sight and the plugin reads as started, with no health
-/// error.
+/// Whether `deno` can be found. Checked before spawning: under `bwrap`, `Command::spawn`
+/// succeeds anyway and the plugin would read as started, with no health error.
 pub fn interpreter_present() -> bool {
     which_deno().is_some()
 }
@@ -112,12 +109,10 @@ pub fn interpreter_present() -> bool {
 /// does not break because Deno cut a release.
 pub const MANAGED_DENO_VERSION: &str = "2.9.9";
 
-/// Where Cordial keeps an interpreter it fetched itself.
-///
-/// The data directory, not the cache, so clearing caches does not force a re-download, and
-/// versioned so a new release does not overwrite a binary a running plugin has open. It is the
-/// only source in a Flatpak, which cannot see the host's `PATH`
-/// ([ADR-008](../../../docs/adr/ADR-008-plugins-are-typescript-on-deno.md)).
+/// Where Cordial keeps an interpreter it fetched itself, a Flatpak's only source
+/// ([ADR-008](../../../docs/adr/ADR-008-plugins-are-typescript-on-deno.md)). In the data
+/// directory, so clearing caches does not force a re-download, and versioned so a new
+/// release does not overwrite a binary a running plugin has open.
 pub fn managed_deno_dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -169,13 +164,10 @@ fn have(binary: &str) -> bool {
         .is_ok()
 }
 
-/// Can `bwrap` actually build a sandbox here, as opposed to merely being installed?
-///
-/// `bwrap --help` succeeds where the kernel or policy refuses the namespaces (sysctl, AppArmor,
-/// SELinux, a container), and bwrap then fails after `Command::spawn` returned success
-/// ([ADR-018](../../../docs/adr/ADR-018-plugin-sub-sandboxing.md)). So the probe is a real
-/// sandbox with the live argv's namespace and mount work. Cached: it cannot change under a
-/// running client.
+/// Whether `bwrap` can build a sandbox here, not merely is installed. `bwrap --help`
+/// succeeds where the kernel or policy refuses the namespaces, and the real spawn then fails
+/// after reporting success, so this probes with a real sandbox, once
+/// ([ADR-018](../../../docs/adr/ADR-018-plugin-sub-sandboxing.md)).
 fn bubblewrap_works() -> bool {
     static WORKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *WORKS.get_or_init(|| {
@@ -238,11 +230,9 @@ fn confined(binds: &[PathBuf]) -> Command {
     c
 }
 
-/// Whether Deno starts with no more than [`command`] will show it.
-///
-/// Asked before spawning, as with [`interpreter_present`]. A version manager's shim or a
-/// Homebrew inside `$HOME` needs more of the home directory than one file, and is told so instead
-/// of being given it.
+/// Whether Deno starts with no more than [`command`] will show it. A version manager's shim
+/// or a Homebrew inside `$HOME` needs more of the home directory than one file, and is told
+/// so instead of being given it.
 pub fn check_interpreter(sandbox: Sandbox) -> std::io::Result<()> {
     match (sandbox, interpreter()) {
         (Sandbox::Bubblewrap, Some((real, binds))) => starts_confined(&real, &binds),
@@ -272,11 +262,11 @@ const LOCAL_ONLY: [&str; 3] = ["--no-remote", "--no-npm", "--no-config"];
 
 /// Refuse a plugin that imports a file from outside its own folder.
 ///
-/// **"No Deno permissions" does not cover imports.** Deno loads every module it can find by reading
-/// the source without a permission check, `--deny-read` included, and a file imported as text is
-/// handed to the plugin. Without `bwrap`, which is every Flatpak, one line read the saved login. An
-/// address the plugin computes as it runs is checked, so what `deno info` lists is what needs
-/// refusing here. See [ADR-018](../../../docs/adr/ADR-018-plugin-sub-sandboxing.md).
+/// **"No Deno permissions" does not cover imports.** Deno loads every statically named module
+/// without a permission check, `--deny-read` included, and hands a file imported as text to
+/// the plugin, so without `bwrap` (every Flatpak) one line reads the saved login. An address
+/// computed at run time is checked, so what `deno info` lists is what needs refusing
+/// ([ADR-018](../../../docs/adr/ADR-018-plugin-sub-sandboxing.md)).
 pub fn check_imports(entry: &Path) -> std::io::Result<()> {
     let deno = interpreter().map_or_else(|| PathBuf::from("deno"), |(real, _)| real);
     let out = Command::new(deno).args(["info", "--json", "--quiet"]).args(LOCAL_ONLY).arg(entry).output()?;
@@ -317,10 +307,8 @@ fn outside(info: &[u8], folder: &Path) -> Option<Vec<String>> {
     Some(found)
 }
 
-/// Build the command that runs `entry`, optionally reloading it as it changes.
-///
-/// `reload` is Deno's `--watch`, not `--watch-hmr`: a plugin's contract is its startup handshake,
-/// so re-running it is the correct reload. Set only for unpacked plugins in Developer mode
+/// Build the command that runs `entry`. `reload` is Deno's `--watch`, not `--watch-hmr`,
+/// since a plugin's contract is its startup handshake; only for unpacked plugins
 /// (`manifest::unpacked_dirs`).
 pub fn command(sandbox: Sandbox, entry: &Path, reload: bool) -> Command {
     command_with(sandbox, entry, reload, interpreter())
@@ -328,9 +316,9 @@ pub fn command(sandbox: Sandbox, entry: &Path, reload: bool) -> Command {
 
 /// [`command`] with the interpreter's location supplied, so a test need not edit `PATH`.
 ///
-/// Severe on purpose: no network, no writable filesystem, no session bus, the entry's folder
-/// read-only and `/tmp` a private tmpfs. Nothing of the user's home shows but the `deno` executable if it lives
-/// there ([`interpreter_at`]). `--die-with-parent` stops a plugin outliving a crashed Cordial.
+/// Severe on purpose: no network, no session bus, the entry's folder read-only, `/tmp` a
+/// private tmpfs and nothing of the user's home but a `deno` executable living there
+/// ([`interpreter_at`]). `--die-with-parent` stops a plugin outliving a crashed Cordial.
 fn command_with(sandbox: Sandbox, entry: &Path, reload: bool, interpreter: Option<(PathBuf, Vec<PathBuf>)>) -> Command {
     let mut deno_args: Vec<&str> = vec!["run", "--no-prompt", "--quiet"];
     deno_args.extend(LOCAL_ONLY);
@@ -346,13 +334,10 @@ fn command_with(sandbox: Sandbox, entry: &Path, reload: bool, interpreter: Optio
             };
             let mut c = confined(&binds);
 
-            // The one thing from the user's world, read-only: the folder [`check_imports`] allows
-            // imports from, so what passes there loads here. A symlink in it is followed inside
-            // the sandbox, where what it names outside the folder does not exist.
-            // `manifest::Plugin::entry_path` keeps the folder itself inside the plugin.
-            //
-            // Not the entry alone: a plugin may have more than one module, and a single-file bind
-            // follows the inode, so `--watch` would miss an editor renaming over the original.
+            // Read-only, the folder [`check_imports`] allows imports from (kept inside the plugin
+            // by `manifest::Plugin::entry_path`); a symlink out of it names nothing in here. Not
+            // the entry alone: there may be more modules, and a single-file bind follows the inode,
+            // so `--watch` would miss an editor renaming over the original.
             c.arg("--ro-bind").arg(entry.parent().unwrap_or(Path::new("/"))).arg("/plugin");
             let inside = Path::new("/plugin").join(entry.file_name().unwrap_or_default());
             c.args(["--chdir", "/"]).arg(deno).args(&deno_args).arg(inside);
@@ -416,9 +401,7 @@ mod tests {
         assert_eq!(holding_data, [moved], "the prefix holding the data directory was bound");
     }
 
-    /// The `$HOME`-relative candidates must actually be under the caller's
-    /// `$HOME`, not a hardcoded one -- otherwise this "fix" only ever works
-    /// on the machine it was written on.
+    /// The `$HOME`-relative candidates are under the caller's `$HOME`, not a hardcoded one.
     #[test]
     fn common_locations_include_the_home_relative_installs() {
         let candidates = super::common_deno_locations(Some("/tmp/cordial-sandbox-test-home".into()));
@@ -444,9 +427,8 @@ mod tests {
     }
     use super::*;
 
-    /// The unconfined command must run the Deno that was found, wherever it
-    /// is, and not whatever `PATH` happens to name. Off-`PATH` installs are
-    /// the Flatpak's only kind.
+    /// The unconfined command runs the Deno that was found, not whatever `PATH` names: a
+    /// Flatpak's installs are all off `PATH`.
     #[test]
     fn the_unconfined_command_runs_the_interpreter_that_was_found() {
         let found = PathBuf::from("/data/cordial/deno/2.9.9/deno");

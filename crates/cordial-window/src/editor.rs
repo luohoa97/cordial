@@ -450,8 +450,7 @@ pub(crate) fn vertical_placement(y_alignment: i32, box_y: i32, box_h: i32, natur
     match y_alignment {
         0 => (box_y, h),
         2 => (box_y + (box_h - h).max(0), h),
-        // `1` (Centre), and anything this build has never seen: unchanged
-        // from before this function existed.
+        // `1` (Centre), and any unknown value, keep the whole box.
         _ => (box_y, box_h),
     }
 }
