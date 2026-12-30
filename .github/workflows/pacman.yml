@@ -45,16 +45,6 @@ on:
           Run ID of a "Native packages" run to build from. Leave blank to use
           the most recent successful push run.
         required: false
-  # See yum.yml's own comment on this trigger -- a future single
-  # "publish to every repository" workflow calls this the same way.
-  workflow_call:
-    inputs:
-      run_id:
-        description: >-
-          Run ID of a "Native packages" run to build from. Leave blank to use
-          the most recent successful push run.
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -77,7 +67,6 @@ jobs:
     # rather than decoration.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'workflow_call' ||
       (github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.conclusion == 'success' &&
        startsWith(github.event.workflow_run.head_branch, 'v'))

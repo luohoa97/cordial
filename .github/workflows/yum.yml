@@ -50,22 +50,6 @@ on:
           Run ID of a "Native packages" run to build from. Leave blank to use
           the most recent successful push run.
         required: false
-  # A single "publish to every repository" workflow can call this directly
-  # rather than going through workflow_dispatch's API-only entry point --
-  # `uses: ./.github/workflows/yum.yml` from another job only works against
-  # `workflow_call`, the same way flatpak.yml's own `publish` job already
-  # calls attach-to-release.yml. Kept as a distinct trigger from
-  # workflow_dispatch, with the same optional `run_id`, rather than folding
-  # the two together, because a reusable-workflow call and a human clicking
-  # "Run workflow" are different callers even when they want the same thing.
-  workflow_call:
-    inputs:
-      run_id:
-        description: >-
-          Run ID of a "Native packages" run to build from. Leave blank to use
-          the most recent successful push run.
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -98,7 +82,6 @@ jobs:
     # rather than decoration.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'workflow_call' ||
       (github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.conclusion == 'success' &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
