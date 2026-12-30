@@ -1,6 +1,6 @@
 //! The `ANativeWindow_*` and EGL entry points the engine is given.
 
-use std::ffi::{c_int, c_void};
+use std::ffi::c_void;
 use std::sync::atomic::Ordering;
 
 use super::{current, WaylandWindow, WINDOW};
