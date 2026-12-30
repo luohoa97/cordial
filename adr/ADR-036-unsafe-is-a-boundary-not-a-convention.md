@@ -164,7 +164,9 @@ advance:
 **`unsafe_code = "deny"`** at the workspace level, per crate carve-outs as
 above. This is the actual boundary and is not a ratchet.
 
-**`clippy::undocumented_unsafe_blocks = "warn"`.** `cargo clippy --workspace
+**`clippy::undocumented_unsafe_blocks = "warn"`** (*`"deny"` since 2026-12-30,
+when the last 96 blocks without a comment got one; `just clippy` and so CI fail
+on a new one*). `cargo clippy --workspace
 --all-targets -- -W clippy::undocumented_unsafe_blocks` (with
 `-A clippy::not_unsafe_ptr_arg_deref`, see below) found **190** unsafe blocks
 across the workspace with no `SAFETY:` comment above them -- almost all in
