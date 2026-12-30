@@ -6,7 +6,7 @@ title: "ADR-036: The unsafe/safe boundary is a lint, not a convention"
 ## Context
 
 `unsafe` in this workspace was already concentrated in two crates by
-convention: `cordial-runtime` and `cordial-linker-sys` are where Roblox's
+convention: `cordial-runtime` and `cordial-native` are where Roblox's
 `libroblox.so` calls into Cordial with raw pointers and where Cordial calls
 back into the bionic linker, and the other three crates were supposed to stay
 clean of it. Nothing enforced that. A textual count on `main` before this
@@ -15,7 +15,7 @@ change:
 ```text
 crate                unsafe sites   SAFETY comments
 cordial-runtime          542            276
-cordial-linker-sys       111             97
+cordial-native       111             97
 cordial-shell             15             10
 cordial-plugins            1              1
 cordial-update              1              0
@@ -35,7 +35,7 @@ landing was a compiler that refused to build it.
 
 **`unsafe_code` is `deny` at the workspace level, and every one of the five
 member crates opts in with `[lints]\nworkspace = true`.** `cordial-runtime`
-and `cordial-linker-sys` each carry their own crate-root
+and `cordial-native` each carry their own crate-root
 `#![allow(unsafe_code)]`, with a comment saying why, at every compilation
 unit that needs it -- that means both the library and, for `cordial-runtime`,
 the `cordial-run` binary's own crate root in `src/bin/cordial-run/`, since the
@@ -168,7 +168,7 @@ above. This is the actual boundary and is not a ratchet.
 --all-targets -- -W clippy::undocumented_unsafe_blocks` (with
 `-A clippy::not_unsafe_ptr_arg_deref`, see below) found **190** unsafe blocks
 across the workspace with no `SAFETY:` comment above them -- almost all in
-`cordial-runtime` and `cordial-linker-sys`, which is what accumulates when
+`cordial-runtime` and `cordial-native`, which is what accumulates when
 `unsafe` is merged with no lint checking for a comment. That gap does not
 close in one change, so this starts at `warn`: a number to bring
 down, not a target already met. `tools/unsafe-audit.py --clippy` reports the
@@ -181,7 +181,7 @@ than treating the whole body as implicitly unsafe (edition 2021, which this
 workspace was on when this was measured, allows it by default; edition 2024,
 which it is on now, warns). Set to
 `"deny"` and built before fixing anything, it found **16** real sites, all in
-`cordial-runtime` -- `cordial-linker-sys`, `cordial-shell`, `cordial-plugins`
+`cordial-runtime` -- `cordial-native`, `cordial-shell`, `cordial-plugins`
 and `cordial-update` had none. That is a small, entirely mechanical diff, not
 the hundreds a workspace with roughly 650 unsafe sites might suggest: most
 `unsafe fn` bodies here already wrapped their raw operations in an inner
@@ -195,12 +195,12 @@ so `unsafe_op_in_unsafe_fn` is `"deny"`, not a ratchet.
 ## A pre-existing clippy failure, fixed
 
 Getting either clippy measurement above required `-A clippy::not_unsafe_ptr_arg_deref`.
-Without it, `cargo clippy --workspace` did not complete at all: `cordial-linker-sys`
+Without it, `cargo clippy --workspace` did not complete at all: `cordial-native`
 alone had 50 public functions clippy reported as "might dereference a raw
 pointer but is not marked `unsafe`", and `not_unsafe_ptr_arg_deref` is in
 clippy's `correctness` group, which is deny-by-default -- so it stopped the
 whole workspace's clippy run before `cordial-runtime` or `cordial-shell`, both
-of which depend on `cordial-linker-sys`, were even reached. This is now fixed,
+of which depend on `cordial-native`, were even reached. This is now fixed,
 on branch `clippy-correctness`.
 
 **The fix is the pattern this ADR already argues for: `unsafe fn` plus a
@@ -211,13 +211,13 @@ raw `usize` in its own long-lived state -- a bootstrap plan in `bin/cordial-run/
 call. A newtype would have to live in that storage to buy anything, which
 means rewriting the zero-checks and struct fields around 84 call sites rather
 than just marking the call unsafe: a behaviour-risking diff for a change that
-is supposed to be type/contract-only. `crates/cordial-linker-sys/src/lib.rs`'s
+is supposed to be type/contract-only. `crates/cordial-native/src/lib.rs`'s
 own header comment carries the full reasoning. Every one of the 84 call
 sites in `cordial-runtime` now wraps the call in `unsafe { }` with a `//
 SAFETY:` comment naming where the pointer was resolved.
 
 **Fixing it surfaced two things nobody had been able to see before, because
-nothing had ever gotten this far.** With `cordial-linker-sys` compiling,
+nothing had ever gotten this far.** With `cordial-native` compiling,
 clippy reached `cordial-runtime` for the first time under this exact
 invocation and found:
 
@@ -234,7 +234,7 @@ invocation and found:
   like one.
 - **13 more `not_unsafe_ptr_arg_deref` instances inside `cordial-runtime`
   itself** -- not part of the 50 above, and invisible to every prior clippy
-  run because the build never got past `cordial-linker-sys` to reach them.
+  run because the build never got past `cordial-native` to reach them.
   Four follow the same "native resolved from `libroblox.so`" contract as the
   first 50: `cookies::probe`, `cookies::restore` and `identity::push_user_id`
   are now `unsafe fn` with the same doc pattern, and their three call sites
@@ -265,7 +265,7 @@ change otherwise) that would otherwise have pushed the total to 192. Those
 two got a `SAFETY:` comment each, matching their neighbours in the same
 `impl`, so this change is neutral on the ratchet rather than the one that
 happened to make it visible. The rest of the 190 -- almost all pre-existing,
-almost all in `cordial-runtime` and `cordial-linker-sys` -- is
+almost all in `cordial-runtime` and `cordial-native` -- is
 [issue #55](https://github.com/luohoa97/cordial/issues/55)'s to pay down.
 
 ## A worked example of the FFI-edge pattern, not a rewrite of it
@@ -299,6 +299,6 @@ A crate outside the two (or, narrowly, three) named here that adds an
 and which line, rather than passing review because nobody happened to look.
 `cordial-plugins` and `cordial-update` cannot reopen without a code change
 that has to explain itself against this ADR by name. `cordial-runtime` and
-`cordial-linker-sys` keep the unsafe surface the ABI edge actually requires,
+`cordial-native` keep the unsafe surface the ABI edge actually requires,
 now with a documented, ratcheting count of how much of it lacks a SAFETY
 comment, and a script that reports that count on demand instead of by hand.

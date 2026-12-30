@@ -138,7 +138,7 @@ serving the previous build.
 
 
 One file, any distribution, nothing installed system-wide. Download
-`Cordial-<version>-<commit>-x86_64.AppImage` (or `-aarch64`) from the
+`Cordial-<version>-x86_64.AppImage` (or `-aarch64`) from the
 [releases page](https://github.com/luohoa97/cordial/releases):
 
 ```bash
@@ -159,7 +159,7 @@ under its own name. If it says it could not find update information, your copy i
 from before this was added: download the new version by hand once.
 
 ```bash
-./appimageupdatetool-x86_64.AppImage Cordial-<version>-<commit>-x86_64.AppImage
+./appimageupdatetool-x86_64.AppImage Cordial-<version>-x86_64.AppImage
 ```
 
 **On Ubuntu 24.04 and newer, use the Flatpak.** The AppImage's sign-in window

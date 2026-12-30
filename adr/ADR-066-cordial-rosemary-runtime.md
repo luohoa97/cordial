@@ -30,7 +30,7 @@ claims, not measured here (INFERRED).**
    like `cordial-run`. It launches Rosemary as a child process and never links
    or copies it. The launcher half (profiles, flags, plugins, presence) is
    unchanged.
-2. **The protocol server is shared.** `cordial-runtime-core` holds the socket,
+2. **The protocol server is shared.** `cordial-protocol-runtime` holds the socket,
    handshake, event queue and pump that used to be `cordial-runtime/src/control.rs`;
    an engine sits behind its `Backend` trait. It links no engine and no GTK. The
    Android runtime keeps its settings table and publishers and uses the crate;
@@ -157,7 +157,7 @@ every later start quit within two seconds, with a newer build as well.
   spec's status note).
 - **Account risk.** Roblox's integrity position on the macOS client under a
   compatibility layer is unmeasured, as in ADR-050. Test accounts only.
-- **Capabilities.** `cordial-runtime-core` offers `events.core` and
+- **Capabilities.** `cordial-protocol-runtime` offers `events.core` and
   `events.presence` in every handshake although Rosemary publishes neither. A
   runtime should be able to narrow that; the manifest already does.
 - **Unmeasured.** The skeleton was run against a stand-in `rosemary` script and
