@@ -1,7 +1,7 @@
 # Native packages: AppImage, .deb, .rpm, an Arch package and a container image.
-# Built on a push to main that could change them and on every tag, and attached
-# to the GitHub release on a tag. A pull request builds the ones it could break:
-# see the `scope` job.
+# Built from main twice a day and on every tag, and attached to the GitHub release
+# on a tag. A push to main and a pull request build the ones they could break: see
+# the `scope` job.
 #
 # Each package builds in an image of the distribution family it targets: Ubuntu
 # 24.04 for the AppImage and .deb, Fedora for the .rpm, archlinux:base-devel for
@@ -54,6 +54,10 @@ on:
       - '.github/workflows/release.yml'
   pull_request:
     paths: *paths
+  # Every package from main, since a push there that only edits source builds one.
+  # Started when GitHub gets to it, which has been hours late.
+  schedule:
+    - cron: '23 3,15 * * *'
   # To start a build by hand. On a branch it builds every package and publishes
   # nothing. On a `v*` tag it also does what a tag push does, except that the
   # repository and AUR checksum workflows do not follow it (docs/releases/README.md).
@@ -65,9 +69,10 @@ permissions:
   contents: read
 
 # A second push to the same ref replaces the first. Per ref, so that a tag build
-# never waits behind, or is cancelled by, a build of main.
+# never waits behind, or is cancelled by, a build of main. The scheduled build has
+# its own, or a push to main would replace it with a smaller one.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
   cancel-in-progress: true
 
 # CORDIAL_OFFICIAL_BUILD stamps the binaries with the repository that built them,
@@ -86,19 +91,24 @@ env:
   QUICK: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
 
 jobs:
-  # Does this run need every package? A pull request that only edits source
-  # gets the x86-64 .deb, which still proves that a release build links, has
-  # its web view and stays under the glibc floor; test.yml covers aarch64.
-  # One that edits the packaging gets all nine, as main, tags and manual runs
-  # always do. One that changes what every package compiles, a manifest, a build
-  # script, CMake or a submodule, gets each kind once, on x86-64; the .rpm for
-  # the newer Fedora, since test.yml runs on the older. One that only edits the
-  # AUR recipes gets the Arch package, the only one built from them.
+  # Which packages does this run need? Tags, scheduled and manual runs always get
+  # all nine.
+  #
+  # A pull request or a push to main that only edits source gets the x86-64 .deb,
+  # which still proves that a release build links, has its web view and stays under
+  # the glibc floor; test.yml covers aarch64. One that only edits the AUR recipes
+  # gets the Arch package, the only one built from them. One that edits the
+  # packaging gets all nine.
+  #
+  # One that changes what every package compiles, a manifest, a build script, CMake
+  # or a submodule, gets all nine on main. As a pull request it gets each kind once,
+  # on x86-64; the .rpm for the newer Fedora, since test.yml runs on the older.
   scope:
     name: Which packages?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       full: ${{ steps.files.outputs.full }}
@@ -110,19 +120,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          # The commit main was at before this push, and empty for anything else.
+          BEFORE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before || '' }}
         run: |
           set -euo pipefail
           full=true aur_only=false arches='["x86_64","aarch64"]' fedoras='["44","45"]'
+          files=
           if [ -n "$PR" ]; then
             files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
               --jq '.[] | .filename, (.previous_filename // empty)')
+          elif [ -n "$BEFORE" ]; then
+            # Every package if GitHub cannot compare the two, or stopped at the 300
+            # files it lists.
+            files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" \
+              --jq 'select(.files | length < 300) | .files[] | .filename, (.previous_filename // empty)') || files=
+          fi
+          if [ -n "$files" ]; then
             grep -E '^(packaging/|tools/appimage-web-check\.py$|third_party/|cmake/|Cargo\.lock$|\.github/workflows/release\.yml$)|(^|/)(Cargo\.toml|build\.rs|CMakeLists\.txt)$' \
               <<<"$files" || full=false
             grep -qv '^packaging/aur/' <<<"$files" || full=false aur_only=true
+          fi
+          if [ -n "$PR" ]; then
             # The Flatpak's manifest and crate list are no input to these packages.
             grep -vE '^packaging/(cargo-sources\.(json|py)|io\.github\.luohoa97\.Cordial\.yml)$' <<<"$files" |
               grep -E '^(packaging/|tools/appimage-web-check\.py$|\.github/workflows/release\.yml$)' ||
               arches='["x86_64"]' fedoras='["45"]'
+          elif [ "$full" = false ]; then
+            arches='["x86_64"]'
           fi
           echo "every kind: $full, only the Arch one: $aur_only, for $arches, Fedora $fedoras"
           echo "full=$full" >> "$GITHUB_OUTPUT"
