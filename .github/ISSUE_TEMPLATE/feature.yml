@@ -16,21 +16,11 @@ body:
     attributes:
       label: Diagnostics
       description: |
-        Required. Get it from the **Copy** button under **Report a Problem** in the main menu, or from a terminal — `cordial --diagnostics` (.deb/.rpm/Arch), `flatpak run io.github.luohoa97.Cordial --diagnostics` (Flatpak), `./Cordial-*.AppImage --diagnostics` (AppImage), or `cordial-shell --diagnostics` (built from source). It works even when the client cannot start at all — a missing library, a GTK too old, no display — because it is answered before anything else in the process runs, which is exactly the report that most needs it.
+        Required. Press **Copy** under **Report a Problem** in the main menu. Or from a terminal: `cordial --diagnostics` (.deb/.rpm/Arch), `flatpak run io.github.luohoa97.Cordial --diagnostics` (Flatpak), `./Cordial-*.AppImage --diagnostics` (AppImage), or `cordial-shell --diagnostics` (built from source). The commands open no window, so try them if the launcher will not start.
 
-        Six rows, looking like this:
-        ```
-        Cordial   0.11.0 (0fdbb4425)
-        Install   rpm
-        Roblox    2.736.1408 (fetched by Cordial)
-        System    Linux host 7.1.8-200.fc44.x86_64 ... x86_64 GNU/Linux
-        Distro    Fedora Linux 44
-        Session   wayland (GNOME)
-        ```
-
-        It carries your hostname and your distribution's name, and no account name, session token, or profile name. You are about to paste this in public — edit the hostname out first if you would rather it not travel.
+        It lists the Cordial and Roblox versions, how Cordial was installed, your system and your session, and the Copy button adds a list of checks. It has no account name, session token or profile name, but the `System` line has your hostname: remove that first if you would rather it were not public.
       render: text
-      placeholder: Paste the output of `cordial --diagnostics` here.
+      placeholder: Paste the Diagnostics block here (Report a Problem, then Copy).
     validations:
       required: true
 
@@ -53,7 +43,7 @@ body:
     attributes:
       label: If it needs a new capability, what is the narrowest effect that does the job
       description: |
-        Cordial brokers effects and never hands over the resource behind them ([ADR-007](../../docs/adr/ADR-007-host-resources-are-brokered.md)). `presence.set` takes a presence payload; Cordial owns the Discord socket. Plugins get no socket, no D-Bus connection, no file descriptor.
+        Cordial brokers effects and never hands over the resource behind them ([ADR-007](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-007-host-resources-are-brokered.md)). `presence.set` takes a presence payload; Cordial owns the Discord socket. Plugins get no socket, no D-Bus connection, no file descriptor.
 
         Answer with the narrowest effect that does the job — not what access would let a plugin arrange it itself. A good broker is a payload type and an effect, and adding one is a small change. If what you are describing needs a design document, that is usually a sign the capability is too broad and wants splitting. Leave this blank if the feature is not a new capability.
     validations:
@@ -66,11 +56,11 @@ body:
 
         Not to discourage the issue — to save you writing it:
 
-        - Script execution against Roblox, hooking, or memory access. Absent from the API rather than disabled, and permanently out of scope ([ADR-001](../../docs/adr/ADR-001-in-process-hooking.md)).
+        - Script execution against Roblox, hooking, or memory access. Absent from the API rather than disabled, and permanently out of scope ([ADR-001](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-001-in-process-hooking.md)).
         - A generic "open a socket" or "run a program" capability. That is the whole brokering decision undone.
-        - Anything drawing on top of the running game ([ADR-009](../../docs/adr/ADR-009-capture-yes-overlay-injection-no.md)).
+        - Drawing on the game by injecting code into its process ([ADR-009](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-009-capture-yes-overlay-injection-no.md)).
 
-        Asset overlays **are** in scope and non-destructive ([ADR-010](../../docs/adr/ADR-010-plugin-asset-overlays.md)).
+        Asset overlays **are** in scope and non-destructive ([ADR-010](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-010-plugin-asset-overlays.md)).
 
         ### Have you checked the ADRs
 

@@ -13,8 +13,8 @@ body:
     attributes:
       label: Roblox build number
       description: |
-        Required, and the whole point of this form — the first thing anyone needs to act on this. Find it in the **`Roblox` line of the diagnostics block below**, but only if Cordial fetched this build itself; for an APK obtained elsewhere it says `unknown (an APK Cordial did not fetch records no version)`. It is also in **Roblox's own log filename**, regardless of where the APK came from: `<files>/appData/logs/<version>_<timestamp>_Player_*.log`.
-      placeholder: e.g. 2.736.1408
+        Required: it is the first thing anyone needs. It is in the **`Roblox` line of the diagnostics block below**, as in `2.749.0.1427 (Downloaded on ...)`. If that line has no version, Roblox's own log filename starts with it: `<version>_<timestamp>_Player_*.log`, in the profile's `data/files/appData/logs/` folder.
+      placeholder: e.g. 2.749.0.1427
     validations:
       required: true
 
@@ -31,21 +31,11 @@ body:
     attributes:
       label: Diagnostics
       description: |
-        Required. Get it from the **Copy** button under **Report a Problem** in the main menu, or from a terminal — `cordial --diagnostics` (.deb/.rpm/Arch), `flatpak run io.github.luohoa97.Cordial --diagnostics` (Flatpak), `./Cordial-*.AppImage --diagnostics` (AppImage), or `cordial-shell --diagnostics` (built from source). It works even when the client cannot start at all — a missing library, a GTK too old, no display — because it is answered before anything else in the process runs, which is exactly the report that most needs it.
+        Required. Press **Copy** under **Report a Problem** in the main menu. Or from a terminal: `cordial --diagnostics` (.deb/.rpm/Arch), `flatpak run io.github.luohoa97.Cordial --diagnostics` (Flatpak), `./Cordial-*.AppImage --diagnostics` (AppImage), or `cordial-shell --diagnostics` (built from source). The commands open no window, so try them if the launcher will not start.
 
-        Six rows, looking like this:
-        ```
-        Cordial   0.11.0 (0fdbb4425)
-        Install   rpm
-        Roblox    2.736.1408 (fetched by Cordial)
-        System    Linux host 7.1.8-200.fc44.x86_64 ... x86_64 GNU/Linux
-        Distro    Fedora Linux 44
-        Session   wayland (GNOME)
-        ```
-
-        It carries your hostname and your distribution's name, and no account name, session token, or profile name. You are about to paste this in public — edit the hostname out first if you would rather it not travel.
+        It lists the Cordial and Roblox versions, how Cordial was installed, your system and your session, and the Copy button adds a list of checks. It has no account name, session token or profile name, but the `System` line has your hostname: remove that first if you would rather it were not public.
       render: text
-      placeholder: Paste the output of `cordial --diagnostics` here.
+      placeholder: Paste the Diagnostics block here (Report a Problem, then Copy).
     validations:
       required: true
 
@@ -67,7 +57,7 @@ body:
         Paste the failure below. The two shapes worth recognising:
 
         ```text
-        LOAD FAILED: dlopen failed: cannot locate symbol "SL_IID_ENGINE" referenced by "libroblox.so"
+        LOAD FAILED after 26ms: dlopen failed: cannot locate symbol "SL_IID_ENGINE" referenced by "libroblox.so"
         ```
 
         A **missing symbol** at load time. Data symbols fail the `DT_NEEDED` walk outright rather than at first use, so the client will not start at all.
@@ -101,7 +91,7 @@ body:
         comm -23 /tmp/new.txt /tmp/old.txt
         ```
 
-        Paste the output below. If it is short, that is the whole fix: append each as `libroblox.so<TAB><symbol>` and rebuild. Plain libc names resolve against the host automatically once listed.
+        `just symbols /path/to/lib/x86_64` runs the same commands. Paste the output below. A symbol on this list is not necessarily a problem: ordinary libc and libm imports resolve from the host without being listed ([ADR-034](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-034-symbol-resolution-asks-the-library.md)). One that nothing can answer stops the load, and the log names it.
 
   - type: textarea
     id: new-symbols
@@ -117,7 +107,7 @@ body:
     attributes:
       label: If a symbol needs a real implementation
       description: |
-        Say what it belongs to. A symbol that needs behaviour rather than a name gets a file in `native/` — `native/opensles.cpp` is the worked example, and its comment explains why it reports failure rather than pretending to succeed.
+        Say what it belongs to. A symbol that needs behaviour rather than a name gets a file in `native/` — `native/opensles.cpp` is the worked example: it reports failure when PipeWire is unreachable rather than pretending to succeed.
 
         **Please do not make a stub return success.** A stub that lies moves the failure somewhere unrelated and costs the next person far more than the missing symbol did.
     validations:
@@ -128,4 +118,4 @@ body:
       value: |
         ### Reading the binary
 
-        Reading the symbol table, `DT_NEEDED`, call order and argument shapes is fine and expected. Transcribing how Roblox *implements* anything is not, and nothing from a decompiler belongs in this repository. See [CONTRIBUTING.md](../../CONTRIBUTING.md).
+        Reading the symbol table, `DT_NEEDED`, call order and argument shapes is fine and expected. Transcribing how Roblox *implements* anything is not, and nothing from a decompiler belongs in this repository. See [CONTRIBUTING.md](https://github.com/luohoa97/cordial/blob/main/CONTRIBUTING.md).

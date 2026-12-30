@@ -4,7 +4,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Roblox expects Android underneath it. Cordial answers those expectations one at a time, and everything not yet answered is a feature that silently does nothing. Audio is the current example — `slCreateEngine` reports `SL_RESULT_FEATURE_UNSUPPORTED`, honestly and on purpose, so there is no sound.
+        Roblox expects Android underneath it. Cordial answers those expectations one at a time, and everything not yet answered is a feature that silently does nothing.
 
         This is the project's main body of work, not a defect queue.
 
@@ -21,21 +21,11 @@ body:
     attributes:
       label: Diagnostics
       description: |
-        Required. Get it from the **Copy** button under **Report a Problem** in the main menu, or from a terminal — `cordial --diagnostics` (.deb/.rpm/Arch), `flatpak run io.github.luohoa97.Cordial --diagnostics` (Flatpak), `./Cordial-*.AppImage --diagnostics` (AppImage), or `cordial-shell --diagnostics` (built from source). It works even when the client cannot start at all — a missing library, a GTK too old, no display — because it is answered before anything else in the process runs, which is exactly the report that most needs it.
+        Required. Press **Copy** under **Report a Problem** in the main menu. Or from a terminal: `cordial --diagnostics` (.deb/.rpm/Arch), `flatpak run io.github.luohoa97.Cordial --diagnostics` (Flatpak), `./Cordial-*.AppImage --diagnostics` (AppImage), or `cordial-shell --diagnostics` (built from source). The commands open no window, so try them if the launcher will not start.
 
-        Six rows, looking like this:
-        ```
-        Cordial   0.11.0 (0fdbb4425)
-        Install   rpm
-        Roblox    2.736.1408 (fetched by Cordial)
-        System    Linux host 7.1.8-200.fc44.x86_64 ... x86_64 GNU/Linux
-        Distro    Fedora Linux 44
-        Session   wayland (GNOME)
-        ```
-
-        It carries your hostname and your distribution's name, and no account name, session token, or profile name. You are about to paste this in public — edit the hostname out first if you would rather it not travel.
+        It lists the Cordial and Roblox versions, how Cordial was installed, your system and your session, and the Copy button adds a list of checks. It has no account name, session token or profile name, but the `System` line has your hostname: remove that first if you would rather it were not public.
       render: text
-      placeholder: Paste the output of `cordial --diagnostics` here.
+      placeholder: Paste the Diagnostics block here (Report a Problem, then Copy).
     validations:
       required: true
 
@@ -63,7 +53,7 @@ body:
                  StaticMethod=`onLuaTextBoxChangedCallback`, Signature=`(Ljava/lang/String;)V`
         ```
 
-        `--dump-classes <file>` writes the whole set Roblox asked for. `docs/analysis/observed-java-surface.md` is the running record.
+        From a source checkout, `cordial-run --dump-classes <file>` writes the whole set Roblox asked for (`cordial` itself has no such option). `docs/analysis/observed-java-surface.md` is the running record.
 
         **A native symbol answered by a stub.** Printed on exit:
 
@@ -91,7 +81,7 @@ body:
 
         Three shapes, and picking the wrong one is the main way this goes wrong:
 
-        - **Stub honestly.** The platform genuinely is not there and the engine must be told so. `slCreateEngine` returns failure rather than handing back a dead engine object; `native/opensles.cpp` explains why at length.
+        - **Stub honestly.** The platform genuinely is not there and the engine must be told so. `slCreateEngine` returns failure when PipeWire is unreachable, rather than handing back a dead engine object (`native/opensles.cpp`).
         - **Answer with real data.** Cordial knows the truth and just has to say it — the locale, the display metrics, the storage directories.
         - **Translate to the host's equivalent.** Android API in, freedesktop or Linux facility out. Audio is OpenSL ES in and PipeWire out. Notifications are Android's in and the portal's out.
 
@@ -114,19 +104,19 @@ body:
       value: |
         ### Please do not make it lie
 
-        A stub that returns success is worse than one that returns failure. The engine proceeds on an answer that is not true and fails somewhere with no relationship to the cause — `docs/NEXT.md` keeps a list of the times this project chased exactly that. Reporting failure is not giving up; it keeps the gap where someone can find it.
+        A stub that returns success is worse than one that returns failure. The engine proceeds on an answer that is not true and fails somewhere with no relationship to the cause. Reporting failure is not giving up; it keeps the gap where someone can find it.
 
         ### On translations specifically
 
         A translation is a real design decision and deserves an issue of its own before code. Two things worth stating up front:
 
-        **It changes what Cordial needs from the sandbox.** A host facility means a Flatpak permission, and Cordial's manifest is meant to stay narrow enough that a person can read it and know the whole story ([ADR-007](../../docs/adr/ADR-007-host-resources-are-brokered.md)).
+        **It changes what Cordial needs from the sandbox.** A host facility means a Flatpak permission, and Cordial's manifest is meant to stay narrow enough that a person can read it and know the whole story ([ADR-007](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-007-host-resources-are-brokered.md)).
 
         **Some have no clean equivalent yet, and saying so is a valid outcome.** Passkeys are the honest example: Android routes them through Credential Manager and FIDO2, and the desktop has no settled portal for the same thing. A partial translation that half-works during sign-in is worse than a documented gap.
 
         ### Reading the binary
 
-        Symbol tables, `DT_NEEDED`, call order, and argument shapes — including method prototypes declared in the dex, which is what `tools/dex_method.py` reads — are all fair game and are how most of this gets solved. Transcribing how Roblox *implements* something is not, and nothing from a decompiler belongs in this repository. See [CONTRIBUTING.md](../../CONTRIBUTING.md).
+        Symbol tables, `DT_NEEDED`, call order, and argument shapes — including method prototypes declared in the dex, which is what `tools/dex_method.py` reads — are all fair game and are how most of this gets solved. Transcribing how Roblox *implements* something is not, and nothing from a decompiler belongs in this repository. See [CONTRIBUTING.md](https://github.com/luohoa97/cordial/blob/main/CONTRIBUTING.md).
 
   - type: dropdown
     id: confidence
