@@ -109,6 +109,7 @@ area:updater:
       - any-glob-to-any-file:
           - 'crates/cordial-update/**'
           - 'crates/cordial-shell/src/updater.rs'
+          - 'crates/cordial-shell/src/updater/**'
           - 'crates/cordial-shell/src/runtime_update.rs'
           - 'crates/cordial-shell/src/runtime_versions.rs'
 

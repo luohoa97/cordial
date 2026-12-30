@@ -1,22 +1,23 @@
 //! The update window: what is new, the download and its progress.
 
 use libadwaita as adw;
-use libadwaita::{glib, gtk};
 use libadwaita::prelude::*;
+use libadwaita::{glib, gtk};
 use std::cell::RefCell;
 use std::rc::Rc;
-use cordial_update::changelog::self;
+
 use cordial_update::settings::Automatic;
-use cordial_update::{version, Unreachable};
+
+use super::on_worker_reporting;
+use super::wording::{check_outcome, release_lines_full, status_lines, version_line, INSTALLED_DESCRIPTION, STORES};
+use super::{check, dress, installed_version, nothing_installed, Checked, OPEN};
 use crate::install;
 use crate::runtime_versions::DownloadJob;
 use crate::shell_config::ShellConfig;
-use super::{Checked, check, dress, installed_version, nothing_installed, on_worker_reporting};
-use super::settings_group::{check_outcome, release_lines_full, status_lines, version_line};
 
-/// What the banner says, if anything; split out as [`dressing`] is. A waiting
+/// What the banner says, if anything; split out as `dressing` is. A waiting
 /// update outranks the standing setting.
-fn banner_text(last: &Option<Checked>, automatic: Automatic) -> Option<(String, bool)> {
+pub(super) fn banner_text(last: &Option<Checked>, automatic: Automatic) -> Option<(String, bool)> {
     if let Some(checked) = last {
         if checked.update_available() {
             return Some(("A newer Roblox build is available.".to_string(), false));
@@ -88,7 +89,7 @@ pub fn present(
 
 /// `job` makes what a press of Download runs. An argument so that a test can
 /// hold a download open without a network.
-fn present_with(
+pub(super) fn present_with(
     parent: &gtk::Window,
     config: Rc<RefCell<ShellConfig>>,
     last: Rc<RefCell<Option<Checked>>>,
@@ -536,20 +537,20 @@ fn updates_banner() -> adw::Banner {
 }
 
 /// The label once a check says there is something newer.
-const DOWNLOAD: &str = "Download Roblox";
+pub(super) const DOWNLOAD: &str = "Download Roblox";
 
 /// The resting label, in every mode including Automatic. Roblox publishes no
 /// Android version number this can compare against, so "nothing newer" is the
 /// near-permanent answer and this is the near-permanent word on the button.
-const CHECK: &str = "Check for updates";
+pub(super) const CHECK: &str = "Check for updates";
 
 /// The button's label while the request is in flight.
-const CHECKING: &str = "Checking…";
+pub(super) const CHECKING: &str = "Checking…";
 
 /// The button's word, decided by state rather than update mode. Download is
 /// gated on a source existing, not an update: a newer engine may have no file
 /// to fetch.
-fn action_label(checked: &Option<Checked>) -> &'static str {
+pub(super) fn action_label(checked: &Option<Checked>) -> &'static str {
     match checked {
         // This used to ask whether a source existed and say `Update…` when
         // none did, with the ellipsis meaning "opens a panel that explains why

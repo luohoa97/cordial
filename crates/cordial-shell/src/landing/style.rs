@@ -1,18 +1,18 @@
 //! The launcher page's CSS, its artwork and its glyphs.
 
 use std::time::Duration;
-use cordial_shell::branding::self;
+
+use cordial_shell::branding;
 use cordial_shell::character;
 use libadwaita::gtk;
 use libadwaita::gtk::{cairo, gdk, glib, graphene, gsk};
 use libadwaita::prelude::*;
-use libadwaita::subclass::prelude::*;
+
 use crate::shell_config::LauncherLayout;
-use super::layout::Rect;
 
 /// Points rather than pixels, so the desktop's text scaling reaches them,
 /// except the name, which is readable anyway and at twice the size ran over the
-/// logo. A small window's smaller name is set by [`Layout`], not by a class of
+/// logo. A small window's smaller name is set by `Layout`, not by a class of
 /// its own, which would be another size to measure.
 ///
 /// Only Adwaita's colour names, so light, dark and accent need no second sheet.

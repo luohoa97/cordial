@@ -2,18 +2,20 @@
 
 use std::future::Future;
 use std::time::Duration;
-use cordial_shell::play_history::{self, Played};
+
+use cordial_shell::play_history;
 use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::gtk::{gdk, gio, glib};
 use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
+
+use super::parts::{dim, row_content, short};
+use super::style::{glyph, Glyph};
+use super::Page;
 use crate::deep_link::{self, Pasted};
 use crate::game_search::{self, Failed, Game};
-use crate::played::self;
-use super::{imp, others};
-use super::style::{Glyph, glyph};
-use super::parts::{dim, row_content, short};
+use crate::played;
 
 /// The most played games above what the search finds.
 const MOST_PLAYED: usize = 3;
@@ -150,7 +152,7 @@ impl Page {
     }
 
     /// The row that joins `selected` stays selected, wherever it is now.
-    fn show_games(&self, games: &[Game], selected: Option<&str>) {
+    pub(super) fn show_games(&self, games: &[Game], selected: Option<&str>) {
         self.clear_rows();
         let (others, playable): (Vec<_>, Vec<_>) = games.iter().partition(|game| game.unavailable.is_some());
         let rows = &self.parts().rows;
@@ -167,7 +169,7 @@ impl Page {
     /// The rows of [`Self::show_games`] again, each time with more creators and
     /// icons. In the same buttons: a click while they were replaced was lost, about
     /// one in 18.
-    fn complete(&self, games: &[Game]) {
+    pub(super) fn complete(&self, games: &[Game]) {
         for (row, game) in self.imp().shown.borrow().iter().zip(games) {
             row.set_child(Some(&self.about_game(game)));
         }
@@ -200,7 +202,7 @@ impl Page {
         self.add_row(into, &self.about_game(game), current.then(|| game.place.to_string()), game.name.clone());
     }
 
-    fn about_game(&self, game: &Game) -> gtk::Box {
+    pub(super) fn about_game(&self, game: &Game) -> gtk::Box {
         let icon = game.icon.as_ref().map(|icon| {
             // A played game has its picture from the shelf, which is wide.
             let (frame, picture) = played::frame(44, 44);
@@ -270,7 +272,7 @@ impl Page {
 
     /// `join` is what the row hands `win.join`. Without it nothing can be done
     /// with the row.
-    fn add_row(&self, into: &gtk::Box, content: &gtk::Box, join: Option<String>, name: String) {
+    pub(super) fn add_row(&self, into: &gtk::Box, content: &gtk::Box, join: Option<String>, name: String) {
         let row = gtk::Button::builder().child(content).css_classes(["flat"]).sensitive(join.is_some()).build();
         into.append(&row);
         self.imp().shown.borrow_mut().push(row.clone());
@@ -403,7 +405,7 @@ impl Page {
 
 /// What `ask` says, asked once more when Roblox has had too many searches and
 /// `wanted` is still so after the pause it wants. The rows stay dimmed meanwhile.
-async fn patiently<A, P>(
+pub(super) async fn patiently<A, P>(
     ask: impl Fn() -> A,
     pause: impl FnOnce(Duration) -> P,
     wanted: impl FnOnce() -> bool,
@@ -442,21 +444,11 @@ pub(super) fn is_link(text: &str) -> bool {
 
 /// What a pasted link is, in two lines. Never the link itself: it may carry a
 /// private server's code, which is all it takes to get in.
-fn describe_join(text: &str, pasted: &Pasted) -> (String, &'static str) {
+pub(super) fn describe_join(text: &str, pasted: &Pasted) -> (String, &'static str) {
     match (pasted.place_id, pasted.private_server) {
         (Some(place), true) => (format!("Place {place}"), "Private server, from your link"),
         (Some(place), false) if text.bytes().all(|b| b.is_ascii_digit()) => (format!("Place {place}"), "From its ID"),
         (Some(place), false) => (format!("Place {place}"), "From your link"),
         (None, _) => ("Roblox link".into(), "Opens in the game it names"),
-    }
-}
-
-/// The time in every game together, and how many there were.
-pub(super) fn all_played(games: &[Played]) -> String {
-    let seconds = games.iter().map(|game| game.seconds).fold(0, u64::saturating_add);
-    match games.len() {
-        0 => "No games played yet".into(),
-        1 => format!("{} played  ·  1 game", play_history::time_played(seconds)),
-        n => format!("{} played  ·  {n} games", play_history::time_played(seconds)),
     }
 }

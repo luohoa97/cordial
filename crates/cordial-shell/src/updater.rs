@@ -18,26 +18,24 @@ use libadwaita::gtk;
 use libadwaita::prelude::*;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
 use cordial_update::changelog::{self, DocsSource, Entry, Notes, Release};
-use cordial_update::download::{Refusal, Source, URL_ENV};
 use cordial_update::metered::{self, Metered};
-use cordial_update::settings::{Automatic, DownloadOn, Plan, UpdateSettings};
+use cordial_update::settings::{Automatic, Plan, UpdateSettings};
 use cordial_update::version;
 use cordial_update::Unreachable;
 
 use crate::install;
-use crate::runtime_versions::DownloadJob;
-use crate::settings::persist;
 use crate::shell_config::ShellConfig;
 
-mod window;
 mod settings_group;
-use window::present;
+mod window;
+mod wording;
+pub(crate) use settings_group::build_update_group;
+pub use window::present;
 
 /// The resting icon: a package, worn whenever no
 /// update is known. Themed rather than drawn like its neighbours.
@@ -324,7 +322,7 @@ fn check(then: impl Fn(Checked) + 'static) {
             // The version list is small (about 100 kB); `metered` governs the
             // download, not this check.
             let obtainable = cordial_update::provider::newest_obtainable();
-            // Whole here, because the window says it plainly: see `plainly`.
+            // Whole here, because the window says it plainly: see `wording::plainly`.
             if let Err(why) = &release {
                 tracing::warn!(target: "update", "the DevForum did not answer: {why}");
             }

@@ -8,30 +8,26 @@
 //! focus and what was typed.
 //!
 //! Both buttons only activate `win.launch` and `win.join`; what those mean, and
-//! refusing them, stays in `window.rs`.
+//! refusing them, stays in `window/`.
 
 use std::cell::{Cell, RefCell};
-use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
-use cordial_shell::branding::{self, Brand};
+use cordial_shell::branding;
 use cordial_shell::character;
 use cordial_shell::play_history::{self, Played};
-use cordial_shell::{profile, version};
+use cordial_shell::profile;
 use cordial_update::store;
 use libadwaita as adw;
 use libadwaita::gtk;
-use libadwaita::gtk::{cairo, gdk, gio, glib, graphene, gsk, pango};
+use libadwaita::gtk::{gdk, gio, glib, graphene, gsk};
 use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
 
-use crate::avatar_3d;
-use crate::browser_account;
-use crate::deep_link::{self, Pasted};
-use crate::game_search::{self, Asker, Failed, Game};
+use crate::deep_link;
+use crate::game_search::{Asker, Game};
 use crate::played::{self, Shelf};
 use crate::shell_config::{LauncherLayout, ShellConfig};
 use crate::sleigh::{self, Sleigh};
@@ -39,18 +35,19 @@ use crate::snow::Snow;
 
 mod layout;
 mod others;
-
-use layout::{Layout, Rect, Wants};
-
-mod style;
 mod parts;
 mod player;
 mod search;
-use style::{CSS, CLASSES, set_class, REDRAW, is_near, logo_texture, BLURRED, blurred};
-use parts::{Parts, name_lines, join_and_play, search_field, search_results, player_panel, short};
-use search::{is_link, all_played};
+mod style;
 
-/// How long the bar takes to open. The CSS below repeats it for the corners.
+use layout::{Layout, Rect, Wants};
+use parts::{join_and_play, name_lines, player_panel, search_field, search_results, Parts};
+use player::all_played;
+use search::is_link;
+use style::{blurred, is_near, logo_texture, BLURRED, CLASSES, CSS, REDRAW};
+pub use style::{glyph, set_class, Glyph};
+
+/// How long the bar takes to open. The CSS in `style` repeats it for the corners.
 const MOTION_MS: u32 = 300;
 
 mod imp {
@@ -895,12 +892,11 @@ impl Page {
         }
         let _ = self.activate_action("win.join", Some(&text.to_variant()));
     }
-
 }
 
 /// The third line: which Roblox Play starts, and when Cordial got it.
 fn roblox_line(config: &ShellConfig) -> String {
-    // Decided in the order `window.rs` decides what to launch.
+    // Decided in the order `window/start_game.rs` decides what to launch.
     let vr = config.game_runtime.as_deref() == Some(crate::runtime_versions::ANDROID_VR_ID);
     if !vr {
         if crate::launch::effective_runtime(config.game_runtime.as_deref()) == Some("rosemary") {

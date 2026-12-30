@@ -3,17 +3,19 @@
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+
 use cordial_shell::branding::{self, Brand};
+use cordial_shell::play_history::{self, Played};
 use cordial_shell::{character, profile};
 use libadwaita::gtk::{gdk, gio, glib};
 use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
-use crate::{avatar_3d, browser_account};
+
+use super::Page;
 use crate::game_search::{self, Asker};
-use crate::played::Shelf;
 use crate::shell_config::LauncherLayout;
 use crate::sleigh::{self, Sleigh};
-use super::{imp, layout};
+use crate::{avatar_3d, browser_account};
 
 impl Page {
     /// The player's own character on the logo: in Frostbite's sleigh, which is empty
@@ -193,7 +195,7 @@ impl Page {
 /// What `load` finds for who `user` says is signed in. Loading can take a while and
 /// [`Page::look_again`] cannot take away what is not there yet, so it is done again
 /// if that is somebody else afterwards, and there is nothing if it is nobody.
-fn for_the_same<T>(user: impl Fn() -> Option<u64>, load: impl Fn(u64) -> Option<T>) -> Option<(u64, T)> {
+pub(super) fn for_the_same<T>(user: impl Fn() -> Option<u64>, load: impl Fn(u64) -> Option<T>) -> Option<(u64, T)> {
     let mut asked = user()?;
     loop {
         let found = load(asked);
@@ -202,5 +204,15 @@ fn for_the_same<T>(user: impl Fn() -> Option<u64>, load: impl Fn(u64) -> Option<
             return Some((asked, found?));
         }
         asked = now;
+    }
+}
+
+/// The time in every game together, and how many there were.
+pub(super) fn all_played(games: &[Played]) -> String {
+    let seconds = games.iter().map(|game| game.seconds).fold(0, u64::saturating_add);
+    match games.len() {
+        0 => "No games played yet".into(),
+        1 => format!("{} played  ·  1 game", play_history::time_played(seconds)),
+        n => format!("{} played  ·  {n} games", play_history::time_played(seconds)),
     }
 }

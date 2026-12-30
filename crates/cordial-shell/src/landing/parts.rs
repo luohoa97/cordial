@@ -5,43 +5,43 @@ use cordial_shell::{character, version};
 use libadwaita::gtk;
 use libadwaita::gtk::pango;
 use libadwaita::prelude::*;
-use libadwaita::subclass::prelude::*;
-use crate::played::{self, Shelf};
+
+use super::style::{glyph, logo_texture, Glyph};
+use crate::played::Shelf;
 use crate::snow::Snow;
-use super::style::{Glyph, glyph, logo_texture};
 
 pub(super) struct Parts {
     /// The character standing by itself, and Roblox's picture of it where 3D does not
     /// work. Only in the other layouts, like the ones below.
-    figure: character::View,
-    stand_in: gtk::Picture,
+    pub(super) figure: character::View,
+    pub(super) stand_in: gtk::Picture,
     /// The sidebar, or the card with the player's name under the character.
-    panel: gtk::Box,
-    scene: gtk::Box,
-    who: gtk::Box,
-    who_name: gtk::Label,
-    who_played: gtk::Label,
+    pub(super) panel: gtk::Box,
+    pub(super) scene: gtk::Box,
+    pub(super) who: gtk::Box,
+    pub(super) who_name: gtk::Label,
+    pub(super) who_played: gtk::Label,
     /// Roblox without a game, where Play is for one.
-    home: gtk::Button,
+    pub(super) home: gtk::Button,
     /// The logo again, solid and with the player's character on it.
-    character: character::View,
+    pub(super) character: character::View,
     /// The character in Frostbite's sleigh.
-    rider: character::View,
+    pub(super) rider: character::View,
     /// Only on Frostbite days.
-    snow: Snow,
-    title: gtk::Label,
-    text: gtk::Box,
+    pub(super) snow: Snow,
+    pub(super) title: gtk::Label,
+    pub(super) text: gtk::Box,
     /// The games played, and the row with the last one in its place.
-    played: Shelf,
-    roblox: gtk::Label,
-    field: gtk::Overlay,
-    join: gtk::Button,
-    entry: gtk::Text,
-    go: gtk::Button,
-    go_label: gtk::Label,
+    pub(super) played: Shelf,
+    pub(super) roblox: gtk::Label,
+    pub(super) field: gtk::Overlay,
+    pub(super) join: gtk::Button,
+    pub(super) entry: gtk::Text,
+    pub(super) go: gtk::Button,
+    pub(super) go_label: gtk::Label,
     /// What was found, scrolled when the window is too short for it.
-    result: gtk::ScrolledWindow,
-    rows: gtk::Box,
+    pub(super) result: gtk::ScrolledWindow,
+    pub(super) rows: gtk::Box,
 }
 
 /// One ellipsised line of the page's text.
@@ -172,7 +172,12 @@ pub(super) fn player_panel() -> (gtk::Box, gtk::Box, gtk::Box, gtk::Label, gtk::
     (panel, scene, who, who_name, who_played)
 }
 
-pub(super) fn row_content(icon: Option<gtk::Widget>, name: &str, about: &impl IsA<gtk::Widget>, side: Option<&str>) -> gtk::Box {
+pub(super) fn row_content(
+    icon: Option<gtk::Widget>,
+    name: &str,
+    about: &impl IsA<gtk::Widget>,
+    side: Option<&str>,
+) -> gtk::Box {
     let place = gtk::CenterBox::builder()
         .valign(gtk::Align::Center)
         .overflow(gtk::Overflow::Hidden)
