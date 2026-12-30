@@ -179,6 +179,47 @@ jobs:
           path: ~/.cache/sccache
           key: test-sccache-${{ matrix.arch }}-${{ github.sha }}
 
+  # Its own job so a lint failure does not hide a test failure. The Rust version is
+  # pinned: a new release adds lints, and those must not turn unrelated pull
+  # requests red. To move it, change the number and fix what the new one finds.
+  clippy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: registry.fedoraproject.org/fedora:44
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTUP_TOOLCHAIN: 1.100.1
+      SCCACHE_IGNORE_SERVER_IO_ERROR: 1
+      SCCACHE_CACHE_SIZE: 1G
+    steps:
+      - name: Install the toolchain
+        # The `test` job's list without Fedora's Rust and what only running tests needs.
+        run: |
+          set -- git just rustup clang cmake gcc-c++ binutils llvm lld boost-devel \
+            pkgconf-pkg-config openssl-devel \
+            gtk4-devel libadwaita-devel webkitgtk6.0-devel \
+            pipewire-devel pulseaudio-libs-devel alsa-lib-devel \
+            wayland-devel vulkan-loader-devel libxkbcommon-devel sccache
+          for limit in 4m 4m; do
+            timeout "$limit" dnf install -y --downloadonly --setopt=install_weak_deps=False "$@" && break
+            dnf clean metadata
+          done
+          dnf install -y --setopt=install_weak_deps=False "$@"
+          rustup-init -y --no-modify-path --profile minimal --component clippy --default-toolchain "$RUSTUP_TOOLCHAIN"
+          echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      # Read only, for the native code that build scripts compile.
+      - name: Restore the test job's compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sccache
+          key: test-sccache-x86_64-${{ github.sha }}
+          restore-keys: test-sccache-x86_64-
+      - name: cargo clippy, default and shipped features
+        run: just clippy
+
   # The Discord issue bridge generates its modals from `.github/ISSUE_TEMPLATE/`
   # and fetches them at *runtime*, so an edit to a template needs no redeploy.
   # That moves one failure: a template edited into a shape a five-component

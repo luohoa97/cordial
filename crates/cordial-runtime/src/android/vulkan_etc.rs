@@ -276,14 +276,17 @@ fn device_emulates(device: *mut c_void) -> bool {
 /// a pointer will serve, so it stays hooked and each hook forwards for a device
 /// that is not emulating. A non-emulating device otherwise gets the driver's own
 /// function.
-pub fn hook(name: &[u8], host: *mut c_void, device: *mut c_void) -> Option<*mut c_void> {
+///
+/// # Safety
+/// `host`, if not null, must be the loader's answer for `name`.
+pub unsafe fn hook(name: &[u8], host: *mut c_void, device: *mut c_void) -> Option<*mut c_void> {
     if host.is_null() || (disabled() && !crate::android::tracing()) {
         return None;
     }
     if !device.is_null() && !device_emulates(device) && !crate::android::tracing() {
         return None;
     }
-    // SAFETY: `host` is the loader's answer for `name`, whose signature its slot has.
+    // SAFETY: the caller's contract; each slot has the signature of its arm's name.
     let ours = unsafe {
         match name {
             b"vkGetPhysicalDeviceFeatures" => H_FEATURES.hook(host, get_features as *const ()),
@@ -2625,6 +2628,8 @@ mod tests {
         let host = 0x10usize as *mut c_void;
         let (emulating_device, native_device) = (0x7001usize as *mut c_void, 0x7002usize as *mut c_void);
         emulating().push(emulating_device as usize);
+        // SAFETY: nothing here calls `host`.
+        let hook = |name: &[u8], device| unsafe { hook(name, host, device) };
         for name in [
             &b"vkGetDeviceImageMemoryRequirements"[..],
             b"vkGetDeviceImageMemoryRequirementsKHR",
@@ -2632,11 +2637,11 @@ mod tests {
             b"vkResetCommandPool",
             b"vkAllocateMemory",
         ] {
-            assert!(hook(name, host, native_device).is_none(), "{}", String::from_utf8_lossy(name));
-            assert!(hook(name, host, emulating_device).is_some(), "{}", String::from_utf8_lossy(name));
-            assert!(hook(name, host, std::ptr::null_mut()).is_some(), "instance-level lookups stay hooked");
+            assert!(hook(name, native_device).is_none(), "{}", String::from_utf8_lossy(name));
+            assert!(hook(name, emulating_device).is_some(), "{}", String::from_utf8_lossy(name));
+            assert!(hook(name, std::ptr::null_mut()).is_some(), "instance-level lookups stay hooked");
         }
-        assert!(hook(b"vkNotAnEtcCall", host, emulating_device).is_none());
+        assert!(hook(b"vkNotAnEtcCall", emulating_device).is_none());
         emulating().retain(|&d| d != emulating_device as usize);
     }
 

@@ -219,6 +219,7 @@ More: [docs/agents/writing.md](docs/agents/writing.md).
 cargo build --release      # Clang required; AOSP bionic does not build with GCC
 cargo test --workspace
 cargo fmt --all -- --check
+just clippy                # any warning fails; CI pins the Rust version it uses
 ```
 
 All must pass. Run them; do not assume. A change to the VR mode needs build and

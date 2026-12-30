@@ -172,6 +172,12 @@ build where="host":
 test:
     cargo test --workspace
 
+# Clippy as CI runs it: any warning fails, except the undocumented unsafe blocks ADR-036 counts
+clippy:
+    cargo clippy --workspace --all-targets -- -D warnings -A clippy::undocumented_unsafe_blocks
+    cargo clippy --workspace --all-targets --features cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr \
+        -- -D warnings -A clippy::undocumented_unsafe_blocks
+
 # Format check, build and test, the pre-pull-request gate
 check: && build test
     cargo fmt --all -- --check
