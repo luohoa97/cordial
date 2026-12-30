@@ -191,6 +191,12 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
 /// With `--app-bridge`, log the translator's state every ten seconds.
 fn guest_stats_reporter(rt: std::sync::Arc<cordial_guest::Runtime>) {
     use std::sync::atomic::Ordering::Relaxed;
+    // Nanoseconds one task of this process has been ready to run with no
+    // processor free. 0 on a kernel without schedstats.
+    fn task_queued(tid: i32) -> u64 {
+        let s = std::fs::read_to_string(format!("/proc/self/task/{tid}/schedstat")).unwrap_or_default();
+        s.split(' ').nth(1).and_then(|n| n.parse().ok()).unwrap_or(0)
+    }
     // utime + stime of one task of this process, in clock ticks, and its name.
     fn task_cpu(tid: i32) -> Option<(u64, String)> {
         let s = std::fs::read_to_string(format!("/proc/self/task/{tid}/stat")).ok()?;
@@ -201,7 +207,7 @@ fn guest_stats_reporter(rt: std::sync::Arc<cordial_guest::Runtime>) {
     let _ = std::thread::Builder::new().name("guest-stats".into()).spawn(move || {
         let t0 = Instant::now();
         let mut last = (Instant::now(), 0u64);
-        let mut ticks: std::collections::HashMap<i32, u64> = std::collections::HashMap::new();
+        let mut ticks: std::collections::HashMap<i32, (u64, u64)> = std::collections::HashMap::new();
         let mut counts: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
         let mut last_ns = 0u64;
         loop {
@@ -212,19 +218,22 @@ fn guest_stats_reporter(rt: std::sync::Arc<cordial_guest::Runtime>) {
             let rate = (calls - last.1) as f64 / window;
             last = (Instant::now(), calls);
             // Per guest thread, CPU over the window as a percentage of one
-            // core (CLK_TCK is 100 on Linux).
-            let mut cpu: Vec<(f64, i32, String)> = Vec::new();
+            // core (CLK_TCK is 100 on Linux), and the time it was kept waiting
+            // for one in the same unit.
+            let mut cpu: Vec<(f64, f64, i32, String)> = Vec::new();
             let mut total = 0.0;
             for t in cordial_guest::guest_threads() {
                 if let Some((now, name)) = task_cpu(t.tid) {
-                    let was = ticks.insert(t.tid, now).unwrap_or(now);
-                    let pct = (now - was) as f64 / window;
+                    let queued = task_queued(t.tid);
+                    let was = ticks.insert(t.tid, (now, queued)).unwrap_or((now, queued));
+                    let pct = (now - was.0) as f64 / window;
                     total += pct;
-                    cpu.push((pct, t.tid, name));
+                    cpu.push((pct, queued.saturating_sub(was.1) as f64 / 1e7 / window, t.tid, name));
                 }
             }
             cpu.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let top: Vec<String> = cpu.iter().take(8).map(|(p, t, n)| format!("{n}/{t}={p:.1}%")).collect();
+            let top: Vec<String> =
+                cpu.iter().take(8).map(|(p, q, t, n)| format!("{n}/{t}={p:.1}% (queued {q:.1}%)")).collect();
             println!(
                 "[guest] t={:.0}s jits={} guest-threads={} code-cache-resident={} KiB translated-insns={} \
                  svc-calls={} ({:.0}/s) host-entries={} emulated={} icache-ops={}",
@@ -240,6 +249,10 @@ fn guest_stats_reporter(rt: std::sync::Arc<cordial_guest::Runtime>) {
                 s.icache_ops.load(Relaxed),
             );
             println!("[guest] cpu over {window:.1}s: guest threads {total:.1}% of a core; busiest {}", top.join(" "));
+            if let Some(frames) = cordial_runtime::guest::frame_time::report(std::time::Duration::from_secs_f64(window))
+            {
+                println!("[guest] {frames}");
+            }
             // Stub calls per second in the window, busiest first. The counts
             // are kept whether or not CORDIAL_GUEST_PROFILE is set; profiling
             // adds the host-side time.

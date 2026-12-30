@@ -7,6 +7,8 @@
 pub mod audio;
 pub mod dex;
 #[cfg(target_arch = "x86_64")]
+pub mod frame_time;
+#[cfg(target_arch = "x86_64")]
 pub mod jni;
 #[cfg(target_arch = "x86_64")]
 pub mod libc;
