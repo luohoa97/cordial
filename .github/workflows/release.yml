@@ -89,9 +89,11 @@ jobs:
   # Does this run need every package? A pull request that only edits source
   # gets the x86-64 .deb, which still proves that a release build links, has
   # its web view and stays under the glibc floor; test.yml covers aarch64.
-  # One that can change how a package is built gets all nine, as main, tags
-  # and manual runs always do. One that only edits the AUR recipes gets the Arch
-  # package, the only one built from them.
+  # One that edits the packaging gets all nine, as main, tags and manual runs
+  # always do. One that changes what every package compiles, a manifest, a build
+  # script, CMake or a submodule, gets each kind once, on x86-64; the .rpm for
+  # the newer Fedora, since test.yml runs on the older. One that only edits the
+  # AUR recipes gets the Arch package, the only one built from them.
   scope:
     name: Which packages?
     runs-on: ubuntu-latest
@@ -101,6 +103,8 @@ jobs:
     outputs:
       full: ${{ steps.files.outputs.full }}
       aur_only: ${{ steps.files.outputs.aur_only }}
+      arches: ${{ steps.files.outputs.arches }}
+      fedoras: ${{ steps.files.outputs.fedoras }}
     steps:
       - id: files
         env:
@@ -108,17 +112,23 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          full=true aur_only=false
+          full=true aur_only=false arches='["x86_64","aarch64"]' fedoras='["44","45"]'
           if [ -n "$PR" ]; then
             files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
               --jq '.[] | .filename, (.previous_filename // empty)')
             grep -E '^(packaging/|tools/appimage-web-check\.py$|third_party/|cmake/|Cargo\.lock$|\.github/workflows/release\.yml$)|(^|/)(Cargo\.toml|build\.rs|CMakeLists\.txt)$' \
               <<<"$files" || full=false
             grep -qv '^packaging/aur/' <<<"$files" || full=false aur_only=true
+            # The Flatpak's manifest and crate list are no input to these packages.
+            grep -vE '^packaging/(cargo-sources\.(json|py)|io\.github\.luohoa97\.Cordial\.yml)$' <<<"$files" |
+              grep -E '^(packaging/|tools/appimage-web-check\.py$|\.github/workflows/release\.yml$)' ||
+              arches='["x86_64"]' fedoras='["45"]'
           fi
-          echo "every package: $full, only the Arch one: $aur_only"
+          echo "every kind: $full, only the Arch one: $aur_only, for $arches, Fedora $fedoras"
           echo "full=$full" >> "$GITHUB_OUTPUT"
           echo "aur_only=$aur_only" >> "$GITHUB_OUTPUT"
+          echo "arches=$arches" >> "$GITHUB_OUTPUT"
+          echo "fedoras=$fedoras" >> "$GITHUB_OUTPUT"
 
   appimage:
     needs: scope
@@ -132,12 +142,8 @@ jobs:
       # The same image on both, so only the runner differs. build-appimage.sh reads
       # `uname -m` for the rest.
       matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-latest
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(needs.scope.outputs.arches) }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     container: ubuntu:24.04
     # A green run takes about 7 minutes. The limit only has to end a hang.
     timeout-minutes: 75
@@ -221,17 +227,15 @@ jobs:
   # differently on each (ADR-032).
   appimage-web:
     name: AppImage web windows (${{ matrix.image }}, ${{ matrix.arch }})
-    needs: appimage
+    needs: [scope, appimage]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {arch: x86_64, runner: ubuntu-latest, image: 'archlinux:latest'}
-          - {arch: x86_64, runner: ubuntu-latest, image: 'fedora:44'}
-          - {arch: x86_64, runner: ubuntu-latest, image: 'ubuntu:24.04'}
-          - {arch: aarch64, runner: ubuntu-24.04-arm, image: 'fedora:44'}
-          - {arch: aarch64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04'}
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(needs.scope.outputs.arches) }}
+        image: ['archlinux:latest', 'fedora:44', 'ubuntu:24.04']
+        exclude:
+          - {arch: aarch64, image: 'archlinux:latest'}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     container:
       image: ${{ matrix.image }}
       # Docker otherwise refuses the user namespaces the AppImage needs.
@@ -276,11 +280,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: >-
-          ${{ fromJSON(needs.scope.outputs.full == 'true'
-          && '[{"arch":"x86_64","runner":"ubuntu-latest"},{"arch":"aarch64","runner":"ubuntu-24.04-arm"}]'
-          || '[{"arch":"x86_64","runner":"ubuntu-latest"}]') }}
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(needs.scope.outputs.arches) }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     container: ubuntu:24.04
     timeout-minutes: 60
     steps:
@@ -338,21 +339,16 @@ jobs:
   rpm:
     # The two Fedora releases that are supported at once. The dnf repository is
     # split by release, so one missing here is a 404 for everybody on it. When
-    # the older one reaches end of life, replace it and fix `expected_count`.
+    # the older one reaches end of life, replace it in `scope` and fix `expected_count`.
     name: .rpm (Fedora ${{ matrix.fedora }}, ${{ matrix.arch }})
     needs: scope
     if: needs.scope.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
-        fedora: ['44', '45']
-        arch: [x86_64, aarch64]
-        include:
-          - arch: x86_64
-            runner: ubuntu-latest
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        fedora: ${{ fromJSON(needs.scope.outputs.fedoras) }}
+        arch: ${{ fromJSON(needs.scope.outputs.arches) }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
     # Off a quick run, %check runs the workspace's tests in this job on top of the
     # build.
@@ -478,10 +474,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {arch: x86_64, runner: ubuntu-latest}
-          - {arch: aarch64, runner: ubuntu-24.04-arm}
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(needs.scope.outputs.arches) }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
