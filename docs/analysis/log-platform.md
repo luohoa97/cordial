@@ -1074,7 +1074,7 @@ listener underneath it, which is the whole of why Join did nothing. See
 `docs/analysis/app-bridge.md` for the contract recorded in full, and why
 `StartGameParams` was not needed.
 
-**The fix, on by default.** `crates/cordial-shell/src/webview.rs` wraps
+**The fix, on by default.** `crates/cordial-window/src/webview.rs` wraps
 `launchGame` in place once the page defines it, runs the page's own original
 implementation unchanged (its callback, its analytics, its own promise
 resolution), and additionally posts the same JSON payload through

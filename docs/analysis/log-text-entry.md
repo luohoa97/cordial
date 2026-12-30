@@ -496,7 +496,7 @@ chat entry more than one line tall) had its newlines flattened and its box
 handed a widget that could only ever draw one of them. `HostWindow` now also
 carries `editor_multiline`, a `gtk::TextView` in a `gtk::ScrolledWindow`, and
 `set_text_overlay` picks between the two per-box on `TextOverlay::multiline`,
-in `crates/cordial-shell/src/host_window.rs`. Font family/weight/style/size go
+in `crates/cordial-window/src/host_window.rs`. Font family/weight/style/size go
 through one mutable `GtkTextTag` reapplied across the buffer on every change,
 because `gtk::TextView` has no per-widget attribute list the way `gtk::Text`
 does; horizontal alignment maps onto `set_justification`; the box's own
@@ -825,7 +825,7 @@ confirmed fix**: `CORDIAL_REPAINT_EXTENDED_WAIT`, off by default, makes
 "proceed anyway" behaviour. With the switch unset, `repaint_now` is
 byte-for-byte the pre-existing function -- same deadline, same log line, same
 timing -- which is the control this change is measured against.
-`crates/cordial-shell/src/host_window.rs::repaint_wait_outcome` is the pure
+`crates/cordial-window/src/host_window.rs::repaint_wait_outcome` is the pure
 decision logic pulled out of the wait loop, with seven `#[test]`s in the same
 file covering a paint landing between the two deadlines (caught only when the
 switch is on), a paint that never lands (gives up at the backstop, not

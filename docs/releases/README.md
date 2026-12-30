@@ -24,7 +24,7 @@ name. That check earned its keep; nothing else would have noticed.
 
 | File | Why it matters |
 |---|---|
-| `Cargo.toml` (`[workspace.package] version`) | The one true version. `crates/cordial-shell/src/version.rs` reads it, the window title shows it, `cordial-update` sends it in the User-Agent. A CI gate refuses a tag that disagrees with it. |
+| `Cargo.toml` (`[workspace.package] version`) | The one true version. `crates/cordial-host-core/src/version.rs` reads it, the window title shows it, `cordial-update` sends it in the User-Agent. A CI gate refuses a tag that disagrees with it. |
 | `Cargo.lock` | Holds all five workspace crates' versions. `cargo update --workspace` rewrites them; `cargo metadata` alone does **not**. |
 | `docs/releases/vX.Y.Z.md` | The notes. |
 | `packaging/aur/cordial/PKGBUILD` (`pkgver`, and the first checksum back to `SKIP`) | Its `source=` pins `#tag=v$pkgver`, so a stale value publishes the wrong release. |
