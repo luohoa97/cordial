@@ -73,7 +73,8 @@ repository variable `PUBLISH_PAGES` set to `true`, deploys it. It holds the
 `flatpak-pages` concurrency group for all of that, so the read of the live
 site and the replacement of it are one critical section. The Pages site also
 carries `/apt/`, `/rpm/` and `/arch/`, assembled from the latest successful
-`apt.yml`, `yum.yml` and `pacman.yml` runs, so those trees lag by one push.
+`apt.yml`, `yum.yml` and `pacman.yml` runs, so a new tree goes live with the next
+`flatpak.yml` deployment from `main` after its workflow has finished.
 `publish` runs on tags and attaches the bundles through `attach-to-release.yml`.
 
 Pages has no incremental publish, which is why carrying `stable` forward is a

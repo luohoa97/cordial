@@ -36,12 +36,12 @@ from 0.7.0 onward lives here instead.
 
 ## Two traps worth knowing before you tag
 
-**`release.yml` has a `paths` filter, and a tag can miss it entirely.** It
-builds on `crates/**`, `native/**`, `third_party/**`, `Cargo.lock` and
-`Cargo.toml`. A tag placed on a commit already on `main` pushes no new commits,
-so nothing matches and no build runs — which left v0.11.0 tagged twice with
-nothing built. A release commit that bumps `Cargo.toml` and `Cargo.lock` clears
-the filter by construction; a tag on an older commit does not.
+**If a tag has no `Native packages` run, start one by hand.** GitHub does not
+apply a workflow's `paths` filter to tag pushes, so every tag should get one.
+v0.11.0 was tagged twice with no build and no release page, and why is not known.
+`release.yml` keeps `workflow_dispatch` for that: run it on the tag. The apt,
+dnf, pacman and AUR checksum workflows do not follow a run started by hand, so
+start the first three with that run's `run_id` and the last with the tag.
 
 **Publishing is tag-only.** apt, dnf and pacman publish only when the triggering
 run's `head_branch` starts with `v`. A push to `main` builds and is then
