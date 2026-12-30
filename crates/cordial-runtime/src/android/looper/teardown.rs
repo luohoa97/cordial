@@ -4,7 +4,7 @@
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
-use cordial_host_core::TEARDOWN_TIMEOUT_EXIT;
+use cordial_host_core::{TEARDOWN_TIMEOUT_EXIT, TEARDOWN_TIMEOUT_MARKER};
 use super::api::looper_poll_once;
 
 /// `nativeAppBridgeV2LeaveGame`, once [`arm_leave_on_close`] has found it.

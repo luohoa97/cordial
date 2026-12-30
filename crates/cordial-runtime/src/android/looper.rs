@@ -10,15 +10,21 @@ use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-mod teardown;
 mod api;
+mod census;
 mod health;
-use teardown::teardown;
-use api::looper_poll_once;
-use health::{xr_frames, health_line, memory_summary, ThrottleWatch};
-
+mod script;
 mod startup;
-use startup::{JOIN_REQUESTED, join_timeout, STARTUP_RECOVERY, startup_retry_enabled, RECOVERY_MAX_PRESENTS};
+mod teardown;
+
+use api::looper_poll_once;
+pub use api::overrides;
+use health::Heartbeat;
+use script::Script;
+pub use startup::{note_join_requested, STARTUP_RECOVERY};
+use startup::{JoinWatch, StallWatch};
+pub use teardown::arm_leave_on_close;
+use teardown::teardown;
 
 /// Calls to `pollOnce`, counted only under `CORDIAL_INSTR`.
 pub static POLLS: AtomicU64 = AtomicU64::new(0);
@@ -32,14 +38,6 @@ pub fn polls_counted() -> Option<u64> {
 /// Infinite waits that hit `BLOCK_CEILING_MS`. Not a fault count: an idle looper
 /// expires here every 50 ms, so compare it against a control.
 pub static BLOCK_EXPIRED: AtomicU64 = AtomicU64::new(0);
-
-/// Who is polling, with what timeout, and what `epoll_wait` hands back. A global
-/// count cannot tell the engine's own zero-timeout loop from a descriptor of
-/// ours that stays ready and is never drained.
-///
-/// Each slot has one writer, so counters are plain loads and stores: a locked
-/// increment at ten million calls a second would measure the instrument.
-mod census;
 
 // Return values from android/looper.h.
 pub const POLL_WAKE: c_int = -1;
@@ -278,6 +276,93 @@ fn no_close_exit() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_CLOSE_EXIT").is_some())
 }
 
+/// Watch every descriptor that input can arrive on, so a turn of the pump ends as
+/// soon as there is some. Returns whether the display connection is watched.
+fn watch_input_sources(for_input: bool) -> bool {
+    // Watch the display connection too, so input ends the wait at once instead
+    // of waiting out up to 50 ms. The timeout stays so the pump notices its
+    // deadline; `pump_poll_timeout_ms` shortens it.
+    let watching = for_input && super::connection_fd().is_some_and(watch_input_fd);
+    if watching && let Some(l) = Looper::for_thread() {
+        INPUT_PUMP_WAKE_FD.store(l.wake, Ordering::Release);
+    }
+    // The X11 editor has its own connection, read by GTK, so watch that as well.
+    if watching && let Some(fd) = super::x11_text::connection_fd() {
+        let _ = watch_input_fd(fd);
+    }
+    // And GTK's main context, where every message from a web page's process
+    // lands. Only on Wayland, where each turn of the pump iterates it: watched and not
+    // iterated, it would stay readable and spin. X11 has no web windows.
+    if watching && super::backend_is_wayland() && !watch_glib_wakeups(&gtk4::glib::MainContext::default()) {
+        tracing::debug!(target: "looper", "GLib's wakeup descriptor was not found; web pages will wait on the poll timeout");
+    }
+    watching
+}
+
+/// How long the next poll may sleep. Leaves [`INPUT_PUMP_WAITING`] set when it
+/// may.
+fn next_poll_timeout(watching: bool) -> c_int {
+    let wayland = super::backend_is_wayland();
+    let mut poll_timeout = pump_poll_timeout_ms(
+        watching,
+        watching && super::backend_has_pending_events(),
+        wayland,
+        if wayland { super::backend_focused() } else { None },
+        wayland && super::input::recently_active(PUMP_ACTIVE_WINDOW),
+    );
+    if poll_timeout > 0 && watching {
+        // Publish "about to sleep" and then look again, so events a render
+        // thread queues in between are either seen here or wake us.
+        INPUT_PUMP_WAITING.store(true, Ordering::Release);
+        if super::backend_has_pending_events() {
+            INPUT_PUMP_WAITING.store(false, Ordering::Release);
+            poll_timeout = 0;
+        }
+    }
+    if poll_timeout == 0 {
+        // Real work, not the engine spinning, so it must not count toward the
+        // idle backoff.
+        if let Some(l) = Looper::for_thread() {
+            l.empty_zero_streak.store(0, Ordering::Relaxed);
+        }
+    }
+    poll_timeout
+}
+
+/// A new game's DataModel has seen no input, and the movement controls it binds at
+/// spawn depend on some. `due` is a cheap counter compare, true four times a second
+/// for a few seconds around each join.
+fn seed_new_game(game_seed: &mut super::input::NewGameSeed) {
+    match game_seed.due(
+        cordial_linker_sys::game_activity::experience_starts()
+            .wrapping_add(cordial_linker_sys::game_activity::games_loaded()),
+        std::time::Instant::now(),
+    ) {
+        super::input::SeedDue::No => {}
+        due => {
+            super::input::seed_pointer_for_new_game(due == super::input::SeedDue::First);
+        }
+    }
+}
+
+/// Tell the engine when focus changes, or Roblox renders at full rate behind
+/// whatever the user switched to. Transitions only, as on Android; `None` means
+/// unknown and keeps the last report. The script's `focus-off`/`focus-on` override
+/// the report alone, to compare both states in one run.
+fn report_focus(handle: i64, observed: Option<bool>, reported: &mut Option<bool>, script: &Script) {
+    if let Some(now) = observed
+        && *reported != Some(now)
+    {
+        if let Err(e) = cordial_linker_sys::game_activity::window_focus(handle, now) {
+            tracing::warn!(target: "looper", "onWindowFocusChangedNative({now}) failed: {e}");
+        }
+        if script.on {
+            tracing::info!(target: "instr", "t={:5.1}s focus -> {now}", script.seconds());
+        }
+        *reported = Some(now);
+    }
+}
+
 /// Pump this thread's looper, as Android's UI thread does. AGDK registers its
 /// command and input pipes on the looper of the thread that called
 /// `initializeNativeCode`; without polling, "window ready" is never delivered
@@ -291,76 +376,21 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     // `--run 0` means no deadline: until the window closes or a signal arrives.
     let deadline = (!duration.is_zero()).then(|| std::time::Instant::now() + duration);
 
-    // Watch the display connection too, so input ends the wait at once instead
-    // of waiting out up to 50 ms. The timeout stays so the loop notices
-    // `deadline`; `pump_poll_timeout_ms` shortens it.
-    let watching = game_activity_handle.is_some() && super::connection_fd().is_some_and(watch_input_fd);
-    if watching && let Some(l) = Looper::for_thread() {
-        INPUT_PUMP_WAKE_FD.store(l.wake, Ordering::Release);
-    }
-    // The X11 editor has its own connection, read by GTK, so watch that as well.
-    if watching && let Some(fd) = super::x11_text::connection_fd() {
-        let _ = watch_input_fd(fd);
-    }
-    // And GTK's main context, where every message from a web page's process
-    // lands. Only on Wayland, where each turn below iterates it: watched and not
-    // iterated, it would stay readable and spin. X11 has no web windows.
-    if watching && super::backend_is_wayland() && !watch_glib_wakeups(&gtk4::glib::MainContext::default()) {
-        tracing::debug!(target: "looper", "GLib's wakeup descriptor was not found; web pages will wait on the poll timeout");
-    }
+    let watching = watch_input_sources(game_activity_handle.is_some());
 
-    // Measurement instrumentation, off unless `CORDIAL_INSTR` is set.
-    let instr = std::env::var_os("CORDIAL_INSTR").is_some();
-    let start = std::time::Instant::now();
-    let mut tick = start;
-    let (mut p0, mut q0, mut i0) = (0u64, 0u64, 0u64);
-    let mut throttle = ThrottleWatch::default();
-    let mut iters: u64 = 0;
-    // `CORDIAL_SCRIPT=60:fullscreen,90:windowed,120:motion-off`: a timeline, run
-    // only under `CORDIAL_INSTR`, of things a human would otherwise do by hand.
-    // Nothing in it injects input at the compositor.
-    let mut script: Vec<(f64, String)> = std::env::var("CORDIAL_SCRIPT")
-        .unwrap_or_default()
-        .split(',')
-        .filter_map(|s| s.split_once(':'))
-        .filter_map(|(t, a)| Some((t.trim().parse().ok()?, a.trim().to_string())))
-        .collect();
-    script.reverse();
-    // Stall detection state; see the block that uses it, below.
-    let mut stall_presents: u64 = 0;
-    let mut stall_since = std::time::Instant::now();
-    // The periodic health line's own bookkeeping. See where it prints.
-    let mut heartbeat_at = std::time::Instant::now();
-    let mut heartbeat_presents: u64 = 0;
-    let mut recovery_tried = false;
-    let join_watch = JOIN_REQUESTED.load(Ordering::Relaxed);
+    let mut script = Script::from_env();
+    let mut heartbeat = Heartbeat::new();
+    let mut stall = StallWatch::new();
+    let mut join = JoinWatch::new();
     // Hovers owed to the engine after each game loads; see `NewGameSeed` (#29).
     let mut game_seed = super::input::NewGameSeed::new();
-    let join_started = std::time::Instant::now();
-    let mut join_reported = false;
     // Last focus state sent to the engine. Starts `Some(true)` because
     // `cordial_game_activity_start` already sent
     // `onWindowFocusChangedNative(true)`.
     let mut focus_reported: Option<bool> = Some(true);
-    // Latched by the `redraw` script action and sent below, where the AGDK
-    // handle is.
-    let mut redraw_requested = false;
-    let mut focus_override: Option<bool> = None;
-    // The same override for visibility.
-    let mut visible_override: Option<bool> = None;
     // Re-read each tick, since the shell can change it while the client runs
     // (ADR-044). `CORDIAL_THROTTLE=off` is the control for what the gate saves.
     let mut policy = super::input::throttle_policy();
-    let mut motion = false;
-    // `touch-*` and `look-*` drive the two halves of `motion-on` separately, to
-    // find which one the idle throttle watches.
-    let mut motion_touch = false;
-    let mut motion_look = false;
-    let mut motion_ping = false;
-    // Down-time of the key held by `key-on`/`keyrepeat-on`, so `-off` reports it.
-    let mut key_down_ms: Option<i64> = None;
-    // `keyrepeat-on` resends that key every tick.
-    let mut keyrepeat = false;
 
     // Subscribe to the engine's `setClipboardText`. Here because the message bus
     // only exists once the app bridge has started; the GL probe also pumps and
@@ -375,301 +405,19 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             tracing::info!(target: "looper", "ending the run: {why}");
             break;
         }
-        iters += 1;
+        script.iters += 1;
         super::freeze_watch::pump_tick();
         // Each JNI call below creates local references that nothing else frees,
         // so without this frame the process grows with every mouse move.
         let _locals = cordial_linker_sys::jni::local_frame();
-        if instr {
-            let t = start.elapsed().as_secs_f64();
-            while script.last().is_some_and(|(at, _)| t >= *at) {
-                let (_, action) = script.pop().expect("just peeked");
-                tracing::info!(target: "instr", "t={t:5.1}s script: {action}");
-                match action.as_str() {
-                    "fullscreen" => super::backend_set_fullscreen(true),
-                    "windowed" => super::backend_set_fullscreen(false),
-                    // Asks GTK about Cordial's own window: clicking the real
-                    // control would mean injecting into the developer's session.
-                    "minimise" => super::wayland::instr_set_minimised(true),
-                    "unminimise" => super::wayland::instr_set_minimised(false),
-                    "visible-off" => visible_override = Some(false),
-                    "visible-on" => visible_override = Some(true),
-                    "visible-real" => visible_override = None,
-                    // One `onSurfaceRedrawNeededNative`, which nothing else
-                    // sends at cold start (mocktail's bring-up does,
-                    // `src/legacy/legacy_runtime.cc`, Apache-2.0, read there and
-                    // not copied). Aimed at the freeze where presents stop at 1.
-                    // A script action because the timing matters: too early and
-                    // there is no renderer, too late and it has wedged.
-                    "redraw" => redraw_requested = true,
-                    "focus-off" => focus_override = Some(false),
-                    "focus-on" => focus_override = Some(true),
-                    "focus-real" => focus_override = None,
-                    "motion-on" => motion = true,
-                    "motion-off" => motion = false,
-                    "touch-on" => motion_touch = true,
-                    "touch-off" => motion_touch = false,
-                    "look-on" => motion_look = true,
-                    "look-off" => motion_look = false,
-                    // `pass_mouse_move` every tick at a fixed position, so deltas
-                    // are zero: does the idle throttle need the camera to move,
-                    // or only the call to keep landing?
-                    "ping-on" => motion_ping = true,
-                    "ping-off" => motion_ping = false,
-                    // One down (or up) event, as Wayland delivers a held key
-                    // today: does the throttle need a stream of input, or is a
-                    // held key enough? evdev 17 / AKEYCODE 51 is W.
-                    "key-on" => {
-                        if let Some(handle) = game_activity_handle {
-                            let ms = (t * 1000.0) as i64;
-                            super::input::deliver_key(handle, true, 51, 17, 0, 0, 'w' as i32, ms, ms);
-                            super::input::pass_key_event(true, 17, 0);
-                            key_down_ms = Some(ms);
-                        }
-                    }
-                    "key-off" => {
-                        if let Some(handle) = game_activity_handle {
-                            let ms = (t * 1000.0) as i64;
-                            let down_ms = key_down_ms.take().unwrap_or(ms);
-                            super::input::deliver_key(handle, false, 51, 17, 0, 0, 'w' as i32, ms, down_ms);
-                            super::input::pass_key_event(false, 17, 0);
-                        }
-                    }
-                    // A probe, not real key repeat: a down event every tick, to
-                    // see whether any live key signal holds the throttle off or
-                    // only pointer events do.
-                    "keyrepeat-on" => {
-                        key_down_ms = Some((t * 1000.0) as i64);
-                        keyrepeat = true;
-                    }
-                    "keyrepeat-off" => {
-                        keyrepeat = false;
-                        if let (Some(handle), Some(down_ms)) = (game_activity_handle, key_down_ms.take()) {
-                            let ms = (t * 1000.0) as i64;
-                            super::input::deliver_key(handle, false, 51, 17, 0, 0, 'w' as i32, ms, down_ms);
-                            super::input::pass_key_event(false, 17, 0);
-                        }
-                    }
-                    // The close button without a button.
-                    // `CORDIAL_NO_CLOSE_EXIT=1` should make it a no-op.
-                    "close" => super::backend_close_window(),
-                    // Hold only this thread, which is the freeze `freeze_watch`
-                    // describes. SIGSTOP would stop the watcher too.
-                    _ if action.starts_with("block:") => {
-                        let secs = action["block:".len()..].parse().unwrap_or(0);
-                        std::thread::sleep(std::time::Duration::from_secs(secs));
-                    }
-                    // A click and a keystroke through Cordial's own input path
-                    // (see `input::script_click`). Coordinates are `640x382`: a
-                    // comma separates timeline entries, so `click:640,382`
-                    // silently clicks at (640, 0).
-                    _ if action.starts_with("click:") => {
-                        if let Some(handle) = game_activity_handle {
-                            let mut it = action["click:".len()..].split(&[',', 'x'][..]);
-                            let x: f32 = it.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
-                            let y: f32 = it.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
-                            super::input::script_click(handle, x, y, (t * 1000.0) as i64);
-                        }
-                    }
-                    _ if action.starts_with("type:") => {
-                        if let Some(handle) = game_activity_handle {
-                            let text = &action["type:".len()..];
-                            let n = super::input::script_type(handle, text, (t * 1000.0) as i64);
-                            tracing::info!(target: "instr", "typed {n}/{} characters into a focused box", text.chars().count());
-                        }
-                    }
-                    // `paste` and `copy:text`, the two halves of the clipboard
-                    // bridge. See `super::clipboard`, and what `publish_probe`
-                    // does not establish.
-                    "paste" => {
-                        if let Some(handle) = game_activity_handle {
-                            match super::clipboard::paste_into_engine(handle) {
-                                Ok(0) => tracing::info!(target: "instr", "paste: no box has focus"),
-                                Ok(n) => tracing::info!(target: "instr", "pasted {n} characters into a focused box"),
-                                Err(e) => tracing::info!(target: "instr", "paste failed: {e}"),
-                            }
-                        }
-                    }
-                    _ if action.starts_with("copy:") => {
-                        match super::clipboard::publish_probe(&action["copy:".len()..]) {
-                            Ok(()) => tracing::info!(target: "instr", "published a setClipboardText on the bus"),
-                            Err(e) => tracing::info!(target: "instr", "publishing setClipboardText failed: {e}"),
-                        }
-                    }
-                    other => tracing::info!(target: "instr", "unknown script action {other}"),
-                }
-            }
-            if motion {
-                // Wiggle the pointer through Cordial's own input path, never the
-                // compositor (`docs/analysis/working-notes.md`).
-                if let Some(handle) = game_activity_handle {
-                    let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
-                    let ms = (t * 1000.0) as i64;
-                    super::input::deliver_mouse(handle, super::input::ACTION_HOVER_MOVE, x, y, 0, 0, ms, 0);
-                    super::input::pass_mouse_move(x, y);
-                }
-            }
-            if motion_touch && let Some(handle) = game_activity_handle {
-                let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
-                let ms = (t * 1000.0) as i64;
-                super::input::deliver_mouse(handle, super::input::ACTION_HOVER_MOVE, x, y, 0, 0, ms, 0);
-            }
-            if motion_look && game_activity_handle.is_some() {
-                let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
-                super::input::pass_mouse_move(x, y);
-            }
-            if motion_ping {
-                // `pass_mouse_move`, not `_delta`, so Cordial's last position
-                // stays what the engine was told.
-                if game_activity_handle.is_some() {
-                    super::input::pass_mouse_move(640.0, 360.0);
-                }
-            }
-            if keyrepeat {
-                // `repeat_count` rising at 33 ms steps: the shape of a repeat,
-                // not a claim about the real cadence.
-                if let (Some(handle), Some(down_ms)) = (game_activity_handle, key_down_ms) {
-                    let ms = (t * 1000.0) as i64;
-                    let repeat = ((ms - down_ms) / 33).max(0) as i32;
-                    super::input::deliver_key(handle, true, 51, 17, 0, repeat, 'w' as i32, ms, down_ms);
-                    super::input::pass_key_event(true, 17, 0);
-                }
-            }
+        if script.on {
+            script.run(game_activity_handle);
         }
-        // A present count every 30 s, always: freezes happen when nobody is
-        // measuring, and `freeze_watch` only catches presents stopping dead.
-        // About 1800 is 60/s with input, about 30 is the engine's healthy idle
-        // throttle, 0 is stopped.
-        if heartbeat_at.elapsed() >= std::time::Duration::from_secs(30) {
-            // An XR engine never presents, so count its frames too.
-            let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed) + xr_frames();
-            let secs = heartbeat_at.elapsed().as_secs_f64();
-            let drawn = now.saturating_sub(heartbeat_presents);
-            tracing::info!(
-                target: "health",
-                "{}",
-                health_line(
-                    drawn,
-                    secs,
-                    now,
-                    super::frame_pacing::summary().as_deref(),
-                    super::frame_pacing::take_hitches().as_deref(),
-                    memory_summary().as_deref(),
-                )
-            );
-            heartbeat_at = std::time::Instant::now();
-            heartbeat_presents = now;
-        }
-
-        // `freeze_watch` reports a quiet engine from its own thread; only the
-        // retry has to run on this one.
-        {
-            let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
-            if now != stall_presents {
-                stall_presents = now;
-                stall_since = std::time::Instant::now();
-            }
-            // Ask the app bridge to start the Lua app again: a client caught by
-            // the startup freeze started it once where a healthy run starts it
-            // twice (`docs/analysis/log-startup.md`). A recovery, not a cause,
-            // gated so that a client which drew properly cannot reach it.
-            // The debug flag is cached because this runs on every iteration.
-            static RECOVERY_DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            if *RECOVERY_DEBUG.get_or_init(|| std::env::var_os("CORDIAL_RECOVERY_DEBUG").is_some())
-                && stall_since.elapsed().as_millis() % 5000 < 40
-            {
-                tracing::info!(
-                    target: "looper",
-                    "presents={now} tried={recovery_tried} armed={} stalled={:.1}s",
-                    STARTUP_RECOVERY.get().is_some(),
-                    stall_since.elapsed().as_secs_f64()
-                );
-            }
-            if startup_retry_enabled()
-                && !recovery_tried
-                && now <= RECOVERY_MAX_PRESENTS
-                && stall_since.elapsed() >= std::time::Duration::from_secs(6)
-            {
-                recovery_tried = true;
-                if let Some(retry) = STARTUP_RECOVERY.get() {
-                    tracing::warn!(
-                        target: "looper",
-                        "the engine has drawn {now} frames and stopped; \
-                         CORDIAL_STARTUP_RETRY is on, so asking the app bridge to start the Lua \
-                         app again. Expect this to be the last line: the call does not return."
-                    );
-                    // The warning goes before the call: if this never returns,
-                    // it is the only evidence.
-                    match retry() {
-                        Ok(()) => tracing::info!(target: "looper", "app bridge retried"),
-                        Err(e) => tracing::warn!(target: "looper", "app bridge retry failed: {e}"),
-                    }
-                } else {
-                    tracing::warn!(
-                        target: "looper",
-                        "the engine stopped during startup and no recovery is armed; \
-                         nothing to retry."
-                    );
-                }
-            }
-        }
-        // A join Cordial started and the engine never completed is otherwise
-        // invisible: presents stay healthy while the screen never changes. It
-        // reports "not yet complete", never "failed", which a timeout cannot
-        // support.
-        if join_watch
-            && !join_reported
-            && cordial_linker_sys::game_activity::games_loaded() == 0
-            && join_started.elapsed() >= join_timeout()
-        {
-            join_reported = true;
-            tracing::warn!(
-                target: "looper",
-                "a join was requested {:.0}s ago and the engine has not reported a \
-                 loaded place. It may still be connecting -- this is a timeout, not a failure. \
-                 If the window is showing the app shell rather than a place, the join did not \
-                 take. Set CORDIAL_JOIN_TIMEOUT to change how long this waits.",
-                join_started.elapsed().as_secs_f64(),
-            );
-        }
-        if instr && tick.elapsed() >= std::time::Duration::from_secs(1) {
-            let dt = tick.elapsed().as_secs_f64();
-            tick = std::time::Instant::now();
-            let p = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
-            let q = POLLS.load(Ordering::Relaxed);
-            tracing::info!(
-                target: "instr",
-                "t={:5.1}s presents/s={:6.1} looperpolls/s={:9.0} pumps/s={:6.0} {}",
-                start.elapsed().as_secs_f64(),
-                (p - p0) as f64 / dt,
-                (q - q0) as f64 / dt,
-                (iters - i0) as f64 / dt,
-                super::backend_instr_geometry(),
-            );
-            tracing::info!(
-                target: "instr",
-                "t={:5.1}s focus={:?} visible={:?} toplevel={} policy={:?}",
-                start.elapsed().as_secs_f64(),
-                super::backend_focused(),
-                super::backend_visible(),
-                super::wayland::instr_toplevel_state(),
-                policy,
-            );
-            if let Some(line) = throttle.observe(
-                (p - p0) as f64 / dt,
-                super::input::since_last_mouse_move(),
-                super::backend_focused(),
-                super::backend_visible(),
-            ) {
-                tracing::info!(target: "instr", "t={:5.1}s {line}", start.elapsed().as_secs_f64());
-            }
-            // Per-thread breakdown of the poll rate above; see `census`.
-            for line in census::report(dt).lines() {
-                tracing::info!(target: "instr", "{line}");
-            }
-            p0 = p;
-            q0 = q;
-            i0 = iters;
+        heartbeat.tick();
+        stall.check();
+        join.check();
+        if script.on {
+            script.report(policy);
         }
         if let Some(handle) = game_activity_handle {
             super::pump_input_events(handle);
@@ -677,66 +425,21 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             // engine's input natives. Nothing is queued unless
             // `CORDIAL_DEV_CONTROL` is set or the VR keyboard is typing.
             crate::devctl::apply_queued(handle);
-            // A new game's DataModel has seen no input, and the movement controls
-            // it binds at spawn depend on some. `due` is a cheap counter
-            // compare, true four times a second for a few seconds around each
-            // join.
-            match game_seed.due(
-                cordial_linker_sys::game_activity::experience_starts()
-                    .wrapping_add(cordial_linker_sys::game_activity::games_loaded()),
-                std::time::Instant::now(),
-            ) {
-                super::input::SeedDue::No => {}
-                due => {
-                    super::input::seed_pointer_for_new_game(due == super::input::SeedDue::First);
-                }
-            }
-            // Tell the engine when focus changes, or Roblox renders at full rate
-            // behind whatever the user switched to. Transitions only, as on
-            // Android; `None` means unknown and keeps the last report.
-            // `focus-off`/`focus-on` override the report alone, to compare both
-            // states in one run.
-            if redraw_requested {
-                redraw_requested = false;
+            seed_new_game(&mut game_seed);
+            if script.redraw_requested {
+                script.redraw_requested = false;
                 super::input::deliver_surface_redraw(handle);
-                if instr {
-                    tracing::info!(
-                        target: "instr",
-                        "t={:5.1}s onSurfaceRedrawNeededNative sent",
-                        start.elapsed().as_secs_f64()
-                    );
-                }
+                tracing::info!(target: "instr", "t={:5.1}s onSurfaceRedrawNeededNative sent", script.seconds());
             }
-
-            let observed = match focus_override {
-                Some(f) => Some(f),
-                None => super::backend_focused(),
-            };
-            if let Some(now) = observed
-                && focus_reported != Some(now)
-            {
-                if let Err(e) = cordial_linker_sys::game_activity::window_focus(handle, now) {
-                    tracing::warn!(target: "looper", "onWindowFocusChangedNative({now}) failed: {e}");
-                }
-                if instr {
-                    tracing::info!(
-                        target: "instr",
-                        "t={:5.1}s focus -> {now}",
-                        start.elapsed().as_secs_f64()
-                    );
-                }
-                focus_reported = Some(now);
-            }
+            let observed = script.focus_override.or_else(super::backend_focused);
+            report_focus(handle, observed, &mut focus_reported, &script);
             // The engine's idle throttle answers to `nativePassMouseMove`, not to
             // a held key, so a player walking without touching the mouse would be
             // throttled (`input::idle_keepalive`). Gated because the throttle is
             // wanted in the background, and `wl_keyboard.leave` sends no key-up,
             // so a held key stays in `KEYS_HELD`. What counts as background is
             // `input::ThrottleWhen`, by default "not visible".
-            let visible = match visible_override {
-                Some(v) => Some(v),
-                None => super::backend_visible(),
-            };
+            let visible = script.visible_override.or_else(super::backend_visible);
             super::freeze_watch::set_background(visible == Some(false) || observed == Some(false));
             policy = super::input::throttle_policy();
             if super::input::keepalive_wanted(policy, observed, visible) {
@@ -754,30 +457,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             // natives each verb also drives need none.
             crate::devctl::apply_queued(0);
         }
-        let wayland = super::backend_is_wayland();
-        let mut poll_timeout = pump_poll_timeout_ms(
-            watching,
-            watching && super::backend_has_pending_events(),
-            wayland,
-            if wayland { super::backend_focused() } else { None },
-            wayland && super::input::recently_active(PUMP_ACTIVE_WINDOW),
-        );
-        if poll_timeout > 0 && watching {
-            // Publish "about to sleep" and then look again, so events a render
-            // thread queues in between are either seen here or wake us.
-            INPUT_PUMP_WAITING.store(true, Ordering::Release);
-            if super::backend_has_pending_events() {
-                INPUT_PUMP_WAITING.store(false, Ordering::Release);
-                poll_timeout = 0;
-            }
-        }
-        if poll_timeout == 0 {
-            // Real work, not the engine spinning, so it must not count toward the
-            // idle backoff.
-            if let Some(l) = Looper::for_thread() {
-                l.empty_zero_streak.store(0, Ordering::Relaxed);
-            }
-        }
+        let poll_timeout = next_poll_timeout(watching);
         looper_poll_once(poll_timeout, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
         INPUT_PUMP_WAITING.store(false, Ordering::Release);
         // The engine's cookie jar is memory-only. Flushed from here, not from its
@@ -871,7 +551,6 @@ fn pump_poll_timeout_ms(
 /// How long after the last mouse move or key the pump keeps its 8 ms ceiling.
 const PUMP_ACTIVE_WINDOW: std::time::Duration = std::time::Duration::from_millis(250);
 
-use cordial_host_core::{TEARDOWN_TIMEOUT_EXIT, TEARDOWN_TIMEOUT_MARKER};
 
 /// Copy the registrations into the stats another thread may read, after every
 /// change to them.

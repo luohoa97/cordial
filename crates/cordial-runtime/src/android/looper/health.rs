@@ -3,6 +3,45 @@
 
 use std::sync::atomic::Ordering;
 
+/// A present count every 30 s, always: freezes happen when nobody is
+/// measuring, and `freeze_watch` only catches presents stopping dead.
+/// About 1800 is 60/s with input, about 30 is the engine's healthy idle
+/// throttle, 0 is stopped.
+pub(super) struct Heartbeat {
+    at: std::time::Instant,
+    presents: u64,
+}
+
+impl Heartbeat {
+    pub(super) fn new() -> Heartbeat {
+        Heartbeat { at: std::time::Instant::now(), presents: 0 }
+    }
+
+    pub(super) fn tick(&mut self) {
+        if self.at.elapsed() < std::time::Duration::from_secs(30) {
+            return;
+        }
+        // An XR engine never presents, so count its frames too.
+        let now = crate::android::glcount::QUEUE_PRESENT.load(Ordering::Relaxed) + xr_frames();
+        let secs = self.at.elapsed().as_secs_f64();
+        let drawn = now.saturating_sub(self.presents);
+        tracing::info!(
+            target: "health",
+            "{}",
+            health_line(
+                drawn,
+                secs,
+                now,
+                crate::android::frame_pacing::summary().as_deref(),
+                crate::android::frame_pacing::take_hitches().as_deref(),
+                memory_summary().as_deref(),
+            )
+        );
+        self.at = std::time::Instant::now();
+        self.presents = now;
+    }
+}
+
 /// Frames given to an OpenXR runtime, which are not presents.
 pub(super) fn xr_frames() -> u64 {
     #[cfg(all(feature = "vr", target_arch = "x86_64"))]

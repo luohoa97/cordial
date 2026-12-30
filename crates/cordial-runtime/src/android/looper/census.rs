@@ -1,4 +1,11 @@
-use super::{AtomicU64, Ordering};
+//! Who is polling, with what timeout, and what `epoll_wait` hands back. A global
+//! count cannot tell the engine's own zero-timeout loop from a descriptor of
+//! ours that stays ready and is never drained.
+//!
+//! Each slot has one writer, so counters are plain loads and stores: a locked
+//! increment at ten million calls a second would measure the instrument.
+
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Room for every thread seen polling; `OVERFLOW` counts calls that found
 /// no slot.
