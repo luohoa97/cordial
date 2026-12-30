@@ -295,7 +295,6 @@ dependencies = [
  "libmimalloc-sys",
  "serde_json",
  "tracing",
- "ureq",
  "zbus",
  "zip",
  "zstd",

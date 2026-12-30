@@ -91,7 +91,6 @@ gtk4 = { version = "0.11", features = ["v4_12"] }
 # `gtk4`'s own comment just above gives: one set of GObject type
 # registrations, not two.
 libadwaita = { version = "0.9", features = ["v1_5"] }
-ureq = "3.3.0"
 # The client-settings document is JSON and user flag overrides have to be merged
 # into it correctly. A textual splice on a 1.2 MB document is not correctness.
 serde_json = "1"

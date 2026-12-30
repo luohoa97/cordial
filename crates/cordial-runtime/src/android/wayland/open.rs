@@ -675,7 +675,6 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         host: HostWindowCell(toplevel.host),
         _touch_stand_in: canvas.touch_stand_in,
         compositor: core.compositor,
-        subcompositor: core.subcompositor,
         surface: canvas.surface,
         subsurface: canvas.subsurface,
         viewport: canvas.viewport,

@@ -95,12 +95,9 @@ pub struct WaylandWindow {
     /// only so it lives as long as the canvas does; see
     /// `open::attach_touch_stand_in`.
     _touch_stand_in: TouchStandIn,
-    // Fields not read after construction are still owned proxies, kept to
-    // document the object graph. `compositor` is read again, in
-    // `set_engine_stacking`, for the opaque region.
+    // Read again after construction, in `set_engine_stacking`, for the opaque
+    // region.
     compositor: *mut c_void,
-    #[allow(dead_code)]
-    subcompositor: *mut c_void,
     surface: *mut c_void,
     subsurface: *mut c_void,
     /// `wp_viewport` on the engine's surface, or null without `wp_viewporter`.
