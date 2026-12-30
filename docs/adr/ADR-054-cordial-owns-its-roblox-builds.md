@@ -332,3 +332,19 @@ fetches it fresh. `CORDIAL_APK_DIR`, which was undocumented, is no longer read.
   APK's other half cannot be seen when imported that way.
 - Only the migration and first-run paths were run in the Flatpak (2026-10-05);
   the rest of the checks above used a host build.
+
+## The runtime maps an entry's archive (2026-12-29)
+
+`cordial-run` serves the stored (uncompressed) assets of an entry's `base.apk`
+out of a private mapping of the file instead of heap copies. So **an archive in
+an entry is replaced by rename, never rewritten**: a file cut short under a
+mapping kills the client with `SIGBUS`. It maps only a `base.apk` its `.signer`
+record still describes. `CORDIAL_APK`, `--apk` on a file outside an entry and
+anything unrecorded are copied as before.
+
+In a game, four runs each way, private memory (resident plus swapped) fell by a
+median 52.5 MiB. Measured on the experiment build, with a read-only mapping.
+
+What is still exposed: somebody overwriting an entry's archive by hand, a disk
+read error, and an entry that an older Cordial hard linked to Sober's file, if
+Sober rewrites that file in place (not known whether it ever does).
