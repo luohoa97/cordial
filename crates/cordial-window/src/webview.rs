@@ -13,6 +13,9 @@
 //! `android/wayland/placement.rs`). Why in-process and a dialog:
 //! `docs/analysis/webview-surface.md` section 5.
 //!
+//! On X11 there is no GTK parent, so the dialog is a window of its own over the
+//! game's ([`open_over`], ADR-102).
+//!
 //! **Every bridge message is origin-checked**, since this is where a user signs in
 //! and pays: each navigation passes [`crate::webview_policy::evaluate`], and each
 //! message is checked against the page's *current* address. Only the page itself
@@ -254,14 +257,42 @@ pub fn browser_user_agent() -> String {
     webkit6::Settings::new().user_agent().unwrap_or_default().into()
 }
 
+/// What a web window opens over.
+#[derive(Clone)]
+enum Host {
+    /// A GTK widget, whose window the dialog attaches to.
+    Widget(gtk4::Widget),
+    /// The game's bare X11 window, which is not GTK's.
+    X11(std::ffi::c_ulong),
+}
+
 /// Present `dialog`, and give the window it may get of its own a size to report.
 ///
 /// Where the compositor draws the title bar (KWin) the host is a plain
 /// `gtk::Window`, and `AdwDialog` then opens a separate window with no default
 /// size. WebKitGTK answers `outerWidth` and `outerHeight` with the default size,
 /// so every page was told its browser window is 0 by 0.
-fn present_with_size(dialog: &adw::Dialog, parent: &impl IsA<gtk4::Widget>) {
-    dialog.present(Some(parent));
+fn present_with_size(dialog: &adw::Dialog, host: &Host) {
+    match host {
+        Host::Widget(parent) => dialog.present(Some(parent)),
+        Host::X11(game) => {
+            // On the realize of the window libadwaita makes, which is before its
+            // first map: a window manager decides then whether to float it, and
+            // over what. The page's own realize comes after the map.
+            let game = *game;
+            if let Some(child) = dialog.child() {
+                child.connect_root_notify(move |child| {
+                    let Some(window) = child.root().and_downcast::<gtk4::Window>() else { return };
+                    window.connect_realize(move |window| {
+                        if let Some(surface) = window.surface() {
+                            crate::x11_editor::set_transient_for(&surface, game);
+                        }
+                    });
+                });
+            }
+            dialog.present(None::<&gtk4::Widget>);
+        }
+    }
     let window = dialog.root().and_downcast::<gtk4::Window>();
     if let Some(window) = window.filter(|w| w.default_width() <= 0 || w.default_height() <= 0) {
         window.set_default_size(dialog.content_width(), dialog.content_height());
@@ -282,6 +313,32 @@ fn set_missing_font_dpi() {
 /// later `closeWindow` or `mutateWindow`. A URL the policy refuses opens nothing
 /// and says so, so it cannot look as though nobody was listening.
 pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) -> Option<adw::Dialog> {
+    // `Clone::clone(parent)`, because `parent.clone()` would copy the reference
+    // rather than the widget.
+    open_on(&Host::Widget(Clone::clone(parent).upcast()), request)
+}
+
+/// [`open`] for the X11 backend: a window of its own, over the X11 window `game`.
+/// GTK must be up on X11 already ([`crate::x11_editor::init`]).
+pub fn open_over(game: std::ffi::c_ulong, request: &WindowRequest) -> Option<adw::Dialog> {
+    if let Err(e) = adw::init() {
+        tracing::warn!(target: "webview", "libadwaita would not initialise, so no web window can open: {e}");
+        return None;
+    }
+    crate::host_window::claim_webkit_application_id();
+    open_on(&Host::X11(game), request)
+}
+
+/// Say `text` in a small window over the X11 window `game`, which has no place of
+/// its own for a notice.
+pub fn notice_over(game: std::ffi::c_ulong, text: &str) {
+    let dialog = adw::AlertDialog::new(None, Some(text));
+    dialog.add_response("ok", "_OK");
+    dialog.set_default_response(Some("ok"));
+    present_with_size(dialog.upcast_ref(), &Host::X11(game));
+}
+
+fn open_on(host: &Host, request: &WindowRequest) -> Option<adw::Dialog> {
     let policy = webview_policy::evaluate(&request.url);
     if !policy.allowed {
         tracing::warn!(
@@ -306,9 +363,8 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     install_window_report(&view, request.roblox_session_cookie.is_some());
 
     // `window.open()` and `target="_blank"` build nothing unless `create` is
-    // answered. `Clone::clone(parent)`, because `parent.clone()` would copy
-    // the reference rather than the widget.
-    install_popup_handling(&view, Clone::clone(parent).upcast(), request.user_agent.clone());
+    // answered.
+    install_popup_handling(&view, host.clone(), request.user_agent.clone());
 
     log_hybrid_bridge(&view);
     probes::install_first_load_probes(&view);
@@ -324,7 +380,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     }
 
     view.load_uri(&request.url);
-    present_with_size(&dialog, parent);
+    present_with_size(&dialog, host);
 
     // For [`close_current`]. `closed` untracks it only if it is still this
     // dialog, so an older one's late signal does not erase a newer one.
