@@ -1,4 +1,5 @@
-# Build the Flatpak and publish it as an OSTree remote on GitHub Pages, so that
+# Build the Flatpak for x86_64 and aarch64 and publish it as an OSTree remote on
+# GitHub Pages, so that
 #
 #     flatpak remote-add --if-not-exists cordial \
 #         https://luohoa97.github.io/cordial/cordial.flatpakrepo
@@ -6,88 +7,14 @@
 #
 # installs Cordial without anyone building anything.
 #
-# This header used to be marked INFERRED, on the grounds that none of it had run
-# on a GitHub runner and that nobody had compiled Cordial inside the Flatpak SDK
-# on any machine. Both are now false, and the correction is worth more than the
-# caveat was: three consecutive green runs on 2026-08-05, and the whole workspace
-# — gtk4, gdk4, gsk4, gdk4-wayland, libadwaita and all five crates — builds
-# inside org.gnome.Sdk//50. The runner's apt package names and disk budget hold.
+#   build    per architecture: exports `master` and makes a single-file bundle
+#   merge    joins the two, decides `stable` (the v* tagged commit) and assembles
+#            the site: web page, /repo/, apt, dnf and pacman. Deploys from main.
+#   publish  tags only: attaches the bundles to the release
 #
-# What the old note claimed *had* been exercised locally is where it went wrong.
-# It said signed and unsigned `.flatpakrepo` forms were both tested and that a
-# signed definition over an unsigned repository was correctly refused. Whatever
-# was tested, it was not the unsigned form this workflow writes: it emitted
-# `GPGKey=` with an empty value, which flatpak 1.18.0 refuses outright with
-# `error: Invalid gpg key`. That was only discovered once a run went green and
-# the generated file existed to be added at all.
-#
-# Verified against the deployed remote, not a stand-in: `remote-add` accepted,
-# `remote-ls` returning app/io.github.luohoa97.Cordial/x86_64/master, and
-# `install` placing both cordial-shell and cordial-run in /app/bin.
-#
-# The site and the repository share one Pages deployment:
-#
-#     /                      site/ — the project's web page
-#     /cordial.flatpakrepo   the remote definition
-#     /repo/                 the OSTree repository
-#
-# A browser hitting the root has to get a web page, which is why the repository
-# is under /repo/ rather than at the root.
-#
-# Nothing deploys until the repository variable PUBLISH_PAGES is set to "true"
-# and Pages is switched to "GitHub Actions" in the repository settings. Until
-# then this builds and uploads an artifact and stops, which is deliberate: a
-# workflow that starts publishing a public remote the moment it lands is not a
-# thing to spring on anyone.
-#
-# Two branches live in that repository, not one:
-#
-#     master   every push to main that is not only documentation -- the edge
-#              channel
-#     stable   only the commit that carries a v* release tag -- the release channel
-#
-# and a plain `flatpak install cordial io.github.luohoa97.Cordial`, with no
-# branch named, now lands on stable rather than master, because "Update the
-# repository summary" below sets xa.default-branch once stable exists. This
-# is why the bug report that started this ("an installed release keeps
-# following main") had a real fix: master was the only branch and the only
-# default there was ever going to be. Existing master-tracking installs are
-# untouched by any of this -- a remote's default branch only matters to an
-# install naming none -- and are told how to move onto stable in the README
-# and in packaging/cordial.flatpakrepo's own comment.
-#
-# The one part of this worth writing down at length: **GitHub Pages has no
-# incremental publish, so `stable` has to be re-supplied by every deployment,
-# and whichever deployment finishes last is the site.** `build` hands
-# flatpak-builder a repository that starts empty and only ever exports
-# `master`; nothing carries `stable` from one run to the next except the
-# `merge` job copying it out of the live site before it uploads the new one.
-#
-# That copy used to happen in `build`, at the start of a run, together with the
-# question "does this commit carry a release tag?", and both were answered too
-# early. On 2026-10-15, for 0.28.0: the run for the release commit asked about
-# the tag in its first minute, before the tag existed, and published no stable;
-# a rerun fixed that and deployed stable=0.28.0 at 06:23:12; and the run for
-# the next commit, started at 06:08, had pulled the then-live stable (0.27.0)
-# when it began and deployed it at 06:23:41, thirty seconds later. Stable went
-# back a release with every job green.
-#
-# The rule now: **stable is decided in `merge`, after every build has
-# finished, from the live site as it is at that moment, by
-# packaging/flatpak-stable.sh, and `merge` holds the `flatpak-pages`
-# concurrency group from that read until `deploy-pages` returns.** That makes
-# the read-then-publish sequence one critical section, so a later deployment
-# starts from what the earlier one published, and the script refuses to move
-# stable to a lower version than the live one in any case. The tag question is
-# asked in the same job, against the remote, minutes after the push. The
-# script's own header says what it does for a tagged and an untagged commit.
-#
-# What this does not cover: GitHub keeps one pending run per concurrency
-# group and cancels the rest, so a tagged main run that is still queued when
-# two more pushes arrive is dropped, and the next run carries the old stable
-# forward. The script warns when the newest tag below the commit is ahead of
-# the stable it publishes, so that case is visible rather than silent; the
-# remedy is `gh run rerun` on the dropped run.
+# Nothing deploys until the repository variable PUBLISH_PAGES is "true" and Pages
+# is set to "GitHub Actions". Why it is shaped this way:
+# docs/adr/ADR-104-how-the-flatpak-remote-is-published.md.
 
 name: Flatpak
 
@@ -139,89 +66,18 @@ permissions:
   contents: read
   actions: read
 
-# **The `flatpak-pages` concurrency group used to live here, at workflow level,
-# and that was the bug that shipped two releases with no Flatpak attached.**
-# It is now on the `merge` job alone, which deploys. What follows is why, because the comment
-# it replaces argued the opposite and argued it from a real observation.
-#
-# The original reasoning: two runs exporting into the same Pages deployment
-# would race, and cancelling a half-finished OSTree export is worse than
-# queueing. That is still true of the deployment. It was never true of the
-# build, and covering the whole workflow to protect the deploy is what did the
-# damage.
-#
-# The old comment noted, on 2026-08-05, that "a tag pushed alongside `main`
-# lands in this same group and is usually the one dropped, so `v0.5.1` has no
-# build of its own", and dismissed it: "Same content, built by `main`; only the
-# attribution differs." **That dismissal is wrong, and it is wrong because of a
-# change made in this same file.** The bundle is attached to the GitHub release
-# by the `publish` job, which is tag-only -- a `main` run never attaches
-# anything. So a dropped tag run does not merely lose attribution, it loses the
-# release asset, silently, with every job reporting success.
-#
-# Measured, not reasoned: v0.12.0 published with zero assets. v0.12.1's tag run
-# 33289851652 (sha 26d151c) sat pending in this group and was cancelled when a
-# push to `main` created a newer run; 33289817321 went the same way earlier the
-# same day. `cancel-in-progress: false` does not prevent this -- GitHub keeps
-# exactly one *pending* run per group and displaces it when a newer one joins,
-# so "do not cancel" only protects a run that already started.
-#
-# Why the build is safe unserialised: each run exports into `--repo=repo`, a
-# fresh directory in its own workspace, and never fetches the published tree.
-# Two builds share no state. The `publish` job attaches to the release named by
-# its own tag, so two of those cannot collide either. The deployment, and the
-# read of the live site that precedes it, are the only shared resources in the
-# file, and they are the only thing queued on.
-#
-# `timeout-minutes: 45` on the build job stays, but it is no longer load-bearing
-# for the queue: a stuck build cannot hold a group it is not in.
-#
-# **The group below is not that one coming back.** It exists so that a push to
-# a pull request cancels the run for the commit it replaced. Every other run,
-# main and tags included, is alone in a group named after its own run ID, so
-# nothing can displace it. Why: ADR-069.
+# Cancels the run that a new push to a pull request replaces. Every other run,
+# main and tags included, is alone in a group named after its run ID. Never give
+# them a shared one: GitHub drops a *pending* run when a newer one joins, even with
+# cancelling off, and a dropped tag run attaches no Flatpak while every job stays
+# green. v0.12.0 shipped without one that way (ADR-069, ADR-104).
 concurrency:
   group: flatpak-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
-# **Matrixed over x86_64 and aarch64 since 2026-09-23, and this is the one part
-# of that change genuinely unverified end to end.** flatpak-builder builds for
-# whatever architecture the machine running it is, so pointing `build` at
-# GitHub's free `ubuntu-24.04-arm` runner as well as `ubuntu-latest` produces
-# an aarch64 export with no change to the recipe itself -- `uname -m` inside
-# the container already returns `aarch64`, which is also exactly how OSTree
-# and Flatpak spell the architecture in a ref (`app/$APP_ID/aarch64/master`),
-# so that single value is read once per job and used everywhere below instead
-# of a second matrix axis that could drift from it.
-#
-# What is genuinely new, rather than a mechanical find-and-replace of the
-# literal `x86_64`, is that each matrix leg now produces its *own* local
-# `repo/` -- flatpak-builder starts from empty every run, and the two legs run
-# on two different machines with no shared filesystem -- and both have to end
-# up served from the one OSTree tree this workflow publishes to Pages.
-# Flatpak's own ref scheme (`app/$ID/$ARCH/$BRANCH`) is designed for exactly
-# this: Flathub itself serves many architectures out of one repository, with
-# no collision, because the architecture is part of the ref rather than a
-# property of the repository as a whole. So a single shared repo correctly
-# holding both architectures' refs is Flatpak's ordinary case, not a stretch.
-#
-# What is untested here is the *mechanics* of getting there from two separate
-# local repos built on two separate runners: the `merge` job below combines
-# them with `ostree pull-local`, once each, into a third repo that is what
-# actually gets published. `ostree pull-local` copying refs and objects
-# between two local repos with disjoint history (they share no common parent
-# commit -- each leg's `master` and `stable` are their own architecture's
-# lineage, not two branches of the same one) is standard OSTree usage and
-# not, so far as this comment's author could establish, something that needs
-# a shared ancestor to work. It has not been run against a real
-# flatpak-builder export of this workspace, on either architecture, because
-# authoring this change did not include running it. Treat the `merge` job as
-# INFERRED until somebody watches it produce a Pages tree that both an x86_64
-# and an aarch64 `flatpak install` succeed against.
-#
-# The published URL lives in packaging/cordial.flatpakrepo and is deliberately
-# not derived from github.repository here: the Url a user's flatpak remembers
-# must not change under them because the repository was renamed or forked.
+# The published URL is deliberately not derived from github.repository: the URL a
+# user's flatpak remembers must not change when the repository is renamed or
+# forked.
 env:
   APP_ID: io.github.luohoa97.Cordial
   MANIFEST: packaging/io.github.luohoa97.Cordial.yml
