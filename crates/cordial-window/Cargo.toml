@@ -10,30 +10,19 @@ publish = false
 workspace = true
 
 # The in-experience web window. Off by default because it needs
-# `webkitgtk6.0-devel`, which an immutable host does not have and cannot get
-# without layering a package and rebooting -- the same reason `just build
-# distrobox` exists. The container has the headers; the host has only the
-# runtime library, and a container-built binary runs on the host perfectly well
-# because the runtime library is what execution needs.
-#
-# So: `just build distrobox` gets a client that can open account settings and
-# buy Robux, and `just build host` gets one that cannot. That is a worse default
-# than it sounds only until somebody tries to build on a stock Silverblue.
+# `webkitgtk6.0-devel`, which an immutable host lacks without layering a package
+# and rebooting. `just build toolbox` builds with it, and the binary runs on the
+# host, which already has the runtime library; `just build host` leaves it out.
 #
 # `cordial-shell/webview` and `cordial-runtime/webview` both forward here.
 [features]
 default = []
 webview = ["dep:webkit6"]
 
-# Asks a live page what it got, which is the only way to answer "does this
-# machine's WebKitGTK do WebAuthn" — see the file. Not built by `cargo test
-# --workspace`, which runs without `webview`: an example whose
-# `required-features` are absent is skipped rather than failed.
-# The frame-scope question webview.rs's TopFrame choice turns on: does a user
-# script reach a nested frame, and can that frame see the message handler at
-# all. Needs a real WebKitGTK and a display, so it is an example rather than a
-# test -- and `required-features` keeps `cargo test --workspace` skipping it
-# rather than failing on a missing dependency.
+# `webauthn_probe` asks a live page whether this WebKitGTK does WebAuthn, and
+# `frame_scope_probe` whether a user script and its message handler reach a nested
+# frame. Both need a real WebKitGTK and a display, so they are examples, which
+# `required-features` makes `cargo test --workspace` skip.
 [[example]]
 name = "frame_scope_probe"
 required-features = ["webview"]

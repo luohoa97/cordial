@@ -552,9 +552,6 @@ pub(super) const CHECKING: &str = "Checking…";
 /// to fetch.
 pub(super) fn action_label(checked: &Option<Checked>) -> &'static str {
     match checked {
-        // This used to ask whether a source existed and say `Update…` when
-        // none did, with the ellipsis meaning "opens a panel that explains why
-        // not". A source exists now, so the button does the thing it names.
         Some(checked) if checked.offers_download() => DOWNLOAD,
         _ => CHECK,
     }

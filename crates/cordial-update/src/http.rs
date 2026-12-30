@@ -1,9 +1,8 @@
 //! The one HTTP client this crate uses.
 //!
-//! Status codes are not errors: ureq would turn 4xx and 5xx into `Err` and drop the body, which is
-//! where Roblox says what went wrong. Cordial says it is Cordial (ADR-015). Redirects are walked
-//! and re-checked ([`crate::url_policy`]), and every hop must stay on the host the constant URL
-//! named.
+//! Status codes are not errors, since ureq would drop the body, where Roblox says what went
+//! wrong. Cordial says it is Cordial (ADR-015). Redirects are re-checked
+//! ([`crate::url_policy`]) and must stay on the host the constant URL named.
 
 use crate::url_policy;
 use crate::Unreachable;
@@ -29,21 +28,17 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// `String`. The APK download streams through [`crate::download`] instead.
 const MAX_BODY: u64 = 8 * 1024 * 1024;
 
-/// How long the connections are kept after the last request. ureq has a limit of
-/// its own that does nothing in 3.3.0: `Connection::age` subtracts a time from
-/// itself. Without one, a search after a change of network waits [`TIMEOUT`] for
-/// an answer on a connection that no longer goes anywhere.
+/// How long connections are kept after the last request. ureq 3.3.0's own limit does nothing
+/// (`Connection::age` subtracts a time from itself), and without one a search after a change
+/// of network waits [`TIMEOUT`] on a dead connection.
 const KEEP: Duration = Duration::from_secs(15);
 
-/// The agent the last request used, and when. A new one for each request meant a
-/// new connection for each: 459 ms for a game search against 280 on a kept one
-/// (medians of 12 pairs, 2026-12-22).
+/// The agent the last request used, and when. A new one per request means a new connection:
+/// 459 ms for a game search against 280 on a kept one (medians of 12 pairs, 2026-12-22).
 static LAST: Mutex<Option<(SystemTime, ureq::Agent)>> = Mutex::new(None);
 
-/// The agent to use at `now`, and whether it may have connections already.
-///
-/// The wall clock, because the monotonic one stands still while the machine
-/// sleeps.
+/// The agent to use at `now`, and whether it may have connections already. Wall clock,
+/// because the monotonic one stands still while the machine sleeps.
 fn agent(last: &mut Option<(SystemTime, ureq::Agent)>, now: SystemTime) -> (ureq::Agent, bool) {
     let kept = last.take().filter(|(at, _)| now.duration_since(*at).is_ok_and(|idle| idle < KEEP));
     let known = kept.is_some();
@@ -62,10 +57,9 @@ pub fn forget_connections() {
     last().take();
 }
 
-/// [`url_policy::walk`] on `url`'s own host.
-///
-/// A server can close a reused connection just after ureq has checked it, so a quick failure on an
-/// old one is retried once on a new one. `limit` covers both attempts, in place of [`TIMEOUT`].
+/// [`url_policy::walk`] on `url`'s own host. A server can close a reused connection just after
+/// ureq checked it, so a quick failure on an old one is retried once on a new one. `limit`
+/// covers both attempts, in place of [`TIMEOUT`].
 fn get(url: &str, limit: Option<Duration>) -> Result<(String, ureq::http::Response<ureq::Body>), Unreachable> {
     let allowed = url_policy::Allowed::exactly(url_policy::host_of(url)?);
     let (first, known) = agent(&mut last(), SystemTime::now());

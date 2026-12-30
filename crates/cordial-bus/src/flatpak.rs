@@ -1,11 +1,10 @@
 //! Logging in through the `xdg-dbus-proxy` that stands between a Flatpak and the
 //! host's buses.
 //!
-//! zbus 6 sends its whole login in one write. The proxy is the host's, and before
-//! 0.1.6 it drops a client that says more before it has been answered. Ubuntu
-//! 22.04 and 24.04 and Debian 12 ship such a proxy, and there the keyring,
-//! notifications and GameMode would all be lost. So inside a Flatpak this logs in
-//! a line at a time and hands zbus the socket afterwards.
+//! zbus 6 sends its whole login in one write, and the host's proxy before 0.1.6 drops
+//! a client that says more before it has been answered. Ubuntu 22.04 and 24.04 and
+//! Debian 12 ship such a proxy, where the keyring, notifications and GameMode would all
+//! be lost. So inside a Flatpak this logs in a line at a time, then hands zbus the socket.
 //! [ADR-087](../../../docs/adr/ADR-087-dbus-login-from-a-flatpak.md)
 
 use std::io::{self, BufRead, BufReader, Read, Write};

@@ -1,9 +1,7 @@
-//! Where the socket lives (spec sections 2 and 9). The launcher creates
-//! `<profile>/runtime/<session>/` with mode `0700`, the runtime listens on
-//! `ctl.sock` in it and the launcher connects. A `sockaddr_un` holds 108 bytes
-//! with the NUL, so a longer path is reached through
-//! `/proc/self/fd/<dirfd>/ctl.sock`. [`bind`] and [`connect`] both do this, or
-//! the two sides could not find each other.
+//! Where the socket lives (spec sections 2 and 9): `ctl.sock` in
+//! `<profile>/runtime/<session>/`, mode `0700`, the runtime listening. A `sockaddr_un`
+//! holds 108 bytes with the NUL, so [`bind`] and [`connect`] both reach a longer path
+//! through `/proc/self/fd/<dirfd>/ctl.sock`.
 
 use std::fs::File;
 use std::io;

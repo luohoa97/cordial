@@ -1,8 +1,8 @@
 //! Launching a plugin and talking to it.
 //!
-//! A plugin is a Deno process started with **no permissions at all** (no file, network,
-//! environment or subprocess access), so there are two independent layers: Deno's and Cordial's
-//! broker. Everything it may do arrives over stdio and is checked first (ADR-003).
+//! A plugin is a Deno process started with **no permissions at all**, so there are two
+//! independent layers, Deno's and Cordial's broker. Everything it may do arrives over stdio
+//! and is checked first (ADR-003).
 
 use crate::broker::Broker;
 use crate::protocol::{required_capability, Push, Request, Response};
@@ -16,11 +16,8 @@ use std::sync::{Arc, Mutex};
 /// broker would take comes near it.
 pub const MAX_REQUEST_LINE: u64 = 4 * 1024 * 1024;
 
-/// A plugin's stdin, shareable across threads.
-///
-/// Publishing an event means writing to a *subscriber's* stdin from whichever thread serves the
-/// publisher, without waiting for the thread blocked reading the subscriber's stdout. Cheap to
-/// clone: an `Arc` around one mutex.
+/// A plugin's stdin, shareable across threads, so whichever thread serves a publisher can
+/// write to a subscriber without waiting on the thread reading that subscriber's stdout.
 #[derive(Clone)]
 pub struct Writer(Arc<Mutex<ChildStdin>>);
 
@@ -51,11 +48,10 @@ pub struct Delivered {
     pub dropped: usize,
 }
 
-/// A plugin's own delivery queue, so publishing never blocks the publisher.
-///
-/// [`Plugin::push`] blocks on a pipe that a plugin which stops reading fills (64 KiB), and for a
-/// platform event the waiting thread is the client's. So a thread per plugin writes from a bounded
-/// queue, and an event that finds it full is **dropped and counted**.
+/// A plugin's own delivery queue. [`Plugin::push`] blocks once a plugin that stopped
+/// reading has filled its 64 KiB pipe, and for a platform event the waiting thread is the
+/// client's, so a thread per plugin writes from a bounded queue and a full one **drops and
+/// counts**.
 pub struct Pump {
     tx: std::sync::mpsc::SyncSender<Push>,
     dropped: Arc<std::sync::atomic::AtomicU64>,
@@ -132,10 +128,9 @@ impl Pump {
         self.gone.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Wait for what is queued to reach the plugin, up to `limit`; returns whether it drained.
-    ///
-    /// Without this a publish followed by exit loses the last event, so a plugin would never hear
-    /// of the shutdown. Bounded, so one that has stopped reading cannot hold up the exit.
+    /// Wait up to `limit` for the queue to reach the plugin; returns whether it drained.
+    /// Without this a plugin never hears of the shutdown. Bounded, so one that stopped reading
+    /// cannot hold up the exit.
     pub fn flush(&self, limit: std::time::Duration) -> bool {
         let deadline = std::time::Instant::now() + limit;
         while self.in_flight.load(std::sync::atomic::Ordering::Acquire) > 0 {
@@ -167,11 +162,8 @@ impl Plugin {
     /// As [`Plugin::spawn`], with Deno's `--watch` when `reload` is set, which only unpacked
     /// plugins get (`manifest::unpacked_dirs`).
     pub fn spawn_with(id: &str, entry: &Path, reload: bool) -> std::io::Result<Self> {
-        // The OS layer under Deno and the broker, when the host has one. It only subtracts and
-        // replaces neither (see `crate::sandbox`), and its absence does not stop a plugin.
-        //
-        // The interpreter is checked first because under `bwrap` the spawn succeeds without it,
-        // and failing here is what keeps the "started" line honest.
+        // The optional OS layer under Deno and the broker (see `crate::sandbox`). The
+        // interpreter is checked first because under `bwrap` the spawn succeeds without it.
         if !crate::sandbox::interpreter_present() {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "deno is not on PATH"));
         }
@@ -194,11 +186,9 @@ impl Plugin {
         Ok(Plugin { id: id.to_string(), child, writer: Writer(Arc::new(Mutex::new(stdin))), stdout })
     }
 
-    /// Read one request from the plugin. `None` at end of stream.
-    ///
-    /// Capped at [`MAX_REQUEST_LINE`]: a bare `read_line` grows until a newline, so a plugin with
-    /// no capability at all could exhaust the client's memory. Over the cap is an error, which
-    /// ends the serving loop.
+    /// Read one request from the plugin, `None` at end of stream. Capped at
+    /// [`MAX_REQUEST_LINE`], or a plugin with no capability could exhaust the client's memory
+    /// with one line; over the cap is an error, which ends the serving loop.
     pub fn next_request(&mut self) -> Option<Result<Request, String>> {
         use std::io::Read;
         let mut line = String::new();
@@ -261,18 +251,16 @@ impl Plugin {
     }
 }
 
-/// Send `SIGKILL` to `pid`, its children and the process group it may lead, ignoring the results.
+/// Send `SIGKILL` to `pid`, its children and the process group it may lead, ignoring the
+/// results (`plugin_host::reconcile_tick` retries through `Shared::stopping`).
 ///
-/// **The pid alone is not enough.** The pid `Command::spawn` returns is the outer bwrap, and
-/// `--die-with-parent` only takes the rest of the tree with it once the inner fork has armed it,
-/// some milliseconds after the start. Killed before that, the inner bwrap and Deno ran on,
-/// holding the plugin's pipes. So the outer is stopped first, which keeps it from forking between
-/// the listing and the kill, and its children are killed by pid: the group signal cannot reach
-/// them on a bwrap that leaves the outer in Cordial's group. See
-/// [ADR-038](../../../docs/adr/ADR-038-plugin-hot-swap.md).
-///
-/// The only failures are ESRCH and EPERM, both ignored. If `pid` will not fit a `Pid` all are
-/// skipped; `plugin_host::reconcile_tick` retries through `Shared::stopping`.
+/// **The pid alone is not enough.** It is the outer bwrap, and `--die-with-parent` only
+/// takes the tree with it once the inner fork has armed it, milliseconds after the start;
+/// killed earlier, the inner bwrap and Deno run on, holding the plugin's pipes. So the
+/// outer is stopped first, which keeps it from forking between the listing and the kill,
+/// and its children are killed by pid, since the group signal misses them on a bwrap that
+/// leaves the outer in Cordial's group
+/// ([ADR-038](../../../docs/adr/ADR-038-plugin-hot-swap.md)).
 pub fn kill_process_group(pid: u32) {
     use rustix::process::{kill_process, waitid, Pid, Signal, WaitId, WaitIdOptions};
     let Some(outer) = Pid::from_raw(pid as i32) else { return };
@@ -298,11 +286,8 @@ impl Drop for Plugin {
     }
 }
 
-/// Decide what a request gets, without performing any effect.
-///
-/// Kept separate from dispatch so the decision is testable on its own, and so
-/// the check cannot be accidentally skipped by a future handler that forgets to
-/// call it — a handler receives an already-authorised request or nothing.
+/// Decide what a request gets, performing no effect. Separate from dispatch so a handler
+/// cannot forget the check: it receives an already-authorised request or nothing.
 pub fn authorise(broker: &mut Broker, plugin: &str, req: &Request) -> Result<(), Response> {
     match required_capability(&req.method) {
         None => Err(Response::Error { id: req.id, message: format!("unknown method {:?}", req.method) }),

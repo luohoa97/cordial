@@ -3,22 +3,14 @@
 //! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md): Cordial may **download** the
 //! official build to the user's own machine and may never **ship** one (nothing committed,
 //! vendored, bundled in a release, served to a third party, or modified on the way through).
-//! Nothing here writes a Roblox byte outside the user's own directories. A mirror is permitted
-//! only with signature verification
+//! A mirror is permitted only with signature verification
 //! ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)).
-//!
-//! [`version`] asks Roblox what the current build is, after the window is up so that a slow
-//! network delays the answer and not the window; [`changelog`] fetches the notes; [`engine`] reads
-//! the installed version out of `libroblox.so` offline. [`settings`] and [`metered`] govern when a
-//! download may run, [`apk`] applies ADR-014's extraction refusals, [`install`] owns where the
-//! result goes and the order that keeps a working build working, and [`cache`] stamps the
-//! extracted engine with its APK.
 //!
 //! Roblox hosts no Android download (`cargo run -p cordial-update --example update_probe`
 //! re-measures), so this crate ships no URL for one.
 //!
 //! Every fallible entry point names the URL, bus name or path it got no answer from, as ADR-015
-//! requires: success on a URL Roblox has moved would leave a build quietly months old.
+//! requires, or a URL Roblox moved would leave a build quietly months old.
 
 // `forbid` rather than `deny`, so a local `#[allow(unsafe_code)]` cannot reopen it: removing this
 // line needs its own justification
@@ -133,10 +125,8 @@ pub(crate) fn zip_at(path: &std::path::Path, entries: &[(&str, &[u8])]) {
     w.finish().unwrap();
 }
 
-/// An empty directory under the temp dir for one test. The same test gets the
-/// same one on every run, so that nothing piles up in a `/tmp` that is RAM, and
-/// another checkout gets its own, so that two testing at once cannot empty each
-/// other's.
+/// An empty temp directory for one test, the same on every run so nothing piles up in a
+/// RAM-backed `/tmp`, and per checkout so two cannot empty each other's.
 #[cfg(test)]
 pub(crate) fn scratch(tag: &str) -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};

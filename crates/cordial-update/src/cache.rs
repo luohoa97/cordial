@@ -13,10 +13,8 @@
 //! ```
 //!
 //! The two share the directory, and differing formats would make each re-extract 115 MB in turn.
-//! A relative `--apk` stamps differently, which costs one extraction.
-//! The extracted file's mtime cannot be used: zip preserves the stored timestamp, around 1981.
-//! Size and mtime rather than a hash, which would add half a second to every cold start to catch
-//! only a forged timestamp.
+//! The extracted file's mtime cannot be used: zip preserves the stored one, around 1981. A hash
+//! would add half a second to every cold start to catch only a forged timestamp.
 
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -84,12 +82,9 @@ pub fn record_version(cache_dir: &Path, version: &str) -> std::io::Result<()> {
     std::fs::write(cache_dir.join(VERSION), version.trim())
 }
 
-/// The signing certificate `apk` was verified against, if it was, as it is right now. `None` means
-/// nobody checked this archive.
-///
-/// The record names the archive by the stamp [`is_current`] uses, because a bare fingerprint
-/// would vouch for whatever sits at that path next launch, such as a replaced `CORDIAL_APK`
-/// (issue #51). A record with no second line vouches for nothing.
+/// The signing certificate `apk`, as it is now, was verified against; `None` means nobody
+/// checked it. The record names the archive by [`is_current`]'s stamp, or it would vouch for
+/// whatever next sits at that path, such as a replaced `CORDIAL_APK` (#51).
 pub fn recorded_signer(cache_dir: &Path, apk: &Path) -> Option<String> {
     let text = std::fs::read_to_string(cache_dir.join(SIGNER)).ok()?;
     let mut lines = text.lines();
@@ -161,9 +156,7 @@ mod tests {
 
     #[test]
     fn an_unstamped_cache_is_not_current() {
-        // The whole defect: presence alone. Every cache from before this
-        // existed lands here, and re-extracting once is the right answer for a
-        // directory nobody can vouch for.
+        // Presence alone is not enough: an unstamped cache is re-extracted.
         let dir = scratch("unstamped");
         let apk = dir.join("base.apk");
         std::fs::write(&apk, b"apk").unwrap();
@@ -182,9 +175,7 @@ mod tests {
         write_stamp(&cache, &apk).unwrap();
         assert!(is_current(&cache, &apk), "nothing changed, so nothing should re-extract");
 
-        // A new Roblox build arrives at the same path. This is the case that
-        // used to leave the old engine in place and run it against the new
-        // APK's assets.
+        // A new Roblox build at the same path must not keep the old engine.
         std::fs::write(&apk, b"a different build, and a different length").unwrap();
         assert!(!is_current(&cache, &apk));
     }

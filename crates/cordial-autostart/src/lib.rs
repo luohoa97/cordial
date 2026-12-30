@@ -1,8 +1,7 @@
-//! Starting Cordial at login, for any runtime that asks. The switch is Cordial's
-//! because how an install starts differs: a Flatpak must use the Background
-//! portal, an AppImage is the file it was run from (which moves) and a package
-//! puts `cordial-shell` on `PATH`. The entry always starts the Cordial launcher,
-//! so the user's settings, plugins and session wrapper apply.
+//! Starting Cordial at login, for any runtime that asks. How an install starts differs:
+//! a Flatpak must use the Background portal, an AppImage is the file it was run from
+//! (which moves) and a package puts `cordial-shell` on `PATH`. The entry always starts
+//! the launcher, so the user's settings, plugins and session wrapper apply.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

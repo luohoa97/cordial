@@ -19,11 +19,9 @@ fn build(f: impl FnOnce(&mut zip::ZipWriter<Cursor<Vec<u8>>>)) -> Vec<u8> {
     w.finish().unwrap().into_inner()
 }
 
-/// Overwrite the first central-directory record's external attributes (offset 38, the mode in
-/// the high half).
-///
-/// The zip writer masks modes to `0o777` and ORs in `S_IFREG`, so it cannot produce a setuid
-/// bit or a device node, and a fixture built through it could never fail.
+/// Overwrite the first central-directory record's external attributes (offset 38, mode in the
+/// high half). The zip writer masks modes to `0o777` and ORs in `S_IFREG`, so a fixture built
+/// through it could never fail.
 fn set_first_mode(zip: &mut [u8], mode: u32) {
     const CENTRAL: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
     let at =

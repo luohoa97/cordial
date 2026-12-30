@@ -23,9 +23,9 @@ pub fn inside(marker: Option<&str>) -> bool {
 
 /// Whether there is a Wayland compositor the game can embed into.
 ///
-/// An empty `WAYLAND_DISPLAY` is no compositor. A gamescope socket cannot host
-/// the subsurface and is refused too, but only when there is an X display to fall
-/// back on: without one, the Wayland attempt at least says why it failed.
+/// An empty `WAYLAND_DISPLAY` is no compositor. A gamescope socket cannot host the
+/// subsurface and is refused too, but only with an X display to fall back on: without
+/// one, the Wayland attempt at least says why it failed.
 pub fn wayland_usable(wayland_display: Option<&str>, display: Option<&str>, marker: Option<&str>) -> bool {
     if !wayland_display.is_some_and(|v| !v.is_empty()) {
         return false;
@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn an_empty_wayland_display_is_no_compositor() {
-        // What gamescope exports without --expose-wayland, measured 2026-10-15.
+        // What gamescope exports without --expose-wayland.
         assert!(!wayland_usable(Some(""), Some(":2"), Some("gamescope-0")));
         // And the same for any parent that blanked it rather than removing it.
         assert!(!wayland_usable(Some(""), Some(":0"), None));

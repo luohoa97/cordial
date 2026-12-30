@@ -56,8 +56,8 @@ const BRIDGE_EXECUTE_ROBLOX: &str = "executeRoblox";
 /// and it runs in the top frame only.
 const BRIDGE_WORLD: &str = "cordial-bridge";
 
-/// Cordial's own third handler, not part of Roblox's contract. Registered only
-/// under [`bridge_probe_enabled`], for the shim's probe to report through.
+/// Cordial's own handler, not part of Roblox's contract. Registered only under
+/// [`bridge_probe_enabled`], for the shim's probe to report through.
 const BRIDGE_PROBE: &str = "cordialBridgeProbe";
 
 /// `CORDIAL_WEBVIEW_BRIDGE_PROBE=1`: report through [`BRIDGE_PROBE`] what the
@@ -68,14 +68,12 @@ fn bridge_probe_enabled() -> bool {
     std::env::var_os("CORDIAL_WEBVIEW_BRIDGE_PROBE").is_some()
 }
 
-/// A fourth handler name, for [`hybrid_launch_enabled`]'s own status
-/// reporting -- independent of [`BRIDGE_PROBE`] because this ships on by
-/// default and must report even with every diagnostic switch off.
+/// The handler [`hybrid_launch_enabled`]'s wrapper reports through. Apart from
+/// [`BRIDGE_PROBE`] because it is on by default and must report with every
+/// diagnostic switch off.
 const HYBRID_LAUNCH_LOG: &str = "cordialHybridLaunchLog";
 
-/// The escape hatch. On by default since issue #40/#34's fix (below); set
-/// this to turn it back off rather than the other way around, because the
-/// default is now the behaviour, not the diagnostic.
+/// Set this to turn off [`hybrid_launch_enabled`].
 const HYBRID_LAUNCH_DISABLE_VAR: &str = "CORDIAL_WEBVIEW_DISABLE_HYBRID_LAUNCH";
 
 /// Intercept `Roblox.Hybrid.Game.launchGame`, on unless

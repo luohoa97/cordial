@@ -1,7 +1,7 @@
 //! Checking that a code directory was signed by the team it claims, under a root pinned by hash.
 //!
 //! The CMS `SignedData` in the signature blob's `0x10000` slot carries the signer's chain.
-//! Established in order: the signed attributes name the code directory's SHA-256; the signer's
+//! Established: the signed attributes name the code directory's SHA-256; the signer's
 //! key signed those attributes; each certificate was signed by the next; the chain ends at the
 //! pinned root; and the signer is a Developer ID Application certificate for the expected team
 //! under a Developer ID CA, each valid at the signing time the signature states.

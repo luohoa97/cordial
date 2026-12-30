@@ -1,9 +1,8 @@
 //! Downloading the macOS Player archive, from the CDN's hosts in turn.
 //!
-//! As [`crate::download`] streams: a size cap on bytes that arrive, a `.partial` file removed on
-//! failure, a name chosen here. But there is no published hash, so success proves only that bytes
-//! arrived: the caller **must** run [`super::codesign`] on what is inside before anything runs,
-//! and [`fetch_archive`] returns nothing that reads as "verified".
+//! Streams as [`crate::download`] does, but there is no published hash, so success proves only
+//! that bytes arrived: the caller **must** run [`super::codesign`] on what is inside before
+//! anything runs.
 //!
 //! The CDN answers `Range` with 206, so a cut transfer resumes from its `.partial`. The object's
 //! `etag` is probably its MD5 (INFERRED, S3's rule), which would catch only damage.
@@ -48,9 +47,7 @@ fn stream(
     let headers: Vec<(&str, &str)> = if have > 0 { vec![("Range", range.as_str())] } else { Vec::new() };
     let (final_url, mut response) = url_policy::walk(&agent(), url, &allowed, &headers)?;
     let status = response.status().as_u16();
-    // A 200 to a ranged request means the server ignored the range and is
-    // sending the whole object, so the old bytes are not a prefix of what
-    // follows and are started over.
+    // A 200 to a ranged request is the whole object, so the old bytes are discarded.
     let resuming = have > 0 && status == 206;
     if have > 0 && !resuming {
         let _ = std::fs::remove_file(partial);

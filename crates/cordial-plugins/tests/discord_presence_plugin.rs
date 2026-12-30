@@ -2,8 +2,7 @@
 //! it requests, run by a real Deno with no permissions, and followed through `authorise` and
 //! `DiscordPresence` to IPC frames on a Unix-socket stand-in for Discord.
 //!
-//! It shows the brokered path and the framing, not that a real Discord client renders the
-//! activity.
+//! It does not show that a real Discord client renders the activity.
 
 #![allow(unsafe_code)] // Tests set the environment, see ADR-036.
 

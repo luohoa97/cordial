@@ -1,8 +1,7 @@
 //! Fetching Rosemary itself, for the Cordial (rosemary) runtime (ADR-068).
 //!
-//! Rosemary is the fork's own program (`luohoa97/rosemary`, GPL-3.0-only); its releases carry an
-//! AppImage per published architecture, a `SHA256SUMS` and a GitHub build-provenance bundle per
-//! AppImage. The newest stable one for the host is checked before it is made executable and kept
+//! Releases of `luohoa97/rosemary` (GPL-3.0-only) carry an AppImage per architecture, a
+//! `SHA256SUMS` and a build-provenance bundle. The newest stable one is checked, then kept
 //! under `<data>/cordial/rosemary/<version>/` behind a `current` pointer, with one previous
 //! version for rolling back.
 //!
@@ -438,9 +437,8 @@ pub fn select(json: &str, arch: Arch, repo: &str) -> Result<Release, RosemaryErr
     for (ver, r) in &stable {
         let version = r.tag_name.trim_start_matches('v').to_string();
         let (appimage, bundle) = asset_names(&version, arch);
-        // Exact name equality is the whole defence against a crafted asset
-        // list: an entry called `../x` or `Rosemary-1.0.0-x86_64.AppImage/..`
-        // is simply not the name that was asked for.
+        // Exact name equality is the whole defence against a crafted asset list, such as
+        // an entry called `../x` or `Rosemary-1.0.0-x86_64.AppImage/..`.
         let Some(asset) = r.assets.iter().find(|a| a.name == appimage) else { continue };
         if best.as_ref().is_none_or(|(b, _)| ver > b) {
             best =
@@ -835,10 +833,8 @@ pub fn update_enabled() -> bool {
         .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
 }
 
-/// The version of a newer stable release than the managed copy, without downloading it: whether to
-/// install is the caller's decision, under the same `UpdateSettings::plan` as Roblox builds.
-/// `None` with nothing managed installed (the first install is the download job's) or nothing
-/// newer.
+/// A stable release newer than the managed copy, without downloading it: the caller decides,
+/// under `UpdateSettings::plan`. `None` with no managed copy or nothing newer.
 pub fn newer_than_installed(
     root: &Path,
     repo: &str,

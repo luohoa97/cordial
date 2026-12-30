@@ -1,9 +1,7 @@
 //! Measure the compact title bar's close-button offsets as GTK allocates them.
-//! The compact sheet in `host_window.rs` pads the header bar and also gives the
-//! control buttons a margin, so the right-hand gap can exceed the vertical one.
-//!
-//! `CORDIAL_PROBE_SHEET=old` measures the sheet as it shipped, `new` the
-//! candidate. Run both and compare.
+//! The sheet Cordial uses is `COMPACT_SHEET` in `host_window.rs`.
+//! `CORDIAL_PROBE_SHEET` picks one of the candidates below (`new` by default);
+//! run two and compare.
 //!
 //! ```
 //! cargo run -p cordial-window --example compact_bar_offsets

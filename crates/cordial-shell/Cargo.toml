@@ -49,10 +49,8 @@ cordial-window = { path = "../cordial-window" }
 # only, so it adds no native code to the launcher.
 cordial-protocol = { path = "../cordial-protocol" }
 cordial-protocol-launcher = { path = "../cordial-protocol-launcher" }
-# The engine cache's stamp (ADR-015). `install.rs` used to test presence alone,
-# so a new Roblox build left the old engine in place and Cordial ran it against
-# the new APK's assets; `cordial_update::cache` is where that test lives now,
-# writing the same stamp string `justfile`'s client recipe writes.
+# The engine cache's stamp (ADR-015), `cordial_update::cache`, which writes the same stamp
+# string as the `justfile`'s client recipe.
 cordial-update = { path = "../cordial-update" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -60,19 +58,10 @@ cordial-bus = { path = "../cordial-bus" }
 zbus = { version = "6.8", default-features = false, features = ["default-rt"] }
 ureq = "3.3.0"
 percent-encoding = "2"
-# `v4_12`, and that number is measured rather than chosen. The pin said
-# `v4_20` while the comment beside it said 4.10, and the code needed neither:
-# lowering it to `v4_10` fails on exactly three call sites, two uses of
-# `CssProvider::load_from_string` and one of `ToplevelState::SUSPENDED`, both
-# GTK 4.12. `v4_12` builds the workspace clean.
-#
-# **The eight versions between 4.12 and the old pin are what broke the
-# AppImage.** A floor of 4.20 admits only a very new build base, that base was
-# Fedora 44, and everything the image bundles came out of it stamped
-# GLIBC_2.43 -- so the format whose entire contract is self-containment ran on
-# Fedora 44 and nothing older. At 4.12 the base can be Ubuntu 24.04, whose
-# glibc 2.39 is exactly the floor `packaging/check-glibc-floor.sh` declares.
-# See ADR-032.
+# `v4_12` is what the code needs (`CssProvider::load_from_string`,
+# `ToplevelState::SUSPENDED`). Keep the floor low: a higher one needs a newer build base,
+# whose glibc the AppImage then requires, and `packaging/check-glibc-floor.sh` declares
+# 2.39 (Ubuntu 24.04). See ADR-032.
 #
 # `gnome_42` is GLib 2.72, which GTK 4.12 needs anyway: the bindings only offer
 # `GPowerProfileMonitor` (2.70) when told so.
@@ -86,25 +75,11 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # Roblox's servers send a character's files as gzip whether asked or not. `zip`
 # already brings this one.
 flate2 = "1"
-# The floor was 1.4 for as long as AdwToolbarView and AdwSwitchRow were the
-# newest things used. `AdwDialog` moves it: it landed in 1.5 and it is what a
-# Roblox web window should be — attached to the client window, adaptive, and
-# closed by the same gesture as every other GNOME sheet, rather than a second
-# top-level that lands wherever the compositor decides.
+# 1.5 for `AdwDialog`, which a Roblox web window should be: attached to the client
+# window, adaptive, and closed like every other GNOME sheet.
 #
-# 1.8 rather than the host's 1.9, and the difference is the whole lesson. The
-# floor was first set to 1.9 because that is what this developer's host has —
-# and that broke `just build distrobox`, which is the *only* environment that
-# can build the web view at all, because its fedora-toolbox image carries
-# libadwaita 1.8.3 and GTK 4.20.3 against the host's 1.9.1 and 4.22.4.
-#
-# Nothing is given up. AdwDialog, the reason for moving off 1.4, landed in 1.5.
-#
-# The rule this leaves behind: the floor is the lowest of every environment
-# `just build` supports, not the newest one to hand. The justfile already warns
-# that these environments differ and a stale build that still runs is this
-# project's most expensive mistake; a floor that only one of them meets is the
-# same mistake at configure time.
+# Keep it at what the code needs, not at the newest version to hand: some environments
+# `just build` supports are older than a current host.
 libadwaita = { version = "0.9", features = ["v1_5"] }
 
 [dev-dependencies]

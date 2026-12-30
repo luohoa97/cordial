@@ -18,10 +18,9 @@ fn zip_with(path: &Path, files: &[(&str, &[u8])]) {
 
 const UPLOAD: &str = "version-0123456789abcdef";
 
-/// Unlocks and then closes. Closing alone is not enough to assert on: another
-/// test starting a process holds a copy of the descriptor until it execs, and
-/// the lock lasts as long as any copy, so `remove` straight afterwards was
-/// refused now and then. The launcher must not unlock, see [`hold_in_use`].
+/// Unlocks and then closes: a test starting a process holds a copy of the descriptor until it
+/// execs, so closing alone leaves `remove` refused now and then. The launcher must not unlock,
+/// see [`hold_in_use`].
 fn release(held: std::fs::File) {
     drop(crate::store::Held(held));
 }

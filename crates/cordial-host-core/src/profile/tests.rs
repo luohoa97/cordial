@@ -441,9 +441,8 @@ fn a_handed_lock_goes_to_the_game_and_to_nothing_else_started() {
 
 #[test]
 fn a_client_nobody_handed_a_lock_takes_one() {
-    // The bug this change fixes: `cordial-run --profile X` is a documented
-    // invocation and it took no lock at all, so four engines ran against
-    // one profile on 2026-08-22 and not one was refused.
+    // `cordial-run --profile X` is a documented invocation, so it has to take the lock
+    // itself, or any number of engines run against one profile.
     let (_root, _g) = scratch("selfclaim");
     let (mut child, report_path) = spawn_instance("selfclaim", "default", None, false);
     assert!(report(&report_path).starts_with("claimed"));

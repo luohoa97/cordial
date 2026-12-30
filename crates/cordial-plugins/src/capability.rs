@@ -46,10 +46,8 @@ pub enum Capability {
     /// ([ADR-010](../../../docs/adr/ADR-010-plugin-asset-overlays.md)). It can neither write into
     /// the APK or anything extracted from it, nor read outside that root.
     AssetsOverride,
-    /// Read the plugin's own settings document.
-    ///
-    /// Cordial holds the file (ADR-007). Which plugin's it is comes from Cordial's record of the
-    /// process on the pipe, never from the request.
+    /// Read the plugin's own settings document. Which plugin's comes from Cordial's record
+    /// of the process on the pipe, never from the request (ADR-007).
     SettingsRead,
     /// Replace the plugin's own settings document. Split from `SettingsRead`, so reading
     /// configuration does not imply being able to discard it.
@@ -109,10 +107,8 @@ impl Capability {
         })
     }
 
-    /// What granting this lets the plugin do, in the second person, with its limit stated.
-    ///
-    /// Here beside the enum, not in the shell, so a variant cannot be added without one. Each says
-    /// the effect, then what somebody would be annoyed to discover later.
+    /// What granting this lets the plugin do: the effect, then what somebody would be
+    /// annoyed to discover later. Beside the enum so a variant cannot be added without one.
     pub fn consequence(self) -> &'static str {
         match self {
             Capability::FlagsRead => {
@@ -179,11 +175,9 @@ impl Capability {
         }
     }
 
-    /// Where granting this lets the plugin send something, in words that finish "it could send what
-    /// you enter in its settings out through". `None` when what it does stays with the user.
-    ///
-    /// An exhaustive match, so a new capability has to be placed. What was decided about each, and
-    /// why notifications and overlays are not here, is in
+    /// Where this lets the plugin send something, finishing "it could send what you enter in
+    /// its settings out through". `None` when what it does stays with the user. Exhaustive,
+    /// so a new capability has to be placed; see
     /// [ADR-096](../../../docs/adr/ADR-096-plugin-pages.md).
     pub fn outbound(self) -> Option<&'static str> {
         match self {

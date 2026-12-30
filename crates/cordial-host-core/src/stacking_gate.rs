@@ -27,9 +27,8 @@ pub const RETRY_AFTER: Duration = Duration::from_millis(1000);
 pub enum Mode {
     /// The rule: wait for the frame, or keep the canvas above.
     Gated,
-    /// The behaviour before this module existed: lower at once. Kept, behind
-    /// `CORDIAL_STACKING_GATE=off`, as the control a before-and-after
-    /// measurement needs from the same binary.
+    /// Lower at once, with no gate. `CORDIAL_STACKING_GATE=off` selects it, as the
+    /// control for a before-and-after measurement from the same binary.
     Legacy,
 }
 

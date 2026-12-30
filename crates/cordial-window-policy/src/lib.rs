@@ -2,12 +2,10 @@
 //! Wayland objects or engine (ADR-001). The lock state machine and key
 //! translation stay with each host.
 
-/// Which surface to request a pointer lock on, `true` for the toplevel. The
-/// canvas subsurface is the default, but KWin only behaves with the toplevel, and
-/// sway only activates a lock on the focused surface, which is the toplevel.
-/// `chosen` is the user's override (`toplevel` or `canvas`). Hyprland 0.57 is not
-/// decided here: the Android window starts on the canvas and tries the toplevel
-/// if nothing answers (ADR-060).
+/// Which surface to request a pointer lock on, `true` for the toplevel. The canvas
+/// subsurface is the default, but KWin only behaves with the toplevel, and sway only
+/// activates a lock on the focused surface, the toplevel. `chosen` is the user's override
+/// (`toplevel` or `canvas`). Hyprland 0.57 is not decided here (ADR-060).
 pub fn lock_on_toplevel(chosen: &str, desktop: &str, session: &str) -> bool {
     match chosen {
         "toplevel" => return true,
@@ -39,11 +37,10 @@ pub fn smallest_monitor(monitors: &[(i32, i32)]) -> Option<(i32, i32)> {
     monitors.iter().copied().min_by_key(|&(w, h)| (w, h))
 }
 
-/// Whether the toplevel's input region should cover the canvas too: for a modal
-/// dialog, or while the pointer lock is on the toplevel, which activates only
-/// inside its input region (KWin, Hyprland). The engine's subsurface keeps its
-/// own region above, so clicks still reach the game. Not while the canvas is
-/// see-through, which needs the cut-out for the editor.
+/// Whether the toplevel's input region should cover the canvas too: for a modal dialog,
+/// or a pointer lock on the toplevel, which activates only inside its input region (KWin,
+/// Hyprland). The engine's subsurface keeps its own region above, so clicks still reach
+/// the game. Not while the canvas is see-through, which needs the cut-out for the editor.
 pub fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_through: bool) -> bool {
     dialog_up || (canvas_in_input_region && !see_through)
 }
@@ -55,10 +52,9 @@ pub struct RegionSizes {
     pub surface: (i32, i32),
 }
 
-/// Whether the regions want writing again because a size changed. GDK resends the
-/// last opaque region with every configure, so a shrinking drag leaves a stale,
-/// wider one and black corners. Writing only when the canvas moves misses this,
-/// as the window can resize while the canvas does not.
+/// Whether the regions want writing again because a size changed. GDK resends the last
+/// opaque region with every configure, so a shrinking drag leaves a wider one and black
+/// corners, and the window can resize while the canvas does not move.
 pub fn region_sizes_changed(last: Option<RegionSizes>, now: RegionSizes) -> bool {
     last != Some(now)
 }

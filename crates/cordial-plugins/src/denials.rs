@@ -6,8 +6,7 @@
 //! ```
 //!
 //! **Cleared by granting, not by time:** `grants::set` clears the entry when it turns the
-//! capability on, and nothing else does. Entries are not timestamped, so repeated launches do not
-//! grow the file.
+//! capability on. Entries are not timestamped, so repeated launches do not grow the file.
 
 use crate::capability::Capability;
 use std::collections::{BTreeMap, BTreeSet};

@@ -1,12 +1,9 @@
 //! Every method the shipped plugins call must exist, with a shape the handler accepts and a
 //! capability the manifest requests.
 //!
-//! **Do not rely on this crate's end to end tests for this.** They serve requests with a few
-//! lines of their own, while `cordial-run` runs `cordial_plugin_host`, so a plugin can be refused
-//! everything with those tests green.
-//!
-//! The plugins are read as text: running them needs Deno, and a test that skips itself reports
-//! success for nothing.
+//! **This crate's end to end tests do not cover it:** they serve requests themselves, not
+//! through `cordial_plugin_host`. The plugins are read as text, since running them needs
+//! Deno and a test that skips itself reports success for nothing.
 
 use std::path::{Path, PathBuf};
 

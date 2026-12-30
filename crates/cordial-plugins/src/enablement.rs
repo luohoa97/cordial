@@ -4,11 +4,10 @@
 //! { "flag-inspector": false }
 //! ```
 //!
-//! Not the grants file: if disabling meant revoking, re-enabling would cost every approval again,
-//! and people would leave a suspect plugin on. **Absence means enabled**, still subject to its
-//! grants, which start at nothing
-//! ([ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md)). "Not decided what to allow" and
-//! "switched off" must not be shown as one state. Per profile, beside `plugin-grants.json`
+//! Not the grants file: if disabling meant revoking, re-enabling would cost every approval
+//! again, and people would leave a suspect plugin on. **Absence means enabled**, still
+//! subject to grants, which start at nothing
+//! ([ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md)). Per profile
 //! ([ADR-013](../../../docs/adr/ADR-013-per-profile-configuration.md)).
 
 use std::collections::BTreeMap;
@@ -19,11 +18,9 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
     profile_dir.join("plugin-enabled.json")
 }
 
-/// Everything the user has an opinion about, by plugin id.
-///
-/// A missing or malformed file reads as no opinions, so each plugin falls back to its default: on
-/// for user installs, **off** for [`SHIPS_DISABLED`]. Not a fail-open: the grants file still
-/// decides what a plugin can do, and it fails closed.
+/// Everything the user has an opinion about, by plugin id. A missing or malformed file
+/// reads as no opinions: on, except [`SHIPS_DISABLED`]. Not a fail-open, since the grants
+/// file still decides what a plugin can do, and it fails closed.
 pub fn load(path: &Path) -> BTreeMap<String, bool> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return BTreeMap::new();
@@ -31,9 +28,7 @@ pub fn load(path: &Path) -> BTreeMap<String, bool> {
     match serde_json::from_str(&text) {
         Ok(map) => map,
         Err(e) => {
-            // Says what actually happens rather than what this used to do.
-            // "Every plugin as enabled" would send somebody whose fps-flex did
-            // not start looking at a file that is not the reason.
+            // Not "every plugin as enabled", which would mislead about a plugin that ships off.
             tracing::warn!(
                 target: "plugins",
                 "{} is not usable ({e}); no opinions recorded, so each plugin \
@@ -71,11 +66,9 @@ pub fn is_enabled(profile_dir: &Path, id: &str) -> bool {
     opinions.get(id).copied().unwrap_or_else(|| default_for(id))
 }
 
-/// Plugins that ship with Cordial and start switched **off**: nobody chose them, so they must not
-/// change how a machine behaves until somebody does. `fps-flex` uncaps presentation, which on a
-/// laptop is heat and battery.
-///
-/// A list of ids, not a manifest field, or a plugin could declare itself on.
+/// Shipped plugins that start **off**, so nothing nobody chose changes how a machine
+/// behaves (`fps-flex` uncaps presentation: heat and battery). A list of ids, not a
+/// manifest field, or a plugin could declare itself on.
 const SHIPS_DISABLED: &[&str] = &["fps-flex"];
 
 /// What [`is_enabled`] answers for a plugin nobody has an opinion about.
@@ -83,10 +76,8 @@ pub fn default_for(id: &str) -> bool {
     !SHIPS_DISABLED.contains(&id)
 }
 
-/// Record that `id` should or should not run in this profile.
-///
-/// Written aside and renamed: a half-written document reads as malformed, which would silently
-/// re-enable every plugin the user turned off.
+/// Record that `id` should or should not run in this profile. Written aside and renamed: a
+/// half-written document reads as malformed, silently re-enabling every plugin turned off.
 pub fn set_enabled(profile_dir: &Path, id: &str, on: bool) -> std::io::Result<()> {
     let path = path_in(profile_dir);
     let mut map = load(&path);

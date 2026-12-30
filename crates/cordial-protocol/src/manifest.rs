@@ -1,9 +1,9 @@
 //! The runtime manifest, `runtime.json` (spec section 1), and the expansion of
 //! its argument placeholders.
 //!
-//! The manifest is advertisement only. The handshake is the truth, and the
-//! launcher's keyring entries and report use the manifest's `id`, never the one
-//! the runtime claims while running ([`Manifest::check_identity`]).
+//! The manifest only advertises; the handshake is the truth. The launcher's keyring
+//! entries and report use the manifest's `id`, never the one the running runtime
+//! claims ([`Manifest::check_identity`]).
 
 use crate::error::Violation;
 use crate::msg::HelloReply;

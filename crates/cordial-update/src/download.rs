@@ -1,23 +1,20 @@
 //! Streaming a file to disk, and keeping it only if it hashes to what was expected.
 //!
-//! The launcher's own fetch of a build goes through [`crate::provider`]. This serves
-//! [`crate::deno`] and a build the user points Cordial at by URL and hash.
+//! The launcher fetches a build through [`crate::provider`]. This serves [`crate::deno`] and a
+//! build the user points Cordial at by URL and hash.
 //!
-//! Roblox hosts no Android build (Google Play and the Amazon Appstore only), so
-//! [`Source::official`] refuses; see
-//! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md) for the measurements before
-//! looking again. A hash supplied by a mirror is not a check; a mirror is acceptable only because
-//! of [`crate::apk_signature`]
+//! Roblox hosts no Android build, so [`Source::official`] refuses; see
+//! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md) before looking again. A
+//! hash supplied by a mirror is not a check; a mirror is acceptable only because of
+//! [`crate::apk_signature`]
 //! ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)).
 //!
-//! A split build is two files: `base.apk` has the assets and no engine,
-//! `split_config.x86_64.apk` has `libroblox.so`. Hence [`Parts`], and [`crate::install`] checks
-//! what arrived rather than trusting names.
+//! A split build is two files, `base.apk` (assets) and `split_config.x86_64.apk`
+//! (`libroblox.so`), hence [`Parts`]; [`crate::install`] checks contents, not names.
 //!
-//! The scheme must be `https` (defence in depth behind the hash, ADR-014), the size is capped as
-//! it streams rather than from `Content-Length`, and the hash is checked **before the file gets
-//! the name anything else looks for**. It is staged as `.partial`, which nothing reads and any
-//! refusal removes: 115 MB is too much to hash in memory first, as ADR-014 does for plugins.
+//! The scheme must be `https` (ADR-014), the size is capped as it streams rather than from
+//! `Content-Length`, and the file is staged as `.partial`, which nothing reads, until the hash
+//! passes: 115 MB is too much to hash in memory first.
 
 use crate::http as _http;
 use crate::sha256::{Hasher, Sha256Hash};
@@ -39,18 +36,14 @@ pub struct Source {
 pub const URL_ENV: &str = "CORDIAL_ROBLOX_APK_URL";
 pub const HASH_ENV: &str = "CORDIAL_ROBLOX_APK_SHA256";
 
-/// The other half of a split build, the one with the engine in it.
-///
-/// Optional, because a universal APK carries everything. [`crate::install`] asks which archive
-/// holds the engine rather than deciding from the names.
+/// The other half of a split build, with the engine. Optional, because a universal APK carries
+/// everything.
 pub const SPLIT_URL_ENV: &str = "CORDIAL_ROBLOX_SPLIT_APK_URL";
 pub const SPLIT_HASH_ENV: &str = "CORDIAL_ROBLOX_SPLIT_APK_SHA256";
 
-/// Roblox's deployment CDN, and the Android prefix it does not have.
-///
-/// Nothing here downloads from either: `update_probe` asks both, so that "Roblox publishes no
-/// Android build" is re-measured. The desktop URL is the control that tells a 403 on the Android
-/// prefix from a CDN or network fault.
+/// Roblox's deployment CDN, and the Android prefix it does not have. Only `update_probe` asks,
+/// to re-measure that; the desktop URL is the control that tells a 403 on the Android prefix
+/// from a network fault.
 pub const DEPLOY_HISTORY: &str = "https://setup.rbxcdn.com/DeployHistory.txt";
 pub const ANDROID_DEPLOY_HISTORY: &str = "https://setup.rbxcdn.com/android/DeployHistory.txt";
 
@@ -72,10 +65,8 @@ impl Source {
         Ok(Source { url, hash })
     }
 
-    /// Roblox's own distribution of the Android build. There is none.
-    ///
-    /// The message is for a player: that the file exists and how Cordial gets it, with no
-    /// engineering reasons. It must not read as Cordial being broken (ADR-015).
+    /// Roblox's own distribution of the Android build. There is none. The message is for a player
+    /// and must not read as Cordial being broken (ADR-015).
     pub fn official() -> Result<Self, Refusal> {
         Err(Refusal::NoSource(
             "Roblox publishes no download of its own, so Cordial fetches the build from \
@@ -93,10 +84,8 @@ impl Source {
         Source::from_pair(var, URL_ENV, HASH_ENV).unwrap_or_else(Source::official)
     }
 
-    /// One URL-and-hash pair out of the variables, or `None` if neither half is set.
-    ///
-    /// Unset and refused differ: an unset split pair is the ordinary case, half a pair is a
-    /// mistake to report. These messages name the variable, since the reader set one.
+    /// One URL-and-hash pair out of the variables, or `None` if neither is set, which is ordinary
+    /// for the split. Half a pair is a mistake, reported naming the variable.
     fn from_pair(var: Lookup, url_env: &str, hash_env: &str) -> Option<Result<Self, Refusal>> {
         let url = var(url_env).filter(|s| !s.trim().is_empty());
         let hash = var(hash_env).filter(|s| !s.trim().is_empty());
@@ -341,12 +330,10 @@ fn stream_to(source: &Source, partial: &Path, limits: Limits, progress: Progress
 /// As long as a Roblox download gets.
 const TRANSFER: std::time::Duration = std::time::Duration::from_secs(900);
 
-/// A download runs for minutes, so it gets its own agent rather than
-/// [`crate::http`]'s, whose global timeout is sized for a metadata request and
-/// would abandon this one part way through a perfectly healthy transfer. It still ends, or a
-/// server that stops sending would hold the caller for ever.
+/// An agent of its own: [`crate::http`]'s timeout is sized for metadata and would abandon a
+/// healthy download. It still ends, or a silent server would hold the caller for ever.
 ///
-/// Redirects are followed, because GitHub serves its releases through one, but not from HTTPS down
+/// Redirects are followed, because GitHub serves releases through one, but not from HTTPS down
 /// to HTTP. Only a test's URL is not HTTPS to begin with (see [`Source::new`]).
 fn agent(url: &str) -> ureq::Agent {
     let config = ureq::config::Config::builder()

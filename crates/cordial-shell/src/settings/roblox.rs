@@ -362,10 +362,6 @@ pub(super) fn build_roblox_page(
     let page =
         adw::PreferencesPage::builder().title("Roblox").name("roblox").icon_name("applications-games-symbolic").build();
 
-    // The build rows (download, import from a file, import from Sober) and the
-    // list of builds live on the Version page now, inside the Android
-    // row, so there is one place for everything about a build.
-
     let servers = adw::PreferencesGroup::builder().title("Servers").build();
     let chosen = config.borrow().server;
     let server = adw::ComboRow::builder()

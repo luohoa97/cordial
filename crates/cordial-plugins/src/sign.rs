@@ -2,8 +2,8 @@
 //! signature over the raw bytes, verified **before** `serde_json` sees them
 //! ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
 //!
-//! *Which key* to trust is for whoever hosts an index. Nothing in this crate ships a key or falls
-//! back to trusting an unsigned index, and [`crate::marketplace`] refuses to install without one.
+//! Nothing in this crate ships a key or trusts an unsigned index, and [`crate::marketplace`]
+//! refuses to install without a verified signature.
 
 use crate::registry::Index;
 use minisign_verify::{PublicKey, Signature};

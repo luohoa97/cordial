@@ -1,8 +1,6 @@
 use super::*;
 
-/// ADR-054: Sober's copy is not a source. It used to be tried first, so a
-/// machine with Sober never reached the mirror and a "download" copied
-/// Sober's archives; the mirror is first, and alone.
+/// ADR-054: Sober's copy is not a source, or "download" would copy Sober's archives.
 #[test]
 fn the_mirror_is_the_only_source_and_nothing_local_is_offered() {
     let providers = all();
@@ -304,11 +302,9 @@ impl Provider for Hostile {
     }
 }
 
-/// Nothing a provider does can reach past `obtain`'s signature check.
-///
-/// Controlled: with the verification taken out of `obtain_from`, this fails. Weakening
-/// `verify_signed_by` to a bare `verify` does not fail it, since an archive with no signing
-/// block is refused either way; `apk_signature::pin_tests` guards the pin.
+/// Nothing a provider does reaches past `obtain`'s signature check. It fails without the check
+/// but not with `verify` for `verify_signed_by`, since an unsigned archive is refused either
+/// way; `apk_signature::pin_tests` guards the pin.
 #[test]
 fn a_hostile_provider_cannot_get_anything_past_the_check() {
     let dir = std::env::temp_dir().join("cordial-hostile-provider");

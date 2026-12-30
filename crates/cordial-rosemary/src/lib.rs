@@ -170,10 +170,9 @@ pub fn launch_target(rosemary: &Path, exists: &dyn Fn(&Path) -> bool) -> PathBuf
     unpack_once(rosemary).unwrap_or_else(|_| rosemary.to_path_buf())
 }
 
-/// Unpack `appimage` beside itself and return the `AppRun` inside. A previous
-/// unpacking is reused only if its `AppRun` has the AppImage's own date, which is
-/// put there below: a newer date alone would also fit an older image put in place
-/// of the one that was unpacked.
+/// Unpack `appimage` beside itself and return the `AppRun` inside. A previous unpacking
+/// is reused only if its `AppRun` carries the AppImage's own date, set below: "newer"
+/// would also accept it after an older image replaced the one unpacked.
 fn unpack_once(appimage: &Path) -> std::io::Result<PathBuf> {
     let appimage = appimage.canonicalize()?;
     let parent = appimage.parent().ok_or(std::io::ErrorKind::NotFound)?;
@@ -229,10 +228,9 @@ pub fn acceptable_join_url(url: &str) -> bool {
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-/// The environment Rosemary is given: the prefix, and
-/// `ROSEMARY_PREFIX_SETUP=download`, or a prefix without a Darwin base opens a
-/// dialog on first Play. The user's own value wins (`fail` is offline). Cordial
-/// neither shows progress nor checks the hash yet.
+/// Rosemary's environment: the prefix, and `ROSEMARY_PREFIX_SETUP=download`, or a prefix
+/// without a Darwin base opens a dialog on first Play. The user's own value wins (`fail`
+/// is offline). Cordial neither shows progress nor checks the hash yet.
 pub fn run_environment(prefix: &Path) -> Vec<(&'static str, OsString)> {
     let mut env = vec![("ROSEMARY_PREFIX", OsString::from(prefix))];
     if std::env::var_os("ROSEMARY_PREFIX_SETUP").is_none() {
@@ -254,11 +252,11 @@ pub fn run_environment(prefix: &Path) -> Vec<(&'static str, OsString)> {
 /// the GL drivers among them. The directory only exists inside a sandbox.
 pub const FLATPAK_LD_CONF: &str = "/run/flatpak/ld.so.conf.d";
 
-/// `LD_LIBRARY_PATH` for Rosemary in a Flatpak: the user's, then every directory
-/// the `*.conf` files under `conf` name. Rosemary's AppImage runs on its own
-/// glibc, whose loader misses Flatpak's included `runtime-*.conf`, so the GL
-/// extension was not found and it aborted (#304). Read from the files, since the
-/// extension and directory vary by driver and architecture.
+/// `LD_LIBRARY_PATH` for Rosemary in a Flatpak: the user's, then every directory the
+/// `*.conf` files under `conf` name. Rosemary's AppImage runs on its own glibc, whose
+/// loader misses Flatpak's included `runtime-*.conf`, so without this the GL extension
+/// is not found and it aborts (#304). Read from the files, since the directory varies by
+/// driver and architecture.
 pub fn flatpak_library_path(conf: &Path, user: Option<&OsStr>) -> Option<OsString> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(conf)
         .ok()?
@@ -284,14 +282,13 @@ pub fn flatpak_library_path(conf: &Path, user: Option<&OsStr>) -> Option<OsStrin
     std::env::join_paths(dirs).ok()
 }
 
-/// Forgets an update Roblox's own updater downloaded into `prefix`. The client
-/// would hand over to it and exit, and [`sweep`] then ends it half way, so every
-/// later start did the same. Letting it finish is no better: it puts a client
-/// nobody verified beside the kept build. Cordial downloads the new one itself.
-/// Run with no client on `prefix`.
+/// Forgets an update Roblox's own updater downloaded into `prefix`. Run with no client
+/// on `prefix`. Otherwise each start hands over to the updater and exits, and [`sweep`]
+/// ends it half way; letting it finish would put an unverified client beside the kept
+/// build. Cordial downloads updates itself.
 ///
-/// The status file goes first, being what the client acts on; the rest is about
-/// 600 MB nothing reads again.
+/// The status file goes first, being what the client acts on; the rest is about 600 MB
+/// nothing reads again.
 pub fn forget_staged_update(prefix: &Path) {
     let Ok(users) = std::fs::read_dir(prefix.join("root/Users")) else { return };
     for dir in users.flatten().map(|user| user.path().join("Library/Roblox")) {
@@ -311,9 +308,8 @@ pub fn forget_staged_update(prefix: &Path) {
     }
 }
 
-/// End everything left on `prefix`: ask, wait a moment, then insist. Run when
-/// the client has exited, because closing its window used to leave the server
-/// running and holding the profile lock.
+/// End everything left on `prefix`: ask, wait a moment, then insist. Run when the client
+/// has exited, or a server it left running holds the profile lock.
 pub fn sweep(prefix: &Path) {
     let signal = |sig: &str, pids: &[u32]| {
         for pid in pids {

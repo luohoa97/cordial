@@ -1,9 +1,8 @@
 //! What can be said about a macOS executable's code signature without running it.
 //!
-//! **Page hashes alone prove nothing about who made the file**, since whoever alters the bytes
-//! can alter the directory beside them, so [`check_slice`] reports [`Chain::NotChecked`] and is
-//! never trusted. [`verify_slice`] also checks the CMS signature over the directory against a
-//! pinned root and team ([`super::chain`]) and is the only way to a trusted report.
+//! **Page hashes alone prove nothing about who made the file**, so [`check_slice`] reports
+//! [`Chain::NotChecked`] and is never trusted. Only [`verify_slice`], which also checks the CMS
+//! signature against a pinned root and team ([`super::chain`]), gives a trusted report.
 //!
 //! The formats are Apple's (`mach-o/loader.h`, `cs_blobs.h`). Signature blob integers are
 //! big-endian; Mach-O header integers are in the file's order, little-endian for the x86-64 and

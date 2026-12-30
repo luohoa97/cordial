@@ -378,9 +378,6 @@ pub(super) enum Outcome {
     Failed(String),
 }
 
-/// No `ToastOverlay` any more: the "Starting Roblox" toast this used to raise
-/// is now the loading dialog, which says the same thing and stays up for as
-/// long as it is true.
 fn try_launch_tracked(
     window: &gtk::Window,
     config: &Rc<RefCell<ShellConfig>>,
@@ -635,9 +632,8 @@ pub(super) fn start_attempt(
             after_freeze(&window, &join, &lifecycle, &profile_again, build_again.clone(), vr, next);
             return;
         }
-        // GLib hands back the raw `waitpid` status, which is exactly what
-        // `ExitStatusExt::from_raw` takes, so signal deaths keep their signal
-        // and `crash::is_crash` sees the same value `try_wait` used to give it.
+        // GLib hands back the raw `waitpid` status, which is what `ExitStatusExt::from_raw`
+        // takes, so signal deaths keep their signal for `crash::is_crash`.
         let status = std::process::ExitStatus::from_raw(wait_status);
         let exit = Exit { client: "client", clean_note: "; no crash page", pinned, started_at };
         report_exit(&window, &lifecycle, remaining_clients, status, &instance, exit);

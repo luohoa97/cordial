@@ -85,24 +85,17 @@ pub(crate) fn claim_webkit_application_id() {
 }
 
 /// What the header bar says: the brand name and `version::full()`. Nothing
-/// about graphics, which can change at run time (`CORDIAL_COUNT_GL=1` answers
-/// that).
+/// about graphics, which can change at run time.
 pub fn title() -> String {
-    // The name rather than a literal, so the twice-a-year joke reaches the one
-    // place a user actually reads it. See `branding`: decided once, never
-    // polled, and never applied to anything in the repository.
+    // Not a literal: `branding` changes the name on a few days of the year.
     format!("{} {}", crate::branding::current().name(), crate::version::full())
 }
 
 /// Clamp a requested window size to something that fits on one monitor.
-///
-/// The arithmetic is `cordial_window_policy::fit_within`, shared with
-/// Rosemary's host; the bug it exists for and its floors are documented there.
 fn fit_within(requested: (i32, i32), monitor: (i32, i32)) -> (i32, i32) {
     cordial_window_policy::fit_within(requested, monitor)
 }
 
-/// The geometry of every monitor GDK currently lists.
 fn monitor_geometries() -> Vec<(i32, i32)> {
     let Some(display) = gtk::gdk::Display::default() else {
         return Vec::new();
@@ -142,9 +135,9 @@ pub fn init_wayland() -> Result<(), String> {
     // decimal separator back, with the engine already running.
     gtk::disable_setlocale();
     if std::env::var("GDK_BACKEND").is_ok_and(|v| v != "wayland") {
-        // SAFETY: `g_setenv` is not thread-safe against a concurrent `getenv`.
-        // This runs before any GTK or GDK call, and nothing in `libroblox.so`
-        // reads the variable.
+        // SAFETY: not guaranteed. This runs before any GTK or GDK call, but the
+        // engine's threads are running, and a `getenv` of any variable on one of
+        // them can race it.
         unsafe { glib::setenv("GDK_BACKEND", "wayland", true) }
             .map_err(|e| format!("could not force GDK_BACKEND=wayland: {e}"))?;
     }
@@ -159,7 +152,7 @@ pub fn init_wayland() -> Result<(), String> {
 /// Take the user's locale for text and translations, and nothing else.
 ///
 /// `libroblox.so` expects bionic's C locale and formats numbers through glibc, so
-/// a decimal comma overlapped the Home page's tiles (#122,
+/// a decimal comma makes the Home page's tiles overlap (#122,
 /// `docs/analysis/log-startup.md`).
 ///
 /// Call once from `cordial-run`'s `main`, **before the engine has a thread**,
@@ -191,10 +184,10 @@ fn unmute_waylands_own_errors() {
 /// A rectangle as `(x, y, width, height)`.
 type Rect = (i32, i32, i32, i32);
 
-/// Where the editors report the text and the caret, once the runtime has installed a callback.
+/// See [`HostWindow::connect_editor_changed`].
 type ChangedSink = std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, i32)>>>>;
 
-/// The same for Enter in the single-line editor.
+/// See [`HostWindow::connect_editor_activate`].
 type ActivatedSink = std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn()>>>>;
 
 /// `content` inside what an `adw::Window` floats its dialogs in, so that a web page
@@ -223,7 +216,7 @@ pub fn with_room_for_dialogs(content: &gtk::Widget) -> gtk::Widget {
 /// Nothing here is `Send`/`Sync` and it must not be made so.
 pub struct HostWindow {
     /// An `adw::Window` when Cordial draws the bar, a plain `gtk::Window` when
-    /// the compositor does -- see [`compositor_draws_the_bar`].
+    /// the compositor does ([`compositor_draws_the_bar`]).
     window: gtk::Window,
     /// Whether the compositor draws this window's title bar (ADR-074).
     server_side: bool,
@@ -232,43 +225,34 @@ pub struct HostWindow {
     /// Whether the strip lies under the engine's surface, which is shortened to
     /// uncover it ([`row_on_demand`]), and not beside it.
     row_on_demand: bool,
-    /// See [`watch_painting`].
+    /// Kept by [`watch_painting`].
     painting: std::rc::Rc<std::cell::Cell<Painting>>,
     header: adw::HeaderBar,
     toolbar: adw::ToolbarView,
-    /// The widget the content occupies. Its allocation — not the window's — is
-    /// what the engine's subsurface is sized and positioned from, so that the
-    /// header bar's height never has to be assumed anywhere.
+    /// The engine's subsurface is sized and placed from this widget's allocation,
+    /// not the window's, so nothing has to assume the header bar's height.
     content: gtk::Widget,
     text_layer: gtk::Fixed,
-    /// A real editable GTK widget, so selection, click-to-position and a blinking
-    /// caret come free. `gtk::Text` is the bare widget inside `GtkEntry`, without
-    /// frame or background, which suits sitting invisibly on a box Roblox drew.
+    /// The single-line editor. `gtk::Text` is `GtkEntry` without its frame or
+    /// background, so it can lie unseen on a box Roblox drew.
     editor: gtk::Text,
-    /// Font size and colours for the current box. Reloaded when a box takes
-    /// focus rather than styled per keystroke -- see [`HostWindow::set_text_overlay`].
+    /// Font size and colours for the focused box, loaded by
+    /// [`HostWindow::set_text_overlay`].
     editor_css: gtk::CssProvider,
     /// The title-bar preference in force. Shared and mutable because it changes while
     /// the window is up (ADR-044) and the fullscreen handler must see the current one.
     title_bar: std::rc::Rc<std::cell::Cell<crate::title_bar::TitleBar>>,
     /// Holds [`COMPACT_SHEET`] when the bar is compact and nothing otherwise.
     compact_css: gtk::CssProvider,
-    /// Where the editor is in surface coordinates, so the input-region punch
-    /// can hand that one rectangle back to GTK. `None` when nothing is focused.
+    /// Where the editor is in surface coordinates, for the input region to give
+    /// back to GTK. `None` when nothing is focused.
     editor_rect: std::cell::Cell<Option<Rect>>,
-    /// Set while Cordial is seeding the widget from the engine's text, so the
-    /// change signal does not echo Cordial's own write straight back at it.
+    /// Set while Cordial fills the widget from the engine's text, so that write
+    /// is not reported back to the engine as an edit.
     editor_seeding: std::rc::Rc<std::cell::Cell<bool>>,
-    /// What to tell when the user edits. Installed by the runtime, which owns
-    /// the push to `syncTextboxTextAndCursorPosition2`.
     editor_changed: ChangedSink,
-    /// Called when Enter is pressed in the single-line editor, GTK's
-    /// `activate`. Absent on the multi-line one on purpose: Enter there is a
-    /// newline in the text, not an action. See [`Self::connect_editor_activate`].
     editor_activated: ActivatedSink,
-    /// The font family the engine draws with, once the runtime has found it in
-    /// the APK. `None` until then, and `None` for ever if it is not there --
-    /// see [`HostWindow::set_editor_font_family`].
+    /// The family the engine draws with, if the runtime found it in the APK.
     editor_font_family: std::cell::RefCell<Option<String>>,
     /// The editor for a `TextBox` with `MultiLine` true, which `gtk::Text` cannot
     /// hold. [`Self::editor_multiline_scroll`] is what sits in [`Self::text_layer`],
@@ -276,9 +260,6 @@ pub struct HostWindow {
     /// ([`Self::set_text_overlay`]), and [`Self::editor_active_multiline`] records
     /// which, for devctl to route to.
     editor_multiline: gtk::TextView,
-    /// The scrollable container [`Self::editor_multiline`] sits in, and the
-    /// widget [`Self::text_layer`] actually places and sizes. See
-    /// [`Self::editor_multiline`].
     editor_multiline_scroll: gtk::ScrolledWindow,
     /// Separate from [`Self::editor_seeding`]: a stray signal from the hidden widget
     /// would race a shared flag.
@@ -287,36 +268,30 @@ pub struct HostWindow {
     /// buffer on every change (the `connect_changed` handler in [`Self::new`]):
     /// `gtk::TextView` has no counterpart to `gtk::Text::set_attributes`.
     editor_multiline_tag: gtk::TextTag,
-    /// Which of `editor`/`editor_multiline` [`Self::set_text_overlay`] last
-    /// showed. `false` (and no editor visible) once a box has blurred.
+    /// Which editor [`Self::set_text_overlay`] last showed. `false` also when
+    /// neither is up.
     editor_active_multiline: std::cell::Cell<bool>,
-    /// Whether the canvas is currently lowered. Remembered for the CSS class;
-    /// the input region no longer depends on it, see [`HostWindow::set_canvas_cutout`].
+    /// Whether the canvas is lowered.
     canvas_see_through: std::cell::Cell<bool>,
-    /// So the "no window size" line is printed once per episode rather than
-    /// every pump. See [`HostWindow::refresh_opaque_region`].
+    /// Whether [`HostWindow::opaque_region`] has already logged that the window has
+    /// no size.
     opaque_unsized: std::rc::Rc<std::cell::Cell<bool>>,
     /// Window and surface sizes the regions were last written for, so a resize
-    /// that leaves the canvas alone still rewrites them. See
-    /// [`cordial_window_policy::region_sizes_changed`].
+    /// that leaves the canvas alone still rewrites them.
     region_sizes: std::cell::Cell<Option<cordial_window_policy::RegionSizes>>,
-    /// When the sizes above last changed, until the regions are rewritten once
-    /// more after it has gone quiet.
+    /// When those sizes last changed. The regions are written once more after the
+    /// resize has settled.
     resized_at: std::cell::Cell<Option<Instant>>,
     /// The canvas rectangle last given to [`HostWindow::set_canvas_cutout`], so the
     /// input region can be rebuilt when only the editor moves.
     canvas_rect: std::rc::Rc<std::cell::Cell<Option<Rect>>>,
     last_cutout: std::cell::Cell<Option<CutoutKey>>,
-    /// Whether a web-view dialog is up, so `input_region` stops punching the
-    /// canvas out of what GTK will accept clicks for.
-    ///
-    /// Separate from `canvas_see_through`, which both the editor and a dialog
-    /// set: those two want opposite answers here. See `input_region`.
+    /// Whether a web-view dialog is up, when GTK must take clicks over the canvas
+    /// too. Not `canvas_see_through`: a text editor sets that as well, and needs the
+    /// canvas cut out (`cordial_window_policy::claims_whole_window`).
     dialog_up: std::cell::Cell<bool>,
     canvas_in_input_region: std::cell::Cell<bool>,
-    /// The frame clock's counter when a lowering was last prepared, and whether
-    /// `after-paint` has fired since. `None` when no lowering is being
-    /// prepared. See [`HostWindow::arm_present_probe`].
+    /// Set while a lowering is being prepared ([`HostWindow::arm_present_probe`]).
     present_probe: std::cell::RefCell<Option<PresentProbe>>,
     /// The bar under the game that [`HostWindow::set_notice`] last put up.
     notice: std::cell::RefCell<Option<adw::Banner>>,
@@ -341,10 +316,8 @@ impl HostWindow {
     /// are the *content* size: the header bar is added on top.
     pub fn with_canvas(title: &str, width: i32, height: i32) -> Self {
         let title_bar = crate::title_bar::TitleBar::from_env();
-        // With no header bar the window carries the visibility anchor instead,
-        // so the content still comes out the size the caller asked for.
-        // Not when it starts Hidden: with no bar to draw, all a plain window
-        // would do is lose the resize edges an `adw::Window` brings along.
+        // Not when it starts Hidden: there is no bar to draw, and a plain window
+        // lacks the resize edges an `adw::Window` has.
         let server_side = title_bar != crate::title_bar::TitleBar::Hidden && compositor_draws_the_bar();
         let chrome_height = if reveals_own_bar(server_side, title_bar, false) {
             header_height_hint()
@@ -358,11 +331,9 @@ impl HostWindow {
         let canvas = gtk::DrawingArea::new();
         canvas.set_hexpand(true);
         canvas.set_vexpand(true);
-        // **This does nothing over the engine.** The canvas is punched out of
-        // the input region, so GDK never sees the pointer there: what hides it is
-        // `hide_pointer` in `wayland::pointer::pointer_enter`, which must stay.
-        // This covers only the moments GDK does own the pointer here, such as
-        // before the engine's subsurface exists.
+        // Only for the moments GDK owns the pointer here, such as before the
+        // engine's subsurface exists. Over the engine the canvas is cut out of the
+        // input region, and `hide_pointer` in `wayland::pointer` hides it instead.
         canvas.set_cursor_from_name(cursor());
         let host = Self::build(title, width, height + chrome_height, &canvas, server_side);
         host.toolbar.set_reveal_top_bars(reveals_own_bar(server_side, title_bar, false));
@@ -377,8 +348,8 @@ impl HostWindow {
             host.window.connect_decorated_notify(place.clone());
             host.window.connect_fullscreened_notify(place);
         }
-        // A bar the compositor draws has an icon in it. `APP_ID` is not the
-        // desktop file's name, so KWin found none and drew the Wayland logo.
+        // For a bar the compositor draws. `APP_ID` is not the desktop file's name,
+        // so without this KWin finds no icon and draws the Wayland logo.
         host.window.set_icon_name(Some(crate::branding::current().icon()));
 
         // Hide the header bar while fullscreen, and restore it only if the saved
@@ -459,8 +430,7 @@ impl HostWindow {
             &css,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
-        // After the main sheet at the same priority, so where both name the same
-        // property this one wins, as it did when it was appended to it.
+        // Added after the main sheet at the same priority, so this one wins.
         host.compact_css.load_from_string(if title_bar == crate::title_bar::TitleBar::Compact {
             COMPACT_SHEET
         } else {
@@ -534,8 +504,7 @@ impl HostWindow {
             adw::Window::builder().title(title).default_width(w).default_height(h).content(&toolbar).build().upcast()
         };
         disable_gtk_inspector(&window);
-        // Tells the launcher's startup watchdog that there is nothing to
-        // report. Harmless in `cordial-run`, which never arms it.
+        // For the launcher's startup watchdog; `cordial-run` never arms it.
         window.connect_map(|_| crate::startup_watch::mapped());
 
         let canvas_rect = std::rc::Rc::new(std::cell::Cell::new(None));
@@ -674,10 +643,8 @@ impl HostWindow {
         pointer.wl_pointer_raw().map(std::ptr::NonNull::as_ptr)
     }
 
-    /// The toplevel's own `wl_surface` — the parent the engine's surface is
-    /// made a subsurface of. `None` until the window has been presented and
-    /// GTK has realised it, which is what [`Self::wait_until_mapped`] waits
-    /// for.
+    /// The toplevel's own `wl_surface`, the parent of the engine's. `None` until
+    /// GTK has realised the window ([`Self::wait_until_mapped`]).
     pub fn wl_surface(&self) -> Option<*mut c_void> {
         let surface = self.window.surface()?;
         let surface = surface.downcast::<gdk4_wayland::WaylandSurface>().ok()?;
@@ -693,11 +660,8 @@ impl HostWindow {
         self.refresh_input_region();
     }
 
-    /// Whether the compositor currently considers this window focused.
-    ///
-    /// `xdg_toplevel`'s `activated` state, which GDK reports as
-    /// `GdkToplevelState::FOCUSED`. `None` means there is no toplevel yet, on
-    /// the same footing as [`Self::visible`].
+    /// Whether the compositor considers this window focused (`xdg_toplevel`'s
+    /// `activated`). `None` means there is no toplevel yet.
     pub fn focused(&self) -> Option<bool> {
         let surface = self.window.surface()?;
         let toplevel = surface.downcast::<gtk::gdk::Toplevel>().ok()?;
@@ -716,9 +680,7 @@ impl HostWindow {
         Some(!toplevel.state().intersects(hidden))
     }
 
-    /// The toplevel's whole state, for the instrumented run that established
-    /// what [`Self::visible`] can actually see, and for the line
-    /// [`Self::present_probe_report`] prints when a frame does not arrive.
+    /// The toplevel's whole state, for logs and test instruments.
     pub fn toplevel_state(&self) -> Option<gtk::gdk::ToplevelState> {
         let surface = self.window.surface()?;
         Some(surface.downcast::<gtk::gdk::Toplevel>().ok()?.state())
@@ -826,8 +788,7 @@ impl HostWindow {
             let painted = painted.clone();
             clock.connect_after_paint(move |_| painted.set(true))
         };
-        // Without this the clock does not tick at all when nothing else is
-        // animating, and the wait below would spend its whole budget.
+        // Without this the clock does not tick when nothing else is animating.
         clock.begin_updating();
 
         let ctx = glib::MainContext::default();
@@ -835,8 +796,6 @@ impl HostWindow {
         let deadline = started + Duration::from_millis(40);
         while !painted.get() && Instant::now() < deadline {
             if !ctx.iteration(false) {
-                // Nothing pending this instant; yield rather than spin a core
-                // waiting for a clock tick that is milliseconds away.
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
@@ -844,9 +803,8 @@ impl HostWindow {
         clock.end_updating();
         clock.disconnect(handler);
 
-        // Logged on the timeout path only, since every textbox focus and blur comes
-        // through here; without it a slow frame clock and a broken one look the same.
-        // The successful path's timing goes out under `input::text`.
+        // The success path logs at trace only: every textbox focus and blur comes
+        // through here.
         if !painted.get() {
             tracing::debug!(
                 target: "window",
@@ -927,10 +885,10 @@ impl HostWindow {
 }
 
 /// Height of the strip that keeps the host surface visible: one pixel when there
-/// is no header bar, else zero. Whether the engine leaves it uncovered all the time
-/// or only on demand is [`row_on_demand`]. With the engine covering the whole GTK surface the
+/// is no header bar, else zero. With the engine covering the whole GTK surface the
 /// compositor sends it no frame callbacks or presentation feedback, and
-/// [`cordial_host_core::stacking_gate`] waits for ever (ADR-056).
+/// [`cordial_host_core::stacking_gate`] waits for ever (ADR-056). Whether the strip
+/// is uncovered all the time or only on demand is [`row_on_demand`].
 pub const fn visibility_anchor_height(top_bars_revealed: bool) -> i32 {
     if top_bars_revealed {
         0
@@ -962,21 +920,18 @@ impl Painting {
     }
 }
 
-/// Follow whether `window` has a frame in hand.
-///
-/// **This is what covers everything that is not a text box**: leaving fullscreen, a
-/// notice, a new scale. A quiet GTK can paint one frame, covered or not, and has to
-/// be answered before the next. So any change paints once, that uncovers the row,
-/// and it stays uncovered until GTK is done; no list of what may paint is kept.
+/// Follow whether `window` has a frame in hand, so the row is uncovered for anything
+/// GTK paints: leaving fullscreen, a notice, a new scale. A quiet GTK can paint one
+/// frame even when covered, which uncovers the row until GTK is done.
 ///
 /// A frozen frame clock delivers no phase at all, so one asked for after each paint
 /// comes when the compositor has answered. `GdkFrameTimings` cannot say it: a tick
-/// that paints nothing also counts as a frame, and need not ever be complete.
+/// that paints nothing also counts as a frame, and may never be complete.
 ///
-/// **Never asked for from inside the paint.** GTK 4.14, which the AppImage carries,
-/// then starts the next cycle at once, and a clock something keeps ticking runs
-/// thousands of empty frames a second: [`HostWindow::pump`] spent its whole budget on
-/// them and web pages stood still.
+/// **Never ask for the phase from inside the paint.** GTK 4.14, which the AppImage
+/// carries, then starts the next cycle at once. If anything keeps the clock ticking,
+/// thousands of empty frames a second use up [`HostWindow::pump`]'s budget and web
+/// pages stand still.
 fn watch_painting(window: &gtk::Window) -> std::rc::Rc<std::cell::Cell<Painting>> {
     let painting = std::rc::Rc::new(std::cell::Cell::new(Painting { waiting: true, since: Instant::now() }));
     let state = painting.clone();
@@ -1056,9 +1011,8 @@ fn install_visibility_anchor(toolbar: &adw::ToolbarView, under: Option<&gtk::Ove
         }
         None => toolbar.add_bottom_bar(&anchor),
     }
-    // Every writer of the reveal -- the fullscreen handler, the live
-    // title-bar setting, `with_canvas` -- goes through the property, so one
-    // notify keeps the strip right for all of them.
+    // Every writer of the reveal goes through the property, so this one handler
+    // keeps the strip right for all of them.
     let strip = anchor.clone();
     toolbar.connect_reveal_top_bars_notify(move |t| {
         strip.set_visible(anchor_height(t.reveals_top_bars()) > 0);

@@ -1,7 +1,6 @@
-//! A real `cordial-protocol-runtime` server standing in for the runtime, with a
-//! `sleep` as its process: what is under test is the session's link, mapping,
-//! shutdown and exit record, not any engine. Every `plugin_root` is a directory
-//! that does not exist: a plugin would need a runtime of its own to start.
+//! A real `cordial-protocol-runtime` server stands in for the runtime, with a `sleep` as
+//! its process, to test the session's link, mapping, shutdown and exit record. Every
+//! `plugin_root` is a directory that does not exist, so no plugin starts.
 
 use cordial_protocol::msg::{GameJoined, GamePresence};
 use cordial_session::{run, Config};

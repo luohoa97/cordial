@@ -2,10 +2,9 @@
 //! ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)).
 //!
 //! It is acceptable only because [`crate::apk_signature`] verifies that Roblox's certificate
-//! signed these exact bytes: a caller that fetches here and skips the check has removed that. The
-//! check covers archives, **not the version list**, so a mirror can still be down, serve an old
-//! version as current, or see who asked and when, which is why it is not used unasked on a metered
-//! connection and why importing Sober's copy ([`super::import`]) is offered too.
+//! signed these exact bytes: a caller that skips the check has removed that. The check covers
+//! archives, **not the version list**, so a mirror can still be down, serve an old version as
+//! current, or see who asked and when.
 //!
 //! The response is a protobuf-shaped encoding with no published schema, read by byte patterns that
 //! held on measured responses, so treat the reader as a maintenance surface.
@@ -32,16 +31,13 @@ use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Where the version list is asked for, and which hosts may serve the bytes.
+/// Where the version list is asked for, and which hosts may serve the bytes. Another URL must
+/// answer in APKPure's exact shape.
 ///
-/// The URL is configurable and the protocol is not: a caching proxy or another copy has to answer
-/// in APKPure's exact shape, and the refusal names that shape so a wrong address does not read as
-/// Cordial being broken.
-///
-/// Letting the user widen [`crate::url_policy`]'s allow-list is deliberate. The list stops the
-/// *mirror* sending Cordial somewhere of its own choosing, redirects are still re-checked, and
-/// **whatever host serves the archive, it installs only if Roblox's certificate signed it**, so a
-/// hostile base URL can waste bandwidth and see who asked but cannot serve a modified Roblox.
+/// Letting the user widen [`crate::url_policy`]'s allow-list is deliberate: it stops the
+/// *mirror* sending Cordial somewhere of its choosing, and **whatever host serves the archive,
+/// it installs only if Roblox's certificate signed it**, so a hostile base URL can waste
+/// bandwidth and see who asked but cannot serve a modified Roblox.
 #[derive(Debug, Clone)]
 pub struct Mirror {
     pub metadata_url: String,
@@ -83,10 +79,8 @@ impl Default for Mirror {
 }
 
 impl Mirror {
-    /// The configured mirror, or the default one.
-    ///
-    /// A custom URL with no host list may download from its own host and subdomains only, not
-    /// also from APKPure's CDN names, which nobody asked to trust for it.
+    /// The configured mirror, or the default one. A custom URL with no host list may download from
+    /// its own host and subdomains only, not APKPure's CDN names.
     pub fn configured() -> Result<Self, Unreachable> {
         let Some(url) = std::env::var(MIRROR_URL_ENV).ok().filter(|s| !s.trim().is_empty()) else {
             return Ok(Mirror::default());
@@ -125,13 +119,12 @@ impl Mirror {
     }
 }
 
-/// The `x-abis` value that gets APKPure's monolithic APK, which carries every ABI. It is not
-/// "what Cordial can run" and must not become [`crate::apk::HOST_ABI`]: asked for `arm64-v8a`,
-/// APKPure serves XAPK bundles that `held()`/`classify()` cannot open. So it is `"x86_64"` on
-/// every host, and [`crate::apk::LIBRARY_IN_APK`] picks the library out of the result.
+/// The `x-abis` value that gets APKPure's monolithic APK, with every ABI. It must not become
+/// [`crate::apk::HOST_ABI`]: asked for `arm64-v8a`, APKPure serves XAPK bundles that
+/// `held()`/`classify()` cannot open.
 ///
-/// Known gap: on aarch64 an ARM-only release is invisible until an x86_64 build ships. Fixing that
-/// needs XAPK support
+/// Known gap: on aarch64 an ARM-only release is invisible until an x86_64 build ships; fixing
+/// that needs XAPK support
 /// ([ADR-043](../../../../docs/adr/ADR-043-the-roblox-build-is-the-binarys-architecture.md)).
 const ABI_EXACT: &str = "x86_64";
 /// Every ABI, for the retry: APKPure's filtered index sometimes omits a bundle that has the
@@ -176,10 +169,8 @@ struct Marker {
     name: String,
 }
 
-/// Every version name in the response, in file order.
-///
-/// A marker starts with a digit, is not preceded by another name byte, contains a dot and is
-/// followed by `0x3a`. Together these separate a version from every other digit run in the blob.
+/// Every version name in the response, in file order: starts with a digit, not preceded by a
+/// name byte, contains a dot and is followed by `0x3a`, which excludes every other digit run.
 fn markers(d: &[u8]) -> Vec<Marker> {
     let mut out = Vec::new();
     let mut i = 0usize;
@@ -203,11 +194,8 @@ fn markers(d: &[u8]) -> Vec<Marker> {
     out
 }
 
-/// The version code belonging to `marker`, recovered by scanning backwards.
-///
-/// The code is the field immediately before the name, and the last condition below requires the
-/// name to begin exactly at the marker. Without that the code of one record could be attached to
-/// the name of another.
+/// The version code before `marker`'s name. The last condition requires the name to begin
+/// exactly at the marker, or one record's code could be attached to another's name.
 fn code_before(d: &[u8], marker: &Marker) -> Option<u64> {
     let name_len = marker.colon - marker.start;
     if name_len > u8::MAX as usize {
@@ -313,11 +301,9 @@ pub fn offered() -> Result<Vec<Available>, Unreachable> {
     Ok(found)
 }
 
-/// The versions in a response, once each, ordered by version code.
-///
-/// A name with no code beside it is left out, since `code_before`'s adjacency check is what tells a
-/// record's version from another dotted number. So is one that is not digits and dots, because
-/// downloading it makes it a directory name.
+/// The versions in a response, once each, ordered by version code. Left out: a name with no
+/// adjacent code (not a record's version), and one not digits and dots, because downloading it
+/// makes it a directory name.
 fn versions_in(d: &[u8]) -> Vec<Available> {
     let mut out: Vec<Available> = Vec::new();
     for m in markers(d) {
@@ -374,12 +360,11 @@ fn download(
     receive(&mut |headers| url_policy::walk(&agent, url, &allowed, headers), cancel, dest, progress)
 }
 
-/// Write what `get` answers with to `dest`, with the size ceiling applied to the bytes that arrive:
-/// `Content-Length` is a claim by the party supplying them and only an early refusal.
+/// Write what `get` answers with to `dest`, capping the bytes that arrive, since
+/// `Content-Length` is only the sender's claim.
 ///
-/// The agent's time limit covers a whole response, body included, so a slow link runs into it. A
-/// response cut short after bringing bytes is continued with a `Range` request; one that brings
-/// nothing ends the download, which is what stops a stalled connection. `get` is a parameter
+/// The agent's time limit covers the whole body, so a response cut short after bringing bytes is
+/// continued with `Range`; one that brings nothing ends the download. `get` is a parameter
 /// because the tests' server is plain http, which [`url_policy`] refuses.
 fn receive(
     get: &mut Get,

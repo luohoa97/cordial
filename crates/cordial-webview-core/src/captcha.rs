@@ -1,9 +1,8 @@
-//! The two hybrid-bridge commands a Roblox security-check page sends
-//! (`CaptchaShown`, `CaptchaSuccess`, as `Navigation.navigateToFeature`) and the
-//! reply it waits for. The page does not carry on until the host calls
-//! `Roblox.Hybrid.Bridge.nativeCallback(id, true, {})` with the command's
-//! `callbackID`, or it sits at "Verification complete" (#83). Free of WebKit so
-//! it is testable.
+//! The two hybrid-bridge commands a Roblox security-check page sends (`CaptchaShown`,
+//! `CaptchaSuccess`, as `Navigation.navigateToFeature`) and the reply. The page sits at
+//! "Verification complete" until the host calls
+//! `Roblox.Hybrid.Bridge.nativeCallback(id, true, {})` with the command's `callbackID`
+//! (#83). Free of WebKit so it is testable.
 //!
 //! The command shape, the reply and the rule that a success closes the window
 //! are taken from mocktail's `webview_helper_policy.cc` (Copyright 2026

@@ -1,9 +1,8 @@
 use super::*;
 
-/// Start the hot-swap reconciler (ADR-038): a thread that starts, stops or
-/// restarts exactly the plugins that changed in this profile, so a running
-/// client matches what a fresh launch would. Started even with no plugins, to
-/// notice the first install. `CORDIAL_PLUGIN_RECONCILE=0` turns it off.
+/// Start the hot-swap reconciler (ADR-038), a thread that keeps the running plugins
+/// matching what a fresh launch would start. Started even with no plugins, to notice
+/// the first install. `CORDIAL_PLUGIN_RECONCILE=0` turns it off.
 pub fn start_reconciler() {
     if std::env::var("CORDIAL_PLUGIN_RECONCILE").as_deref() == Ok("0") {
         tracing::info!(target: "plugins", "hot-swap reconciler disabled (CORDIAL_PLUGIN_RECONCILE=0)");
@@ -81,11 +80,10 @@ pub(super) struct Hooks<'a> {
     pub(super) health: &'a dyn Fn(&str, Option<&str>),
 }
 
-/// Leave `want` stopped because its update asks for nothing this profile has
-/// granted, and say so in Settings. Recorded, not just skipped: otherwise the
-/// next tick's `diff` says `Start`. The record
-/// ([`BlockKind::NeedsApproval`](cordial_plugins::reconcile::BlockKind)) lifts
-/// when the grant or files change.
+/// Leave `want` stopped because its update asks for nothing this profile has granted,
+/// and say so in Settings. Recorded, or the next tick's `diff` says `Start`;
+/// [`BlockKind::NeedsApproval`](cordial_plugins::reconcile::BlockKind) lifts when the
+/// grant or files change.
 fn wait_for_approval(want: &cordial_plugins::reconcile::Desired, shared: &Shared, hooks: &Hooks) {
     let detail = cordial_plugins::reconcile::approval_message(&want.plugin.requested, &want.granted);
     (hooks.health)(&want.plugin.manifest.id, Some(&detail));
@@ -220,9 +218,8 @@ pub(super) fn reconcile_tick_with(
                     // of the shared maps. The next tick sees the same `Restart`.
                     continue;
                 }
-                // ADR-038's safety rule: a plugin whose files changed gets only
-                // what its new manifest requests, never the raw grant.
-                // `want.granted` stays raw on purpose, see
+                // ADR-038: a plugin whose files changed gets only what its new manifest requests,
+                // never the raw grant. `want.granted` stays raw on purpose, see
                 // `intersect_for_restart`.
                 let effective =
                     cordial_plugins::reconcile::intersect_for_restart(&want.granted, &want.plugin.requested);

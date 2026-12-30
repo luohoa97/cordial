@@ -52,9 +52,8 @@ fn main() {
     // control: if only the Android one fails, the absence is real.
     for (what, url) in [("desktop", download::DEPLOY_HISTORY), ("android", download::ANDROID_DEPLOY_HISTORY)] {
         match http::get_text(url) {
-            // The body is hundreds of kilobytes of deployment lines, so this
-            // prints what it looked for rather than what it got. `android` and
-            // `apk` occurring nowhere in the desktop history is the finding.
+            // The body is hundreds of kilobytes, so print what was looked for: `android`
+            // and `apk` occur nowhere in the desktop history.
             Ok(body) => {
                 let lower = body.to_lowercase();
                 println!(
@@ -67,9 +66,7 @@ fn main() {
         }
     }
 
-    // The half of "is there an update" that has no network in it, and the one
-    // that was missing until `engine` existed: the updater used to compare a
-    // published major against `None` and report that it could not tell.
+    // The half of "is there an update" that needs no network.
     println!("== the build on this machine");
     let build = install::build_dir();
     let lib = install::engine_dir();

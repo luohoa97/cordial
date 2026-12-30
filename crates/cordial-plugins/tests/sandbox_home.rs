@@ -1,8 +1,7 @@
 //! A Deno installed inside the home directory must not bring the home directory into the plugin
 //! sandbox: binding `~/.local` for `~/.local/bin/deno` would expose Cordial's profiles and login.
 //!
-//! **One test in its own file, because it sets `HOME` and `PATH`** process-wide. Everything
-//! happens in a scratch home.
+//! **One test in its own file, because it sets `HOME` and `PATH`** process-wide.
 
 #![allow(unsafe_code)] // Tests set the environment, see ADR-036.
 

@@ -1,17 +1,15 @@
 //! Filing a Roblox build into the store, and where the old layout's pieces are.
 //!
-//! The store is the only place a launch gets a build from, and every route in (mirror download,
-//! import, first-launch migration) files with [`file_into_store`]
+//! A launch gets its build only from the store, and every route in files with
+//! [`file_into_store`]
 //! ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)). The old layout's
 //! paths remain because the migration reads them.
 //!
-//! On a split build `base.apk` has the assets and **no engine**, which is in
-//! `split_config.x86_64.apk`, so both are kept, and filing refuses, naming the split, if no
-//! archive holds [`apk::LIBRARY_IN_APK`].
+//! A split build's engine is in `split_config.x86_64.apk`, so both archives are kept, and
+//! filing refuses if neither holds [`apk::LIBRARY_IN_APK`].
 //!
-//! Nothing enters the store until it is whole, so an interrupted download cannot cost the client
-//! somebody had: everything is gathered in a hidden directory, checked against ADR-014's refusals,
-//! and renamed to the version only when complete. No existing entry is touched.
+//! Nothing enters the store until whole: it is gathered in a hidden directory, checked against
+//! ADR-014's refusals and renamed to the version, so an interrupted download costs nothing.
 
 use crate::apk;
 use crate::cache;
@@ -23,20 +21,16 @@ use std::path::{Path, PathBuf};
 /// The archive the assets come out of.
 pub const BASE_APK: &str = "base.apk";
 
-/// The archive the engine comes out of on a split build.
-///
-/// **Underscore, not hyphen:** Play writes `split_config.arm64_v8a.apk` while the directory inside
-/// is `lib/arm64-v8a/`.
+/// The archive with the engine on a split build. **Underscore, not hyphen:** Play writes
+/// `split_config.arm64_v8a.apk` while the directory inside is `lib/arm64-v8a/`.
 #[cfg(target_arch = "x86_64")]
 pub const SPLIT_APK: &str = "split_config.x86_64.apk";
 #[cfg(target_arch = "aarch64")]
 pub const SPLIT_APK: &str = "split_config.arm64_v8a.apk";
 
-/// Where the store is, and what a garbage collection after an update must keep. Owned, because
-/// every caller moves it onto a worker thread.
-///
-/// `protect` is the caller's job: pins live in the profiles, which this crate does not read, and
-/// collecting a pinned build would turn a deliberate choice into an unexplained launch failure.
+/// Where the store is, and what a garbage collection must keep. Owned, because callers move it
+/// to a worker thread. `protect` is the caller's job: pins live in the profiles, which this
+/// crate does not read.
 #[derive(Debug, Clone)]
 pub struct Store {
     /// `$XDG_DATA_HOME/cordial/builds` in production.
@@ -69,11 +63,9 @@ pub fn build_dir() -> PathBuf {
     cache_root().join("build").join(crate::apk::HOST_ABI)
 }
 
-/// The old single slot: `~/.cache/cordial/lib/<abi>`.
-///
-/// A launch no longer reads it. It is a link to the newest entry for `just client` and
-/// hand-typed `--lib-dir`, and holds the `CORDIAL_APK` override's engine. `cordial-shell`'s
-/// `install::engine_cache` and `justfile` compute the same path.
+/// The old single slot, `~/.cache/cordial/lib/<abi>`: a link to the newest entry for `just
+/// client` and `--lib-dir`, or the `CORDIAL_APK` override's engine. A launch from the store does
+/// not read it. `cordial-shell`'s `install::engine_cache` and `justfile` compute the same path.
 pub fn engine_dir() -> PathBuf {
     cache_root().join("lib").join(crate::apk::HOST_ABI)
 }
@@ -144,12 +136,9 @@ impl From<apk::Refusal> for Failed {
     }
 }
 
-/// Keep a build in the store without making it the build in use: nothing is written outside
-/// `root`.
-///
-/// `fetched` must already have passed the signature check, which is the caller's job. An archive
-/// already under `root` (the mirror's staging directory) is moved; anything else is copied,
-/// because a file outside Cordial's directories is somebody else's.
+/// File a build in the store without making it the build in use; nothing is written outside
+/// `root`. **`fetched` must already have passed the signature check.** An archive already under
+/// `root` is moved, anything else copied, because it is somebody else's file.
 ///
 /// Returns the version read out of the engine, which is the store's key.
 pub fn file_into_store(
@@ -216,8 +205,8 @@ pub fn file_into_store(
             if store::ensure_content_hash(&entry).as_ref() != Some(&incoming) {
                 return Err(Failed::Conflict { version });
             }
-            // The recorded hash does not show later damage, and trusting it alone made "Download
-            // Roblox" discard a good engine. Renamed over, so a running client keeps the old file.
+            // The recorded hash does not show later damage, so hash the file. Renamed over, so
+            // a running client keeps the old one.
             let library = entry.join(engine::LIBRARY);
             if store::hash_file(&library).ok().as_ref() != Some(&incoming) {
                 std::fs::rename(&engine, &library).map_err(|e| io(&library, e))?;

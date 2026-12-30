@@ -1,18 +1,13 @@
-//! Frostbite: from December 21st to Christmas Day, and on April Fools' Day, the
-//! window calls itself **Frostbite** and shows Cordial's icon with its gradient
-//! inverted per channel:
+//! Frostbite: from December 21st to Christmas Day, and on April Fools' Day, the window
+//! calls itself **Frostbite** and shows Cordial's icon with its gradient inverted per
+//! channel (#FF1B6B to #00E494, #FF7A18 to #0085E7, #B4E600 to #4B19FF).
 //!
-//! ```text
-//! #FF1B6B -> #00E494      #FF7A18 -> #0085E7      #B4E600 -> #4B19FF
-//! ```
+//! **It is a joke and it stays inside the application.** The repository never rebrands:
+//! no README, metainfo, desktop file, release artefact or remote asset.
 //!
-//! **It is a joke and it stays inside the application.** The repository never
-//! rebrands: no README, metainfo, desktop file, release artefact or remote
-//! asset.
-//!
-//! The date is read once per process, so a session running across midnight keeps
-//! its old name. `CORDIAL_BRAND=frostbite` forces it on, from the environment or
-//! from Settings' environment variables, which the launcher reads for itself.
+//! The date is read once per process, so a session running across midnight keeps its old
+//! name. `CORDIAL_BRAND=frostbite` forces it on, from the environment or from Settings'
+//! environment variables, which the launcher reads for itself.
 
 use std::sync::OnceLock;
 

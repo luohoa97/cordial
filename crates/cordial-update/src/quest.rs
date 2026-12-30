@@ -4,10 +4,9 @@
 //! ([ADR-053](../../../docs/adr/ADR-053-vr-is-a-mode-of-the-android-runtime.md)). Cordial ships no
 //! Roblox code and downloads no Quest build: the user supplies the APK from their headset.
 //!
-//! It goes under `builds/arm64-v8a/<version>/`, not `builds/<version>/`, or an arm64 build at the
-//! same version as the x86-64 one would silently replace it (ADR-043). [`store::list_in`] skips
-//! that directory, so the phone store's listing and pruning never see Quest entries, and the Quest
-//! store has its own `.store.lock`.
+//! It goes under `builds/arm64-v8a/<version>/`, or an arm64 build at the same version as the
+//! x86-64 one would silently replace it (ADR-043). [`store::list_in`] skips that directory, so
+//! phone listing and pruning never see Quest entries, and it has its own `.store.lock`.
 //!
 //! An entry holds every `lib/arm64-v8a/*.so`, because the translator links `libroblox.so` against
 //! libraries in the same directory, such as `libovrplatformloader.so`.
@@ -98,12 +97,8 @@ impl From<apk::Refusal> for Refused {
     }
 }
 
-/// File a Quest APK into `root`, verified against `trusted`, and return its
-/// version.
-///
-/// The APK is copied, never moved: it is the user's file, wherever they put it.
-/// Already holding that version is not an error; the entry is left as it is and
-/// the version returned.
+/// File a Quest APK into `root`, verified against `trusted`, and return its version. Copied,
+/// never moved, since it is the user's file. A version already held is left as it is.
 pub fn import(apk_path: &Path, root: &Path, trusted: &[String]) -> Result<String, Refused> {
     import_files(&[apk_path.to_path_buf()], root, trusted)
 }

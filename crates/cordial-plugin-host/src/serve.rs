@@ -88,15 +88,14 @@ pub(super) fn note_denial(seen: &mut BTreeSet<Capability>, path: &Path, id: &str
     }
 }
 
-/// Re-read `id`'s grant if the file's `mtime` changed (a failed metadata read is
-/// `None`, so the file appearing or going also reloads), so a capability turned
-/// on in Settings reaches a running plugin.
+/// Re-read `id`'s grant if the file's `mtime` changed (a failed read is `None`, so the
+/// file appearing or going also reloads), so a change in Settings reaches a running plugin.
 ///
 /// **Both snapshots must be updated.** `broker` gates the plugin's calls and
 /// `Listener::granted` what `publish_core` sends it.
 ///
-/// `ceiling` is what an updated plugin's manifest asks for. The file still holds what the old
-/// version was granted, so without it the first call undid ADR-038's narrowing.
+/// `ceiling` is what an updated plugin's manifest asks for. The file still holds the old
+/// version's grant, so without it the first call undoes ADR-038's narrowing.
 pub(super) fn refresh_grant(
     grants_path: &Path,
     id: &str,

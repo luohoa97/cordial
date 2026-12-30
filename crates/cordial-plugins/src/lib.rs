@@ -1,10 +1,9 @@
 //! Cordial's plugin host.
 //!
-//! Plugins are separate processes speaking newline-delimited JSON over stdio, with every call
-//! gated by a named capability
-//! ([ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md)); flag writes are split across two
-//! ([ADR-005](../../../docs/adr/ADR-005-flag-service.md)). Grants and what a plugin remembers
-//! belong to the profile, not the machine
+//! Plugins are processes speaking newline-delimited JSON over stdio, every call gated by a
+//! named capability ([ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md)); flag writes
+//! are split across two ([ADR-005](../../../docs/adr/ADR-005-flag-service.md)). Grants and
+//! plugin data belong to the profile
 //! ([ADR-013](../../../docs/adr/ADR-013-per-profile-configuration.md)).
 
 // `forbid` rather than `deny`, so no local `#[allow(unsafe_code)]` can reopen it. Removing this

@@ -1,17 +1,12 @@
 //! Getting something out of an APK, on the assumption that it is hostile.
 //!
 //! ADR-015 applies [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)'s
-//! extraction rules in full, so this is `cordial_plugins::unpack`'s list applied to a zip. Every
-//! rule refuses by name rather than skipping the entry, which would leave a directory subtly
-//! unlike what was published and nothing to debug from.
+//! extraction rules in full, to a zip. Every rule refuses by name rather than skipping the
+//! entry. An entry with no Unix mode is treated as a regular file, since many zip producers
+//! write none.
 //!
-//! An entry with no Unix mode is treated as a regular file, because many zip producers write none
-//! and refusing those would refuse most APKs. A mode that says it is something else is refused.
-//! Zip cannot express a hard link, so ADR-014's hard-link refusal has no counterpart here.
-//!
-//! For the phone build exactly one entry is taken, [`LIBRARY_IN_APK`], to a path Cordial chose.
-//! The path refusals still run over the whole archive: that is how a hostile APK is noticed at
-//! all.
+//! For the phone build only [`LIBRARY_IN_APK`] is taken, to a path Cordial chose, but the path
+//! refusals run over the whole archive: that is how a hostile APK is noticed.
 
 use std::fmt;
 use std::io::{Read, Write};
@@ -171,11 +166,8 @@ pub fn inspect(path: &Path, limits: Limits) -> Result<Summary, Refusal> {
     Ok(Summary { entries: archive.len(), declared_bytes: declared })
 }
 
-/// Whether `apk` holds `wanted`, without taking anything out of it.
-///
-/// A split build's `base.apk` has no `lib/x86_64/libroblox.so` and a universal build's does, so
-/// [`crate::install`] asks before swapping anything into place and refuses the wrong half.
-/// [`inspect`] runs first.
+/// Whether `apk` holds `wanted`, after [`inspect`]. A split build's `base.apk` has no engine
+/// and a universal one does, so [`crate::install`] asks before swapping anything into place.
 pub fn holds(apk: &Path, wanted: &str) -> Result<bool, Refusal> {
     holds_with(apk, wanted, Limits::default())
 }
@@ -190,11 +182,9 @@ pub fn holds_with(apk: &Path, wanted: &str, limits: Limits) -> Result<bool, Refu
     Ok(held)
 }
 
-/// Take one named entry out of `apk` and write it into `into`.
-///
-/// [`inspect`] runs first over the whole archive. The output is written to a `.partial` sibling
-/// and renamed, because an interrupted write otherwise leaves a truncated engine that passes
-/// `is_file` and gets loaded.
+/// Take one named entry out of `apk` into `into`, after [`inspect`] passes the whole archive.
+/// Written to a `.partial` sibling and renamed, or an interrupted write leaves a truncated
+/// engine that passes `is_file` and gets loaded.
 pub fn extract(apk: &Path, wanted: &str, into: &Path) -> Result<PathBuf, Refusal> {
     extract_with(apk, wanted, into, Limits::default())
 }

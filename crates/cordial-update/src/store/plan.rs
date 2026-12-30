@@ -5,9 +5,8 @@ use super::{compare, is_valid_version, Entry, Source};
 use std::path::PathBuf;
 
 //
-// Pure functions of what is on disk, handed in: a launch, a garbage collection and the migration
-// decide something destructive or refuse to start a client, and must be testable without building
-// a store (ADR-054).
+// Pure functions of what is on disk: what they decide is destructive or refuses a launch, so it
+// must be testable without building a store (ADR-054).
 
 /// The newest entry a launch may run: complete, with a recorded signer. Ordered by [`compare`],
 /// not by the caller's order.
@@ -86,10 +85,8 @@ pub enum Resolved {
     Refused(Refusal),
 }
 
-/// What a profile's choice comes to, given the store.
-///
-/// A pin refuses and never falls back to Latest: that would silently run the build the user
-/// pinned away from (ADR-033).
+/// What a profile's choice comes to. A pin never falls back to Latest, which would silently run
+/// the build the user pinned away from (ADR-033).
 pub fn resolve(choice: Choice<'_>, entries: &[Entry]) -> Resolved {
     match choice {
         Choice::Latest => match latest(entries) {
@@ -113,12 +110,9 @@ pub fn resolve(choice: Choice<'_>, entries: &[Entry]) -> Resolved {
     }
 }
 
-/// Which builds a garbage collection removes.
-///
-/// Kept: the newest entry, the newest launchable one ([`latest`]), every pinned one, every one in
-/// use, and the `spare` newest of the rest. A pinned build does not count against `spare`, or two
-/// pins would evict the build before the newest. Returns only names that are versions and are in
-/// `entries`, so nothing it returns can be a path outside the store.
+/// Which builds a garbage collection removes. Kept: the newest, the newest launchable
+/// ([`latest`]), pinned, in use, and the `spare` newest of the rest; pins do not count against
+/// `spare`. Returns only valid version names from `entries`, so nothing outside the store.
 pub fn gc_plan(entries: &[Entry], pins: &[String], in_use: &[String], spare: usize) -> Vec<String> {
     let mut by_age: Vec<&Entry> = entries.iter().filter(|e| is_valid_version(&e.version)).collect();
     by_age.sort_by(|a, b| compare(&b.version, &a.version));
@@ -157,12 +151,9 @@ pub struct Legacy {
     pub slot: Slot,
     /// The archive the slot's `.from` stamp names, if it is still there.
     pub slot_archive: Option<PathBuf>,
-    /// The archive named by the `.from` stamp of the newest entry the store holds without its
-    /// archives, if it is still there, else Sober's when such an entry exists.
-    ///
-    /// 0.24.1's Flatpak could not hard link from Sober's read-only mount (`EXDEV`), so it kept an
-    /// entry with the engine and no `base.apk`. `relocate` moves that entry and leaves the slot
-    /// link dangling, so nothing else in the plan names the missing archives.
+    /// The archive named by the `.from` stamp of the newest entry held without its archives, else
+    /// Sober's. 0.24.1's Flatpak left such entries (`EXDEV` hard-linking from Sober's mount), and
+    /// `relocate` leaves the slot link dangling, so nothing else names the missing archives.
     pub orphan_archive: Option<PathBuf>,
     /// `build/<abi>/base.apk`, which only a build Cordial installed has.
     pub managed_apk: Option<PathBuf>,
@@ -182,14 +173,11 @@ pub enum Step {
     ImportChosen { apk: PathBuf },
 }
 
-/// What the migration does, in order. `CORDIAL_APK` is a per-run override and is never read as a
-/// build.
+/// What the migration does, in order. `CORDIAL_APK` is a per-run override, never a build.
 ///
-/// Sober's directory alone is no reason to file anything, so nothing re-imports silently: a
-/// machine with Sober and no slot gets the first-run screen. Sober's build is filed only when the
-/// old launch was running it, which always left a real directory at `lib/<abi>`, and then only
-/// after the archive the slot's stamp names. A Settings APK is imported even over a non-empty
-/// store, because it outranked every other legacy source and the user chose it.
+/// Sober's build is filed only when the old launch was running it (a real directory at
+/// `lib/<abi>`), and only after the archive the slot's stamp names, so nothing re-imports
+/// silently. A Settings APK is imported even over a non-empty store: the user chose it.
 pub fn migration_plan(legacy: &Legacy) -> Vec<Step> {
     if let Some(apk) = &legacy.settings_apk {
         return vec![Step::ImportChosen { apk: apk.clone() }];
@@ -199,8 +187,8 @@ pub fn migration_plan(legacy: &Legacy) -> Vec<Step> {
     }
     let candidate = match legacy.slot {
         Slot::Directory => legacy.slot_archive.as_ref().or(legacy.managed_apk.as_ref()).or(legacy.sober_apk.as_ref()),
-        // No slot: only a build Cordial installed itself, or an entry the old Flatpak kept without
-        // its archives, shows what the old launch ran. Sober's directory alone does not.
+        // No slot: only Cordial's own install or an orphaned entry shows what the old
+        // launch ran.
         _ => legacy.managed_apk.as_ref().or(legacy.orphan_archive.as_ref()),
     };
     match candidate {

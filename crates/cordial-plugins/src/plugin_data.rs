@@ -1,7 +1,7 @@
 //! What a plugin leaves behind in a profile when its files are removed.
 //!
-//! Uninstalling keeps what the profile remembers, so a reinstall picks up where it left off. This
-//! measures that so the Remove dialog can offer to delete it, and deletes it.
+//! Uninstalling keeps what the profile remembers for a reinstall. This measures it, so the
+//! Remove dialog can offer to delete it, and deletes it.
 //!
 //! ```text
 //! <profile>/plugins/<id>/         settings.json and anything else it saved

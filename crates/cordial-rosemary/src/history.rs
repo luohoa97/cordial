@@ -1,6 +1,6 @@
-//! Adds games played in the macOS client to the profile's play history
-//! (ADR-083), without name or FPS, which this runtime does not have. Saved every
-//! minute too, because closing the window may not report leaving.
+//! Adds games played in the macOS client to the profile's play history (ADR-083),
+//! without name or FPS. Also saved every minute, because closing the window may not
+//! report leaving.
 
 use cordial_host_core::play_history::{self, Played};
 use std::path::PathBuf;

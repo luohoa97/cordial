@@ -574,9 +574,8 @@ mod tests {
 
     #[test]
     fn the_bug_reports_own_ten_seconds_now_only_warns() {
-        // This is the regression test for the actual report: ten seconds was
-        // the whole budget before, and a real shutdown reached it. Now it must
-        // be a status update, not a give-up.
+        // Ten seconds is within a real shutdown's time, so it must be a status update
+        // and not a give-up.
         assert_eq!(escalation_for(Duration::from_secs(10)), Escalation::Warn);
         assert_eq!(escalation_for(Duration::from_secs(29)), Escalation::Warn);
     }

@@ -1,10 +1,7 @@
-//! Turning the macOS client's log lines into `game.joined` and `game.left`. It
-//! runs the same engine as Android (see `game_log.rs`), so the same lines matter:
-//! `game_join_loadtime`, `leaveUGCGameInternal` and `! Joining game`, which names
-//! the server instance. They appear in the output Rosemary passes through.
-//!
-//! A join is reported only with all three ids, and a leave only for that exact
-//! marker, because a disconnect and a teleport are not leaving.
+//! Turns the macOS client's log lines, passed through by Rosemary, into `game.joined`
+//! and `game.left`. It runs the same engine as Android, so the same lines matter (see
+//! `game_log.rs`). A join is reported only with all three ids, and a leave only for its
+//! exact marker, because a disconnect and a teleport are not leaving.
 
 use cordial_protocol::msg::{GameJoined, GameLeft, SessionState};
 use cordial_protocol_runtime::game_log::{parse_line, Event};

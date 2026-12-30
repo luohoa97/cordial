@@ -18,16 +18,13 @@
 //! }
 //! ```
 //!
-//! `capabilities` and `dependencies` are repeated here so the user sees what an install will do
-//! *before* anything is downloaded. That is safe only because [`crate::unpack`] compares the
-//! extracted `plugin.json` against the entry and refuses a mismatch.
+//! `capabilities` and `dependencies` are repeated so the user sees what an install will do
+//! before downloading, safe only because [`crate::unpack`] refuses an archive whose
+//! `plugin.json` differs.
 //!
-//! Who hosts an index is not settled: nothing names a URL or assumes there is only one.
-//!
-//! This module checks no signature ([`crate::sign::verify`] does, over the raw bytes, before
-//! parsing). An unverified index is only as trustworthy as its transport: the content hash
-//! protects the download against a tampered mirror, never against a tampered index, which would
-//! carry a matching hash.
+//! No signature is checked here ([`crate::sign::verify`] does, over the raw bytes, before
+//! parsing). The content hash guards against a tampered mirror, never against a tampered
+//! index, which would carry a matching hash.
 
 use crate::capability::Capability;
 use crate::manifest::{Dependency, Requirement};
@@ -171,11 +168,9 @@ impl Index {
         self.offers(id).filter(|e| reqs.iter().all(|r| r.matches(&e.version))).max_by(|a, b| a.version.cmp(&b.version))
     }
 
-    /// One catalogue out of several indexes.
-    ///
-    /// Two publishing the same id and version with different bytes are **refused, not resolved by
-    /// precedence:** an index added for one plugin would silently decide what another plugin's
-    /// download is.
+    /// One catalogue out of several indexes. The same id and version with different bytes is
+    /// **refused, not resolved by precedence**, or an index added for one plugin would silently
+    /// decide another's download.
     pub fn merged(indexes: &[Index]) -> Result<Index, String> {
         let mut by_key: BTreeMap<(String, Version), &Entry> = BTreeMap::new();
         for index in indexes {

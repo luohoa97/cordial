@@ -1,14 +1,9 @@
-//! What the launcher and the runtime both need from the host, with no GTK
-//! (ADR-055). `cordial-shell` re-exports each under its old path.
+//! What the launcher and the runtime both need from the host, with no GTK (ADR-055).
+//! `cordial-shell` re-exports each under its old path.
 //!
-//! [`profile`] holds ADR-012's claim on a profile, taken by the launcher and by
-//! `cordial-run` when started by hand.
-//!
-//! [`network`] is the `vpn-required` gate, here so both entry points refuse the
-//! same profile the same way.
-//!
-//! [`nvidia`] is what Cordial does only when the GPU is NVIDIA's; the runtime
-//! and the launcher's diagnostics share its gate and driver decode.
+//! [`profile`] holds ADR-012's claim on a profile, [`network`] is the `vpn-required`
+//! gate, so both entry points refuse a profile the same way, and [`nvidia`] is what
+//! Cordial does only on an NVIDIA GPU.
 
 // ADR-036. Syscalls and extern calls with no safe wrapper, not an Android ABI
 // edge: `profile.rs` takes the ADR-012 lock with `flock` and `fcntl`,

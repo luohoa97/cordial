@@ -1,10 +1,7 @@
-//! The closed set of settings a runtime can change in a running game (ADR-044),
-//! a fixed vocabulary and not a command channel: nothing runs code, reads a file
-//! or reaches the engine, and an unknown key is reported back.
-//!
-//! Values are the words the launch environment uses (`CORDIAL_THROTTLE=off`), so
-//! a setting has one spelling. The verb is `settings.set`, whose payload is the
-//! key-to-value object.
+//! The closed set of settings a runtime can change in a running game (ADR-044), sent
+//! by `settings.set`: a fixed vocabulary, not a command channel, and an unknown key is
+//! reported back. Values are the words the launch environment uses
+//! (`CORDIAL_THROTTLE=off`), so a setting has one spelling.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

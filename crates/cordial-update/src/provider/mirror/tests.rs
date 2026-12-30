@@ -180,9 +180,7 @@ fn an_engine_with_no_assets_anywhere_is_not_a_build() {
     assert!(classify(&[split]).is_none(), "nothing here can serve as the base");
 }
 
-/// `classify` still has to agree with `held` once both halves are in:
-/// this is the seam between the two, kept as a test now that `classify`
-/// is a thin wrapper rather than its own copy of the scan.
+/// `classify` has to agree with `held` once both halves are in.
 #[test]
 fn classify_still_pairs_a_split_build_correctly() {
     let dir = scratch("classify-split");

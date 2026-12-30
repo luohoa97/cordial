@@ -1,8 +1,7 @@
 //! The last thing that went wrong with each plugin, for the settings window.
 //!
-//! Without it a plugin that cannot start looks like a working one. Like [`crate::denials`], a
-//! per-profile JSON file (ADR-013) written by the runtime and read by the shell, keeping only the
-//! latest failure per plugin.
+//! Without it a plugin that cannot start looks like a working one. A per-profile JSON file
+//! (ADR-013), written by the runtime and read by the shell.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

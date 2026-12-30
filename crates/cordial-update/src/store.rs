@@ -1,16 +1,14 @@
 //! Keeping more than one Roblox build, and choosing between them.
 //!
-//! A Roblox build can regress and the user needs a way back, so
-//! `$XDG_DATA_HOME/cordial/builds/<version>/` keeps each build's library, its archives and what
-//! proves them, and a launch resolves to an entry
+//! A Roblox build can regress and the user needs a way back, so `builds/<version>/` keeps each
+//! build's library, archives and what proves them, and a launch resolves to an entry
 //! ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md),
 //! [ADR-033](../../../docs/adr/ADR-033-roblox-versions-are-a-keyed-store.md)). The old path
-//! `~/.cache/cordial/lib/<abi>` is a symlink to the newest entry so `justfile` and `--lib-dir`
-//! keep working; a launch no longer reads it.
+//! `~/.cache/cordial/lib/<abi>` links to the newest entry for `justfile` and `--lib-dir`.
 //!
-//! The version is a directory name taken from scanning a binary Cordial did not write, so
-//! [`is_valid_version`] is checked at every entry point here. Ordering is numeric per component,
-//! never lexicographic: as strings `2.99` sorts after `2.738`.
+//! The version is a directory name scanned from a binary Cordial did not write, so check
+//! [`is_valid_version`] at every entry point. Ordering is numeric per component: as strings
+//! `2.99` sorts after `2.738`.
 
 use crate::sha256::{Hasher, Sha256Hash};
 use std::cmp::Ordering;
@@ -23,27 +21,20 @@ pub use plan::{gc_plan, latest, migration_plan, resolve, Choice, Legacy, Refusal
 /// Where the entries live, under the cache root.
 pub const BUILDS: &str = "builds";
 
-/// The Cordial version that last loaded this entry, written beside it.
-///
-/// Cordial's shim is versioned too: an old Roblox build can import a symbol the current shim does
-/// not answer and fail at `dlopen` before any window appears. An entry with no record is still
-/// offered, saying so, never hidden.
+/// The Cordial version that last loaded this entry. An old Roblox build can import a symbol the
+/// current shim lacks and fail at `dlopen` before any window, so an entry with no record is
+/// offered saying so, never hidden.
 pub const LOADED_BY: &str = ".loaded-by";
 
-/// A SHA-256 of the entry's own `libroblox.so`, recorded once by [`ensure_content_hash`] and
-/// trusted after that.
-///
-/// The engine and not the APK is hashed because one signed engine arrives in containers of
-/// different sizes (ADR-025), which would look like different builds.
-/// [ADR-037](../../../docs/adr/ADR-037-one-lock-and-a-content-hash-for-the-build-store.md) says why
-/// the directory is still named by version.
+/// SHA-256 of the entry's `libroblox.so`, recorded once and trusted after. The engine, not the
+/// APK, because one signed engine arrives in containers of different sizes (ADR-025). Why the
+/// directory is still named by version:
+/// [ADR-037](../../../docs/adr/ADR-037-one-lock-and-a-content-hash-for-the-build-store.md).
 pub const CONTENT_SHA256: &str = ".content-sha256";
 
-/// Who signed the entry's `base.apk`, and which bytes that was checked against.
-///
-/// Same file name as [`crate::cache::SIGNER`], but the second line is the archive's size and mtime
-/// without its path, because the store can be moved and must not then turn every build unverified.
-/// A record in the slot's format reads as "not checked", which is the safe direction
+/// Who signed the entry's `base.apk`, and which bytes that was checked against. Unlike
+/// [`crate::cache::SIGNER`], the second line has no path, so moving the store leaves builds
+/// verified. The slot's format reads as "not checked", the safe direction
 /// ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)).
 pub const SIGNER: &str = crate::cache::SIGNER;
 
@@ -69,8 +60,7 @@ pub const SPARE: usize = 1;
 /// (ADR-053 keeps it out of ADR-054's), so a count is all it has.
 pub const QUEST_SPARE: usize = 2;
 
-/// `$XDG_DATA_HOME/cordial`, or `~/.local/share/cordial`: where profiles live,
-/// and now where the builds do.
+/// `$XDG_DATA_HOME/cordial`, or `~/.local/share/cordial`: where profiles and builds live.
 pub fn data_root() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -79,10 +69,8 @@ pub fn data_root() -> PathBuf {
         .join("cordial")
 }
 
-/// `$XDG_DATA_HOME/cordial/builds`.
-///
-/// Data, not cache: cleaners delete caches, and a pinned build may not be obtainable again. In a
-/// Flatpak this is the sandbox's own directory, so nothing is shared with a host install.
+/// `$XDG_DATA_HOME/cordial/builds`. Data, not cache: cleaners delete caches, and a pinned build
+/// may not be obtainable again. A Flatpak has its own, shared with no host install.
 pub fn root() -> PathBuf {
     data_root().join(BUILDS)
 }
@@ -99,12 +87,10 @@ pub fn cache_store() -> PathBuf {
     crate::install::cache_root().join(BUILDS)
 }
 
-/// Move what a pre-ADR-054 store holds from `from` to `to`, once, and return what moved.
-///
-/// Never overwrites: a name already under `to` stays in `from`, because two entries claiming one
-/// version are [`crate::install::file_into_store`]'s to adjudicate by hash. Across filesystems it
-/// copies to a hidden name and renames, so a killed move leaves a name [`list_in`] skips and not an
-/// entry holding half a build. A copy move turns hard-linked archives into two copies.
+/// Move a pre-ADR-054 store from `from` to `to`, and return what moved. Never overwrites: two
+/// entries claiming one version are [`crate::install::file_into_store`]'s to adjudicate by hash.
+/// Across filesystems it copies to a hidden name and renames, so a killed move leaves no
+/// half entry that [`list_in`] would list.
 pub fn relocate(from: &Path, to: &Path) -> io::Result<Vec<String>> {
     let Ok(read) = std::fs::read_dir(from) else { return Ok(Vec::new()) };
     let mut candidates: Vec<(String, PathBuf)> = read
@@ -196,10 +182,8 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether `version` may be used as a directory name.
-///
-/// Digits and dots only, neither end a dot: a whitelist, so no traversal spelling has to be
-/// thought of. The length cap is the one [`crate::engine`] applies to a run of digits when it scans.
+/// Whether `version` may be used as a directory name: digits and dots, neither end a dot. A
+/// whitelist, so no traversal spelling has to be thought of.
 pub fn is_valid_version(version: &str) -> bool {
     !version.is_empty()
         && version.len() <= 32
@@ -313,18 +297,14 @@ pub struct Entry {
     /// count in full although they share an inode with `build/<abi>`, deliberately: the user wants
     /// the size of the build.
     pub bytes: u64,
-    /// Whether this entry holds the APKs as well as the engine, and can therefore be launched.
-    ///
-    /// An incomplete one is not offered as a pin, because an engine paired with another version's
-    /// assets is the mismatch [`crate::cache`] exists to prevent, but it is still listed so the
-    /// user can see it.
+    /// Whether this entry has the APKs as well as the engine, so it can be launched. An incomplete
+    /// one is listed but not offered as a pin, which would pair the engine with other assets.
     pub complete: bool,
     /// A SHA-256 of this entry's `libroblox.so`, if one has been recorded (see
     /// [`CONTENT_SHA256`]). Missing is not fatal to launching it.
     pub content_hash: Option<Sha256Hash>,
-    /// The certificate this entry's `base.apk` was verified against, if it was and the file is
-    /// still the one that was checked. `None` is "nobody has checked", not "refused": a build that
-    /// fails verification is never filed. See [`SIGNER`].
+    /// The certificate `base.apk`, unchanged since, was verified against. `None` is "nobody has
+    /// checked", not "refused": a build that fails is never filed. See [`SIGNER`].
     pub signer: Option<String>,
     /// Where it came from, if that was recorded. See [`SOURCE`].
     pub provenance: Option<Provenance>,
@@ -356,10 +336,8 @@ pub fn entry_dir(version: &str) -> Option<PathBuf> {
     entry_dir_in(&root(), version)
 }
 
-/// What the store holds, newest first.
-///
-/// A directory whose name is not a version is skipped: users and packagers poke at this directory,
-/// and a stray one is neither a build to offer nor anything a garbage collection may delete.
+/// What the store holds, newest first. A directory not named as a version is skipped, so a stray
+/// one is neither offered nor collected.
 pub fn list_in(root: &Path) -> Vec<Entry> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
@@ -438,11 +416,8 @@ pub fn content_hash(dir: &Path) -> Option<Sha256Hash> {
     Sha256Hash::parse(text.trim()).ok()
 }
 
-/// What a filing route knows about a build it is putting in the store.
-///
-/// Every route that creates an entry writes all of it, so that an entry proves
-/// who signed it, says how it arrived and (when the source knew) which
-/// `versionCode` it was. ADR-054.
+/// What a filing route knows about a build. Every route that creates an entry writes all of it
+/// (ADR-054).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filing {
     pub source: Source,
@@ -451,9 +426,8 @@ pub struct Filing {
     pub version_code: Option<u64>,
 }
 
-/// Write [`Filing`]'s records into the entry at `dir`. The signer is recorded
-/// against the `base.apk` that is in `dir` now, so call it after the archives
-/// have landed.
+/// Write [`Filing`]'s records into `dir`. Call after the archives have landed: the signer is
+/// recorded against the `base.apk` there.
 pub fn write_records(dir: &Path, filing: &Filing) -> io::Result<()> {
     record_signer(dir, &filing.signer)?;
     record_source(dir, filing.source)?;
@@ -482,9 +456,8 @@ pub fn signer_of(dir: &Path) -> Option<String> {
     (now == vouched_for && !fingerprint.is_empty()).then(|| fingerprint.to_ascii_lowercase())
 }
 
-/// Record that the `base.apk` in `dir` verified against `fingerprint`, as it is
-/// right now. Call it on the archive that is kept, after the check, never on
-/// the one that was checked: a copy does not keep its mtime.
+/// Record that `dir`'s `base.apk` verified against `fingerprint`. Call it on the kept copy,
+/// not the one checked: a copy does not keep its mtime.
 pub fn record_signer(dir: &Path, fingerprint: &str) -> io::Result<()> {
     let identity = archive_identity(&dir.join(crate::install::BASE_APK)).ok_or_else(|| {
         io::Error::new(io::ErrorKind::NotFound, format!("{} has no base.apk to record a signer for", dir.display()))
@@ -540,10 +513,9 @@ pub(crate) fn hash_file(path: &Path) -> io::Result<Sha256Hash> {
     Ok(hasher.finish())
 }
 
-/// The recorded content hash of `entry`, computing and recording it first if there is none, so it
-/// is cheap to call wherever a build is filed
+/// The recorded content hash of `entry`, computed and recorded first if absent
 /// ([ADR-037](../../../docs/adr/ADR-037-one-lock-and-a-content-hash-for-the-build-store.md)).
-/// Failure is not fatal: an entry with no recorded hash still launches.
+/// Failure is not fatal: an entry with no hash still launches.
 pub fn ensure_content_hash(entry: &Path) -> Option<Sha256Hash> {
     if let Some(existing) = content_hash(entry) {
         return Some(existing);
@@ -564,13 +536,10 @@ pub fn find_by_content_hash(root: &Path, hash: &Sha256Hash) -> Option<Entry> {
     list_in(root).into_iter().find(|e| e.content_hash.as_ref() == Some(hash))
 }
 
-/// An advisory lock over every write to the store at `root`, held for one mutation.
-///
-/// It lives inside the writers ([`crate::install::file_into_store`], [`gc_in`], [`remove_in`],
-/// [`relocate`]) rather than at each caller
+/// An advisory lock over one write to the store at `root`, taken inside the writers rather than
+/// by callers
 /// ([ADR-037](../../../docs/adr/ADR-037-one-lock-and-a-content-hash-for-the-build-store.md)).
-/// Blocking, unlike [`crate::provider::exclusive`]: this guards a few local renames and one pass
-/// over a 100+ MB file, and refusing would fail a launch for a reason nobody could act on.
+/// Blocking: refusing would fail a launch for a reason nobody could act on.
 pub(crate) fn lock(root: &Path) -> io::Result<std::fs::File> {
     std::fs::create_dir_all(root)?;
     let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(root.join(LOCK))?;
@@ -578,10 +547,8 @@ pub(crate) fn lock(root: &Path) -> io::Result<std::fs::File> {
     Ok(file)
 }
 
-/// The store entry `path` resolves to, if it is one, following the `lib/<abi>` symlink.
-///
-/// `None` for anything outside the store (an engine beside the APK, a hand-set `--lib-dir`, a
-/// build of unknown version in the old slot), and nothing is recorded against those.
+/// The store entry `path` resolves to, following the `lib/<abi>` link. `None` outside the store,
+/// and nothing is recorded against those.
 pub fn entry_at(path: &Path) -> Option<PathBuf> {
     entry_at_in(&root(), path)
 }
@@ -602,12 +569,9 @@ pub fn record_loaded_by(dir: &Path, cordial: &str) -> io::Result<()> {
     std::fs::write(dir.join(LOADED_BY), cordial.trim())
 }
 
-/// Point `live`, the old single-slot path, at the entry for `version`.
-///
-/// Makes a symlink under a temporary name and renames it over `live`: unlinking first would leave
-/// a window with no engine at all, and a launch in it would fail on a missing file. It refuses when
-/// `live` is a real directory, which may be an engine somebody is running (`CORDIAL_APK`'s, or
-/// `just client`'s).
+/// Point `live`, the old single-slot path, at `entry`, by renaming a new link over it so there
+/// is never a moment with no engine. Refuses a real directory, which may be an engine somebody
+/// is running (`CORDIAL_APK`'s, or `just client`'s).
 pub fn point_current_at(live: &Path, entry: &Path) -> io::Result<()> {
     use std::os::unix::fs::symlink;
 
@@ -648,11 +612,8 @@ pub fn current_in(root: &Path, live: &Path) -> Option<String> {
     (resolved.parent() == Some(root) && is_valid_version(&name)).then_some(name)
 }
 
-/// Break the link at `live` and leave an empty directory in its place.
-///
-/// Call it before an install. While `live` is a symlink into an entry, everything written to it
-/// lands in that entry, so extracting a new `libroblox.so` would overwrite the build the user is
-/// keeping. The entry itself is left untouched.
+/// Replace the link at `live` with an empty directory. Call before writing there: through the
+/// link, extracting a new `libroblox.so` would overwrite the build the user is keeping.
 pub fn detach(live: &Path) -> io::Result<()> {
     if let Ok(meta) = std::fs::symlink_metadata(live)
         && meta.file_type().is_symlink()
@@ -685,12 +646,9 @@ pub fn assets_dir(entry: &Path) -> PathBuf {
     entry.join(ASSETS)
 }
 
-/// An `flock` that is released by unlocking, not only by closing.
-///
-/// The lock belongs to the open file description, and a process being spawned on another thread
-/// holds a copy of the descriptor until it execs, so a lock that was only closed stays held for
-/// that moment and the next non-blocking claim is refused (which made garbage collection skip a
-/// build its own probe had just looked at). A process that dies still releases it.
+/// An `flock` released by unlocking, not only closing. A process being spawned on another thread
+/// holds a copy of the descriptor until it execs, so a lock only closed stays held for that
+/// moment and the next non-blocking claim is refused.
 #[derive(Debug)]
 pub struct Held(pub(crate) std::fs::File);
 
@@ -700,12 +658,9 @@ impl Drop for Held {
     }
 }
 
-/// Mark the entry at `dir` as in use, for as long as the returned lock lives.
-///
-/// A shared, non-blocking `flock` on [`IN_USE`]: any number of clients may run one build, and
-/// [`gc_in`] and [`remove_in`] ask for the same file exclusively. A killed client releases it,
-/// which a pid file would not. Refuses rather than waits when the entry is being removed, since a
-/// client started in it would only fail later.
+/// Mark `dir` in use while the returned lock lives: a shared `flock` on [`IN_USE`], which
+/// [`gc_in`] and [`remove_in`] ask for exclusively and a killed client releases. Refuses, not
+/// waits, while the entry is being removed.
 pub fn hold_in_use(dir: &Path) -> io::Result<Held> {
     let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(IN_USE))?;
     rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockShared)
@@ -726,11 +681,9 @@ pub fn is_in_use(dir: &Path) -> bool {
     claim_unused(dir).is_none() && dir.is_dir()
 }
 
-/// Remove what [`gc_plan`] says nothing needs, and return what went.
-///
-/// Each victim is claimed exclusively and held while it is deleted, so a client that started
-/// between the plan and the delete keeps its entry. Run after a filing and from the store view,
-/// never at launch with a window open
+/// Remove what [`gc_plan`] says nothing needs, and return what went. Each victim is claimed
+/// exclusively while deleted, so a client started since the plan keeps its entry. Never at
+/// launch with a window open
 /// ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)).
 pub fn gc_in(root: &Path, pins: &[String], spare: usize) -> Vec<String> {
     let Ok(_lock) = lock(root) else { return Vec::new() };
@@ -748,11 +701,8 @@ pub fn gc_in(root: &Path, pins: &[String], spare: usize) -> Vec<String> {
     removed
 }
 
-/// Remove one entry because somebody asked to, from the store view.
-///
-/// Refuses the newest launchable entry (a profile on Latest would have nothing to launch),
-/// anything in `protect` (a profile nobody touched would start failing its pin) and an entry a
-/// client is running. Only the entry's own copies go, never the Sober directory an import came from.
+/// Remove one entry the user asked to. Refuses the newest launchable one (Latest would have
+/// nothing), anything in `protect` (pinned) and one in use.
 pub fn remove_in(root: &Path, version: &str, protect: &[String]) -> Result<(), String> {
     let Some(dir) = entry_dir_in(root, version) else {
         return Err(format!("{version:?} is not a Roblox version"));
@@ -775,10 +725,9 @@ pub fn remove_in(root: &Path, version: &str, protect: &[String]) -> Result<(), S
     std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-/// Check the archives an entry holds against `trusted`, as a filing would have, for an entry
-/// older than ADR-054's records. Every archive is checked and all must share one certificate, the
-/// rule [`crate::provider`] applies to a download: halves signed by different keys are not one
-/// build.
+/// Check an entry's archives against `trusted`, for one older than ADR-054's records. All must
+/// share one certificate, as [`crate::provider`] requires: halves signed by different keys are
+/// not one build.
 pub fn verify_entry(dir: &Path, trusted: &[String]) -> Result<String, String> {
     let mut found: Vec<PathBuf> = Vec::new();
     for name in [crate::install::BASE_APK, crate::install::SPLIT_APK] {
@@ -805,11 +754,9 @@ pub fn verify_entry(dir: &Path, trusted: &[String]) -> Result<String, String> {
     certificate.ok_or_else(|| "nothing was checked".into())
 }
 
-/// What is wrong with the files of the entry at `dir`, or `None` if they are still the ones filed.
-///
-/// Reads all of it, so it is for somebody asking for the build again and not for a launch: a
-/// damaged file can keep the size and time the signer record names, and the engine's hash is
-/// written only once. An engine with no recorded hash is not judged.
+/// What is wrong with the files of `dir`'s entry, or `None`. Reads everything, so not for a
+/// launch: damage can keep the size and time the signer record names. An engine with no recorded
+/// hash is not judged.
 pub fn damage(dir: &Path, trusted: &[String]) -> Option<String> {
     if let Some(recorded) = content_hash(dir) {
         match hash_file(&dir.join(crate::engine::LIBRARY)) {

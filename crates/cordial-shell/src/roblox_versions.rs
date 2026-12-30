@@ -95,9 +95,8 @@ struct View {
     android: adw::ExpanderRow,
     android_rows: RefCell<Vec<gtk::Widget>>,
     offer: RefCell<Offer>,
-    /// Download Roblox, Import from a file, Import from Sober and their meter,
-    /// the same widgets Settings used to carry on the Roblox tab. Persistent:
-    /// they own a running import's state.
+    /// Download Roblox, Import from a file, Import from Sober and their meter
+    /// (`settings::roblox::build_build_row`). Persistent: they own a running import's state.
     acquire: Vec<adw::ActionRow>,
     acquire_meter: gtk::Widget,
     /// Kept across repopulating rather than rebuilt with the rest, because the

@@ -3,10 +3,10 @@
 //! Fetched whether or not there is an update, and it is the half of the check that works for the
 //! Android build (see [`version`](crate::version)).
 //!
-//! They are DevForum (Discourse) topics, fetched as JSON by category slug
+//! They are DevForum (Discourse) topics, listed by category slug
 //! (`/c/updates/release-notes.json`) rather than numeric id, which a reorganisation could change.
 //! **A topic must be fetched by slug and id:** `/t/4763851.json` answers 403,
-//! `/t/release-notes-for-732/4763851.json` answers 200. That is routing, not permission.
+//! `/t/release-notes-for-732/4763851.json` answers 200.
 //!
 //! Entries are titled `Release Notes for NNN`, where `NNN` is the engine major (the `732` in
 //! `0.732.23.7321040`); entries with no number are dropped.
@@ -137,11 +137,10 @@ fn major_in_title(title: &str) -> Option<u32> {
 
 // ------------------------------------------------- the Creator Hub docs table
 //
-// The DevForum post does not list what changed, so the changes come from the Creator Hub: read the
-// per-deploy `"buildId"` out of `/docs/updates`, ask `_next/data/<buildId>/updates.json` for the
-// navigation, and follow the entry labelled "Current release". Do not derive the page from the
-// engine number (`release-notes-<major>` is a dead route). This is Next.js hydration data, not a
-// public API, chosen over scraping rendered HTML
+// The DevForum post does not list the changes, so they come from the Creator Hub: the
+// per-deploy `"buildId"` from `/docs/updates`, then `_next/data/<buildId>/updates.json`, then
+// its "Current release" entry. Do not derive the page from the engine number
+// (`release-notes-<major>` is a dead route). This is Next.js hydration data, not a public API
 // ([ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md)).
 
 /// The Creator Hub's release-notes index. Fetched first, and only for its
@@ -304,11 +303,9 @@ fn collect_entries(value: &serde_json::Value, out: &mut Vec<Entry>) {
     }
 }
 
-/// One note's text, as Pango markup for the label that shows it.
-///
-/// The notes are markdown and go through a real parser: pairing `**` by hand matched the stars in
-/// `2 ** 8` and deleted what was between. Everything interpolated is escaped first, because it
-/// comes off the network and a stray `<` would blank the changelog.
+/// One note's markdown as Pango markup. A real parser, because pairing `**` by hand eats the
+/// text after `2 ** 8`. Everything is escaped, because it comes off the network and a stray `<`
+/// would blank the changelog.
 ///
 /// Code spans carry Roblox's link syntax (`Class.Decal.Rotation`, or `...Rotation|Rotation` with
 /// the label after the pipe), which [`display_of`] reduces only inside a code span, so a literal
@@ -370,10 +367,8 @@ fn display_of(reference: &str) -> String {
     reference.to_string()
 }
 
-/// The table as Pango markup, grouped as Roblox groups it: Improvements then Fixes, `Pending`
-/// marked because that note is not in the build you can run now.
-///
-/// The result must go to a label with `use_markup` set.
+/// The table as Pango markup (for a label with `use_markup`), grouped as Roblox groups it,
+/// `Pending` marked because that change is not in the build you can run now.
 pub fn render_entries(entries: &[Entry]) -> String {
     let mut out = String::new();
     let mut kinds: Vec<&str> = Vec::new();

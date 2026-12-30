@@ -30,10 +30,9 @@ fn main() {
     }
     println!("cargo:rerun-if-env-changed=CORDIAL_GIT_SHA");
 
-    // `Cargo.toml` is the version and git only provenance: `git describe` as the
-    // version showed the previous release while the User-Agent named the new one.
-    // No git is not a build failure. The version is read here to tell a release
-    // from a commit after it.
+    // No git is not a build failure. The version is read here to tell a release from a
+    // commit after it; `git describe` is never the version, since it names the previous
+    // release until the new one is tagged.
     let crate_version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
 
     let sha = Command::new("git")

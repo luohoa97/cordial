@@ -217,9 +217,8 @@ fn an_engine_only_entry_the_old_flatpak_kept_from_sober_is_completed_from_sober(
     unsigned_apk(&sober.join("base.apk"), "2.737.0.1584");
     std::fs::copy(sober.join("base.apk"), sober.join("split_config.x86_64.apk")).unwrap();
     env.sober_apk = Some(sober.join("base.apk"));
-    // The fixture archive is unsigned and the filing checks the
-    // certificate, so it is refused; that it was *tried* is the claim,
-    // because before this the plan had nothing to try.
+    // The fixture archive is unsigned and the filing checks the certificate, so it is
+    // refused. That it was *tried* is the claim.
     let entry = env.cache_store.join("2.737.0.1584");
     std::fs::create_dir_all(&entry).unwrap();
     std::fs::write(entry.join("libroblox.so"), b"engine").unwrap();

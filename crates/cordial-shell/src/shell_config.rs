@@ -308,16 +308,13 @@ impl PresentMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum GraphicsOptimization {
-    /// The `roblox-app` identity, the only one claiming no form factor.
-    /// `roblox-app` was a choice of its own while the default was a Windows PC,
-    /// and the two core-count choices set this identity, so saved ones of all
-    /// three land here.
+    /// The `roblox-app` identity, the only one claiming no form factor. Saved
+    /// `roblox-app`, `more-cores` and `fewer-cores` values all set it, so they land here.
     #[default]
     #[serde(alias = "roblox-app", alias = "more-cores", alias = "fewer-cores")]
     Balanced,
-    /// `pc-windows-11`, the default until 2026-12-25, kept for a game that turns
-    /// out to need it. It contradicts what a sign-in check's window says
-    /// (ADR-063).
+    /// `pc-windows-11`, for a game that turns out to need it. It contradicts what a
+    /// sign-in check's window says (ADR-063).
     WindowsPc,
     /// Claim an Android tablet, the only way to tell the engine it is mobile
     /// (`InitParams.isTablet`). Reported to break PC features; offered as the
@@ -419,12 +416,12 @@ pub struct ShellConfig {
     /// the key reads as Automatic, which the client takes as MAILBOX.
     #[serde(default)]
     pub present_mode: PresentMode,
-    /// Whether Cordial reads `/dev/input/js*` and tells Roblox about pads. Off
-    /// is for wrong button glyphs (`gamepadType` is not established, Sober
-    /// #584, #1810) or a device `gamepad::is_a_controller` wrongly accepts.
+    /// Whether Cordial reads `/dev/input/js*` and tells Roblox about pads. Off is for
+    /// wrong button glyphs (`gamepadType` is not established, Sober #584, #1810) or a
+    /// device `gamepad::is_a_controller` wrongly accepts.
     ///
-    /// No `#[serde(default)]` on this field: a field-level one would use
-    /// `false` and turn controllers off for every existing install.
+    /// No `#[serde(default)]` on this field: a field-level one would use `false` and turn
+    /// controllers off for every existing install.
     pub gamepad: bool,
     /// Quit the client when the user leaves a game for the home screen. Off by
     /// default, since closing a session unasked is the least reversible thing

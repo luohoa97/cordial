@@ -585,11 +585,9 @@ fn a_core_event_missing_from_the_capability_table_reaches_nobody() {
     assert_eq!(publish_core("network.connected", serde_json::json!({"host": "example"})), Delivered::default());
 }
 
-/// Publishing stays bounded on the path the client calls, against a wedged plugin: it goes
-/// through the `Pump` rather than the direct `Writer`, and never waits on the listeners lock.
-///
-/// `deaf_plugin.ts` holds the pipe open and never reads, so the pipe fills and the pump
-/// blocks. A reading fixture would drain the queue and prove nothing.
+/// Publishing stays bounded against a wedged plugin. `deaf_plugin.ts` holds the pipe
+/// open and never reads, so the pipe fills and the pump blocks; a reading fixture
+/// would prove nothing.
 #[test]
 fn publishing_a_core_event_is_bounded_time_however_far_behind_the_plugin_is() {
     if std::process::Command::new("deno").arg("--version").output().is_err() {
@@ -1314,8 +1312,7 @@ fn a_further_update_that_asks_for_something_granted_lifts_the_wait() {
 fn an_update_asking_for_nothing_new_restarts_as_before() {
     let t = Update::new("update-normal", &["log", "flags.read"], &["log"]);
     t.tick(1);
-    // Narrowed to the new manifest's request, tracked as the profile's
-    // grant, exactly as before this change.
+    // Narrowed to the new manifest's request, tracked as the profile's grant.
     assert_eq!(t.spawned.borrow().as_slice(), [(caps(&["log"]), caps(&["log", "flags.read"]))]);
     assert!(t.running());
     assert!(t.shared.blocked.lock().unwrap().is_empty());
@@ -1410,9 +1407,8 @@ fn the_waiting_message_does_not_send_anyone_to_restart() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// The handshake was written on the caller's thread, and the caller is client
-/// start-up: a settings document bigger than the pipe's buffer froze it until
-/// the plugin read its stdin, which this one never does.
+/// The caller is client start-up, so a settings document bigger than the pipe's buffer
+/// must not block it on a plugin that never reads its stdin.
 #[test]
 fn a_plugin_that_does_not_read_stdin_does_not_hold_up_its_own_start() {
     if std::process::Command::new("deno").arg("--version").output().is_err() {
@@ -1591,9 +1587,8 @@ fn an_update_that_crashes_does_not_get_the_old_grant_back() {
     assert_eq!(live.given.borrow().as_slice(), given);
 }
 
-/// The same from the other side: the old version is gone before the update is
-/// noticed, so the tick sees a plugin to start and not one to restart. The test
-/// above met this now and then on a slow machine.
+/// The same from the other side: the old version is gone before the update is noticed,
+/// so the tick sees a plugin to start and not one to restart.
 #[test]
 fn an_update_to_a_plugin_that_has_ended_does_not_get_the_old_grant() {
     if deno_missing() {
