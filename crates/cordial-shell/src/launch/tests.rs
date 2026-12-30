@@ -358,6 +358,25 @@ fn a_chosen_graphics_card_is_passed_and_automatic_passes_nothing() {
 }
 
 #[test]
+fn frame_spacing_is_passed_only_when_off_and_never_over_the_users_own_variable() {
+    let passed = |frame_spacing| {
+        let config = shell_config::ShellConfig { frame_spacing, ..Default::default() };
+        let mut command = Command::new("cordial-run");
+        apply_client_settings(&mut command, &config, false);
+        command.get_envs().find(|(k, _)| *k == "CORDIAL_FRAME_SPACING").and_then(|(_, v)| v.map(|v| v.to_owned()))
+    };
+    // SAFETY: no other test in this crate reads or writes this variable.
+    unsafe { std::env::remove_var("CORDIAL_FRAME_SPACING") };
+    assert_eq!(passed(true), None);
+    assert_eq!(passed(false), Some("0".into()));
+    // SAFETY: as above.
+    unsafe { std::env::set_var("CORDIAL_FRAME_SPACING", "4") };
+    assert_eq!(passed(false), None, "the inherited value is left to reach the client");
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("CORDIAL_FRAME_SPACING") };
+}
+
+#[test]
 fn a_launch_from_the_shell_carries_no_timer() {
     // Not to be "fixed" with a sensible number: a timer ends sessions
     // mid-game and leaves windowless clients. `cordial-run` reads zero as

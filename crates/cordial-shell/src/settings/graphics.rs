@@ -28,6 +28,7 @@ pub(super) fn build_graphics_page(config: Rc<RefCell<ShellConfig>>, config_path:
         move || crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary")
     };
     group.add(&super::frame_rate::build_row(cordial_shell::profile::dir(&config.borrow().profile).ok(), greyed));
+    group.add(&frame_spacing_row(&config, &config_path));
     group.add(&render_scale_row(&config, &config_path));
     group.add(&present_mode_row(&config, &config_path));
     group.add(&renderer_row(&config, &config_path));
@@ -39,6 +40,18 @@ pub(super) fn build_graphics_page(config: Rc<RefCell<ShellConfig>>, config_path:
     overlays.add(&vkbasalt_row(&config, &config_path));
     page.add(&overlays);
     page
+}
+
+fn frame_spacing_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::SwitchRow {
+    let row = adw::SwitchRow::builder()
+        .name("frame_spacing")
+        .title("Frame spacing")
+        .subtitle("Evens out frames. Can add about 2 ms of input delay at 60 fps.")
+        .active(config.borrow().frame_spacing)
+        .build();
+    next_launch(&row);
+    save_switch(&row, config, config_path, |c, on| c.frame_spacing = on);
+    row
 }
 
 fn render_scale_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::ComboRow {

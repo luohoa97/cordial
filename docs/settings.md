@@ -10,7 +10,7 @@ under **Marketplace**.
 | Tab | What is on it |
 |---|---|
 | General | Appearance, input and sound, the session, and **Advanced**: a launch wrapper, environment variables and the reported device. Last are the [usage count](usage-count.md) and [crash and performance reports](log-reports.md) |
-| Graphics | Frame rate, render scale, frame pacing, renderer, graphics card, overlays |
+| Graphics | Frame rate, frame spacing, render scale, frame pacing, renderer, graphics card, overlays |
 | Roblox | Which server you join, the saved sign-in and stored data |
 | Version | The game runtime, the builds kept for each, and updates |
 | Plugins | Installed plugins, installing more, and developing one |
@@ -84,6 +84,14 @@ person, so for about half a second after you scroll or press I or O, Cordial
 camera itself, or a wall pushes it into you.
 It works in Cordial (android) only: Roblox's macOS client ignores the flag, so the
 row is greyed out with Cordial (rosemary).
+
+## Frame spacing
+
+**Settings → Graphics → Frame spacing**, on by default, holds frames that are ready
+early so they leave evenly spaced. It can add about 2 ms of input delay at 60 fps. A
+change applies at the next launch. It works in Cordial (android) with Vulkan, and a
+`CORDIAL_FRAME_SPACING` you set yourself wins over the switch. More:
+[Even frames](fastflags.md#even-frames).
 
 ## Graphics card
 

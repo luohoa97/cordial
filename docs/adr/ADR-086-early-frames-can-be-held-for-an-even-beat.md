@@ -26,7 +26,9 @@ Frames are held **only while the engine has time to spare**, decided once a seco
 - A gap of 100 ms or more stops it until the next decision.
 
 `CORDIAL_FRAME_SPACING=0` turns it off. A number up to 8 holds for up to that many
-milliseconds whatever it costs, which is what the variable did before.
+milliseconds whatever it costs, which is what the variable did before. The
+**Frame spacing** switch in Settings, on by default, passes `0` when off; a variable
+the launcher was started with wins.
 
 ## Why
 

@@ -213,7 +213,8 @@ env:
                                      while the game has time to spare at its
                                      frame limit. 0: never. A number costs up to
                                      a sixth of the frame rate where the limit is
-                                     not reached. Vulkan only
+                                     not reached. Vulkan only. Settings, Graphics,
+                                     Frame spacing off sends 0
   CORDIAL_COUNT_GL=1                 count eglCreateWindowSurface/MakeCurrent/
                                      SwapBuffers/glClear/Draw*/CompileShader
                                      calls and report them after --run

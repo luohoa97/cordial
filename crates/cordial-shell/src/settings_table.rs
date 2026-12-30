@@ -122,6 +122,13 @@ pub const SETTINGS: &[Setting] = &[
         rosemary_cannot: Some("Rosemary draws at its own size."),
     },
     Setting {
+        key: "frame_spacing",
+        applies: Applies::NextLaunch,
+        why: "the client reads it at its first present",
+        env: Some("CORDIAL_FRAME_SPACING"),
+        rosemary_cannot: Some("Only the Android client takes it."),
+    },
+    Setting {
         key: "automatic_updates",
         applies: Applies::Shell,
         why: "read by the shell when a check runs",

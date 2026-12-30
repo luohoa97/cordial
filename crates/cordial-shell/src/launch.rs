@@ -436,6 +436,11 @@ fn apply_client_settings(command: &mut Command, config: &shell_config::ShellConf
     // `CORDIAL_RENDER_SCALE` Cordial itself was started with still counts.
     pass(command, "render_scale", (config.render_scale != 100).then(|| format!("{}%", config.render_scale)));
 
+    // Only when off: absent is the client's automatic mode. A
+    // `CORDIAL_FRAME_SPACING` Cordial itself was started with wins.
+    let theirs = std::env::var_os("CORDIAL_FRAME_SPACING").is_some();
+    pass(command, "frame_spacing", (!config.frame_spacing && !theirs).then_some("0"));
+
     // Absent on Automatic. Not for VR, where the headset's runtime picks the
     // card. A `CORDIAL_GPU` Cordial itself was started with wins; whether the
     // drivers' own variables do is the client's to judge (`gpu_choice`), which
