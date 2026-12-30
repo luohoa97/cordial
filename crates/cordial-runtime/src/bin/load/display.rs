@@ -18,10 +18,13 @@ pub(crate) fn requested_resolution() -> (u32, u32) {
         return (1280, 720);
     };
     let mut parts = v.split(['x', 'X']).map(str::trim);
-    if let (Some(Ok(w)), Some(Ok(h))) = (parts.next().map(str::parse::<u32>), parts.next().map(str::parse::<u32>)) {
-        if w >= 320 && h >= 240 && w <= 7680 && h <= 4320 {
-            return (w, h);
-        }
+    if let (Some(Ok(w)), Some(Ok(h))) = (parts.next().map(str::parse::<u32>), parts.next().map(str::parse::<u32>))
+        && w >= 320
+        && h >= 240
+        && w <= 7680
+        && h <= 4320
+    {
+        return (w, h);
     }
     tracing::warn!(target: "window", "CORDIAL_RESOLUTION={v:?} is not <w>x<h> within reason; using 1280x720");
     (1280, 720)

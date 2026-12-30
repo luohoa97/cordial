@@ -106,10 +106,10 @@ fn extract_within(zip: &Path, into: &Path, max_bytes: u64, max_entries: usize) -
         if !contained(&rel) || through_symlink(into, &rel) {
             return Err(ExtractError::Escapes(name));
         }
-        if let Some(Component::Normal(top)) = rel.components().next() {
-            if top.to_string_lossy().ends_with(".app") {
-                apps.insert(top.to_os_string());
-            }
+        if let Some(Component::Normal(top)) = rel.components().next()
+            && top.to_string_lossy().ends_with(".app")
+        {
+            apps.insert(top.to_os_string());
         }
         let dest = into.join(&rel);
         let mode = entry.unix_mode().unwrap_or(0o644);

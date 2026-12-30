@@ -436,10 +436,10 @@ mod imp {
         pub(super) fn logo(&self, size: f64) -> Option<gdk::Texture> {
             let scale = self.obj().native().and_then(|n| n.surface()).map_or(1.0, |s| s.scale());
             let pixels = (size * scale).ceil() as i32;
-            if let Some((drawn, texture)) = self.logo.borrow().as_ref() {
-                if *drawn == pixels || self.logo_waits.get() && is_near(*drawn, pixels) {
-                    return Some(texture.clone());
-                }
+            if let Some((drawn, texture)) = self.logo.borrow().as_ref()
+                && (*drawn == pixels || self.logo_waits.get() && is_near(*drawn, pixels))
+            {
+                return Some(texture.clone());
             }
             let texture = match super::logo_texture(pixels) {
                 Ok(texture) => texture,
@@ -1334,10 +1334,10 @@ impl Page {
     fn asker(&self) -> Option<Arc<Asker>> {
         let dir = profile::dir(&self.config().borrow().profile).ok()?;
         let mut asker = self.imp().asker.borrow_mut();
-        if asker.as_ref().is_none_or(|asker| asker.dir != dir) {
-            if let Some(old) = asker.replace(Arc::new(Asker::new(dir))) {
-                old.cancel();
-            }
+        if asker.as_ref().is_none_or(|asker| asker.dir != dir)
+            && let Some(old) = asker.replace(Arc::new(Asker::new(dir)))
+        {
+            old.cancel();
         }
         asker.clone()
     }

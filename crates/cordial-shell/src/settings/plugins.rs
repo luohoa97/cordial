@@ -374,12 +374,12 @@ fn build_plugin_row(
         let id = id.clone();
         let expander = expander.clone();
         on_switched(&enable_row, move |_, on| {
-            if let Some(dir) = &dir {
-                if let Err(e) = enablement::set_enabled(dir, &id, on) {
-                    // Report, and put the row back to what is on disk.
-                    tracing::warn!(target: "plugins", "could not record that {id} is {}: {e}", if on { "on" } else { "off" });
-                    return false;
-                }
+            if let Some(dir) = &dir
+                && let Err(e) = enablement::set_enabled(dir, &id, on)
+            {
+                // Report, and put the row back to what is on disk.
+                tracing::warn!(target: "plugins", "could not record that {id} is {}: {e}", if on { "on" } else { "off" });
+                return false;
             }
             refresh_plugin_subtitle(&expander, &plugin, dir.as_ref(), on, tier);
             true
@@ -614,13 +614,13 @@ pub(super) fn build_plugins_page(
     {
         let dir = profile_dir.clone();
         on_switched(&master, move |_, on| {
-            if let Some(dir) = &dir {
-                if let Err(e) = enablement::set_plugins_allowed(dir, on) {
-                    // Put the switch, and so the groups, back to what is on
-                    // disk.
-                    tracing::warn!(target: "plugins", "could not record that plugins are {}: {e}", if on { "on" } else { "off" });
-                    return false;
-                }
+            if let Some(dir) = &dir
+                && let Err(e) = enablement::set_plugins_allowed(dir, on)
+            {
+                // Put the switch, and so the groups, back to what is on
+                // disk.
+                tracing::warn!(target: "plugins", "could not record that plugins are {}: {e}", if on { "on" } else { "off" });
+                return false;
             }
             true
         });

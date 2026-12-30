@@ -77,7 +77,6 @@ pub unsafe fn init_client_settings(native: *mut c_void, a: &str, b: &str, c: &st
 /// engine back the compressed flag cache it wrote itself (`flag_cache.dat`),
 /// without which every launch looks cold to it. Returns the engine's result
 /// code.
-#[allow(clippy::too_many_arguments)]
 /// # Safety
 ///
 /// `native` must be the JNI export this call names, resolved with

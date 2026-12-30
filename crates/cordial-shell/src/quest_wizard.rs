@@ -70,10 +70,10 @@ pub fn open_at(dialog: &adw::PreferencesDialog, on_imported: Rc<dyn Fn(String)>,
         "developer" => push_developer_mode(&w),
         "connect" => push_connect(&w),
         "roblox" => {
-            if let Some(adb) = w.adb.borrow().clone() {
-                if let Ok(Headset::Ready(d)) = quest_adb::probe(adb.as_ref()) {
-                    *w.device.borrow_mut() = Some(d);
-                }
+            if let Some(adb) = w.adb.borrow().clone()
+                && let Ok(Headset::Ready(d)) = quest_adb::probe(adb.as_ref())
+            {
+                *w.device.borrow_mut() = Some(d);
             }
             push_roblox(&w)
         }

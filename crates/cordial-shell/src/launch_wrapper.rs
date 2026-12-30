@@ -176,13 +176,13 @@ fn on_path(name: &str) -> bool {
 pub fn resolve(config: &ShellConfig) -> Result<Extras, String> {
     let wrapper = split_words(&config.launch_wrapper)
         .map_err(|e| format!("The launch wrapper in Settings is not valid: {e}."))?;
-    if let Some(first) = wrapper.first() {
-        if !on_path(first) {
-            return Err(format!(
-                "The launch wrapper {first:?} was not found on PATH, so Cordial did not start. Install it, or clear \
+    if let Some(first) = wrapper.first()
+        && !on_path(first)
+    {
+        return Err(format!(
+            "The launch wrapper {first:?} was not found on PATH, so Cordial did not start. Install it, or clear \
                  the launch wrapper in Settings."
-            ));
-        }
+        ));
     }
     let env = parse_env(&config.launch_env)
         .map_err(|e| format!("The environment variables in Settings are not valid: {e}."))?;

@@ -324,13 +324,13 @@ impl Link {
         };
         let negotiated = negotiate(Protocol::CURRENT, &opts.offer, answer.protocol, &answer.caps)
             .map_err(|e| failed(format!("{}: {e}", answer.runtime.id)))?;
-        if let Some(expect) = &opts.expect_id {
-            if &answer.runtime.id != expect {
-                return Err(failed(format!(
-                    "the runtime says it is {:?} and this launcher started {expect:?}, so it was refused",
-                    answer.runtime.id
-                )));
-            }
+        if let Some(expect) = &opts.expect_id
+            && &answer.runtime.id != expect
+        {
+            return Err(failed(format!(
+                "the runtime says it is {:?} and this launcher started {expect:?}, so it was refused",
+                answer.runtime.id
+            )));
         }
 
         let inner = Arc::new(Inner {
@@ -380,20 +380,18 @@ impl Link {
         // What the runtime already knows, for a launcher that attached late or
         // came back. A runtime that does not answer either is still a runtime;
         // the launcher then has less to show and says nothing it was not told.
-        if link.offers(names::STATE_GET) {
-            if let Ok(p) = link.call(names::STATE_GET, msg::empty()) {
-                if let Ok(snap) = msg::payload::<msg::StateSnapshot>(&p) {
-                    adopt(&link.inner, snap, &*opts.on_event);
-                }
-            }
+        if link.offers(names::STATE_GET)
+            && let Ok(p) = link.call(names::STATE_GET, msg::empty())
+            && let Ok(snap) = msg::payload::<msg::StateSnapshot>(&p)
+        {
+            adopt(&link.inner, snap, &*opts.on_event);
         }
-        if link.offers(names::SETTINGS_GET) {
-            if let Ok(p) = link.call(names::SETTINGS_GET, msg::empty()) {
-                if let Ok(g) = msg::payload::<msg::SettingsGetReply>(&p) {
-                    link.established.declared = g.declared;
-                    link.established.values = g.values;
-                }
-            }
+        if link.offers(names::SETTINGS_GET)
+            && let Ok(p) = link.call(names::SETTINGS_GET, msg::empty())
+            && let Ok(g) = msg::payload::<msg::SettingsGetReply>(&p)
+        {
+            link.established.declared = g.declared;
+            link.established.values = g.values;
         }
         Ok(link)
     }

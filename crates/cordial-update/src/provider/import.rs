@@ -129,8 +129,7 @@ fn holds_engine(apk: &Path) -> bool {
     let Ok(mut archive) = zip::ZipArchive::new(std::io::BufReader::new(file)) else {
         return false;
     };
-    let held = archive.by_name(ENGINE).is_ok();
-    held
+    archive.by_name(ENGINE).is_ok()
 }
 
 /// The engine's version, read from the archive by streaming the 116 MB library through

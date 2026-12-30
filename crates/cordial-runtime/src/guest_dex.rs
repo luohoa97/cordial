@@ -172,10 +172,10 @@ pub fn native_descriptors(apk: &Path) -> Result<HashMap<String, String>, String>
         let natives = natives_in(&b).ok_or_else(|| format!("{n}: not a dex this parser can read"))?;
         for (class, name, proto) in natives {
             let (short, long) = jni_names(&class, &name, &proto);
-            if let Some(prev) = map.insert(short.clone(), proto.clone()) {
-                if prev != proto {
-                    ambiguous.push(short);
-                }
+            if let Some(prev) = map.insert(short.clone(), proto.clone())
+                && prev != proto
+            {
+                ambiguous.push(short);
             }
             map.insert(long, proto);
         }
@@ -214,7 +214,7 @@ mod tests {
             b.extend_from_slice(s.as_bytes());
             b.push(0);
         }
-        while b.len() % 4 != 0 {
+        while !b.len().is_multiple_of(4) {
             b.push(0);
         }
         let sid = b.len();
@@ -241,7 +241,7 @@ mod tests {
         }
         let cdata = b.len();
         b.extend_from_slice(&[0, 0, 2, 0, 0, 0x81, 0x02, 0, 1, 0x01, 0]);
-        while b.len() % 4 != 0 {
+        while !b.len().is_multiple_of(4) {
             b.push(0);
         }
         let cdef = b.len();

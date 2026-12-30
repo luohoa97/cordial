@@ -276,14 +276,17 @@ fn device_emulates(device: *mut c_void) -> bool {
 /// a pointer will serve, so it stays hooked and each hook forwards for a device
 /// that is not emulating. A non-emulating device otherwise gets the driver's own
 /// function.
-pub fn hook(name: &[u8], host: *mut c_void, device: *mut c_void) -> Option<*mut c_void> {
+///
+/// # Safety
+/// `host`, if not null, must be the loader's answer for `name`.
+pub unsafe fn hook(name: &[u8], host: *mut c_void, device: *mut c_void) -> Option<*mut c_void> {
     if host.is_null() || (disabled() && !crate::android::tracing()) {
         return None;
     }
     if !device.is_null() && !device_emulates(device) && !crate::android::tracing() {
         return None;
     }
-    // SAFETY: `host` is the loader's answer for `name`, whose signature its slot has.
+    // SAFETY: the caller's contract; each slot has the signature of its arm's name.
     let ours = unsafe {
         match name {
             b"vkGetPhysicalDeviceFeatures" => H_FEATURES.hook(host, get_features as *const ()),
@@ -498,14 +501,14 @@ extern "C" fn get_format_props2(pd: *mut c_void, format: u32, out: *mut c_void) 
     let emulate = etc.is_some() && emulate_for(pd);
     let Some((_, sub, name)) = etc.filter(|_| emulate) else {
         f(pd, format, out);
-        if let Some((_, _, name)) = etc {
-            if !out.is_null() {
-                let p: [u32; 3] = rd(out, 16);
-                trace(format_args!(
-                    "vkGetPhysicalDeviceFormatProperties2({name}): passthrough linear=0x{:x} optimal=0x{:x} buffer=0x{:x}",
-                    p[0], p[1], p[2]
-                ));
-            }
+        if let Some((_, _, name)) = etc
+            && !out.is_null()
+        {
+            let p: [u32; 3] = rd(out, 16);
+            trace(format_args!(
+                "vkGetPhysicalDeviceFormatProperties2({name}): passthrough linear=0x{:x} optimal=0x{:x} buffer=0x{:x}",
+                p[0], p[1], p[2]
+            ));
         }
         return;
     };
@@ -1092,11 +1095,11 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
 }
 
 extern "C" fn destroy_image(device: *mut c_void, image: u64, alloc: *const c_void) {
-    if LIVE_IMAGES.load(Relaxed) != 0 {
-        if let Some(emu) = state().images.write().unwrap_or_else(|e| e.into_inner()).remove(&image) {
-            LIVE_IMAGES.fetch_sub(1, Relaxed);
-            note_live(-(emu.bytes as i64), -(emu.rgba_bytes as i64));
-        }
+    if LIVE_IMAGES.load(Relaxed) != 0
+        && let Some(emu) = state().images.write().unwrap_or_else(|e| e.into_inner()).remove(&image)
+    {
+        LIVE_IMAGES.fetch_sub(1, Relaxed);
+        note_live(-(emu.bytes as i64), -(emu.rgba_bytes as i64));
     }
     if let Some(f) = H_DESTROY_IMAGE.get() {
         f(device, image, alloc);
@@ -1137,12 +1140,12 @@ extern "C" fn create_image_view(device: *mut c_void, info: *const c_void, alloc:
 
 fn hash(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ data.len() as u64;
-    let mut words = data.chunks_exact(8);
-    for c in &mut words {
-        let w = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+    let (words, rest) = data.as_chunks::<8>();
+    for c in words {
+        let w = u64::from_le_bytes(*c);
         h = (h ^ w).wrapping_mul(0x0100_0000_01b3).rotate_left(29);
     }
-    for &b in words.remainder() {
+    for &b in rest {
         h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
     }
     h
@@ -2625,6 +2628,8 @@ mod tests {
         let host = 0x10usize as *mut c_void;
         let (emulating_device, native_device) = (0x7001usize as *mut c_void, 0x7002usize as *mut c_void);
         emulating().push(emulating_device as usize);
+        // SAFETY: nothing here calls `host`.
+        let hook = |name: &[u8], device| unsafe { hook(name, host, device) };
         for name in [
             &b"vkGetDeviceImageMemoryRequirements"[..],
             b"vkGetDeviceImageMemoryRequirementsKHR",
@@ -2632,11 +2637,11 @@ mod tests {
             b"vkResetCommandPool",
             b"vkAllocateMemory",
         ] {
-            assert!(hook(name, host, native_device).is_none(), "{}", String::from_utf8_lossy(name));
-            assert!(hook(name, host, emulating_device).is_some(), "{}", String::from_utf8_lossy(name));
-            assert!(hook(name, host, std::ptr::null_mut()).is_some(), "instance-level lookups stay hooked");
+            assert!(hook(name, native_device).is_none(), "{}", String::from_utf8_lossy(name));
+            assert!(hook(name, emulating_device).is_some(), "{}", String::from_utf8_lossy(name));
+            assert!(hook(name, std::ptr::null_mut()).is_some(), "instance-level lookups stay hooked");
         }
-        assert!(hook(b"vkNotAnEtcCall", host, emulating_device).is_none());
+        assert!(hook(b"vkNotAnEtcCall", emulating_device).is_none());
         emulating().retain(|&d| d != emulating_device as usize);
     }
 

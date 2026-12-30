@@ -260,7 +260,7 @@ fn guest_stats_reporter(rt: std::sync::Arc<cordial_guest::Runtime>) {
             // an OpenXR honest failure or a Meta platform stop included.
             first.sort();
             println!("[guest] first called in this window ({}): {}", first.len(), first.join(" "));
-            if (t0.elapsed().as_secs() / 10) % 6 == 0 {
+            if (t0.elapsed().as_secs() / 10).is_multiple_of(6) {
                 cordial_runtime::guest_libc::report();
             }
             per.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -434,11 +434,12 @@ fn code_cache_resident_kib() -> u64 {
     for line in smaps.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         let Some(first) = f.first() else { continue };
-        if let Some((a, b)) = first.split_once('-') {
-            if u64::from_str_radix(a, 16).is_ok() && u64::from_str_radix(b, 16).is_ok() {
-                in_cache = f.get(1).is_some_and(|p| p.contains('x')) && f.len() == 5;
-                continue;
-            }
+        if let Some((a, b)) = first.split_once('-')
+            && u64::from_str_radix(a, 16).is_ok()
+            && u64::from_str_radix(b, 16).is_ok()
+        {
+            in_cache = f.get(1).is_some_and(|p| p.contains('x')) && f.len() == 5;
+            continue;
         }
         if in_cache && *first == "Rss:" {
             total += f.get(1).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);

@@ -373,10 +373,10 @@ fn pump(shared: &Shared) {
             // listening for the launcher to come back.
             tracing::warn!(target: "ctl", "a controller stopped reading; dropping it");
             let mut slot = shared.controller();
-            if slot.as_ref().is_some_and(|c| c.generation == generation) {
-                if let Some(c) = slot.take() {
-                    let _ = c.writer.lock().unwrap_or_else(|e| e.into_inner()).shutdown(std::net::Shutdown::Both);
-                }
+            if slot.as_ref().is_some_and(|c| c.generation == generation)
+                && let Some(c) = slot.take()
+            {
+                let _ = c.writer.lock().unwrap_or_else(|e| e.into_inner()).shutdown(std::net::Shutdown::Both);
             }
         }
     }

@@ -472,7 +472,7 @@ fn query_face(path: &std::path::Path) -> Option<Face> {
     // SAFETY: object names are NUL-terminated literals and every out-parameter
     // is live. `FcResultMatch` is 0. The string belongs to the pattern, so it
     // is copied before the pattern is destroyed.
-    let face = unsafe {
+    unsafe {
         let ok_family = get_string(pattern, c"family".as_ptr(), 0, &mut family) == 0;
         let ok_weight = get_integer(pattern, c"weight".as_ptr(), 0, &mut weight) == 0;
         let _ = get_integer(pattern, c"slant".as_ptr(), 0, &mut slant);
@@ -496,8 +496,7 @@ fn query_face(path: &std::path::Path) -> Option<Face> {
         };
         destroy(pattern);
         out
-    };
-    face
+    }
 }
 
 /// fontconfig's entry points, resolved out of whatever already loaded it.

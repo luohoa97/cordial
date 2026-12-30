@@ -740,10 +740,10 @@ fn stage_and_keep(
     let _ = std::fs::remove_dir_all(&aside);
 
     let before = current_version(root);
-    if before.as_deref() != Some(release.version.as_str()) {
-        if let Some(old) = &before {
-            write_pointer(root, PREVIOUS, old).map_err(io_err)?;
-        }
+    if before.as_deref() != Some(release.version.as_str())
+        && let Some(old) = &before
+    {
+        write_pointer(root, PREVIOUS, old).map_err(io_err)?;
     }
     write_pointer(root, CURRENT, &release.version).map_err(io_err)?;
     prune(root);

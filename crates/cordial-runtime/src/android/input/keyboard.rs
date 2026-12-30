@@ -90,6 +90,8 @@ pub fn keysym_to_char(keysym: c_ulong) -> Option<char> {
 }
 
 /// Deliver one AGDK key event, the `KeyEvent` synthesis both backends drive.
+// The arguments are the fields of an Android `KeyEvent`.
+#[allow(clippy::too_many_arguments)]
 pub fn deliver_key(
     handle: i64,
     down: bool,

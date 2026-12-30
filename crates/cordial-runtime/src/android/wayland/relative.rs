@@ -16,11 +16,12 @@ unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void)
     // Arriving at a lock is not a movement: neither the last position nor a relative
     // sample from before the lock may reach the camera.
     super::input::MOUSE_MOTION.reset();
-    if LOCK.engine_owns() && WaylandWindow::constrain_toplevel() {
-        if let Some(w) = current() {
-            let (cx, cy) = w.canvas_centre();
-            w.set_pointer_position(cx, cy);
-        }
+    if LOCK.engine_owns()
+        && WaylandWindow::constrain_toplevel()
+        && let Some(w) = current()
+    {
+        let (cx, cy) = w.canvas_centre();
+        w.set_pointer_position(cx, cy);
     }
     if super::input::trace_mouse() {
         tracing::trace!(target: "input::mouse", "pointer lock: compositor sent locked");

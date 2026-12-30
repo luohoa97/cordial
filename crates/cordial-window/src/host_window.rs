@@ -1616,11 +1616,11 @@ impl HostWindow {
     /// back, which is right when the lowering was abandoned and wrong when it
     /// went ahead.
     pub fn disarm_present_probe(&self, revert: bool) {
-        if let Some(probe) = self.present_probe.borrow_mut().take() {
-            if let Some(clock) = self.window.frame_clock() {
-                clock.disconnect(probe.handler);
-                clock.end_updating();
-            }
+        if let Some(probe) = self.present_probe.borrow_mut().take()
+            && let Some(clock) = self.window.frame_clock()
+        {
+            clock.disconnect(probe.handler);
+            clock.end_updating();
         }
         if revert {
             self.set_canvas_see_through(false);

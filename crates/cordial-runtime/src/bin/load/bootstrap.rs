@@ -339,36 +339,36 @@ pub(crate) extern "C" fn run_bootstrap() {
     // EXPERIMENTAL, off by default, and first because the engine reads preloaded
     // overrides inside `getFlags`. `CORDIAL_PRELOAD=doc` sends the settings
     // document, `=flat` its bare map and `=empty` sends `{}`.
-    if plan.preload_native != 0 {
-        if let Ok(shape) = std::env::var("CORDIAL_PRELOAD") {
-            let body = match shape.as_str() {
-                "empty" => "{}".to_string(),
-                "flat" => plan
-                    .settings
-                    .find("\"applicationSettings\"")
-                    .and_then(|_| plan.settings.find('{').map(|_| ()))
-                    .map(|()| {
-                        // Strips the one wrapper key textually: the document is 1.2 MB and this is a
-                        // diagnostic.
-                        let open = plan.settings.find(':').map(|i| i + 1).unwrap_or(0);
-                        let inner = plan.settings[open..].trim();
-                        // One brace, the wrapper's. The others close the settings.
-                        inner.strip_suffix('}').unwrap_or(inner).trim_end().to_string()
-                    })
-                    .unwrap_or_else(|| plan.settings.clone()),
-                _ => plan.settings.clone(),
-            };
-            // SAFETY: `plan.preload_native as *mut std::ffi:...` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-            match unsafe {
-                linker::game_activity::preload_flag_overrides(plan.preload_native as *mut std::ffi::c_void, &body)
-            } {
-                Ok(()) => tracing::debug!(
-                    target: "flags",
-                    "nativePreloadFlagOverrides ok ({shape}, {} bytes)",
-                    body.len()
-                ),
-                Err(e) => tracing::warn!(target: "flags", "nativePreloadFlagOverrides failed: {e}"),
-            }
+    if plan.preload_native != 0
+        && let Ok(shape) = std::env::var("CORDIAL_PRELOAD")
+    {
+        let body = match shape.as_str() {
+            "empty" => "{}".to_string(),
+            "flat" => plan
+                .settings
+                .find("\"applicationSettings\"")
+                .and_then(|_| plan.settings.find('{').map(|_| ()))
+                .map(|()| {
+                    // Strips the one wrapper key textually: the document is 1.2 MB and this is a
+                    // diagnostic.
+                    let open = plan.settings.find(':').map(|i| i + 1).unwrap_or(0);
+                    let inner = plan.settings[open..].trim();
+                    // One brace, the wrapper's. The others close the settings.
+                    inner.strip_suffix('}').unwrap_or(inner).trim_end().to_string()
+                })
+                .unwrap_or_else(|| plan.settings.clone()),
+            _ => plan.settings.clone(),
+        };
+        // SAFETY: `plan.preload_native as *mut std::ffi:...` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+        match unsafe {
+            linker::game_activity::preload_flag_overrides(plan.preload_native as *mut std::ffi::c_void, &body)
+        } {
+            Ok(()) => tracing::debug!(
+                target: "flags",
+                "nativePreloadFlagOverrides ok ({shape}, {} bytes)",
+                body.len()
+            ),
+            Err(e) => tracing::warn!(target: "flags", "nativePreloadFlagOverrides failed: {e}"),
         }
     }
     // EXPERIMENTAL, off by default. `CORDIAL_CACHED_SETTINGS=1` hands the engine

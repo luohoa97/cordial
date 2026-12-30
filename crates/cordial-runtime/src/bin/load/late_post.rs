@@ -86,14 +86,14 @@ fn post_from_this_thread(opt: &Options, lib: linker::Library, ms: u64) {
     }
     // EXPERIMENTAL: `CORDIAL_LATE_SETTINGS_TOO=1` delivers the settings again right
     // before the post. It changed nothing (docs/analysis/startup-order.md).
-    if std::env::var_os("CORDIAL_LATE_SETTINGS_TOO").is_some() {
-        if let Some(sf) = lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeInitClientSettings") {
-            let doc = cordial_runtime::client_settings::load(opt.client_settings.as_deref()).unwrap_or_default();
-            // SAFETY: `sf` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-            match unsafe { linker::game_activity::init_client_settings(sf, &doc, "", "") } {
-                Ok(code) => tracing::info!(target: "flags", "late settings ({} bytes) -> {code}", doc.len()),
-                Err(e) => tracing::warn!(target: "flags", "late settings failed: {e}"),
-            }
+    if std::env::var_os("CORDIAL_LATE_SETTINGS_TOO").is_some()
+        && let Some(sf) = lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeInitClientSettings")
+    {
+        let doc = cordial_runtime::client_settings::load(opt.client_settings.as_deref()).unwrap_or_default();
+        // SAFETY: `sf` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+        match unsafe { linker::game_activity::init_client_settings(sf, &doc, "", "") } {
+            Ok(code) => tracing::info!(target: "flags", "late settings ({} bytes) -> {code}", doc.len()),
+            Err(e) => tracing::warn!(target: "flags", "late settings failed: {e}"),
         }
     }
     post(lib.symbol(POST).map(|p| p as usize), &format!("after {ms} ms"));

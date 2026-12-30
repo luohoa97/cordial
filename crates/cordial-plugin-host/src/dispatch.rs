@@ -239,10 +239,10 @@ pub(super) fn resolve_within(base: &Path, rel: &str) -> Result<PathBuf, String> 
     }
     let path = base.join(rel_path);
     // One that is not there names nothing to serve, and whoever registers it says so.
-    if let (Ok(real), Ok(base)) = (path.canonicalize(), base.canonicalize()) {
-        if !real.starts_with(base) {
-            return Err(format!("{rel:?} is a link out of the plugin's own directory"));
-        }
+    if let (Ok(real), Ok(base)) = (path.canonicalize(), base.canonicalize())
+        && !real.starts_with(base)
+    {
+        return Err(format!("{rel:?} is a link out of the plugin's own directory"));
     }
     Ok(path)
 }

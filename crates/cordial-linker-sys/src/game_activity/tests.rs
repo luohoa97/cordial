@@ -3,7 +3,6 @@ use super::*;
 unsafe extern "C" {
     fn cordial_textbox_focused(handle: i64, text: *const c_char, info: *const RawTextBoxInfo);
     fn cordial_textbox_blurred();
-    #[allow(clippy::too_many_arguments)]
     fn cordial_textbox_test_focus(
         handle: i64,
         text: *const c_char,

@@ -339,10 +339,10 @@ unsafe extern "C" fn wheel_done(_: *mut c_void, _: *mut c_void) {
     if (hscroll == 0.0 && vscroll == 0.0) || !LOCK.owns_pointer() {
         return;
     }
-    if let Some(w) = current() {
-        if !dialog_in_front(w) {
-            w.send_wheel(hscroll, vscroll);
-        }
+    if let Some(w) = current()
+        && !dialog_in_front(w)
+    {
+        w.send_wheel(hscroll, vscroll);
     }
 }
 

@@ -239,10 +239,10 @@ fn repoint_slot(slot: &Path, store_root: &Path) {
         .into_iter()
         .filter(|e| e.complete)
         .max_by(|a, b| store::compare(&a.version, &b.version));
-    if let Some(entry) = newest {
-        if let Err(e) = store::point_current_at(slot, &entry.dir) {
-            tracing::warn!(target: "update", "could not point {} at Roblox {}: {e}", slot.display(), entry.version);
-        }
+    if let Some(entry) = newest
+        && let Err(e) = store::point_current_at(slot, &entry.dir)
+    {
+        tracing::warn!(target: "update", "could not point {} at Roblox {}: {e}", slot.display(), entry.version);
     }
 }
 

@@ -260,16 +260,17 @@ fn banner_text(last: &Option<Checked>, automatic: Automatic) -> Option<(String, 
         // or release notes for a version the user cannot have look like Cordial
         // is broken. Not without a build, when "the newest one there is" is not
         // here.
-        if !checked.missing && checked.newer_announced_than_obtainable() {
-            if let Some(latest) = checked.latest_major() {
-                return Some((
-                    format!(
-                        "Roblox has published {latest}, but there is no build of it for this \
+        if !checked.missing
+            && checked.newer_announced_than_obtainable()
+            && let Some(latest) = checked.latest_major()
+        {
+            return Some((
+                format!(
+                    "Roblox has published {latest}, but there is no build of it for this \
                          computer's architecture yet. You are on the newest one there is."
-                    ),
-                    false,
-                ));
-            }
+                ),
+                false,
+            ));
         }
     }
     if automatic == Automatic::Manual {

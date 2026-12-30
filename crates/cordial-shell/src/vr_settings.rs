@@ -239,10 +239,10 @@ fn choices(setting: Option<&str>, places: &vr::Places) -> Vec<(String, Option<St
     for r in vr::detect(places) {
         out.push((format!("{} — {}", r.name, r.manifest.display()), Some(r.id)));
     }
-    if let Some(path) = setting.filter(|s| s.starts_with('/')) {
-        if !out.iter().any(|(_, id)| id.as_deref() == Some(path)) {
-            out.push((format!("{} — {path}", vr::manifest_name(std::path::Path::new(path))), Some(path.to_string())));
-        }
+    if let Some(path) = setting.filter(|s| s.starts_with('/'))
+        && !out.iter().any(|(_, id)| id.as_deref() == Some(path))
+    {
+        out.push((format!("{} — {path}", vr::manifest_name(std::path::Path::new(path))), Some(path.to_string())));
     }
     out
 }

@@ -387,21 +387,19 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
         });
         row.add_suffix(&button);
     }
-    if pending.is_some() && !busy {
-        if let Some(job) = state.runtime.update_job() {
-            let button = gtk::Button::builder()
-                .label("Update")
-                .valign(gtk::Align::Center)
-                .css_classes(["suggested-action"])
-                .build();
-            let (weak, job) = (weak.clone(), RefCell::new(Some(job)));
-            button.connect_clicked(move |_| {
-                if let (Some(state), Some(job)) = (weak.upgrade(), job.borrow_mut().take()) {
-                    start_job(&state, job, true);
-                }
-            });
-            row.add_suffix(&button);
-        }
+    if pending.is_some()
+        && !busy
+        && let Some(job) = state.runtime.update_job()
+    {
+        let button =
+            gtk::Button::builder().label("Update").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+        let (weak, job) = (weak.clone(), RefCell::new(Some(job)));
+        button.connect_clicked(move |_| {
+            if let (Some(state), Some(job)) = (weak.upgrade(), job.borrow_mut().take()) {
+                start_job(&state, job, true);
+            }
+        });
+        row.add_suffix(&button);
     }
     row
 }

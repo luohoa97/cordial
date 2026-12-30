@@ -903,7 +903,7 @@ fn write_png(path: &str, width: u32, height: u32, pixels: &[u8], format: u32) ->
     for y in 0..height as usize {
         raw.push(0u8); // filter: none
         let row = &pixels[y * width as usize * 4..][..width as usize * 4];
-        for px in row.chunks_exact(4) {
+        for px in row.as_chunks::<4>().0 {
             if bgra {
                 raw.extend_from_slice(&[px[2], px[1], px[0]]);
             } else {

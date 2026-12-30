@@ -158,15 +158,14 @@ pub fn resolve(profile_dir: &Path) -> Result<Build, NotFound> {
 /// passes over it.
 fn pick(entries: &[Entry], choice: Choice<'_>, trusted: &[String]) -> Result<Build, NotFound> {
     let trusts = |fingerprint: &str| trusted.iter().any(|t| t.eq_ignore_ascii_case(fingerprint));
-    if let Choice::Pinned(version) = choice {
-        if let Some(fp) = entries.iter().find(|e| e.version == version).and_then(|e| e.signer.as_deref()) {
-            if !trusts(fp) {
-                return Err(NotFound::Unusable(format!(
-                    "Roblox {version} was signed by the certificate {fp}, which is not one this Cordial \
+    if let Choice::Pinned(version) = choice
+        && let Some(fp) = entries.iter().find(|e| e.version == version).and_then(|e| e.signer.as_deref())
+        && !trusts(fp)
+    {
+        return Err(NotFound::Unusable(format!(
+            "Roblox {version} was signed by the certificate {fp}, which is not one this Cordial \
                      trusts, so it will not run it. Choose Latest, or download the build again."
-                )));
-            }
-        }
+        )));
     }
     let usable: Vec<Entry> = entries.iter().filter(|e| e.signer.as_deref().is_none_or(&trusts)).cloned().collect();
     let skipped = entries.len() - usable.len();
@@ -215,10 +214,10 @@ fn verify_store() {
 /// would go into the build an extraction replaces.
 fn verified_once(apk: &Path, cache: &Path) -> Result<Option<(String, String)>, NotFound> {
     let pinned = cordial_update::apk_signature::pinned();
-    if let Some(known) = cordial_update::cache::recorded_signer(cache, apk) {
-        if pinned.iter().any(|p| p.eq_ignore_ascii_case(&known)) {
-            return Ok(None);
-        }
+    if let Some(known) = cordial_update::cache::recorded_signer(cache, apk)
+        && pinned.iter().any(|p| p.eq_ignore_ascii_case(&known))
+    {
+        return Ok(None);
     }
     let stamp = cordial_update::cache::stamp_for(apk);
     match cordial_update::apk_signature::verify_signed_by(apk, &pinned) {
@@ -251,10 +250,10 @@ fn locate_with(
     let build = locate_verified(apk.to_path_buf())?;
     // Not fatal if it cannot be written: the cost is verifying again next
     // launch, which is slow rather than wrong.
-    if let Some((fingerprint, stamp)) = fresh_signer {
-        if let Err(e) = cordial_update::cache::record_signer_stamped(&engine_cache(), &fingerprint, &stamp) {
-            tracing::warn!(target: "update", "verified {} but could not record it: {e}", build.apk.display());
-        }
+    if let Some((fingerprint, stamp)) = fresh_signer
+        && let Err(e) = cordial_update::cache::record_signer_stamped(&engine_cache(), &fingerprint, &stamp)
+    {
+        tracing::warn!(target: "update", "verified {} but could not record it: {e}", build.apk.display());
     }
     Ok(build)
 }
@@ -262,10 +261,10 @@ fn locate_with(
 /// The rest of [`locate_with`], once the archive's signature is established.
 fn locate_verified(apk: PathBuf) -> Result<Build, NotFound> {
     // Beside the APK, which is where it lands if you unzip in place.
-    if let Some(beside) = apk.parent().map(|d| d.join("lib").join(cordial_update::apk::HOST_ABI)) {
-        if beside.join(LIBRARY).is_file() {
-            return Ok(Build { apk, lib_dir: beside });
-        }
+    if let Some(beside) = apk.parent().map(|d| d.join("lib").join(cordial_update::apk::HOST_ABI))
+        && beside.join(LIBRARY).is_file()
+    {
+        return Ok(Build { apk, lib_dir: beside });
     }
 
     // Only the cache holds what Cordial itself put there, and only for the APK
@@ -322,20 +321,20 @@ fn locate_verified(apk: PathBuf) -> Result<Build, NotFound> {
 /// first, then its `split_config*` siblings.
 fn engine_candidates(apk: &Path) -> Vec<PathBuf> {
     let mut candidates = vec![apk.to_path_buf()];
-    if let Some(dir) = apk.parent() {
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            let mut splits: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("split_config") && n.ends_with(".apk"))
-                })
-                .collect();
-            splits.sort();
-            candidates.extend(splits);
-        }
+    if let Some(dir) = apk.parent()
+        && let Ok(entries) = std::fs::read_dir(dir)
+    {
+        let mut splits: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("split_config") && n.ends_with(".apk"))
+            })
+            .collect();
+        splits.sort();
+        candidates.extend(splits);
     }
     candidates
 }

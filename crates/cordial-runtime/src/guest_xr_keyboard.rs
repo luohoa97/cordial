@@ -217,6 +217,8 @@ host_api! {
 /// family and queue index.
 type Binding = (u64, u64, u64, u32, u32);
 
+type Upload = fn(&mut Option<Readback>, Binding, u64, &[u8]) -> Result<bool, String>;
+
 /// Everything the keyboard reaches outside itself, so the tests can stand in for
 /// the runtime, the box and the GPU.
 struct Api {
@@ -228,7 +230,7 @@ struct Api {
     formats: fn(u64) -> Option<Vec<i64>>,
     /// Copy the picture into a swapchain image; false while the last copy is
     /// still running.
-    upload: fn(&mut Option<Readback>, Binding, u64, &[u8]) -> Result<bool, String>,
+    upload: Upload,
 }
 
 static API: OnceLock<Option<Api>> = OnceLock::new();
@@ -788,12 +790,11 @@ fn synced(v: &[u64], r: i32) {
                 .and_then(|panel| keys::ray(locate(api, k.aim_spaces[hand], k.local, time)?, panel));
             let symbols = k.panel.symbols;
             k.hover[hand] = uv.and_then(|uv| keys::key_at(symbols, uv));
-            if k.triggers[hand].step(value, uv.is_some()) {
-                if let Some(i) = k.hover[hand] {
-                    if let Some(key) = k.panel.press(keys::cells(symbols)[i].key) {
-                        (api.send)(key);
-                    }
-                }
+            if k.triggers[hand].step(value, uv.is_some())
+                && let Some(i) = k.hover[hand]
+                && let Some(key) = k.panel.press(keys::cells(symbols)[i].key)
+            {
+                (api.send)(key);
             }
         }
     });
@@ -908,7 +909,7 @@ fn paint(k: &mut Keyboard, api: &Api, binding: Binding, picture: Picture) -> Res
     }
     let mut pixels = keys::draw(&picture).map_err(|e| format!("cairo: {e}"))?;
     if s.swap_red_blue {
-        pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
     }
     let image = *s.images.get(index as usize).ok_or("an image index past the swapchain")?;
     if !(api.upload)(&mut k.staging, binding, image, &pixels)? {

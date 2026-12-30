@@ -4,6 +4,8 @@
 #![cfg(feature = "vr")]
 
 #[test]
+// The constant is the thing under test: it is true only if the feature reached the launcher.
+#[allow(clippy::assertions_on_constants)]
 fn the_launcher_offers_vr_when_the_runtime_is_built_for_it() {
     assert!(launcher::vr::COMPILED_IN);
 }

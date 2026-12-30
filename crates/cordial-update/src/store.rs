@@ -608,13 +608,13 @@ pub fn record_loaded_by(dir: &Path, cordial: &str) -> io::Result<()> {
 pub fn point_current_at(live: &Path, entry: &Path) -> io::Result<()> {
     use std::os::unix::fs::symlink;
 
-    if let Ok(meta) = std::fs::symlink_metadata(live) {
-        if meta.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("{} is a directory holding an engine, not a link into the store", live.display()),
-            ));
-        }
+    if let Ok(meta) = std::fs::symlink_metadata(live)
+        && meta.is_dir()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} is a directory holding an engine, not a link into the store", live.display()),
+        ));
     }
     if let Some(parent) = live.parent() {
         std::fs::create_dir_all(parent)?;
@@ -651,10 +651,10 @@ pub fn current_in(root: &Path, live: &Path) -> Option<String> {
 /// lands in that entry, so extracting a new `libroblox.so` would overwrite the build the user is
 /// keeping. The entry itself is left untouched.
 pub fn detach(live: &Path) -> io::Result<()> {
-    if let Ok(meta) = std::fs::symlink_metadata(live) {
-        if meta.file_type().is_symlink() {
-            std::fs::remove_file(live)?;
-        }
+    if let Ok(meta) = std::fs::symlink_metadata(live)
+        && meta.file_type().is_symlink()
+    {
+        std::fs::remove_file(live)?;
     }
     std::fs::create_dir_all(live)
 }

@@ -55,6 +55,4 @@ launch never maps the picker, while lookup and launch failures reveal it.
 
 The release binary was also run with an isolated data root and a synthetic
 invalid ticket: it reported `browser account routing needs a profile choice`.
-The full workspace tests and webview-enabled release build passed. Clippy is
-blocked by existing `clippy::not_unsafe_ptr_arg_deref` errors in
-`cordial-linker-sys/src/lib.rs`, outside the routing change.
+The full workspace tests and webview-enabled release build passed.

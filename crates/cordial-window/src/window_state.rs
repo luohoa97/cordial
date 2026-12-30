@@ -67,10 +67,10 @@ impl Which {
 /// it as a development switch, for the launcher only: one path for both windows
 /// would make the game window silently inherit the launcher's geometry.
 pub fn path_in(profile_dir: &Path, which: Which) -> PathBuf {
-    if which == Which::Launcher {
-        if let Some(override_path) = std::env::var_os("CORDIAL_WINDOW_STATE") {
-            return PathBuf::from(override_path);
-        }
+    if which == Which::Launcher
+        && let Some(override_path) = std::env::var_os("CORDIAL_WINDOW_STATE")
+    {
+        return PathBuf::from(override_path);
     }
     profile_dir.join(which.file())
 }

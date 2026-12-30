@@ -208,10 +208,10 @@ static LIB_DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// from, so two versions never unpack over each other (ADR-054), else the cache
 /// root.
 fn assets_root() -> std::path::PathBuf {
-    if cordial_runtime::profile::build() == cordial_runtime::profile::Build::Phone {
-        if let Some(entry) = LIB_DIR.get().and_then(|d| cordial_update::store::entry_at(std::path::Path::new(d))) {
-            return cordial_update::store::assets_dir(&entry);
-        }
+    if cordial_runtime::profile::build() == cordial_runtime::profile::Build::Phone
+        && let Some(entry) = LIB_DIR.get().and_then(|d| cordial_update::store::entry_at(std::path::Path::new(d)))
+    {
+        return cordial_update::store::assets_dir(&entry);
     }
     std::env::var_os("XDG_CACHE_HOME")
         .map(std::path::PathBuf::from)
@@ -268,10 +268,10 @@ fn enter_run_dir(opt: &mut Options) {
     if let Ok(abs) = std::fs::canonicalize(&opt.lib_dir) {
         opt.lib_dir = abs.to_string_lossy().into_owned();
     }
-    if let Some(apk) = opt.apk.as_mut() {
-        if let Ok(abs) = std::fs::canonicalize(&*apk) {
-            *apk = abs.to_string_lossy().into_owned();
-        }
+    if let Some(apk) = opt.apk.as_mut()
+        && let Ok(abs) = std::fs::canonicalize(&*apk)
+    {
+        *apk = abs.to_string_lossy().into_owned();
     }
 
     // The development control socket, if this run asked for one. The profile is

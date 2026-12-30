@@ -94,10 +94,10 @@ impl PresencePayload {
             return Err("client_id must be a Discord application snowflake (digits only)".into());
         }
         for (name, text) in [("details", &payload.details), ("state", &payload.state)] {
-            if let Some(t) = text {
-                if t.chars().count() > TEXT_FIELD_LIMIT {
-                    return Err(format!("{name} must be at most {TEXT_FIELD_LIMIT} characters, Discord's own limit"));
-                }
+            if let Some(t) = text
+                && t.chars().count() > TEXT_FIELD_LIMIT
+            {
+                return Err(format!("{name} must be at most {TEXT_FIELD_LIMIT} characters, Discord's own limit"));
             }
         }
         for (name, label) in [

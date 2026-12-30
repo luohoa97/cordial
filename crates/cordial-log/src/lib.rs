@@ -103,10 +103,10 @@ struct Stderr;
 
 impl Write for Stderr {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if let Err(e) = std::io::stderr().write_all(buf) {
-            if e.kind() == std::io::ErrorKind::BrokenPipe {
-                discard_stderr();
-            }
+        if let Err(e) = std::io::stderr().write_all(buf)
+            && e.kind() == std::io::ErrorKind::BrokenPipe
+        {
+            discard_stderr();
         }
         Ok(buf.len())
     }

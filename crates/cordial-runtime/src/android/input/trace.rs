@@ -147,6 +147,8 @@ pub fn trace_keys() -> bool {
 /// `gate` for a key the Wayland keyboard-focus gate dropped before either.
 /// `evdev` is absent on the AGDK path, whose callers pass different scan codes
 /// (X11 passes evdev plus eight). `t` is milliseconds since the first key line.
+// One argument per field of the log line.
+#[allow(clippy::too_many_arguments)]
 fn key_trace_line(
     path: &str,
     down: bool,

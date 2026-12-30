@@ -77,10 +77,10 @@ fn walk(dir: &Path, out: &mut BTreeMap<String, PathBuf>, depth: usize) {
         let p = e.path();
         if p.is_dir() {
             walk(&p, out, depth + 1);
-        } else if is_font(&p) {
-            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                out.entry(name.to_string()).or_insert(p.clone());
-            }
+        } else if is_font(&p)
+            && let Some(name) = p.file_name().and_then(|n| n.to_str())
+        {
+            out.entry(name.to_string()).or_insert(p.clone());
         }
     }
 }

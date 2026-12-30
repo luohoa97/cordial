@@ -260,12 +260,12 @@ pub fn translate(url: &JoinUrl) -> Translated {
 
     // Only `play` asks to join an experience (`app` opens the client, `edit` is
     // Studio). The value is not printed: nothing from a browser click is.
-    if let Some(mode) = launch_mode {
-        if !mode.eq_ignore_ascii_case("play") {
-            return Translated::Refused(
-                "this link's launchmode is not play, so it is not a request to join an experience".into(),
-            );
-        }
+    if let Some(mode) = launch_mode
+        && !mode.eq_ignore_ascii_case("play")
+    {
+        return Translated::Refused(
+            "this link's launchmode is not play, so it is not a request to join an experience".into(),
+        );
     }
 
     let Some(launcher) = launcher else {
@@ -894,14 +894,12 @@ fn publish_url(lib: linker::Library, url: &JoinUrl, phase: &str) -> bool {
             return false;
         }
     }
-    if verbose {
-        if let Some(f) = last {
-            tracing::info!(
-                target: "deeplink",
-                "({phase}) {GAME_LAUNCH} after publishing: {:?}",
-                read_last(f, GAME_LAUNCH)
-            );
-        }
+    if verbose && let Some(f) = last {
+        tracing::info!(
+            target: "deeplink",
+            "({phase}) {GAME_LAUNCH} after publishing: {:?}",
+            read_last(f, GAME_LAUNCH)
+        );
     }
     true
 }

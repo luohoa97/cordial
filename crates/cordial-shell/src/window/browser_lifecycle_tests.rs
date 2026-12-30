@@ -140,10 +140,12 @@ fn automatic_browser_launch_starts_and_last_clean_client_closes_hidden_launcher(
         .application_id("org.cordial.BrowserLifecycleTest")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
-    let mut shell_config = ShellConfig::default();
-    // The filed build is older than any real one, so the shell would look online.
-    shell_config.automatic_updates = cordial_update::settings::Automatic::Manual;
-    shell_config.profile = "clean-exit".into();
+    let shell_config = ShellConfig {
+        // The filed build is older than any real one, so the shell would look online.
+        automatic_updates: cordial_update::settings::Automatic::Manual,
+        profile: "clean-exit".into(),
+        ..Default::default()
+    };
     let config = Rc::new(RefCell::new(shell_config));
     let config_path = Rc::new(root.path().join("shell.json"));
     let requested = "roblox-player:1+launchmode:play+placelauncherurl:x";
@@ -391,10 +393,12 @@ fn changed_profile_after_account_resolution_falls_back_before_spawn() {
     let toasts = adw::ToastOverlay::new();
     let join = PendingJoin::new();
     window.set_content(Some(join.banner()));
-    let mut shell_config = ShellConfig::default();
-    // The filed build is older than any real one, so the shell would look online.
-    shell_config.automatic_updates = cordial_update::settings::Automatic::Manual;
-    shell_config.profile = "last-used".into();
+    let shell_config = ShellConfig {
+        // The filed build is older than any real one, so the shell would look online.
+        automatic_updates: cordial_update::settings::Automatic::Manual,
+        profile: "last-used".into(),
+        ..Default::default()
+    };
     let config = Rc::new(RefCell::new(shell_config));
     let lifecycle = LaunchLifecycle::default();
     let actions = gtk::gio::SimpleActionGroup::new();
@@ -470,9 +474,11 @@ fn a_launcher_reopened_during_a_game_outlives_that_game() {
         .application_id("org.cordial.ReopenLifecycleTest")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
-    let mut shell_config = ShellConfig::default();
-    shell_config.automatic_updates = cordial_update::settings::Automatic::Manual;
-    shell_config.profile = "reopened".into();
+    let shell_config = ShellConfig {
+        automatic_updates: cordial_update::settings::Automatic::Manual,
+        profile: "reopened".into(),
+        ..Default::default()
+    };
     let config = Rc::new(RefCell::new(shell_config));
     let config_path = Rc::new(root.path().join("shell.json"));
 
@@ -539,9 +545,11 @@ fn play_during_close_it_and_launch_asks_nothing_and_the_old_client_is_no_crash()
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
     app.register(None::<&gtk::gio::Cancellable>).unwrap();
-    let mut shell_config = ShellConfig::default();
-    shell_config.automatic_updates = cordial_update::settings::Automatic::Manual;
-    shell_config.profile = "closing".into();
+    let shell_config = ShellConfig {
+        automatic_updates: cordial_update::settings::Automatic::Manual,
+        profile: "closing".into(),
+        ..Default::default()
+    };
     let shell = build(&app, Rc::new(RefCell::new(shell_config)), Rc::new(root.path().join("shell.json")), false);
     shell.present();
     let started = || std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count());
@@ -609,9 +617,11 @@ fn a_link_looked_up_outlives_a_game_started_from_home() {
         .application_id("org.cordial.HomeLinkLifecycleTest")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
-    let mut shell_config = ShellConfig::default();
-    shell_config.automatic_updates = cordial_update::settings::Automatic::Manual;
-    shell_config.profile = "from-home".into();
+    let shell_config = ShellConfig {
+        automatic_updates: cordial_update::settings::Automatic::Manual,
+        profile: "from-home".into(),
+        ..Default::default()
+    };
     let config = Rc::new(RefCell::new(shell_config));
     let config_path = Rc::new(root.path().join("shell.json"));
 

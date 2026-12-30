@@ -286,10 +286,10 @@ fn forget_stored(had: bool, store: Store, dir: &Path) {
         Ok(()) => tracing::info!(target: "identity", "[identity] signed out; the saved identity is gone"),
         Err(e) => tracing::warn!(target: "identity", "[identity] could not remove the saved identity: {e}"),
     }
-    if crate::cookies::enabled() {
-        if let Err(e) = crate::cookies::erase_from(store, dir, had) {
-            tracing::warn!(target: "identity", "[identity] could not remove the saved cookies: {e}");
-        }
+    if crate::cookies::enabled()
+        && let Err(e) = crate::cookies::erase_from(store, dir, had)
+    {
+        tracing::warn!(target: "identity", "[identity] could not remove the saved cookies: {e}");
     }
 }
 

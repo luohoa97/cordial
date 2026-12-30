@@ -241,6 +241,8 @@ fn install_switched_off<T, E: std::fmt::Display>(
 /// One marketplace entry with its Install button: resolve, show the plan, grant
 /// what was shown, fetch and unpack (ADR-014). The source is rebuilt inside the
 /// click handler, to avoid carrying a borrow of the index into the callback.
+// The row needs each of these, and no existing struct groups them.
+#[allow(clippy::too_many_arguments)]
 fn build_marketplace_entry_row(
     parent: &impl IsA<gtk::Window>,
     dialog: &adw::PreferencesDialog,

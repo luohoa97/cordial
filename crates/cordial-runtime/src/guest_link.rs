@@ -634,10 +634,10 @@ fn function_handler(
             "bridged to the host's OpenXR loader (guest_xr)".into(),
         );
     }
-    if name.starts_with("ovr_") {
-        if let Some(h) = crate::guest_ovr::handler(name) {
-            return (h, Answer::Thunk, "fails honestly: no Meta platform services on this host (guest_ovr)".into());
-        }
+    if name.starts_with("ovr_")
+        && let Some(h) = crate::guest_ovr::handler(name)
+    {
+        return (h, Answer::Thunk, "fails honestly: no Meta platform services on this host (guest_ovr)".into());
     }
     let native_of = |n: &str| match answers.get(n) {
         Some((_, addr, Source::Cordial | Source::Host)) => Some(*addr as usize),

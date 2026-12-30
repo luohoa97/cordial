@@ -528,10 +528,10 @@ fn roots_signature() -> (usize, std::time::SystemTime) {
     for layer in layers() {
         for (_, path) in walk_root(&layer.root) {
             count += 1;
-            if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) {
-                if modified > newest {
-                    newest = modified;
-                }
+            if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified())
+                && modified > newest
+            {
+                newest = modified;
             }
         }
     }
@@ -810,7 +810,9 @@ pub fn client_version() -> Option<String> {
     // at even offsets with NULs between them. Pulling those out gives a
     // readable ribbon of the whole pool without decoding it properly.
     let ribbon: String = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .filter(|c| c[1] == 0)
         .map(|c| if c[0].is_ascii_graphic() { c[0] as char } else { '\n' })
         .collect();

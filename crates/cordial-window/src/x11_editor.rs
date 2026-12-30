@@ -684,10 +684,10 @@ fn window_sheet(opaque: Option<u32>) -> String {
 /// match for the box; a gradient or image behind the field shows as a flat patch.
 pub fn opaque_background(text_color: u32, sampled: Option<u32>) -> u32 {
     let text = luma(text_color);
-    if let Some(s) = sampled {
-        if (luma(s) - text).abs() >= 0.25 {
-            return s;
-        }
+    if let Some(s) = sampled
+        && (luma(s) - text).abs() >= 0.25
+    {
+        return s;
     }
     if text > 0.5 {
         0x232527

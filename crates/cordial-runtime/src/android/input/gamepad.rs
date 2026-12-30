@@ -26,7 +26,6 @@ static GAMEPAD_SUPPORTED_MOTION: std::sync::atomic::AtomicPtr<c_void> =
 /// Store the gamepad natives, or refuse the lot and return the names that did not
 /// resolve. Names are in argument order, as in `load.rs`. Nothing is logged here
 /// so this is testable without a library.
-#[allow(clippy::too_many_arguments)]
 pub fn set_gamepad_natives(
     connect: *mut c_void,
     disconnect: *mut c_void,

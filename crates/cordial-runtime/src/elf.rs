@@ -104,7 +104,7 @@ pub fn needed_libraries(path: &Path) -> io::Result<Vec<String>> {
     let strtab = read_at(&mut f, u64le(st, 0x18), u64le(st, 0x20) as usize, ".dynstr")?;
     let dynamic = read_at(&mut f, u64le(s, 0x18), u64le(s, 0x20) as usize, ".dynamic")?;
     let mut out = Vec::new();
-    for d in dynamic.chunks_exact(16) {
+    for d in dynamic.as_chunks::<16>().0 {
         if u64le(d, 0) == DT_NEEDED {
             let off = u64le(d, 8) as usize;
             let end = strtab.get(off..).and_then(|t| t.iter().position(|&c| c == 0)).map(|n| off + n);
@@ -208,7 +208,7 @@ fn read_dynsym(path: &Path) -> io::Result<(Imports, BTreeSet<String>, BTreeSet<S
     let mut out = Imports::new();
     let mut exports = BTreeSet::new();
     let mut data = BTreeSet::new();
-    for chunk in syms.chunks_exact(SYM_LEN) {
+    for chunk in syms.as_chunks::<SYM_LEN>().0 {
         let undefined = u16le(chunk, 0x06) == SHN_UNDEF;
         let bind = chunk[0x04] >> 4;
         if !undefined && bind != STB_GLOBAL && bind != STB_WEAK {

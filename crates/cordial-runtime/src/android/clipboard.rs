@@ -261,8 +261,7 @@ fn host_text(timeout: std::time::Duration) -> Result<String, String> {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
-    let answered = answer.borrow_mut().take().expect("just checked it is Some");
-    answered
+    answer.borrow_mut().take().expect("just checked it is Some")
 }
 
 /// Put the host clipboard's text into the focused Roblox text box, as Android's

@@ -412,8 +412,7 @@ mod tests {
         let removed = |renderer, marked| {
             let mut command = Command::new("true");
             keep_out(&mut command, is_launchers(renderer, marked));
-            let removed = command.get_envs().any(|(name, value)| name == ENV && value.is_none());
-            removed
+            command.get_envs().any(|(name, value)| name == ENV && value.is_none())
         };
         assert!(removed(Some("ngl"), true) && removed(Some("gl"), true));
         assert!(!removed(Some("ngl"), false), "the user's own stays");

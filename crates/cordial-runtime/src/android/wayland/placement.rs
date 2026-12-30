@@ -133,12 +133,11 @@ impl WaylandWindow {
         if instr_on() {
             tracing::info!(target: "instr", "surface_resized -> {pixel_width}x{pixel_height}");
         }
-        if handle != 0 {
-            if let Err(e) =
+        if handle != 0
+            && let Err(e) =
                 cordial_linker_sys::game_activity::surface_resized(handle, format, pixel_width, pixel_height)
-            {
-                super::trace(format_args!("wayland: surface resize failed: {e}"));
-            }
+        {
+            super::trace(format_args!("wayland: surface resize failed: {e}"));
         }
         if instr_on() {
             tracing::info!(target: "instr", "surface_resized {pixel_width}x{pixel_height} returned");

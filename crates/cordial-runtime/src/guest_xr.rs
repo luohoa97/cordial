@@ -926,14 +926,12 @@ fn apply_haptic(host: usize) -> Handler {
                 }
                 let now = Instant::now();
                 let mut g = HAPTICS.lock().unwrap_or_else(|e| e.into_inner());
-                if coalesce {
-                    if let Some(&(d, f, a, at)) = g.get(&(action, path)) {
-                        let lasts = std::time::Duration::from_nanos(if d > 0 { d as u64 } else { 100_000_000 });
-                        skip = d == duration
-                            && f == frequency
-                            && a == amplitude
-                            && now.duration_since(at) < (lasts / 2).max(hold);
-                    }
+                if coalesce && let Some(&(d, f, a, at)) = g.get(&(action, path)) {
+                    let lasts = std::time::Duration::from_nanos(if d > 0 { d as u64 } else { 100_000_000 });
+                    skip = d == duration
+                        && f == frequency
+                        && a == amplitude
+                        && now.duration_since(at) < (lasts / 2).max(hold);
                 }
                 if !skip {
                     g.insert((action, path), (duration, frequency, amplitude, now));
@@ -1464,6 +1462,8 @@ unsafe fn end_frame(info: u64) {
         let stride = type_size(48).map_or(96, |t| t.1);
         let mut vs = Vec::new();
         let mut submitted = Vec::new();
+        // The loop runs over the layer's views, and `eyes` holds only the first two.
+        #[allow(clippy::needless_range_loop)]
         for v in 0..vc as usize {
             let sub = views as usize + v * stride + off("XrCompositionLayerProjectionView", "subImage");
             // SAFETY: a projection view's XrSwapchainSubImage.
@@ -1530,34 +1530,34 @@ fn release(swapchain: u64) {
     let (image, samples, format, transfer_src) =
         (s.images.get(index as usize).copied(), s.samples, s.format, s.transfer_src);
 
-    if crate::android::capture::pending() {
-        if let Some((_, layer, rect)) = target.filter(|t| t.0 == swapchain) {
-            let Some((inst, phys, dev, family, qindex)) = binding else {
-                crate::android::capture::abandon("no Vulkan session binding was recorded");
-                return;
-            };
-            let Some(image) = image else {
-                crate::android::capture::abandon("the released image index is outside the enumerated images");
-                return;
-            };
-            if samples > 1 {
-                crate::android::capture::abandon("the left-eye swapchain is multisampled");
-                return;
-            }
-            let t = crate::android::capture::Target {
-                device: dev,
-                queue: 0,
-                queue_family: family,
-                image,
-                layout: crate::android::capture::LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                src_access: crate::android::capture::ACCESS_COLOR_ATTACHMENT_WRITE,
-                layer,
-                rect,
-                format: format as u32,
-            };
-            st.target = None;
-            crate::android::vulkan::capture_image(inst, phys, qindex, t);
+    if crate::android::capture::pending()
+        && let Some((_, layer, rect)) = target.filter(|t| t.0 == swapchain)
+    {
+        let Some((inst, phys, dev, family, qindex)) = binding else {
+            crate::android::capture::abandon("no Vulkan session binding was recorded");
+            return;
+        };
+        let Some(image) = image else {
+            crate::android::capture::abandon("the released image index is outside the enumerated images");
+            return;
+        };
+        if samples > 1 {
+            crate::android::capture::abandon("the left-eye swapchain is multisampled");
+            return;
         }
+        let t = crate::android::capture::Target {
+            device: dev,
+            queue: 0,
+            queue_family: family,
+            image,
+            layout: crate::android::capture::LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            src_access: crate::android::capture::ACCESS_COLOR_ATTACHMENT_WRITE,
+            layer,
+            rect,
+            format: format as u32,
+        };
+        st.target = None;
+        crate::android::vulkan::capture_image(inst, phys, qindex, t);
     }
 
     let Some([Some((_, layer, rect, fov)), _]) = mirror.filter(|m| m[0].is_some_and(|l| l.0 == swapchain)) else {

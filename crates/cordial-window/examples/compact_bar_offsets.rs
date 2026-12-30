@@ -66,10 +66,10 @@ const ZERO: &str = ".probe headerbar { min-height: 30px; padding: 0; } \
 /// Depth-first walk for the close button. Match on the `close` style class: the
 /// button holds a `GtkImage` child, so `icon_name()` is empty on all three.
 fn find_close(w: &gtk::Widget) -> Option<gtk::Button> {
-    if let Some(b) = w.downcast_ref::<gtk::Button>() {
-        if b.has_css_class("close") {
-            return Some(b.clone());
-        }
+    if let Some(b) = w.downcast_ref::<gtk::Button>()
+        && b.has_css_class("close")
+    {
+        return Some(b.clone());
     }
     let mut child = w.first_child();
     while let Some(c) = child {
