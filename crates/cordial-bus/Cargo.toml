@@ -12,11 +12,12 @@ workspace = true
 [dependencies]
 # `default-rt` is what `zbus::block_on` runs on. Never `tokio`: `block_on` would
 # then share one runtime between threads and could wait on itself.
-zbus = { version = "6.8", default-features = false, features = ["default-rt", "tracing"] }
-# zbus's own runtime, for the socket `flatpak` hands it.
-zruntime = { version = "0.2.5", default-features = false, features = ["helper", "unix"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "tracing"] }
+# zbus's own runtime, for the socket `flatpak` hands it. Keep it at the version zbus
+# uses: another one builds, and is a second runtime beside zbus's.
+zruntime = { version = "0.3.1", default-features = false, features = ["helper", "unix"] }
 serde = "1"
 # `geteuid`, safely (ADR-036).
 rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 # Sends a file descriptor over that socket. zbus's own crate for it, so already in the tree.
-zocket = { version = "0.2.1", default-features = false }
+zocket = { version = "0.3.0", default-features = false }
