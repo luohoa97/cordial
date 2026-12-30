@@ -31,7 +31,7 @@ echo "=== $TAG: $(date -u +%H:%M:%SZ) place=$PLACE profile=$PROFILE bin=$BIN run
 # Anything already in the environment is passed through untouched, which is how
 # a one-variable experiment is run against this:
 #   CORDIAL_DEVICE_PROFILE=pc-windows-11 tools/join-run.sh pc
-CORDIAL_WAYLAND=1 "$BIN/cordial-run" \
+"$BIN/cordial-run" \
     --lib-dir "$LIB" --apk "$APK" \
     --host-libc --game-activity \
     --run "$SECS" --profile "$PROFILE" \

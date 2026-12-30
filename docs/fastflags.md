@@ -182,7 +182,7 @@ Drawing being pinned to your display's refresh is a separate lever: **Settings â
 
 Start Cordial (android) with `CORDIAL_FRAME_SPACING=4` to hold frames that are ready early, for up to 4 ms, so they leave evenly spaced. It is off by default and takes `0` to `8`.
 
-It adds about 2 ms of delay at 60 fps, and lowers the frame rate by about a tenth in games that do not reach their limit, so use it only with a limit your PC holds. It does not remove freezes. It has been measured in three games, where frames got clearly more even at 60 fps, but nobody has said yet whether they can see it. Why: [ADR-086](adr/ADR-086-early-frames-can-be-held-for-an-even-beat.md).
+It adds about 2 ms of delay at 60 fps, and lowers the frame rate by 7 to 17% in games where your processor cannot reach the limit, so use it only with a limit your PC holds. It does not remove freezes. It has been measured in three games, where frames got clearly more even at 60 fps, but nobody has said yet whether they can see it. Why: [ADR-086](adr/ADR-086-early-frames-can-be-held-for-an-even-beat.md).
 
 ## Import a list from another launcher
 

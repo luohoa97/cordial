@@ -1,6 +1,6 @@
 # ADR-086: Early frames can be held for an even beat, off by default
 
-**Status:** accepted, 2026-12-28. Measured in three games.
+**Status:** accepted, 2026-12-28. Measured in three games, and its cost below the frame limit on 2026-12-30.
 **Related:** [#334](https://github.com/luohoa97/cordial/issues/334), [ADR-044](ADR-044-settings-reach-a-running-game.md) (present mode, the other frame pacing control)
 
 ## Decision
@@ -11,7 +11,9 @@ slot (`android/frame_spacing.rs`). A frame is never held longer than the value o
 a quarter of a frame, whichever is less, and one that is late goes at once.
 
 It is an environment variable and not a setting. It becomes a setting only if
-somebody can see the difference in a game.
+somebody can see the difference in a game. **It must not simply be turned on for
+everyone:** a game the processor holds below its frame limit loses 7 to 17% of its
+frame rate ([below](#cost-when-the-game-does-not-reach-its-limit)).
 
 ## Why
 
@@ -61,11 +63,37 @@ mean delay 2.2 ms, longest 4.0 ms. Freezes stay: frames over 25 ms went from 8.1
 7.3 a minute.
 
 - One session a game. The frames over 25 ms vary too much to rely on.
-- **Not measured:** a variable refresh rate screen, a limit above 60 fps, and
-  whether anybody can see it.
+- **Not measured:** a variable refresh rate screen, and whether anybody can see it.
 - The beat has to be measured again all the time. The first version kept its
   estimate while it was within 3%, and one 0.2% short made every frame look late,
   so almost none was held: 0.09 ms on average, against 1.96 ms once fixed.
+
+### Cost when the game does not reach its limit
+
+2026-12-30, RX 6800 XT, 4 ms, signed in, a hidden KWin, the hold switched off and on
+in one client in random order. The rule was fixed before the first run: a loss over
+2% with the whole 95% interval below zero, in any scene, means not on for everyone.
+
+| Scene, session | Limit | Off | On | Change (95% interval) |
+|---|---|---|---|---|
+| Graphics card at 99%, 1 | 1000 | 957.3 fps | 957.1 fps | -0.35% (-1.10 to +0.41) |
+| Graphics card at 99%, 2 | 1000 | 943.0 | 942.5 | -0.15% (-0.47 to +0.18) |
+| Processor limited, Phantom Forces menu, 1 | 1000 | 869.1 | 721.4 | **-16.83%** (-17.81 to -15.84) |
+| Processor limited, Phantom Forces menu, 2 | 1000 | 875.9 | 732.8 | **-16.52%** (-17.43 to -15.61) |
+| Just under the limit, The Mystery of Duvall Drive, 1 | 186 | 181.0 | 166.1 | **-7.06%** (-10.06 to -3.96) |
+| Just under the limit, The Mystery of Duvall Drive, 2 | 97 | 93.8 | 82.6 | **-12.63%** (-13.60 to -11.65) |
+
+12 pairs of stretches a session in the first four, 14 and 13 in the last two. The
+99th percentile frame time did not improve in the four processor-limited sessions.
+
+Reaching the limit is not enough to be free of it. With the limit at 173, which the
+same game only just held, the loss was 3.27% (1.28 to 5.23). With time to spare at a
+limit of 186 there was none (+0.15%, -1.57 to +1.89) and the 99th percentile fell
+6.8%, but those nine pairs were picked afterwards, when the other players had moved
+to a lighter place.
+
+So an automatic version would have to hold frames only while the engine has time to
+spare. That this keeps the gain is `INFERRED`: no build does it.
 
 ## What was not done
 
@@ -73,7 +101,7 @@ mean delay 2.2 ms, longest 4.0 ms. Freezes stay: frames over 25 ms went from 8.1
   requires the queue and swapchain to be used by one thread at a time, so every
   submit, acquire and wait-idle would need a lock against that thread. The cost of
   waiting on the engine's own thread is that an engine with no time to spare is
-  slowed, by at most half the hold a frame: 8 to 10% in a simulation.
+  slowed: 8 to 10% in a simulation, 7 to 17% measured above.
 - **"Previous frame plus one interval".** Small delays then add up and lower the
   frame rate, as #334 says of another client.
 - **`VK_EXT_present_timing`**, which would let the driver do this. Mesa 26.3 has the
