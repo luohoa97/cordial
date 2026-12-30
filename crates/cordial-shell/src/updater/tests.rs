@@ -1,4 +1,14 @@
+use super::settings_group::{connection_line, source_line, AUTO_UPDATE_SUBTITLE, SETTINGS_DESCRIPTION};
+use super::window::{action_label, banner_text, present_with, CHECK, CHECKING, DOWNLOAD};
+use super::wording::{
+    check_outcome, release_lines_full, status_lines, version_line, FETCH_EXPLAINS, INSTALLED_DESCRIPTION,
+    NOT_DOWNLOADED, STORES,
+};
 use super::*;
+use crate::runtime_versions::DownloadJob;
+use cordial_update::download::Source;
+use cordial_update::settings::DownloadOn;
+use std::path::PathBuf;
 
 /// Closing the window leaves its download running, and the window opened
 /// again shows it and can stop it.

@@ -13,7 +13,7 @@ use libadwaita::prelude::*;
 
 use crate::download_progress::Meter;
 use crate::runtime_versions::{rosemary_download_job, DownloadJob};
-use crate::updater;
+use crate::worker;
 
 /// What the screen says above the button.
 ///
@@ -135,7 +135,7 @@ fn wire_fetch(
         let running = running.clone();
         let copy_button = copy_button.clone();
         let job = job();
-        updater::on_worker_reporting(
+        worker::on_worker_reporting(
             move |report: &dyn Fn(cordial_update::provider::Progress)| job(report, &cancel),
             move |step| meter.step(&step),
             move |outcome| {
@@ -210,7 +210,7 @@ fn wire_copy(
         let (meter_step, meter_done) = (meter.clone(), meter.clone());
         let (to_close, retry) = (to_close.clone(), retry.clone());
         let job = job();
-        updater::on_worker_reporting(
+        worker::on_worker_reporting(
             move |report: &dyn Fn(cordial_update::provider::Progress)| job(report, &cancel),
             move |step| meter_step.step(&step),
             move |outcome| {

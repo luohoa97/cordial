@@ -1,7 +1,7 @@
 # Updating the Roblox build
 
 **Status:** implemented. `crates/cordial-update` is the logic and
-`crates/cordial-shell/src/updater.rs` is the header-bar button and the settings,
+`crates/cordial-shell/src/updater.rs` and `updater/` are the header-bar button and the settings,
 built 2026-08-03. The decision it was waiting on is
 [ADR-015](../adr/ADR-015-fetching-the-roblox-build.md), and it is accepted.
 
@@ -361,7 +361,7 @@ else. So the answer exists before the question is asked.
 
 ## What the shell half turned out to be
 
-`crates/cordial-shell/src/updater.rs`. The button, its three states, the window
+`crates/cordial-shell/src/updater.rs` and `updater/`. The button, its three states, the window
 behind it, and the Updates group on Settings' Version page.
 `cordial_update::settings::Automatic` exposes `index`/`from_index` for the
 dropdown, the same seam `shell_config::AppearanceScheme` already uses; the two
