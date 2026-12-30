@@ -155,8 +155,9 @@ pub fn session_files(dir: &std::path::Path) -> Vec<PathBuf> {
 fn prune(dir: &std::path::Path, keep: usize, age: Duration, bytes: u64) {
     let mut total = 0;
     for (n, log) in session_files(dir).into_iter().enumerate() {
-        let files = [log.with_extension("log.start"), log.with_extension("log.1"), log.clone()];
-        total += files.iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum::<u64>();
+        let beside = ["log.start", "log.1", "log.due"].map(|name| log.with_extension(name));
+        let files = beside.into_iter().chain([log.clone()]);
+        total += files.clone().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum::<u64>();
         let modified = log.metadata().and_then(|m| m.modified()).ok();
         let old = modified.and_then(|t| t.elapsed().ok()).is_some_and(|e| e > age);
         if n >= keep && (old || total > bytes) {

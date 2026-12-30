@@ -10,9 +10,12 @@ and slowdowns nobody has told them about. It is off unless you turn it on.
 General**, or on the page Cordial shows after a crash. The session you turn it on in is the
 first one reported, that crash included.
 
-A report is sent the next time Cordial starts. If you want an answer, or have something to
-explain, [open an issue](https://github.com/luohoa97/cordial/issues/new/choose) instead:
-nobody can reply to a report.
+A report is sent the next time Cordial starts, and tried again at later starts if that
+fails. Turning the switch off also drops the ones not sent yet.
+
+If you want an answer, or have something to explain,
+[open an issue](https://github.com/luohoa97/cordial/issues/new/choose) instead: nobody can
+reply to a report.
 
 ## What is sent
 
@@ -42,8 +45,9 @@ To [Aptabase](https://aptabase.com/legal/privacy), the service the
 
 ## When nothing is sent
 
-A session with no game and no warning, a copy run from a build checkout, `DO_NOT_TRACK=1`,
-or a `vpn-required` profile whose check does not pass. A report that cannot be sent is
-dropped.
+- You opened Cordial, played nothing and it did not crash
+- You run Cordial from a build checkout, or with `DO_NOT_TRACK=1`
+- The check of a `vpn-required` profile does not pass, for the profile in use or one you
+  played on in that session. The report waits until it does
 
 Why it works this way: [ADR-101](adr/ADR-101-log-reports-are-opt-in-and-filtered.md).

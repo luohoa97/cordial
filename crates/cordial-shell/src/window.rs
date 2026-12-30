@@ -1343,6 +1343,7 @@ fn start_attempt(
         Ok(instance) => instance,
         Err(message) => return Outcome::Failed(message),
     };
+    crate::log_report::ran(profile_name);
     let started_at = std::time::Instant::now();
     let pinned = profile::dir(profile_name).ok().and_then(|d| profile::pinned_version(&d)).is_some();
     if first {
@@ -1526,7 +1527,11 @@ fn report_exit(
             tracing::warn!(target: "launch", "the {client} {status}; showing the crash page");
             window.present();
             let send_logs = lifecycle.settings.as_ref().filter(|_| crate::usage::counted_here());
-            let send_logs = send_logs.map(|(config, path)| settings::send_logs_row(config, path));
+            let send_logs = send_logs.map(|(config, path)| {
+                let row = settings::send_logs_row(config, path);
+                row.set_subtitle("Reports this crash, and each session after it, the next time Cordial starts.");
+                row
+            });
             crash::present(
                 window,
                 &status,
@@ -1557,7 +1562,7 @@ fn report_exit(
 /// was never shown. What the crash page would have quoted goes to stderr
 /// instead, and the exit status says it was not a clean exit.
 fn quit_after_crash(window: &gtk::Window, status: &std::process::ExitStatus, output: &str) {
-    tracing::warn!(target: "launch", "the client {status}");
+    tracing::warn!(target: "launch", "the client {status}; quitting");
     eprintln!("cordial: the game {status}\n{output}");
     crate::cli::set_status(status.code().map_or(1, |c| c.clamp(1, 255) as u8));
     window.close();
@@ -1589,6 +1594,7 @@ fn start_rosemary(
         Ok(instance) => instance,
         Err(message) => return Outcome::Failed(message),
     };
+    crate::log_report::ran(profile_name);
     let started_at = std::time::Instant::now();
     let joining = join.peek().is_some();
     join.clear();

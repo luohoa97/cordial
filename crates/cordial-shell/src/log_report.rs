@@ -1,5 +1,5 @@
 //! Log reports (ADR-101), off unless turned on at the bottom of Settings >
-//! General: when Cordial starts, a filtered copy of the previous session's log
+//! General: when Cordial starts, a filtered copy of each earlier session's log
 //! goes to Aptabase's error endpoint. [`Report::read`] decides all of its text.
 //!
 //! At the next start and not when a game ends, because the launcher quits with
@@ -15,8 +15,11 @@ use cordial_shell::log_export::{Identity, Redactor};
 use cordial_shell::{network, profile, session_log};
 use libadwaita::glib;
 use serde_json::{json, Value};
+use std::fs::File;
 use std::io::{Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 const ENDPOINT: &str = "https://eu.aptabase.com/api/v0/error";
@@ -37,82 +40,158 @@ const TARGETS: &[&str] = &[
     "looper", "secrets", "startup", "vulkan", "wayland", "window", "xr",
 ];
 
-/// Send the previous session if it is due, and note this one for the next
-/// start. Off the main thread, as [`usage::count`] is.
+/// This session as one to be reported.
+struct Session {
+    /// The file beside the log that says so. Locked while this launcher runs,
+    /// so that no other one sends half a session.
+    mark: Option<File>,
+    /// The profiles that ran a game, one a line in `mark`.
+    profiles: Vec<String>,
+}
+
+fn this_session() -> MutexGuard<'static, Session> {
+    static SESSION: Mutex<Session> = Mutex::new(Session { mark: None, profiles: Vec::new() });
+    SESSION.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Mark this session, and send the marked ones that are over. Off the main
+/// thread, as [`usage::count`] is.
 pub fn start(config: &ShellConfig) {
-    let on = config.send_logs && usage::counted_here();
-    let profile = config.profile.clone();
+    if !usage::counted_here() {
+        return;
+    }
+    let (on, profile) = (config.send_logs, config.profile.clone());
     let spawned = std::thread::Builder::new().name("log-report".into()).spawn(move || {
-        let previous = marker().and_then(|path| std::fs::read_to_string(path).ok());
         note(on);
-        let Some(previous) = previous.filter(|_| on) else { return };
-        match send(previous.trim(), &profile) {
-            Ok(true) => tracing::info!(target: "usage", "sent a report on the previous session's log"),
-            Ok(false) => {}
-            Err(why) => tracing::info!(target: "usage", "no report on the previous session's log: {why}"),
+        if !on {
+            return;
+        }
+        match send_due(&profile) {
+            Ok(0) => {}
+            Ok(sent) => tracing::info!(target: "usage", "log reports sent on earlier sessions: {sent}"),
+            Err(why) => {
+                tracing::info!(target: "usage", "a log report was not sent and is kept for the next start: {why}")
+            }
         }
     });
     if let Err(why) = spawned {
-        tracing::info!(target: "usage", "no report on the previous session's log: {why}");
+        tracing::info!(target: "usage", "no log reports sent: {why}");
     }
 }
 
-/// Note this session as one to send at the next start, or that none is. Called
-/// at the start and when the switch is flipped, so that a session which ran
-/// with the switch off is never sent.
-// ponytail: one session is remembered, so of several launchers open at once
-// only the last to start is reported. Keep a list if those logs are missed.
+/// Mark this session as one to send once it is over, or withdraw every mark.
+/// Called at the start and when the switch is flipped, so that a session which
+/// ran with the switch off is never sent.
 pub fn note(on: bool) {
-    let Some(marker) = marker() else { return };
-    let current = session_log::current_file().filter(|_| on);
-    let name = current.as_deref().and_then(Path::file_name).and_then(|n| n.to_str());
-    let done = match name {
-        Some(name) => std::fs::write(&marker, name),
-        None => std::fs::remove_file(&marker),
-    };
-    if let Err(why) = done.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
-        tracing::warn!(target: "usage", "could not change {}: {why}", marker.display());
+    let mut session = this_session();
+    let done = if on { mark(&mut session) } else { withdraw(&mut session) };
+    if let Err(why) = done {
+        tracing::warn!(target: "usage", "could not change which sessions are reported: {why}");
     }
 }
 
-fn marker() -> Option<PathBuf> {
-    Some(session_log::logs_dir()?.with_file_name("log-report-due"))
-}
-
-/// What the last report said, for whoever wants to check.
-fn copy_path() -> Option<PathBuf> {
-    Some(session_log::logs_dir()?.with_file_name("last-log-report.txt"))
-}
-
-// ponytail: a report that fails to send is dropped, not retried.
-fn send(session: &str, profile: &str) -> Result<bool, String> {
-    let log = read_session(&session_log::logs_dir().ok_or("no log folder")?, session)?;
-    let Some(report) = Report::read(&log, Identity::here()) else { return Ok(false) };
-    // As for the usage count: a profile that must not be seen without its VPN
-    // is not to be given away by the launcher (ADR-016).
-    let dir = profile::dir(profile).map_err(|e| e.to_string())?;
-    if !network::passes_within(&dir, Duration::from_secs(10)) {
-        return Err("this profile's VPN is not up".into());
+/// Note that a game ran on `profile`, whose VPN the report then has to go by.
+pub fn ran(profile: &str) {
+    let mut session = this_session();
+    if session.profiles.iter().any(|known| known == profile) {
+        return;
     }
-    let body = report.body(&Machine::here(), &glib::uuid_string_random());
-    let copy = copy_path().ok_or("no log folder")?;
+    session.profiles.push(profile.to_string());
+    if let Some(Err(why)) = session.mark.as_mut().map(|mark| writeln!(mark, "{profile}")) {
+        tracing::warn!(target: "usage", "could not note a profile for the log report: {why}");
+    }
+}
+
+fn mark(session: &mut Session) -> std::io::Result<()> {
+    if session.mark.is_some() {
+        return Ok(());
+    }
+    let Some(log) = session_log::current_file() else { return Ok(()) };
+    let mut file = File::options().create(true).append(true).mode(0o600).open(mark_of(&log))?;
+    file.try_lock()?;
+    for profile in &session.profiles {
+        writeln!(file, "{profile}")?;
+    }
+    session.mark = Some(file);
+    Ok(())
+}
+
+fn withdraw(session: &mut Session) -> std::io::Result<()> {
+    session.mark = None;
+    let marks = session_log::logs_dir().map(|dir| session_log::session_files(&dir)).unwrap_or_default();
+    for mark in marks.iter().map(|log| mark_of(log)).filter(|mark| mark.exists()) {
+        std::fs::remove_file(mark)?;
+    }
+    Ok(())
+}
+
+fn mark_of(log: &Path) -> PathBuf {
+    log.with_extension("log.due")
+}
+
+/// Send every marked session that is over, and say how many went. One that
+/// could not be sent keeps its mark, and is tried at each start until
+/// `session_log` deletes the log. `selected` is the profile in use now.
+fn send_due(selected: &str) -> Result<usize, String> {
+    let logs = session_log::logs_dir().ok_or("no log folder")?;
+    // Several launchers started at once must not send the same one.
+    let claim = usage::claim(&logs.with_file_name("log-reports")).map_err(|e| e.to_string())?;
+    let Some(_claim) = claim else { return Ok(0) };
+    send_marked(&logs, |log, profiles| {
+        let Some(report) = Report::read(&log, Identity::here()) else { return Ok(false) };
+        // As for the usage count: a profile that must not be seen without its
+        // VPN is not to be given away by the launcher (ADR-016).
+        for name in profiles.lines().chain([selected]) {
+            let dir = profile::dir(name).map_err(|e| e.to_string())?;
+            if !network::passes_within(&dir, Duration::from_secs(10)) {
+                return Err("a profile's VPN is not up".into());
+            }
+        }
+        let body = report.body(&Machine::here(), &glib::uuid_string_random());
+        write_copy(&logs.with_file_name("last-log-report.txt"), &body, &report.log)?;
+        usage::post(ENDPOINT, &body).map(|()| true)
+    })
+}
+
+/// Give `send` the log and the profiles of every marked session in `logs` that
+/// is over. The mark goes if it answers, and stays if it fails.
+fn send_marked(logs: &Path, mut send: impl FnMut(String, &str) -> Result<bool, String>) -> Result<usize, String> {
+    let (mut sent, mut failed) = (0, None);
+    for log in session_log::session_files(logs) {
+        let mark = mark_of(&log);
+        let Ok(mut file) = File::open(&mark) else { continue };
+        if file.try_lock().is_err() {
+            continue;
+        }
+        let mut profiles = String::new();
+        let done = file.read_to_string(&mut profiles).and_then(|_| read_session(&log)).map_err(|e| e.to_string());
+        match done.and_then(|text| send(text, &profiles)) {
+            Ok(reported) => {
+                sent += usize::from(reported);
+                std::fs::remove_file(&mark).map_err(|e| format!("could not remove {}: {e}", mark.display()))?;
+            }
+            Err(why) => failed = Some(why),
+        }
+    }
+    failed.map_or(Ok(sent), Err)
+}
+
+/// What the last report said, for whoever wants to check. As private as the
+/// session logs it comes from.
+fn write_copy(path: &Path, body: &Value, log: &str) -> Result<(), String> {
     let summary = body["errorMessage"].as_str().unwrap_or_default();
-    std::fs::write(&copy, format!("{summary}\n\nThe log, sent compressed:\n{}\n", report.log))
-        .map_err(|e| format!("could not write {}: {e}", copy.display()))?;
-    usage::post(ENDPOINT, &body).map(|()| true)
+    let write = || {
+        let mut file = File::options().create(true).truncate(true).write(true).mode(0o600).open(path)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        write!(file, "{summary}\n\nThe log, sent compressed:\n{log}\n")
+    };
+    write().map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
-/// The session file `name` in `dir`, after the beginning that was kept if it
-/// grew too long. `name` comes from a file, so it must be a session's.
-fn read_session(dir: &Path, name: &str) -> Result<String, String> {
-    if !name.starts_with("cordial-") || !name.ends_with(".log") || name.contains('/') {
-        return Err("the session noted is not a log's name".into());
-    }
-    let path = dir.join(name);
-    let mut bytes = std::fs::read(path.with_extension("log.start")).unwrap_or_default();
-    std::fs::File::open(&path)
-        .and_then(|file| file.take(32 * 1024 * 1024).read_to_end(&mut bytes))
-        .map_err(|e| format!("could not read {name}: {e}"))?;
+/// A session's log, after the beginning that was kept if it grew too long.
+fn read_session(log: &Path) -> std::io::Result<String> {
+    let mut bytes = std::fs::read(log.with_extension("log.start")).unwrap_or_default();
+    File::open(log)?.take(32 * 1024 * 1024).read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -129,34 +208,55 @@ struct Report {
 }
 
 impl Report {
-    /// `None` when there is nothing to learn: no game ran and nothing went wrong.
+    /// `None` for a launcher that ran no game and did not crash. A warning alone
+    /// is not enough: one printed at every start would use up what Aptabase
+    /// allows.
     fn read(log: &str, identity: Identity) -> Option<Report> {
         let mut redactor = Redactor::new(identity);
         redactor.learn(log);
         let mut lines = Vec::new();
         let mut problems: Vec<(String, u32)> = Vec::new();
-        let (mut crash, mut stopped, mut version) = (None, None, None);
+        let (mut crash, mut stopped, mut panicked, mut version) = (None::<Crash>, None, None, None);
+        let (mut frozen, mut froze) = (None, false);
         for line in log.lines() {
             let Some((time, what, level)) = line_kept(line) else { continue };
             let what = no_long_numbers(&redactor.redact_line(what));
+            let raw = [CRASHED, "at 0x"].iter().any(|start| unlabelled(&what).trim_start().starts_with(start));
+            let what = if raw { no_addresses(&what) } else { what };
             let bare = unlabelled(&what).trim();
-            if let Some(rest) = bare.strip_prefix("*** Cordial crashed: ") {
-                crash = Some((rest.split(' ').next().unwrap_or_default().to_string(), None));
-            } else if let (Some((_, at @ None)), Some(place)) = (&mut crash, bare.strip_prefix("at ")) {
-                *at = Some(place.to_string());
+            if let Some(rest) = bare.strip_prefix(CRASHED) {
+                let signal = rest.split(' ').next().unwrap_or_default().to_string();
+                crash = Some(Crash { signal, at: None, from: None });
+            } else if let Some(crash) = &mut crash {
+                if let Some(place) = bare.strip_prefix("at ") {
+                    crash.at.get_or_insert_with(|| place.to_string());
+                } else if bare.starts_with("libroblox.so+0x") {
+                    crash.from.get_or_insert_with(|| bare.to_string());
+                }
             }
-            if let Some((_, status)) =
-                bare.strip_suffix("; showing the crash page").and_then(|l| l.split_once("client "))
-            {
+            if let Some((_, place)) = bare.split_once(" panicked at ") {
+                panicked = Some(place.trim_end_matches(':').to_string());
+            }
+            // Both ways `report_exit` in `window.rs` has of saying it.
+            let ended = ["; showing the crash page", "; quitting"].iter().find_map(|end| bare.strip_suffix(end));
+            if let Some((_, status)) = ended.and_then(|l| l.split_once("client ")) {
                 stopped = Some(status.to_string());
+            }
+            // What `freeze_watch.rs` prints. Behind another window it is not a
+            // warning, and not a freeze.
+            if level == "WARN" && bare.contains("the main loop has not run for") {
+                (frozen, froze) = (Some("froze: the main loop stopped"), true);
+            } else if level == "WARN" && bare.contains("the engine has presented nothing for") {
+                frozen.get_or_insert("froze: no new picture");
+                froze = true;
+            } else if bare.contains("the main loop is running again") || bare.contains("the engine is presenting again")
+            {
+                frozen = None;
             }
             if let Some((before, _)) = bare.split_once(" launcher, log filter") {
                 version = before.split_once("Cordial ").map(|(_, v)| v.to_string());
             }
-            if matches!(level, "WARN" | "ERROR")
-                || bare.starts_with("*** Cordial crashed: ")
-                || bare.contains(" panicked at ")
-            {
+            if matches!(level, "WARN" | "ERROR") || bare.starts_with(CRASHED) || bare.contains(" panicked at ") {
                 match problems.iter_mut().find(|(known, _)| known == bare) {
                     Some((_, times)) => *times += 1,
                     None => problems.push((bare.to_string(), 1)),
@@ -164,14 +264,19 @@ impl Report {
             }
             lines.push(format!("{time} {what}"));
         }
-        if problems.is_empty() && !log.contains(" [game ") {
+        let crashed = crash.is_some() || stopped.is_some() || panicked.is_some();
+        if !crashed && !log.contains(" [game ") {
             return None;
         }
-        let crashed = crash.is_some() || stopped.is_some();
-        let kind = match (crash, stopped) {
-            (Some((signal, at)), _) => format!("crash: {signal} at {}", at.as_deref().unwrap_or("an unknown place")),
-            (None, Some(status)) => format!("stopped: {status}"),
+        // A frozen game is usually stopped by whoever was playing it, so what
+        // it froze on says more than how it ended.
+        let kind = match (crash, panicked, frozen, stopped) {
+            (Some(crash), ..) => crash.name(),
+            (_, Some(place), ..) => format!("panic at {place}"),
+            (_, _, Some(frozen), _) => frozen.into(),
+            (_, _, _, Some(status)) => format!("stopped: {status}"),
             _ if lines.iter().any(|l| l.contains("Roblox got stuck starting")) => "froze while starting".into(),
+            _ if froze => "froze for a while".into(),
             _ if problems.is_empty() => "no problems".into(),
             _ => "warnings".into(),
         };
@@ -226,6 +331,38 @@ impl Report {
     }
 }
 
+/// How a crash report begins (ADR-078).
+const CRASHED: &str = "*** Cordial crashed: ";
+
+struct Crash {
+    signal: String,
+    at: Option<String>,
+    /// The nearest place in Roblox on the stack.
+    from: Option<String>,
+}
+
+impl Crash {
+    /// Without the offset into a system library, which differs between
+    /// distributions and would file one crash under many names.
+    fn name(&self) -> String {
+        let at = self.at.as_deref().unwrap_or("an unknown place");
+        match &self.from {
+            Some(from) if !at.starts_with("libroblox.so") => {
+                let library = at.split("+0x").next().filter(|l| !l.starts_with("0x") && !l.starts_with('<'));
+                format!("crash: {} in {}, from {from}", self.signal, library.unwrap_or("no library"))
+            }
+            _ => format!("crash: {} at {at}", self.signal),
+        }
+    }
+}
+
+/// `line` with its addresses gone, as one can be six characters of typed text.
+/// One too small for that stays: it says that a pointer was null.
+fn no_addresses(line: &str) -> String {
+    let word = |word| if str::starts_with(word, "0x") && word.len() > 7 { "<address>" } else { word };
+    line.split(' ').map(word).collect::<Vec<_>>().join(" ")
+}
+
 /// `line` without the `[game N] ` the launcher puts before a game's.
 fn unlabelled(line: &str) -> &str {
     line.strip_prefix("[game ").and_then(|rest| rest.split_once("] ")).map_or(line, |(_, rest)| rest)
@@ -245,7 +382,7 @@ fn line_kept(line: &str) -> Option<(&str, &str, &'static str)> {
     // included. Of a crash report (ADR-078) the registers stay out, as they can
     // hold typed text, and of a panic its message, which is on the next line.
     let place = !trimmed.contains(' ') && trimmed.contains("+0x");
-    let crash = trimmed.starts_with("*** Cordial crashed: ")
+    let crash = trimmed.starts_with(CRASHED)
         || trimmed.starts_with("*** end of crash report")
         || trimmed.strip_prefix("at ").is_some_and(|at| at.starts_with("0x") || at.contains("+0x"));
     let panic = trimmed.starts_with("thread '") && trimmed.contains(" panicked at ");
@@ -385,6 +522,57 @@ mod tests {
         assert!(Report::read(HEADER, Identity::default()).is_none(), "no game and no problem");
     }
 
+    /// `lines` after [`HEADER`], each with a time.
+    fn session(lines: &[&str]) -> String {
+        let lines = lines.iter().map(|l| format!("2026-12-29T15:29:40.526-05:00 {l}\n"));
+        HEADER.to_string() + &lines.collect::<String>()
+    }
+
+    fn kind(lines: &[&str]) -> String {
+        text(&body(&session(lines)), "errorType").to_string()
+    }
+
+    #[test]
+    fn a_launcher_that_ran_no_game_is_reported_only_if_it_crashed() {
+        let warned = session(&[" WARN secrets: no secret service"]);
+        assert!(Report::read(&warned, Identity::default()).is_none(), "every start would send this one");
+        assert_eq!(kind(&["thread 'main' panicked at crates/x/src/y.rs:1:2:"]), "panic at crates/x/src/y.rs:1:2");
+    }
+
+    #[test]
+    fn a_crash_under_play_is_a_crash() {
+        assert_eq!(kind(&[" WARN launch: the client signal: 9 (SIGKILL); quitting"]), "stopped: signal: 9 (SIGKILL)");
+    }
+
+    #[test]
+    fn a_freeze_is_named_until_it_ends() {
+        let stuck = "[game 1]  WARN looper: the main loop has not run for 5s, so input and window events are waiting";
+        let still = "[game 1]  WARN looper: the engine has presented nothing for 5s after 9 frames, and the main loop is still running";
+        let hidden = "[game 1]  INFO looper: the engine has presented nothing for 5s after 9 frames; the window is hidden or unfocused";
+        let killed = " WARN launch: the client signal: 9 (SIGKILL); showing the crash page";
+        assert_eq!(kind(&[stuck, killed]), "froze: the main loop stopped");
+        assert_eq!(kind(&[still]), "froze: no new picture");
+        assert_eq!(kind(&[hidden]), "no problems");
+        let ended = "[game 1]  WARN looper: the main loop is running again after about 7s";
+        assert_eq!(kind(&[stuck, ended]), "froze for a while");
+        assert_eq!(kind(&[stuck, ended, killed]), "stopped: signal: 9 (SIGKILL)");
+    }
+
+    /// The shape of a real one. libc's offset differs between distributions,
+    /// and an address can hold six characters of typed text.
+    #[test]
+    fn a_crash_in_a_library_is_named_by_roblox_and_its_address_is_not_sent() {
+        let crash = [
+            "[game 1] *** Cordial crashed: SIGSEGV (signal 11, code 1), address 0x7fd92b1ecec0 ***",
+            "[game 1]     at libc.so.6+0x18fb64",
+            "[game 1]       libroblox.so+0x1d0b943",
+            "[game 1]       libroblox.so+0x205b36d",
+        ];
+        assert_eq!(kind(&crash), "crash: SIGSEGV in libc.so.6, from libroblox.so+0x1d0b943");
+        let sent = body(&session(&crash)).to_string();
+        assert!(!sent.contains("7fd92b1ecec0") && sent.contains("libc.so.6+0x18fb64"), "{sent}");
+    }
+
     #[test]
     fn a_long_log_fits_and_keeps_both_ends() {
         let mut log = HEADER.to_string();
@@ -407,11 +595,51 @@ mod tests {
         assert_eq!(text(&short, "stackTrace").lines().count(), 2, "nothing left out");
     }
 
+    /// One that is over goes and loses its mark, one that failed is tried again,
+    /// and one whose launcher still runs is left alone.
     #[test]
-    fn only_a_session_log_is_read() {
-        let dir = std::env::temp_dir();
-        for name in ["../../secret.log", "cordial-/../secret.log", "shell.json", ""] {
-            assert!(read_session(&dir, name).unwrap_err().contains("not a log's name"), "{name}");
+    fn a_session_is_sent_once_it_is_over_and_again_if_that_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        for day in 1..=4 {
+            write(&format!("cordial-2026120{day}T000000.log"), &format!("day {day}"));
         }
+        // The fourth has no mark: its switch was off.
+        write("cordial-20261201T000000.log.due", "main\nalt\n");
+        write("cordial-20261202T000000.log.due", "");
+        write("cordial-20261203T000000.log.due", "");
+        let running = File::open(dir.path().join("cordial-20261203T000000.log.due")).unwrap();
+        running.lock().unwrap();
+
+        let mut seen = Vec::new();
+        let offline = send_marked(dir.path(), |log, profiles| {
+            seen.push(format!("{log}: {profiles}"));
+            if log == "day 2" {
+                Err("offline".into())
+            } else {
+                Ok(true)
+            }
+        });
+        assert_eq!(seen, ["day 2: ", "day 1: main\nalt\n"]);
+        assert_eq!(offline, Err("offline".to_string()));
+
+        drop(running);
+        let mut seen = Vec::new();
+        let sent = send_marked(dir.path(), |log, _| {
+            seen.push(log);
+            Ok(true)
+        });
+        assert_eq!((sent, seen), (Ok(2), vec!["day 3".to_string(), "day 2".to_string()]));
+        assert_eq!(send_marked(dir.path(), |_, _| panic!("nothing is due")), Ok(0));
+    }
+
+    #[test]
+    fn only_the_user_can_read_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("last-log-report.txt");
+        std::fs::write(&copy, "an older and longer one that anybody could read").unwrap();
+        write_copy(&copy, &json!({"errorMessage": "kind"}), "log").unwrap();
+        assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "kind\n\nThe log, sent compressed:\nlog\n");
     }
 }

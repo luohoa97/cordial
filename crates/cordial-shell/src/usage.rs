@@ -77,7 +77,7 @@ fn state_path() -> Option<PathBuf> {
 
 /// The state file, locked until dropped, or `None` while another launcher has it.
 /// Several games started at once (ADR-058) are one user, not one each.
-fn claim(path: &Path) -> std::io::Result<Option<File>> {
+pub fn claim(path: &Path) -> std::io::Result<Option<File>> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
