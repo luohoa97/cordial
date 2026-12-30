@@ -153,14 +153,6 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ steps.source.outputs.run_id }}
 
-      - name: Install pacman-contrib
-        # repo-add ships in pacman-contrib, not in base-devel -- confirmed
-        # against Arch's own package database (pacman-contrib's own upstream
-        # description names repo-add as one of its scripts), not run on this
-        # repository's development host, which has no pacman on it at all.
-        if: steps.gpg.outputs.signing == 'true'
-        run: pacman -Syu --needed --noconfirm pacman-contrib
-
       - name: Build the repository tree
         if: steps.gpg.outputs.signing == 'true'
         env:
