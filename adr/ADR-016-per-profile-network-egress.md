@@ -240,7 +240,7 @@ expected only a game to open.
 **Accepted:** no mid-session monitoring. A tunnel that drops after launch is
 not detected by this change; the profile that was checked at launch keeps
 running on whatever route is left. Watching for that would need a background
-poller this pass did not build — see HANDOVER.md.
+poller this pass did not build.
 
 **Rejected: a network namespace this pass.** Ruled out analytically rather
 than attempted and abandoned — see "Why not a network namespace, yet," above.

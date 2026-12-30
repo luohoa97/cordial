@@ -4,7 +4,7 @@ title: "ADR-093: The chosen graphics card is the only one Roblox is shown"
 **Status:** accepted
 **Date:** 2026-12-27
 **Issue:** #536
-**Related:** [ADR-001](/adr/ADR-001-in-process-hooking), [ADR-042](/adr/ADR-042-texture-format-query-observability), [ADR-071](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-071-settings-that-every-runtime-gets.md)
+**Related:** [ADR-001](/adr/ADR-001-in-process-hooking), [ADR-042](/adr/ADR-042-texture-format-query-observability), [ADR-071](/adr/ADR-071-settings-apply-to-the-runtime-through-one-path)
 **User page:** [`docs/settings.md`](/settings)
 
 ## Context
