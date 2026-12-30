@@ -10,7 +10,7 @@ use libadwaita::gtk::{self, cairo, gdk, glib, graphene, gsk};
 use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
 
-use crate::live;
+use crate::live_settings;
 
 /// Seconds between two frames, as for the character on the logo.
 const APART: f64 = 0.029;
@@ -198,7 +198,7 @@ mod imp {
                 return;
             }
             self.falling.set(true);
-            if live::any_running() {
+            if live_settings::any_running() {
                 let weak = obj.downgrade();
                 glib::timeout_add_local_once(LOOK_AGAIN, move || {
                     if let Some(snow) = weak.upgrade() {
@@ -215,7 +215,7 @@ mod imp {
         /// While a game runs it stops, so that the game has the graphics card to itself.
         fn tick(&self, now: i64) -> glib::ControlFlow {
             let passed = self.last.get().map_or(APART, |last| (now - last) as f64 / 1e6);
-            let stops = live::any_running();
+            let stops = live_settings::any_running();
             if !self.obj().is_mapped() || stops && self.strength.get() == 0.0 {
                 self.falling.set(false);
                 self.fall();

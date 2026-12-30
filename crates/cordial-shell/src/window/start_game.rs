@@ -567,10 +567,10 @@ pub(super) fn start_attempt(
     record_last_build(profile_name, &build.lib_dir);
     lifecycle.client_started();
     // From here Settings changes reach this client as well as the next launch:
-    // see `live`. Registered with the values its environment carried, so a
+    // see `live_settings`. Registered with the values its environment carried, so a
     // change made while it loads is sent once its socket exists.
     if let Some(session) = instance.session.clone() {
-        crate::live::register(instance.pid(), session, instance.launched_with.clone());
+        crate::live_settings::register(instance.pid(), session, instance.launched_with.clone());
     }
 
     let notice = (attempt.restarts > 0)
@@ -605,7 +605,7 @@ pub(super) fn start_attempt(
     let lifecycle = lifecycle.clone();
     let pid = glib::Pid(instance.pid() as i32);
     glib::child_watch_add_local(pid, move |_, wait_status| {
-        crate::live::unregister(pid.0 as u32);
+        crate::live_settings::unregister(pid.0 as u32);
         freeze.exited.set(true);
         // Named rather than left to the closure's drop, because *when* it is
         // released is the whole point: the application must not quit before
@@ -781,7 +781,7 @@ fn start_rosemary(
     // The same registration Android's client gets, so Settings reach it and
     // the launcher can ask it to stop over cordial.runtime/1.
     if let Some(session) = instance.session.clone() {
-        crate::live::register_runtime(
+        crate::live_settings::register_runtime(
             instance.pid(),
             session,
             instance.launched_with.clone(),
@@ -817,7 +817,7 @@ fn start_rosemary(
     let profile_name = profile_name.to_owned();
     let pid = glib::Pid(instance.pid() as i32);
     glib::child_watch_add_local(pid, move |_, wait_status| {
-        crate::live::unregister(pid.0 as u32);
+        crate::live_settings::unregister(pid.0 as u32);
         let _released_once_this_client_is_gone = &hold;
         starting.close();
         let remaining_clients = lifecycle.client_finished();

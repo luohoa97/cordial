@@ -189,7 +189,7 @@ pub struct Instance {
     /// ADR-055), made by the launcher before the spawn. `None` when it could not
     /// be made, and the client then has no channel to this launcher.
     pub session: Option<cordial_shell::runtime_session::SessionDir>,
-    /// What the client was started with, so `live` can tell what a newly
+    /// What the client was started with, so `live_settings` can tell what a newly
     /// connected one still needs (ADR-044).
     pub launched_with: Vec<cordial_protocol::Update>,
 }
@@ -346,7 +346,7 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     // launcher must let go here, or quitting the shell would release it.
     drop(claim);
 
-    Ok(Instance { child, command_line, tail, session, launched_with: crate::live::live_updates(&config) })
+    Ok(Instance { child, command_line, tail, session, launched_with: crate::live_settings::live_updates(&config) })
 }
 
 /// The loader with this launch's own arguments: the build, the profile and what
