@@ -113,7 +113,7 @@ Flags come from several sources and each owns its own file. From lowest preceden
 | Cordial's default | Built in | Only `FFlagUserLaunchedWithBloxstrap`, see the table below. |
 | Performance mode | `CORDIAL_PERFORMANCE`, set by hand | `throughput` and `latency` set thread-count flags. Unset, it sets none. |
 | Plugins | `<plugin>/flags.json`, alphabetical | A plugin switched off contributes nothing. |
-| Display refresh | Built in | Sets `DFIntTaskSchedulerTargetFps` to your monitor's rate when it is above 60 Hz. A plugin or your flags beat it. |
+| Display refresh | Built in | Sets `DFIntTaskSchedulerTargetFps` to your monitor's rate when it is above 60 Hz, and to 60 after you leave such a monitor. A plugin or your flags beat it. |
 | Your flags | `<profile>/flags.json` | Always wins. |
 
 A plugin never writes to your file. Removing a plugin removes its flags, and when two layers set the same flag the log names both:
@@ -133,7 +133,7 @@ Besides Roblox's own flags, these names mean something to Cordial. The `Cordial`
 | Name | Values | What it does |
 |---|---|---|
 | `FFlagUserLaunchedWithBloxstrap` | `True` (default) | Tells games the launcher speaks BloxstrapRPC, which Discord presence needs. Set `"False"` to retract the claim; games can then tell they are not under a launcher that implements it. It is not an engine flag. That a game then answers yes is `INFERRED`. |
-| `DFIntTaskSchedulerTargetFps` | whole number | The engine's own frame target. Cordial sets it to your monitor's rate above 60 Hz; your value here beats that. The **Frame rate** row sets it. |
+| `DFIntTaskSchedulerTargetFps` | whole number | The engine's own frame target. Cordial sets it to the rate of the monitor the window is on, above 60 Hz; your value here beats that. The **Frame rate** row sets it. |
 | `CordialPresentMode` | `off`, `auto`, `mailbox`, `immediate`, `uncapped`, `fifo`, `fifo-relaxed` | Vulkan present mode. The **Frame pacing** row sets it. A mode the driver does not offer leaves the engine's own choice. |
 | `CordialGraphicsBackend` | `automatic`, `vulkan`, `gles` | Which graphics backend to offer the engine. The **Renderer** row beats a plugin's request. |
 | `CordialDeviceProfile` | `roblox-app` (default), `pc-windows-11`, `android-tablet`, `meta-quest` | Which device Cordial says it is. Takes effect at the next launch. `CORDIAL_DEVICE_PROFILE`, which the **Reported device** row sets for a choice other than Roblox app, wins over it, and a VR launch stays `meta-quest` whatever a flag layer says. |
@@ -163,7 +163,7 @@ None of these is measured on this project's hardware, which is why no Settings r
 
 ## Raise the frame rate
 
-**Settings → Graphics → Frame rate** sets how many frames a second Roblox aims for. Pick one of the usual limits, or **Custom…** to enter any number from 10 to 1000. **Automatic**, the default, follows your monitor's rate above 60 Hz, unless Roblox's own setting saved a limit or a plugin such as FPS Flex sets a cap. A running game picks a change up within a few seconds, except to a limit above 240, which applies at the next launch. Going back to **Automatic** on a 60 Hz display takes up to two minutes, until Roblox next refreshes its own settings.
+**Settings → Graphics → Frame rate** sets how many frames a second Roblox aims for. Pick one of the usual limits, or **Custom…** to enter any number from 10 to 1000. **Automatic**, the default, follows your monitor's rate above 60 Hz, including when you move the window to another monitor or change the monitor's mode (tried on sway only, and on X11 a move is not noticed), unless Roblox's own setting saved a limit or a plugin such as FPS Flex sets a cap. A running game picks a change up within a few seconds, except to a limit above 240, which applies at the next launch. Going back to **Automatic** on a 60 Hz display takes up to two minutes, until Roblox next refreshes its own settings, unless the window has been on a faster monitor since launch.
 
 If your monitor runs a variable refresh rate (FreeSync, G-Sync), pick the entry marked **for VRR** (`INFERRED` to help: not measured on such a screen). It sits just under the rate of the screen the Settings window is on, 171 on 180 Hz, so frames stay inside the screen's variable range. Automatic asks for the full rate, because Cordial cannot tell whether VRR is on. The entry saves a number, so pick it again after changing monitor. KDE can turn VRR on only for fullscreen windows, depending on its display setting.
 

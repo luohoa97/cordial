@@ -15,9 +15,9 @@ use cordial_host_core::{branding, nvidia, startup_watch, title_bar, version, vul
 pub mod editor;
 pub mod gtk_renderer;
 pub mod host_window;
-// Here rather than in the launcher so that the runtime can reach it. The
-// engine's window does not use it: `wire_refresh_rate` in
-// `crates/cordial-runtime/src/bin/load/` lists monitors itself.
+// Here rather than in the launcher so that the runtime can reach it:
+// `wire_refresh_rate` in `crates/cordial-runtime/src/bin/load/` watches monitor
+// changes with it.
 pub mod refresh_watch;
 // `webview_policy` needs nothing beyond `gtk4::glib::Uri`, so it is always
 // compiled and always under test -- see its own header on why it is the part

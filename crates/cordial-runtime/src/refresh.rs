@@ -5,22 +5,36 @@
 //! nativePassCurrentDisplayRefreshRate(F)V  the one in force now
 //! ```
 //!
-//! `bin/load/`'s `wire_refresh_rate` calls both at startup and on monitor changes.
+//! `bin/load/`'s `wire_refresh_rate` calls both at startup, and again when the
+//! window changes monitor, a monitor changes mode, or one is added or removed.
 //! Telling the engine does not change its frame rate, which follows its scheduler
-//! target (ADR-044). The two-monitor path is `UNVERIFIED`.
+//! target (ADR-044). The two-monitor path has been run on sway alone.
 //!
 //! **Supported** is the union across every output, so it does not shrink as the
-//! window crosses a boundary; **current** is the output the window is most on.
-//! **Untested:** whether a window spanning two rates is paced by the one GDK
-//! names; if not, change `current_for`.
+//! window crosses a boundary; **current** is the fastest output the engine's canvas
+//! is on, since a target too low stutters on that one and one too high only draws
+//! frames the slower one drops. On X11 there is no canvas, so no output is marked
+//! and the first listed stands for it: a mode change there is followed, a move
+//! between monitors is not.
 
 /// The rate last told to the engine, in hundredths of a hertz; zero is never.
 /// `flags.rs` reads it, because telling the engine the rate does not make it run
 /// at it: the frame-rate layer has to ask.
 static ANNOUNCED_CENTIHZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Whether a rate above 60 has been announced in this run.
+static RAISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the engine may be holding a target from a faster display.
+pub fn target_raised() -> bool {
+    RAISED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Records the rate just announced to the engine.
 pub fn note_announced(hz: f32) {
+    if target_fps_for(Some(hz)).is_some() {
+        RAISED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let centi = (hz * 100.0).round().clamp(0.0, u32::MAX as f32) as u32;
     ANNOUNCED_CENTIHZ.store(centi, std::sync::atomic::Ordering::Relaxed);
 }
@@ -46,7 +60,7 @@ pub fn target_fps_for(hz: Option<f32>) -> Option<u32> {
 pub struct Output {
     /// Refresh in hertz. GDK reports millihertz; convert before constructing.
     pub hz: f32,
-    /// Whether the window is mostly on this one.
+    /// Whether the window is on this one.
     pub current: bool,
 }
 
@@ -72,11 +86,13 @@ pub fn supported_from(outputs: &[Output]) -> Vec<f32> {
 
 /// The rate to report as in force. `None` means say nothing, never 0.
 pub fn current_for(outputs: &[Output]) -> Option<f32> {
+    let plausible_hz = |o: &Output| Some(o.hz).filter(|hz| plausible(*hz));
     outputs
         .iter()
-        .find(|o| o.current && plausible(o.hz))
-        .or_else(|| outputs.iter().find(|o| plausible(o.hz)))
-        .map(|o| o.hz)
+        .filter(|o| o.current)
+        .filter_map(plausible_hz)
+        .max_by(f32::total_cmp)
+        .or_else(|| outputs.iter().find_map(plausible_hz))
 }
 
 /// GDK reports millihertz; its unknown, 0, is rejected by [`plausible`].
@@ -94,6 +110,18 @@ pub fn worth_announcing(previous: Option<f32>, now: Option<f32>) -> bool {
         // last had, and there is no float that means "I no longer know".
         (_, None) => false,
     }
+}
+
+/// The rate to announce now that `previous` is in force, or `None` for no news.
+///
+/// `tracked`: the window's monitor is known, so being on no output means it is
+/// hidden or between outputs, and the last rate stands rather than the first listed.
+pub fn to_announce(previous: Option<f32>, outputs: &[Output], tracked: bool) -> Option<f32> {
+    if tracked && previous.is_some() && !outputs.iter().any(|o| o.current && plausible(o.hz)) {
+        return None;
+    }
+    let now = current_for(outputs);
+    now.filter(|_| worth_announcing(previous, now))
 }
 
 #[cfg(test)]
@@ -135,16 +163,21 @@ mod tests {
         assert_eq!(r.len(), 2, "{r:?}");
     }
 
-    /// The case that prompted this: a window straddling two outputs. The engine
-    /// takes one float, so the one it is told is the output the window is most
-    /// on.
+    /// An output the window is not on never counts, however fast.
     #[test]
-    fn a_window_spanning_two_outputs_reports_the_one_it_is_mostly_on() {
+    fn only_an_output_the_window_is_on_is_reported() {
         let outs = [out(60.0, false), out(144.0, true)];
         assert_eq!(current_for(&outs), Some(144.0));
         // ...and both rates stay on offer, because the window can be dragged
         // wholly onto either.
         assert_eq!(supported_from(&outs), vec![60.0, 144.0]);
+    }
+
+    /// The engine takes one float, and a window can be on two outputs at once.
+    #[test]
+    fn a_window_on_two_outputs_reports_the_faster_whichever_is_listed_first() {
+        assert_eq!(current_for(&[out(60.0, true), out(144.0, true)]), Some(144.0));
+        assert_eq!(current_for(&[out(144.0, true), out(60.0, true)]), Some(144.0));
     }
 
     /// GDK says 0 for an output whose mode it cannot read. Zero is not a slow
@@ -166,6 +199,17 @@ mod tests {
         assert_eq!(hz_from_millihertz(60000), 60.0);
         assert_eq!(hz_from_millihertz(59940), 59.94);
         assert!(!plausible(hz_from_millihertz(0)));
+    }
+
+    #[test]
+    fn a_tracked_window_on_no_output_keeps_the_last_rate() {
+        let nowhere = [out(60.0, false), out(144.0, false)];
+        assert_eq!(to_announce(Some(144.0), &nowhere, true), None, "hidden, not moved");
+        assert_eq!(to_announce(None, &nowhere, true), Some(60.0), "at startup something has to be said");
+        assert_eq!(to_announce(Some(144.0), &nowhere, false), Some(60.0), "X11 follows the first listed");
+        let moved = [out(60.0, true), out(144.0, false)];
+        assert_eq!(to_announce(Some(144.0), &moved, true), Some(60.0));
+        assert_eq!(to_announce(Some(60.0), &moved, true), None);
     }
 
     #[test]

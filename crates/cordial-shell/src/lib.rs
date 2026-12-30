@@ -20,8 +20,8 @@ pub use cordial_host_core::{
 #[cfg(feature = "webview")]
 pub use cordial_window::webview;
 pub use cordial_window::{
-    editor, gtk_renderer, host_window, portal_colour_scheme, prefers_dark, refresh_watch, webview_captcha,
-    webview_policy, window_state, x11_editor,
+    editor, gtk_renderer, host_window, portal_colour_scheme, prefers_dark, webview_captcha, webview_policy,
+    window_state, x11_editor,
 };
 
 pub mod character;
