@@ -417,7 +417,7 @@ public:
 // The objects the engine calls `setState`, `setSoftKeyboardActive` and
 // `restartInput` on (docs/analysis/log-text-entry.md).
 //
-// Kept apart from the `g_textbox_*` globals in `android_classes.cpp`: `setState`
+// Kept apart from the `g_textbox_*` globals in `textbox_state.cpp`: `setState`
 // is the editing state, `showKeyboard` is which field has focus. Both are
 // written from the engine's thread and read from the input thread.
 namespace {

@@ -383,7 +383,7 @@ add_subdirectory(${CORDIAL_JNIVM_DIR}
 # (see its own header comment), so the Java audio surface builds identically
 # either way and reports an honestly empty device list on a tree that has no
 # backend behind it.
-add_library(cordial_jni_shim STATIC jni_shim.cpp android_classes.cpp game_activity.cpp init_params.cpp accessibility.cpp cookies.cpp audio_classes.cpp deeplink.cpp clipboard.cpp permissions_transport.cpp local_storage.cpp legacy_stdio.cpp platform_classes.cpp battery.cpp unanswered_classes.cpp quote_interface.cpp)
+add_library(cordial_jni_shim STATIC jni_shim.cpp android_classes.cpp textbox_state.cpp engine_progress.cpp shared_preferences.cpp game_activity.cpp init_params.cpp settings_calls.cpp accessibility.cpp cookies.cpp audio_classes.cpp deeplink.cpp clipboard.cpp permissions_transport.cpp local_storage.cpp legacy_stdio.cpp platform_classes.cpp battery.cpp unanswered_classes.cpp quote_interface.cpp)
 target_link_libraries(cordial_jni_shim PUBLIC jnivm)
 
 add_executable(cordial_permissions_transport_test EXCLUDE_FROM_ALL
