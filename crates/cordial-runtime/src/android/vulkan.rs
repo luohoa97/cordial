@@ -18,6 +18,7 @@
 
 use crate::ffi_util::{fn_from_address, HostFn};
 use std::ffi::{c_char, c_void, CStr};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 mod device;
@@ -193,6 +194,11 @@ extern "C" fn vk_get_instance_proc_addr(instance: *mut c_void, name: *const c_ch
         // self-verifies its loader this way exists.
         b"vkGetInstanceProcAddr" => vk_get_instance_proc_addr as *const () as *mut c_void,
         b"vkCreateInstance" => vk_create_instance as *const () as *mut c_void,
+        // Only to forget the handle, see [`vk_destroy_instance`].
+        b"vkDestroyInstance" => {
+            // SAFETY: as for the format properties.
+            unsafe { HOST_DESTROY_INSTANCE.hook(host(), vk_destroy_instance as *const ()) }
+        }
         // Only with a card chosen in Settings; see `gpu_choice`.
         b"vkEnumeratePhysicalDevices" if super::gpu_choice::active() => {
             super::gpu_choice::enumerate as *const () as *mut c_void
@@ -257,8 +263,9 @@ pub(super) fn instance_proc(instance: *mut c_void, name: &CStr) -> *mut c_void {
     let Some(h) = host() else {
         return std::ptr::null_mut();
     };
-    // SAFETY: the host loader's own function and a NUL-terminated name. `instance` must
-    // be null or not yet destroyed, which nothing here checks.
+    // SAFETY: the host loader's own function and a NUL-terminated name. `instance` is
+    // null or live: `vk_destroy_instance` clears the recorded ones, and any other is
+    // the engine's own argument.
     unsafe { (h.get_instance_proc_addr)(instance, name.as_ptr()) }
 }
 
@@ -662,6 +669,26 @@ extern "C" fn vk_create_instance(
         }
     }
     rc
+}
+
+static HOST_DESTROY_INSTANCE: HostFn<extern "C" fn(*mut c_void, *const c_void)> = HostFn::new();
+
+/// Forgets the instance before the host frees it: a later lookup through a recorded
+/// handle would have the loader read freed memory.
+extern "C" fn vk_destroy_instance(instance: *mut c_void, allocator: *const c_void) {
+    crate::android::trace(format_args!("vkDestroyInstance: {instance:p}"));
+    if !instance.is_null() {
+        forget_instance(&HOST_INSTANCE, &INSTANCE, instance as usize);
+    }
+    if let Some(destroy) = HOST_DESTROY_INSTANCE.get() {
+        destroy(instance, allocator);
+    }
+}
+
+/// `looked_up` falls back to `created`, which is another instance still alive or none.
+fn forget_instance(created: &AtomicUsize, looked_up: &AtomicUsize, gone: usize) {
+    let _ = created.compare_exchange(gone, 0, Ordering::Relaxed, Ordering::Relaxed);
+    let _ = looked_up.compare_exchange(gone, created.load(Ordering::Relaxed), Ordering::Relaxed, Ordering::Relaxed);
 }
 
 extern "C" fn vk_enumerate_instance_extension_properties(

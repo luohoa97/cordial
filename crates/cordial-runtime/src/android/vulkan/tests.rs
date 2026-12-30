@@ -22,6 +22,24 @@ fn suboptimal_acquire_is_the_only_result_normalized_for_roblox() {
 }
 
 #[test]
+fn a_destroyed_instance_is_never_looked_up_again() {
+    let (created, looked_up) = (AtomicUsize::new(1), AtomicUsize::new(1));
+    let now = |a: &AtomicUsize| a.load(Ordering::Relaxed);
+    forget_instance(&created, &looked_up, 1);
+    assert_eq!((now(&created), now(&looked_up)), (0, 0));
+
+    // A probe instance destroyed after the real one was made.
+    created.store(2, Ordering::Relaxed);
+    looked_up.store(1, Ordering::Relaxed);
+    forget_instance(&created, &looked_up, 1);
+    assert_eq!((now(&created), now(&looked_up)), (2, 2));
+
+    // Somebody else's instance changes nothing.
+    forget_instance(&created, &looked_up, 3);
+    assert_eq!((now(&created), now(&looked_up)), (2, 2));
+}
+
+#[test]
 fn a_create_failure_is_reported_at_powers_of_ten_for_each_code() {
     // A name of its own, because the counts are the process's.
     let due = |rc| create_failure_due("vkCreateTest", rc);
