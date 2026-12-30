@@ -23,9 +23,11 @@ and the .rpm and Arch ones compiled and ran the test suite again.
   to main replaces an older packaging run.
 - **A pull request builds the packages it could break.** Source alone gets the
   x86-64 .deb, which proves the release build links, has its web view and
-  respects the glibc floor. Touching `packaging/`, `third_party/`, `cmake/`,
-  `Cargo.lock`, a `Cargo.toml`, a `build.rs` or a `CMakeLists.txt` gets all
-  nine. Of the last 50 pull requests that started packaging, 15 would have.
+  respects the glibc floor. Touching `packaging/` or `release.yml` gets all
+  nine. Touching what every package compiles (`third_party/`, `cmake/`,
+  `Cargo.lock`, a `Cargo.toml`, a `build.rs` or a `CMakeLists.txt`) gets one of
+  each kind, on x86-64, since 2026-12-30: `test` builds the same commit on
+  aarch64 and on the older Fedora, and main builds all nine.
 - **A pull request that only edits the AUR recipes builds the Arch package**
   (2026-12-30), the one package made from them, and no Flatpak. The checksum
   pull request after each release is one: #638 cost 131 runner minutes.
@@ -70,7 +72,9 @@ and the .rpm and Arch ones compiled and ran the test suite again.
 
 Until it reaches main, a source-only change is not built as an AppImage, .rpm or
 Arch package, nor as an aarch64 .deb, and its tests run unoptimised only. A
-failure peculiar to one of those is found after the merge.
+change to a manifest or a submodule is not built as any aarch64 package, nor as
+the older Fedora's .rpm. A failure peculiar to one of those is found after the
+merge.
 
 ## Measurements
 
