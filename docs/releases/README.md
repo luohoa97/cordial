@@ -25,14 +25,14 @@ name. That check earned its keep; nothing else would have noticed.
 | File | Why it matters |
 |---|---|
 | `Cargo.toml` (`[workspace.package] version`) | The one true version. `crates/cordial-host-core/src/version.rs` reads it, the window title shows it, `cordial-update` sends it in the User-Agent. A CI gate refuses a tag that disagrees with it. |
-| `Cargo.lock` | Holds all five workspace crates' versions. `cargo update --workspace` rewrites them; `cargo metadata` alone does **not**. |
+| `Cargo.lock` | Holds every workspace crate's version. `cargo update --workspace` rewrites them; `cargo metadata` alone does **not**. |
 | `docs/releases/vX.Y.Z.md` | The notes. |
 | `packaging/aur/cordial/PKGBUILD` (`pkgver`, and the first checksum back to `SKIP`) | Its `source=` pins `#tag=v$pkgver`, so a stale value publishes the wrong release. |
 | `packaging/aur/cordial/.SRCINFO` (`pkgver` **and** the `source =` line) | Two lines, not one. Generate it with `makepkg --printsrcinfo`; see [PUBLISHING.md](../../packaging/aur/PUBLISHING.md). |
 | `packaging/io.github.luohoa97.Cordial.metainfo.xml` | AppStream shows the newest `<release>` as "what's new", so the top entry is the one that is read. |
 
 `CHANGELOG.md` is **not** in this list. It stops at 0.6.0 by design; everything
-from 0.7.0 onward lives here instead.
+from 0.8.0 onward lives here instead, and 0.7.0's notes are only on its release page.
 
 ## Two traps worth knowing before you tag
 
@@ -69,9 +69,9 @@ it needs a `v*` policy added there first.
 
    The AUR is pushed by `aur-push.yml` if it has a key, and by hand if not. See
    [PUBLISHING.md](../../packaging/aur/PUBLISHING.md).
-5. Avoid pushing again to `main` while those are in flight — each push
-   supersedes the previous run through its concurrency group, and a runs list
-   full of `cancelled` reads exactly like breakage.
+5. Avoid pushing again to `main` while those are in flight: `release.yml` cancels
+   its previous run for the same branch, and a runs list full of `cancelled`
+   reads exactly like breakage.
 
 If `Publish Arch packaging` does refuse a tag after the fact, fix `pkgver` on
 `main` and re-run it with `workflow_dispatch` and the tag as its input: it

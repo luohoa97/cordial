@@ -21,19 +21,17 @@ just dev --play      # opens the window and starts playing, no button press
 just mcp             # what an agent's MCP configuration runs; finds the socket itself
 ```
 
-**`just mcp` looks only under its own `XDG_DATA_HOME`, and takes the newest
-socket there.** For a client with its own data root (see
-[Practical cautions](#practical-cautions)), start it with the same
-`XDG_DATA_HOME`, or as `just mcp --socket PATH`. Otherwise it misses your client
-and may drive the user's.
+**`just mcp` takes the newest socket under its own `XDG_DATA_HOME`.** For a client
+with its own data root (see [Practical cautions](#practical-cautions)), start it
+with the same `XDG_DATA_HOME`, or as `just mcp --socket PATH`. Otherwise it may
+drive the user's client.
 
 - `cordial_screenshot` reads the engine's swapchain, so occlusion does not
   matter. It cannot see the GTK editor over a focused TextBox;
   `cordial_textbox` is the only readback of typed text.
 - `cordial_info` twice, a few seconds apart, is the best test for a wedged
-  client: the present count stays fixed. It counts Vulkan presents only. On
-  OpenGL ES it stays at 0 in a healthy client, and there is no screenshot; in VR,
-  read `xr_frames` instead.
+  client: the present count stays fixed. In VR, read `xr_frames` instead. On
+  OpenGL ES there is no screenshot.
 - `cordial_fps` measures a frame rate and drives input while it does.
 - `cordial_loopers` separates a stuck client from an idle one.
 - `cordial_log_filter` changes what a running client logs, without a restart.
@@ -63,14 +61,8 @@ on the same kind of desktop. The file is not committed: in a fresh clone or
 worktree, fetch it with `just sober-corpus-fetch`.
 
 ```bash
-python3 - <<'EOF'
-import json, re
-pat = re.compile(r'textbox|cannot see.*typ', re.I)
-for line in open('tools/sober-corpus/data/raw.jsonl'):
-    d = json.loads(line)
-    if pat.search(str(d.get('title',''))):
-        print(d['number'], d.get('state'), d['title'])
-EOF
+jq -r 'select(.title | test("textbox|cannot see.*typ"; "i")) | "\(.number) \(.state) \(.title)"' \
+  tools/sober-corpus/data/raw.jsonl
 ```
 
 **Read the comments, not just the title, and check whether it was actually
@@ -81,7 +73,7 @@ fixed.** `CLOSED` there often means closed by inactivity.
 - **Never state a result you did not see.** Run it and paste what it printed. If
   you cannot run it, say that plainly.
 - If a claim cannot be tested, label it **`INFERRED`** in the comment and in the
-  pull request. Presenting it as established is not acceptable.
+  pull request.
 - Stability and timing claims need **repetition**. One clean run is not a result.
 - Use a **control**: the behaviour changes when your change is turned off, in
   the same session.
@@ -185,10 +177,8 @@ or screenshots. Write the fact: which symptom, on what, and what the run showed.
 ## Documentation is part of the change, not after it
 
 - **If a change makes a document wrong, fix it in the same change.**
-- **Document what exists, never what is planned.** Where something does not
-  exist, say so.
+- **Document what exists, never what is planned.**
 - **Check the claim against the thing, not against your memory of it.**
-- A commit message is documentation: no unobserved results in it.
 - **A user page says what to do; the ADR says why.** Lead with what the feature
   does and how to use it, then what is broken. Reasoning, history, measurements
   and retractions go in the ADR, linked in one line. Anything the reader acts on
@@ -196,8 +186,8 @@ or screenshots. Write the fact: which symptom, on what, and what the run showed.
   [`docs/plugins-overview.md`](docs/plugins-overview.md) is the model.
 - **The README has a length ceiling.** It is a short description, install, FAQ.
   Add one or two lines and link out; anything needing a paragraph needs a file.
-- **Write so it reads as though somebody read it.** Length and exhaustiveness
-  are most of what makes writing read as generated.
+- **Keep it short.** Length and exhaustiveness are most of what makes writing read
+  as generated.
 - **Release notes say what is broken**, and are addressed to somebody who just
   installed the version: what they can do and what will bite them. How it was
   fixed goes in the commit, or an ADR. `CHANGELOG.md` stops at 0.6.0 and is kept
@@ -213,22 +203,9 @@ or screenshots. Write the fact: which symptom, on what, and what the run showed.
 
 **`docs/` is also the docs site.** Pages listed in `docs/docs.json` are published
 by Mintlify from a generated `mintlify` branch; never edit that branch. Internal
-notes go in `docs/.mintignore`. Write plain Markdown that reads well on GitHub;
-`tools/docs-site/build.py` translates:
-
-- `> [!NOTE]`/`[!TIP]`/`[!WARNING]`/`[!CAUTION]`/`[!IMPORTANT]` callouts
-- `<details><summary>` for an accordion
-- `<!-- steps -->`/`<!-- tabs -->` regions, one heading per step or tab
-- `<!-- cards -->` around a `- [Title](page.md): text` list
-- the page's `#` heading plus `<!-- description: ... -->` and `<!-- icon: ... -->`
-  for frontmatter
-
-Keep links relative with `.md`. A published page must parse as MDX: a
-`<placeholder>` or a `{` goes in backticks that open and close on the same line,
-and code blocks are fenced, not indented. CI runs `mint validate` and
-`mint broken-links` on changes to `docs/`.
-
-More: [docs/agents/writing.md](docs/agents/writing.md).
+notes go in `docs/.mintignore`. Before editing a published page, read the markup
+rules in [docs/agents/writing.md](docs/agents/writing.md): a page that does not
+parse as MDX fails CI.
 
 ## Build and test
 
@@ -237,12 +214,12 @@ cargo build --release      # Clang required; AOSP bionic does not build with GCC
 just check                 # formatting, Clippy, build and tests, as CI runs them
 ```
 
-`just check` must pass before a pull request. Run it; do not assume. It tests with
-the web view and VR on, so it needs WebKitGTK and Boost's headers. Without `lld`
-and `llvm` some VR tests are ignored, and without Deno the plugin tests skip
-themselves and still pass. Any Clippy warning fails it; CI pins the Rust version,
-so a newer one here can report more. While working, `cargo test -p CRATE` is
-quicker.
+`just check` must pass before a pull request. It tests with the web view and VR
+on, so it needs WebKitGTK and Boost's headers. Without `lld` and `llvm` some VR
+tests are ignored, and without Deno the plugin tests skip themselves and still
+pass. Any Clippy warning fails it, and so does an `unsafe` block with no
+`SAFETY:` comment; CI pins the Rust version, so a newer one here can report more.
+While working, `cargo test -p CRATE` is quicker.
 
 **A plain `cargo build` or `cargo test` has no web view and no VR**, though every
 package ships both. Its web windows open in the browser, which is not a bug. To

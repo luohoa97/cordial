@@ -24,9 +24,9 @@ order a newcomer would want it.
 | [`vr.md`](vr.md) | Play in VR: getting Roblox off your own Quest, choosing the OpenXR runtime, updating after Roblox updates, and what is still broken |
 | [`nvidia.md`](nvidia.md) | NVIDIA graphics: what is known, what Cordial does, the Flatpak driver extension, and how to report a problem. Two users' NVIDIA reports so far |
 | [`plugins.md`](plugins.md) | Installing a plugin from an archive, and why Cordial fetches Deno |
-| [`runtime-spec.md`](runtime-spec.md) | Draft `cordial.runtime/1`: the protocol between the launcher and a runtime. Nothing implements it yet |
+| [`runtime-spec.md`](runtime-spec.md) | Draft `cordial.runtime/1`: the protocol between the launcher and a runtime. The built-in Android runtime serves it |
 | [`architecture.md`](architecture.md) | How the pieces fit, as a diagram: shell, linker, symbol table, JNI, framework, plugins |
-| [`HANDOVER.md`](HANDOVER.md) | Written for whoever takes this on: releases, signing, the AUR, and the traps |
+| [`HANDOVER.md`](HANDOVER.md) | For whoever maintains Cordial: releases, signing keys, the application ID and Flathub |
 | [`../CHANGELOG.md`](../CHANGELOG.md) | What changed between releases, retractions included. [Releases](https://github.com/luohoa97/cordial/releases) |
 | [`findings.md`](findings.md) | Bootstrap analysis: the architecture verdict and what is unknown |
 | [`framework-api-inventory.md`](framework-api-inventory.md) | The framework backlog, enumerated from the shipping APK |
@@ -92,14 +92,14 @@ This table covers ADR-001 to ADR-055; later ones are in [`adr/`](adr/). Status i
 | [ADR-052](adr/ADR-052-the-runtime-spec.md) | Launcher features reach runtimes through a published spec, `cordial.runtime/1`; Cordial lists only its own runtime for now; supersedes ADR-050's launching design in part; decision 4 superseded by ADR-055 |
 | [ADR-053](adr/ADR-053-vr-is-a-mode-of-the-android-runtime.md) | VR is a launch mode of the Android runtime: the Quest build, user-supplied and keyed by ABI in the store, run under an in-process translator; the OpenXR runtime is passed per launch; a profile shares its sign-in and lock across both builds and keeps their engine storage apart. Supersedes ADR-043's "Quest is rejected" |
 | [ADR-054](adr/ADR-054-cordial-owns-its-roblox-builds.md) | Cordial owns its Roblox builds: launches resolve from a store of verified builds, each profile follows Latest or a pinned version, and Sober's copy is an explicit import |
-| [ADR-055](adr/ADR-055-the-launcher-and-the-runtime-are-two-programs.md) | The launcher and the runtime are two programs speaking `cordial.runtime/1`; plugins and hot-swap stay in the launcher; a separately packaged runtime is a Flatpak extension. Proposed |
+| [ADR-055](adr/ADR-055-the-launcher-and-the-runtime-are-two-programs.md) | The launcher and the runtime are two programs speaking `cordial.runtime/1`; plugins and hot-swap stay in the launcher; a separately packaged runtime is a Flatpak extension. Accepted for the transport, the rest proposed |
 
 ## Design notes
 
 | | |
 |---|---|
 | [`design/instances-and-launch.md`](design/instances-and-launch.md) | Multi-instance, multi-account, and `roblox://` |
-| [`design/sign-in.md`](design/sign-in.md) | What signing in actually requires — the current blocker |
+| [`design/sign-in.md`](design/sign-in.md) | What signing in actually requires |
 | [`design/path-to-a-frame.md`](design/path-to-a-frame.md) | GameActivity, assets, surface |
 | [`base-evaluation.md`](base-evaluation.md) | Port-vs-write assessment of the prior art |
 | [`multiarch.md`](multiarch.md) | Multi-architecture decision |

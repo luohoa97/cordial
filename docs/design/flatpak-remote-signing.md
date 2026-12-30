@@ -164,10 +164,7 @@ flatpak remote-info --log cordial io.github.luohoa97.Cordial   # look for a Sign
 flatpak remote-list -d | grep cordial                          # the gpg-verify column
 ```
 
-Both are things to actually run once the secrets are in and a build has gone
-green — this document's own rule (AGENTS.md's "verify by running") applies to
-this change like any other, and nobody has run either of these yet because the
-key does not exist yet.
+Run both after the key changes and a build has gone green.
 
 ## What this does and does not fix
 

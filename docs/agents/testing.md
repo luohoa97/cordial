@@ -1,193 +1,88 @@
 # Building, testing and running clients
 
-Build collisions, measuring, input and data roots.
-The rules themselves are in [AGENTS.md](../../AGENTS.md). This page is the long form
-it was trimmed from: the explanations and the incidents behind them.
+The incidents behind the build, measuring and caution rules in
+[AGENTS.md](../../AGENTS.md#practical-cautions).
 
-## Build and test
+## One `target/` per build
 
-```bash
-cargo build --release      # Clang required; AOSP bionic does not build with GCC
-just check                 # formatting, Clippy, build and tests, as CI runs them
-```
+On 2026-08-24 an agent in a `git worktree` pointed `CARGO_TARGET_DIR` at the main
+checkout's `target/` to save disk while the main session built the same crates.
+The result was two `cordial-native` rlibs, neither containing a symbol that was
+plainly in the source, and in the main session an object file older than its
+`.cpp`, which was blamed on `build.rs`. It looks exactly like code that compiled
+and had no effect.
 
-`just check` must pass. Run it; do not assume. It tests with the web view and VR
-on, which are off in a plain `cargo test` and need WebKitGTK and Boost's headers,
-and `lld` and `llvm` for all of the VR tests to run.
+## Reading a build's result
 
-**Two builds must never share one `target/`, and this is not a tidiness rule.**
-On 2026-08-24 an agent working in a `git worktree` pointed `CARGO_TARGET_DIR` at
-the main checkout's `target/` to save disk while the main session was building
-the same crates. What came out was two `cordial-native` rlibs with different
-hashes, **neither containing a symbol that was plainly in the source**, and a
-link that failed on an undefined reference to it. From the other side of the
-same collision the main session saw `android_classes.cpp.o` timestamped six
-minutes older than `android_classes.cpp` and concluded that `build.rs` had
-stopped watching `native/`, which it had not.
+A background task's exit code is not the build's: three times in one day a task
+reported success while the captured status was 101. Write the status into the log
+and read it there. A pasted `Finished` line is not proof either. One was a cached
+replay from before a new file, never declared, broke the crate. Look for
+`Compiling <crate>`.
 
-That failure mode is the worst one available here, because it looks exactly like
-code that compiled and had no effect -- the same sentence `build.rs` uses to
-explain why it watches the whole native tree. Give a worktree its own
-`CARGO_TARGET_DIR` on disk and delete it afterwards. If a symbol you can see in
-the source is undefined at link time, check the `.o` timestamp under
-`target/*/build/cordial-native-*/out/build` and check whether anything else
-was building, before believing anything about the build script.
+`secrets::tests::a_plaintext_store_is_adopted_and_destroyed` waits on
+gnome-keyring and can time out under parallel load. Run it alone before believing
+it failed.
 
-Running the client needs an APK the user supplies — Cordial ships none. On this
-machine it is at
-`~/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk`,
-downloaded by Sober, with the extracted library at `~/.cache/cordial/lib/x86_64`.
-**Three agents in succession have concluded no APK exists here and lost a session
-each to it.** Look there before searching:
+## The APK
 
-```bash
-cargo run --release --bin cordial-run -- \
-  --lib-dir /path/to/lib/x86_64 --apk /path/to/base.apk \
-  --host-libc --game-activity --run 30
-```
+`just client` picks up the build Sober downloaded without being told. Three agents
+in succession concluded that the machine had no APK and lost a session each.
 
-Useful switches: `CORDIAL_LOG=input::text=trace` for text entry,
-`CORDIAL_LOG=linker::paths=trace` for path-taking libc calls (the targets are
-listed in [ADR-075](../adr/ADR-075-one-log-filter.md)), `--dump-classes
-<file>` for the Java surface Roblox asked for. **`CORDIAL_TRACE=1` aborts the engine** — it wraps variadic functions
-ABI-unsafely. Do not reach for it.
+## Measuring
 
-## Do not use present counts as a frame rate
+Present counts over a wall-clock window were once this project's frame rate.
+Presents ran at about 60 a second for thirteen seconds and then dropped to 1.0,
+on X11 and Wayland alike, so every figure recorded before 2026-08-02 is that idle
+throttle integrated. Three findings taken under `WAYLAND_DEBUG=1`, a 12.6 s pump
+stall among them, all vanished on untraced repeats.
 
-`vkQueuePresentKHR` counts over a wall-clock window were this project's fps
-metric, and they measure the wrong thing. **Presents run at about 60 a second
-for thirteen seconds and then drop to exactly 1.0 a second**, identically on X11
-and Wayland — an idle throttle, not a frame rate. Synthetic pointer motion holds
-50–60 for a whole 240-second run and toggling it flips the rate both ways. Every
-count recorded here before 2026-08-02 is that curve integrated, and several were
-quoted as evidence.
+## Which build
 
-If you need a frame rate, **drive input for the whole measurement** and report
-the rate with the input rate beside it. With input flowing the number is a hard
-FIFO vsync lock to the output's refresh — 60.0 Hz gives 60, a 50 Hz monitor
-gives 49.4 even in fullscreen at four times the pixels.
+The title once came from `git describe`, so a tree whose manifest said 0.11.0
+showed the previous release's number while its User-Agent said 0.11.0. Version and
+commit are now two facts (`crates/cordial-host-core/src/version.rs`). A build from
+a working tree that several agents were editing is otherwise indistinguishable
+from a committed one, which cost an afternoon on a regression nobody could tie to
+a tree.
 
-**Do not measure timing under `WAYLAND_DEBUG=1`.** It changes what it measures.
-Three findings taken that way — a 12.6 s pump stall, presents at 0–3/s with
-input flowing, and 20–25 fps in fullscreen — all vanished on an untraced repeat
-minutes later.
+## Input
 
-## Say which build you are talking about
+Injection at the compositor lands on whatever has focus, and has already hijacked
+a developer's cursor mid-session. Cordial is Wayland first and Wayland has no
+window-targeted injection, hence a nested compositor.
+`tools/headless_compositor.py` runs sway or KWin; a harness that needs the virtual
+keyboard and pointer needs sway
+([ADR-077](../adr/ADR-077-headless-harnesses-ask-for-capabilities-not-a-compositor.md)).
 
-The window title is `Cordial <version> (<commit>)` -- the version from
-`Cargo.toml` and the commit from `git rev-parse --short=9`, stamped at compile
-time by `crates/cordial-host-core/build.rs`. A release reads `Cordial 0.11.0
-(0fdbb4425)`; a build from a source drop with no git reads `Cordial 0.11.0`.
+The virtual devices have to stay open. `wlrctl` and `swaymsg seat - cursor`
+create one and exit before the compositor has acted on it, and Cordial binds its
+own `wl_keyboard` only once the seat has a keyboard, so under `cage` the guard
+against GDK and Cordial both inserting a character never runs.
+`tools/text-input-e2e.py` asserts on `cordial_textbox`.
 
-**This used to be `git describe --tags --always --dirty`, and that was wrong.**
-The version and the commit are two facts, not two spellings of one: a tree whose
-manifest said 0.11.0 displayed `0.10.0-26-g571e69b-dirty`, the *previous*
-release, while the same binary told a mirror it was `Cordial/0.11.0` in the
-User-Agent `cordial-update` builds from `CARGO_PKG_VERSION`. Two numbers that
-can disagree eventually do. `Cargo.toml` is the version, it compares as semver,
-and it survives a tarball, an AUR source package and the Flatpak's `type: dir`
-source -- none of which has a usable `.git`. See
-`crates/cordial-host-core/src/version.rs`; a CI gate refuses a tag that disagrees
-with the manifest.
+To see what a client sends to Roblox, use `tools/traffic_recorder.py`, and read
+[what it cannot show](../analysis/traffic-recorder.md).
 
-**`-dirty` on the commit means the binary was built from a tree with
-uncommitted changes.** It rides on the commit now rather than the version, which
-is where it belonged. Quote the full string in any report -- or better, the
-whole block from `cordial --diagnostics`, which carries it along with the
-distribution and how Cordial was installed. A build made from a working tree several
-agents were editing is otherwise indistinguishable from a committed one, which
-cost an afternoon of chasing an input regression nobody could attribute to a
-tree.
+## Own data root, own bus
 
-## Two practical cautions
+Several agents on the `default` profile collide on its lock
+([ADR-012](../adr/ADR-012-profiles-and-instances.md)) and read the refusal as a
+bug in whatever they were working on.
 
-**Never synthesise input with `XTestFake*`, `ydotool`, `wlr-virtual-keyboard`,
-the `RemoteDesktop` portal, or anything else that injects at the compositor.**
-It lands on whatever has focus, which is the developer's session. This has
-already hijacked a developer's cursor once mid-session.
+- **Redirect all three XDG variables.** The shell moves an old build store from
+  `$XDG_CACHE_HOME` into `$XDG_DATA_HOME`
+  ([ADR-054](../adr/ADR-054-cordial-owns-its-roblox-builds.md)). On 2026-10-08 an
+  agent that redirected only the second had the host's real store moved into its
+  scratch directory, then deleted it with the rest.
+- **Use a disk path.** `/tmp` is tmpfs and comes out of RAM.
+- **Give a test shell its own bus.** The same day a leftover shell on the real bus,
+  displaying into a nested sway nobody could see, made the maintainer's Flatpak
+  look as if it would not start.
+- **Give that bus its own `XDG_RUNTIME_DIR`**, short because a socket path stops at
+  108 bytes. A bus born with the real one can start a second accessibility bus
+  over `$XDG_RUNTIME_DIR/at-spi/bus_1`, and every GTK program on the desktop then
+  fails to reach it until `at-spi-dbus-bus` is restarted.
 
-This rule used to end "window-targeted `XSendEvent` only", which no longer means
-anything — [ADR-011](../adr/ADR-011-wayland-and-libadwaita.md) is Wayland, and
-Wayland has no window-targeted injection. To drive Cordial's own input, call
-`input::pass_key_event`/`input::pass_text` directly; Cordial is the client, so
-there is nothing to send through. To drive somebody else's window, nest a
-headless compositor on its own `WAYLAND_DISPLAY` and inject inside that.
-
-**Start that compositor with `tools/headless_compositor.py`, not a new config.**
-It runs sway or KWin (`--virtual`), picks one that has what the harness asks
-for, and keeps its sockets and bus out of the developer's session. A harness
-that needs the virtual keyboard and pointer needs sway; one that only needs a
-window and a screenshot runs under either. See
-[ADR-077](../adr/ADR-077-headless-harnesses-ask-for-capabilities-not-a-compositor.md).
-GTK's Broadway backend is no substitute: with GTK 4.20 and 4.22 the server and
-client could not connect, and `broadwayd` aborted once they were bridged.
-
-**To see what a client sends to Roblox, use `tools/traffic_recorder.py`.** It
-records a signed-out Cordial or browser without the secrets, and compares two
-recordings. [What it cannot show](../analysis/traffic-recorder.md) matters more
-than what it can.
-
-**To type real keys at Cordial's own widgets, hold the device open.**
-`tools/build-wl-holders.sh` builds two small clients that create a virtual
-keyboard and a virtual pointer inside a nested compositor and *keep* them:
-`wlrctl` and `swaymsg seat - cursor` both create the device and exit in the same
-breath, and the compositor has not acted on it yet. It matters for more than
-reliability -- a headless seat with no device reports `capabilities: 0`, and
-Cordial binds its own `wl_keyboard` only once the seat has a keyboard, so under
-`cage`, whose seat never gains one, the guard that stops GDK and Cordial both
-inserting a character never runs. `tools/text-input-e2e.py` is the worked
-example; it asserts on `cordial_textbox` and fails rather than warns.
-
-**Do not test with an account anyone cares about**, and keep test accounts on a
-separate IP. The risk is collateral rather than causal: enforcement is automated,
-runs in waves, and associates accounts sharing an address.
-
-**Give your runs their own data root.** A profile is held by one instance at a
-time, by `flock`, so a second launch against it is refused rather than allowed
-to corrupt Roblox's storage ([ADR-012](../adr/ADR-012-profiles-and-instances.md)).
-
-**That became true of `cordial-run` on 2026-08-22, and was not before.** This
-file said it for three weeks while only shell-launched clients took a claim; a
-hand-run `cordial-run --profile X` took none, and four `--profile CordialTest`
-engines were measured running at once with nothing refused. If you are reading a
-report or a comment written before that date which relies on the lock, it is
-wrong. `cordial-run` now claims the profile before it touches anything in it,
-and hands it back by exiting, however it exits.
-
-**So expect to start being refused where you were not.** A second client on the
-same profile now stops with `profile "default" is already open in another
-Cordial client`, names the process holding it, and exits 3. That is the lock
-working, not a regression — but everyone here has been running several clients
-against `default` without knowing it was unprotected, so the habit breaks
-before the message is read.
-
-Everything defaults to the `default` profile, so several agents testing at once
-collide on that lock and read the refusal as a bug in whatever they were
-working on:
-
-```bash
-XDG_DATA_HOME=~/.cache/cordial-agent-<yours>/data \
-XDG_CACHE_HOME=~/.cache/cordial-agent-<yours>/cache \
-XDG_CONFIG_HOME=~/.cache/cordial-agent-<yours>/config just client --run 30
-```
-
-Both the shell's profile root and the client's data directory derive from
-`XDG_DATA_HOME`, but since 0.25.0 that no longer redirects the lot: the shell's
-first launch moves an old build store from `$XDG_CACHE_HOME/cordial/builds`
-into `$XDG_DATA_HOME/cordial/builds` (ADR-054). On 2026-10-08 an agent that
-redirected only `XDG_DATA_HOME` had the host's real store moved into its scratch
-directory, then deleted it with the rest of its scratch. Redirect all three. And start the shell under its own `dbus-run-session`: it is a
-`GApplication` named `io.github.luohoa97.Cordial`, so a test shell left on the
-real session bus owns that name, and the user's own Cordial then hands its
-activation to it and exits in a tenth of a second -- on 2026-10-08 an agent's
-leftover shell, displaying into a nested sway nobody could see, made the
-maintainer's Flatpak look like it would not start. Give that bus a private
-`XDG_RUNTIME_DIR` too, mode 700 and short, because a unix socket path stops at
-108 bytes: a bus born with the real one can start a second accessibility bus,
-which replaces `$XDG_RUNTIME_DIR/at-spi/bus_1`, and every GTK program on the
-desktop then logs `Unable to connect to the accessibility bus` until
-`at-spi-dbus-bus` is restarted. `WAYLAND_DISPLAY` has to be an absolute path
-then. Use a path on disk — `/tmp` is tmpfs
-and comes out of RAM — and delete it when you are done. `CORDIAL_PROFILE_ROOT`
-redirects `profile.rs` only, which is what the unit tests use; it does **not**
-move the client, which still hardcodes its own path.
+Test accounts go on a separate IP because enforcement is automated, runs in waves
+and associates accounts that share an address.

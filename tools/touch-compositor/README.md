@@ -21,8 +21,8 @@ tools/build-wl-holders.sh                       # once, in the cordial distrobox
 tools/touch-compositor/touch-e2e.py --binary target/release/cordial-run
 ```
 
-It needs an extracted Roblox build under `~/.cache/cordial/builds` (the newest
-one is used and symlinked, never copied or modified) and writes everything
+It needs an extracted Roblox build under `~/.local/share/cordial/builds` (one is
+used and symlinked, never copied or modified) and writes everything
 else under `~/.cache/cordial-agent-touch/<label>`.
 
 Useful flags: `--gdb` attaches gdb and prints a backtrace if the client faults;

@@ -16,9 +16,6 @@ record of what has been tried and **disproved**.
 
 ## What a pull request needs to be merged
 
-[@LimesKey](https://github.com/LimesKey) reviews and merges. In practice that
-means:
-
 - **CI is green.** If a check is flaky, say which one and link the run; do not
   skip or delete the test.
 - **One concern per pull request.** A change that touches several unrelated
@@ -89,8 +86,7 @@ engine's own log:
 
 It names subsystems, stages, file paths and exceptions in Roblox's own words.
 Read the newest one before forming a theory. Most questions are answered there
-and nobody finds it on their own, which is why it is mentioned three times in
-this repository.
+and nobody finds it on their own.
 
 Useful switches:
 
@@ -131,15 +127,8 @@ binary to extract or re-enable in a fork. See
 **We do not endorse exploiting.** Pull requests adding an executor, or anything
 of that shape, will be declined.
 
-Asset overlays used to be on this list, on the reasoning that replacing a texture
-is the mechanism behind wallhacks. That reasoning did not survive checking — a
-Roblox part is geometry with a `BasePart` colour and material, so a transparent
-material texture gives a differently shaded surface rather than a see-through
-one, and both Sober and Bloxstrap ship exactly this feature in the open. They are
-now supported, non-destructively and off by default: see
-[ADR-010](docs/adr/ADR-010-plugin-asset-overlays.md), which supersedes
-[ADR-004](docs/adr/ADR-004-plugin-asset-overrides.md). What remains refused is
-in-process injection, which is a different primitive.
+Asset overlays are **not** on this list. They are supported, non-destructively and
+off by default: [ADR-010](docs/adr/ADR-010-plugin-asset-overlays.md).
 
 Also out: client-side integrity flags or watermarks, and
 obfuscation-as-security.
@@ -212,10 +201,10 @@ it.
 
 ## Practical
 
-Besides Clang, `crates/cordial-shell` (the core shell — window, landing page,
-minimal settings; see [ADR-002](docs/adr/ADR-002-core-shell-and-ui-handoff.md)
-and [ADR-011](docs/adr/ADR-011-wayland-and-libadwaita.md)) needs GTK4 ≥ 4.10
-and libadwaita ≥ 1.4 development headers on `PKG_CONFIG_PATH`, because
+Besides Clang, the launcher and the game window (see
+[ADR-002](docs/adr/ADR-002-core-shell-and-ui-handoff.md) and
+[ADR-011](docs/adr/ADR-011-wayland-and-libadwaita.md)) need GTK4 ≥ 4.12
+and libadwaita ≥ 1.5 development headers on `PKG_CONFIG_PATH`, because
 `gtk4-sys`/`libadwaita-sys` link against the system libraries rather than
 vendoring them:
 
@@ -234,7 +223,7 @@ submodule with submodules of its own, which `--recursive` fetches), also needs
 Boost's headers: `boost-devel`, `libboost-dev` or `boost`. `cargo test` with it builds a
 small arm64 test image for `crates/cordial-guest` and needs `lld` and `llvm`
 for it; without them the tests that run it are ignored, and a build warning
-says why. The build compiles the loader, dynarmic and libjnivm with `patches/0005`--`0009`
+says why. The build compiles the loader, dynarmic and libjnivm with `patches/0005`--`0011`
 applied, in a copy under `target/`, and leaves the submodules untouched
 ([`patches/README.md`](patches/README.md)).
 
@@ -359,7 +348,7 @@ Users install the Flatpak; this is a contributor's shell.
 The per-distro lists above stay first-class. Most contributors do not have Nix
 and should not need it.
 
-The flake's default package (`x86-64-linux`) can be built and run from your checkout:
+The flake's default package (`x86_64-linux`) can be built and run from your checkout:
 
 ```bash
 nix build
