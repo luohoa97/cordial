@@ -390,7 +390,7 @@ fn add_running_group(page: &adw::PreferencesPage) {
         let (group, row) = (group.downgrade(), row.downgrade());
         move || {
             let (Some(group), Some(row)) = (group.upgrade(), row.upgrade()) else { return glib::ControlFlow::Break };
-            match crate::live::running_summary() {
+            match crate::live_settings::running_summary() {
                 Some(r) => {
                     row.set_title(&glib::markup_escape_text(&r.title));
                     row.set_subtitle(&glib::markup_escape_text(&r.detail));

@@ -63,7 +63,7 @@ On 2026-10-15, PipeWire, ffmpeg 8.1.2 with libx264, a signed-out client on the l
 - **The engine's own sound.** The engine opens no output stream on the signed-out landing page, so what the tap would record from a real game is not measured. The checks above use a stream of Cordial's own through the same wrapper and backend; that the engine's AAudio streams reach it the same way is `INFERRED` from there being one `make_output_stream()` call site.
 - **The OpenSL ES copy and the other backends.** `PlaybackStream::process` and the PulseAudio, ALSA and OSS backends share the code that was tested but were not themselves exercised. Surround output is folded to stereo by a plain mix that was only tested against synthetic data.
 - **The X11 hotkey and title.** The key is taken in `x11.rs` by the same function; it was not run. The title marker is Wayland only.
-- **A live toggle from Settings.** `record_session` and `record_audio` stay `NextLaunch` in `live.rs`: switching them live is a new `settings.set` key and a protocol change (ADR-052, ADR-055). F9 covers the use.
+- **A live toggle from Settings.** `record_session` and `record_audio` stay `NextLaunch` in `live_settings.rs`: switching them live is a new `settings.set` key and a protocol change (ADR-052, ADR-055). F9 covers the use.
 - **A microphone track.**
 - **A hardware encoder.** `h264_vaapi` and the NVENC encoders are listed by the Flatpak's `ffmpeg` and not used.
 - **Recording under VR.** The OpenXR path has a different capture entry point (`capture_image`) and was not touched.

@@ -121,6 +121,11 @@ fn a_session_line_is_replaced_rather_than_kept_or_dropped() {
     // useful at all.
     assert!(redact("LOAD FAILED after 80us: dlopen failed").is_none());
 }
+use super::layers::{
+    adb_install_hint_for, ensure_vkbasalt_config, find_mangohud_layer_in, find_vkbasalt_layer_in, host_install_hint,
+    mangohud_install_hint_for, vkbasalt_install_hint_for, Distro, Layer, VKBASALT_TOGGLE_KEY, VULKAN_LAYER_BRANCH,
+};
+use super::rosemary::hand_over;
 use super::*;
 
 /// Serialises this file's process-wide environment. `CORDIAL_PROFILE_ROOT`
