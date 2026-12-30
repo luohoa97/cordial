@@ -14,7 +14,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::str::SplitWhitespace;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// One queued instruction. Queued because the engine's input natives are only
@@ -219,6 +219,7 @@ fn handle(line: &str) -> String {
             None => "err natives <java/class/Name>".into(),
         },
         "loopers" => loopers_line(),
+        "switch" => switch_verb(SWITCHES, it.next(), it.next()),
         // `logfilter [filter|default]`: say or change what this client logs,
         // for a bug that would not survive a restart with `CORDIAL_LOG` set.
         "logfilter" => {
@@ -262,6 +263,51 @@ fn handle(line: &str) -> String {
             .or_else(|| window_verb(verb, &mut it))
             .unwrap_or_else(|| format!("err unknown verb {verb:?}")),
     }
+}
+
+/// A behaviour `switch` may turn off and on in a running client, so that both
+/// halves of a comparison come from one game. Only what is listed in
+/// [`SWITCHES`] can be set: no environment variable by name, and nothing that
+/// reaches into Roblox (ADR-001, ADR-019). The flag belongs to the code that
+/// reads it, at one relaxed load. A choice made once at startup cannot be here.
+struct Switch {
+    name: &'static str,
+    on: &'static AtomicBool,
+    /// Why setting it would change nothing in this run: an `ok` then would lie.
+    inert: fn() -> Option<&'static str>,
+}
+
+static SWITCHES: &[Switch] = &[Switch {
+    name: "framespacing",
+    on: &crate::android::frame_spacing::HOLD,
+    inert: crate::android::frame_spacing::inert,
+}];
+
+/// `switch`, `switch <name>` and `switch <name> <on|off>`.
+fn switch_verb(switches: &[Switch], name: Option<&str>, value: Option<&str>) -> String {
+    let state = |s: &Switch| match ((s.inert)(), s.on.load(Ordering::Relaxed)) {
+        (Some(_), _) => format!("{}=unused", s.name),
+        (None, true) => format!("{}=on", s.name),
+        (None, false) => format!("{}=off", s.name),
+    };
+    let Some(name) = name else {
+        return switches.iter().fold(String::from("ok switch"), |out, s| format!("{out} {}", state(s)));
+    };
+    let Some(s) = switches.iter().find(|s| s.name == name) else {
+        return format!("err switch: no switch named {name:?}");
+    };
+    if let Some(why) = (s.inert)() {
+        return format!("err switch {name}: {why}");
+    }
+    match value {
+        None => {}
+        Some(v @ ("on" | "off")) => {
+            s.on.store(v == "on", Ordering::Relaxed);
+            tracing::info!(target: "devctl", "switch {name} {v}");
+        }
+        Some(_) => return format!("err switch {name} <on|off>"),
+    }
+    format!("ok switch {}", state(s))
 }
 
 fn num(token: Option<&str>) -> Option<f32> {
@@ -767,6 +813,31 @@ mod tests {
         let queued = drain();
         assert_eq!(queued.len(), 1, "expected exactly one queued command, got {queued:?}");
         assert!(matches!(queued[0], Cmd::Redraw), "expected Cmd::Redraw, got {:?}", queued[0]);
+    }
+
+    #[test]
+    fn only_a_registered_switch_is_set_and_read_back() {
+        static ON: AtomicBool = AtomicBool::new(true);
+        static IDLE: AtomicBool = AtomicBool::new(true);
+        let table = [
+            Switch { name: "a", on: &ON, inert: || None },
+            Switch { name: "idle", on: &IDLE, inert: || Some("nothing to act on") },
+        ];
+        let ask = |name, value| switch_verb(&table, name, value);
+        assert_eq!(ask(Some("a"), Some("off")), "ok switch a=off");
+        assert!(!ON.load(Ordering::Relaxed));
+        assert_eq!(ask(Some("a"), None), "ok switch a=off");
+        assert_eq!(ask(Some("a"), Some("on")), "ok switch a=on");
+        assert_eq!(ask(Some("a"), Some("1")), "err switch a <on|off>");
+        assert!(ON.load(Ordering::Relaxed));
+        assert_eq!(ask(Some("idle"), Some("off")), "err switch idle: nothing to act on");
+        assert!(IDLE.load(Ordering::Relaxed));
+        assert_eq!(
+            ask(Some("CORDIAL_RENDER_SCALE"), Some("on")),
+            "err switch: no switch named \"CORDIAL_RENDER_SCALE\""
+        );
+        assert_eq!(ask(None, None), "ok switch a=on idle=unused");
+        assert!(handle("switch nope on").starts_with("err switch: no switch"));
     }
 
     // Unknown verbs must not be silently accepted as some other command --

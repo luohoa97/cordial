@@ -16,7 +16,7 @@ pub mod editor_font;
 pub mod etc_decode;
 pub mod etc_emulation;
 pub mod frame_pacing;
-mod frame_spacing;
+pub(crate) mod frame_spacing;
 pub mod freeze_watch;
 pub mod gamepad;
 pub mod gl;
