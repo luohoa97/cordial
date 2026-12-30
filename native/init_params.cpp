@@ -2494,8 +2494,8 @@ int cordial_appbridge_start_game(void* fn, const char* assets, int width, int he
 }
 
 /// `NativeGLInterface.nativeAppBridgeV2LeaveGame()V`. On Android
-/// `ExperienceSession` calls it; here only the development control surface does,
-/// since what the engine publishes when the player leaves is not established.
+/// `ExperienceSession` calls it; here closing in a game does, and under
+/// `--app-bridge` the development control surface.
 int cordial_appbridge_leave_game(void* fn, char* err, size_t err_len) {
     using Call = void (*)(JNIEnv*, jobject);
     auto* env = cordial::process_env();

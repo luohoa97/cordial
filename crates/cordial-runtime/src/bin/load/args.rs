@@ -157,6 +157,9 @@ env:
                                      process — the old behaviour, kept as the
                                      control for the close path. SIGTERM and
                                      --run are unaffected
+  CORDIAL_NO_LEAVE_ON_CLOSE=1        do not leave a game before shutting down.
+                                     The control: settings changed in the game
+                                     are then lost
   CORDIAL_SIGNIN_PROBE=1             ask the engine whether login is Lua-rendered
   CORDIAL_DEEPLINK_PROBE=1           with --join-url, print the linking
                                      protocol's own message and field names,
