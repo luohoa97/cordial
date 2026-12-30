@@ -7,8 +7,8 @@
 use cordial_protocol::msg::{self, names, ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
 use cordial_protocol::Event;
-use cordial_runtime_core::{Backend, Server};
-use cordial_runtime_link::Link;
+use cordial_protocol_launcher::Link;
+use cordial_protocol_runtime::{Backend, Server};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};

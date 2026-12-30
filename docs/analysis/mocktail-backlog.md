@@ -521,7 +521,7 @@ Getting this wrong is not theoretical — Sober #1018 is *"Sober detects my PS4
 controller as a XBOX one"*.
 
 - **Touches:** `crates/cordial-runtime/src/android/gamepad.rs`,
-  `android/input.rs`, `native/game_activity.cpp`, `cordial-linker-sys`.
+  `android/input.rs`, `native/game_activity.cpp`, `cordial-native`.
 - **Scope:** the remaining work is one measurement, then a mapping layer.
 
 ### Camera

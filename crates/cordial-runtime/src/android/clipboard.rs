@@ -15,12 +15,12 @@
 //! set up, so only acting on a message differs.
 //! `CORDIAL_LOG=clipboard=trace` reports transfers by size and direction.
 
-use cordial_linker_sys::game_activity::take_err;
+use cordial_native::game_activity::take_err;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 
 /// The message the engine publishes to put text on the clipboard. Spelled out
 /// because, unlike the four sharing methods, it has no native that returns its
@@ -40,7 +40,7 @@ pub fn enabled() -> bool {
 }
 
 // SAFETY: all of these live in `native/clipboard.cpp`, linked into this binary
-// through `cordial-linker-sys`'s `cordial_jni_shim`. The names are generic
+// through `cordial-native`'s `cordial_jni_shim`. The names are generic
 // because clipboard is only one caller of that message bus mechanism.
 unsafe extern "C" {
     fn cordial_messagebus_subscribe(

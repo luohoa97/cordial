@@ -21,7 +21,7 @@ use std::sync::Mutex;
 
 use crate::secrets::{self, Kind, Store};
 
-pub use cordial_linker_sys::game_activity::Jar;
+pub use cordial_native::game_activity::Jar;
 
 /// What the store is called: a file name under [`Store::File`], and the `store`
 /// attribute under [`Store::Keyring`]. No extension: it is not a document
@@ -330,7 +330,7 @@ fn pull_all(native: usize) -> (Vec<(String, Jar)>, usize) {
     for host in hosts {
         // SAFETY: `native as *mut std::ffi::c_void` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         match unsafe {
-            cordial_linker_sys::game_activity::cookies_for_domain(native as *mut std::ffi::c_void, SETTINGS, &host)
+            cordial_native::game_activity::cookies_for_domain(native as *mut std::ffi::c_void, SETTINGS, &host)
         } {
             // Converted on the way out, so a restore is a straight hand-over.
             Ok(jar) if !jar.is_empty() => {
@@ -497,17 +497,17 @@ fn shape(jar: &Jar) -> String {
 ///
 /// `set_native` and `get_native` must each be a live pointer to the
 /// respectively-named exported JNI native of the loaded `libroblox.so`, the
-/// contract [`cordial_linker_sys::game_activity::call_static_strings`] and
-/// [`cordial_linker_sys::game_activity::cookies_for_domain`] document.
+/// contract [`cordial_native::game_activity::call_static_strings`] and
+/// [`cordial_native::game_activity::cookies_for_domain`] document.
 pub unsafe fn probe(set_native: *mut std::ffi::c_void, get_native: *mut std::ffi::c_void, when: &str) {
     const MARKER: &str = "CORDIALPROBE=1";
     tracing::info!(target: "cookies", "[cookies] probe at {when}: set the marker, then read it back");
     for domain in ["roblox.com", ".roblox.com", "www.roblox.com", "https://roblox.com", "https://www.roblox.com/"] {
         // SAFETY: `set_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         let set =
-            unsafe { cordial_linker_sys::game_activity::call_static_strings(set_native, SETTINGS, &[domain, MARKER]) };
+            unsafe { cordial_native::game_activity::call_static_strings(set_native, SETTINGS, &[domain, MARKER]) };
         // SAFETY: `get_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        let got = unsafe { cordial_linker_sys::game_activity::cookies_for_domain(get_native, SETTINGS, domain) };
+        let got = unsafe { cordial_native::game_activity::cookies_for_domain(get_native, SETTINGS, domain) };
         match (set, got) {
             (Ok(()), Ok(jar)) => tracing::info!(
                 target: "cookies",
@@ -529,7 +529,7 @@ pub unsafe fn probe(set_native: *mut std::ffi::c_void, get_native: *mut std::ffi
 ///
 /// `set_native` must be a live pointer to the exported
 /// `nativeSetMultipleCookies` of the loaded `libroblox.so`, the contract
-/// [`cordial_linker_sys::game_activity::call_static_strings`] documents.
+/// [`cordial_native::game_activity::call_static_strings`] documents.
 pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
     if !enabled() {
         return 0;
@@ -549,7 +549,7 @@ pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
     for (host, jar) in &records {
         // SAFETY: `set_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         match unsafe {
-            cordial_linker_sys::game_activity::call_static_strings(set_native, SETTINGS, &[host.as_str(), jar.expose()])
+            cordial_native::game_activity::call_static_strings(set_native, SETTINGS, &[host.as_str(), jar.expose()])
         } {
             Ok(()) => restored += 1,
             Err(e) => tracing::warn!(target: "cookies", "[cookies] {host}: nativeSetMultipleCookies failed: {e}"),
@@ -566,7 +566,7 @@ pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
             let wanted = jar.expose().split("; ").filter(|p| !p.is_empty()).count();
             // SAFETY: `pull as *mut std::ffi::c_void` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
             match unsafe {
-                cordial_linker_sys::game_activity::cookies_for_domain(pull as *mut std::ffi::c_void, SETTINGS, host)
+                cordial_native::game_activity::cookies_for_domain(pull as *mut std::ffi::c_void, SETTINGS, host)
             } {
                 Ok(back) => {
                     let got = to_settable(&back).split("; ").filter(|p| !p.is_empty()).count();

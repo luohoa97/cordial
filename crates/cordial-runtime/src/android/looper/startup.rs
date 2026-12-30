@@ -133,7 +133,7 @@ impl JoinWatch {
     pub(super) fn check(&mut self) {
         if self.wanted
             && !self.reported
-            && cordial_linker_sys::game_activity::games_loaded() == 0
+            && cordial_native::game_activity::games_loaded() == 0
             && self.started.elapsed() >= join_timeout()
         {
             self.reported = true;

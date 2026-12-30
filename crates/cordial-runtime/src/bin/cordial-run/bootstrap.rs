@@ -1,7 +1,7 @@
 //! `GameActivity.bootstrapTheApp()`: delivering the client settings and the flag
 //! names to the engine.
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 
 use crate::activity::EngineDirs;
 use crate::args::Options;

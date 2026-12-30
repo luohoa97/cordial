@@ -256,7 +256,7 @@ A change to the launcher or to a window also needs
 compiled and has no effect. Give a worktree its own `CARGO_TARGET_DIR` on disk
 and delete it afterwards. If a symbol visible in the source is undefined at link
 time, check the `.o` timestamp under
-`target/*/build/cordial-linker-sys-*/out/build` and whether anything else was
+`target/*/build/cordial-native-*/out/build` and whether anything else was
 building.
 
 Running the client needs an APK the user supplies. On the development machine it

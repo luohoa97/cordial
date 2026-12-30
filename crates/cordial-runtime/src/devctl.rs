@@ -209,7 +209,7 @@ fn handle(line: &str) -> String {
         // the weeks-old wrong conclusion this exists to settle.
         "natives" => match it.next() {
             Some(class) => {
-                let list = cordial_linker_sys::game_activity::registered_natives(class);
+                let list = cordial_native::game_activity::registered_natives(class);
                 if list.is_empty() {
                     format!("ok class={class} natives=0")
                 } else {
@@ -349,11 +349,11 @@ fn test_seam_verb(verb: &str, it: &mut SplitWhitespace, line: &str) -> Option<St
                     // A handle no real engine build has ever assigned to
                     // anything Cordial has captured -- see the caveat above
                     // about not overlapping this with a real focus.
-                    const SYNTHETIC_HANDLE: i64 = cordial_linker_sys::game_activity::SYNTHETIC_TEXTBOX_HANDLE;
+                    const SYNTHETIC_HANDLE: i64 = cordial_native::game_activity::SYNTHETIC_TEXTBOX_HANDLE;
                     // Given in canvas pixels, like every other verb's; the
                     // engine whose answer this stands in for gives dp.
                     let [x, y, w, h] = [x, y, w, h].map(crate::android::px_to_dp);
-                    let info = cordial_linker_sys::game_activity::RawTextBoxInfo {
+                    let info = cordial_native::game_activity::RawTextBoxInfo {
                         x,
                         y,
                         width: w,
@@ -373,7 +373,7 @@ fn test_seam_verb(verb: &str, it: &mut SplitWhitespace, line: &str) -> Option<St
                         text_wrapped: 1,
                         z14: 0,
                     };
-                    cordial_linker_sys::game_activity::test_focus_textbox(SYNTHETIC_HANDLE, rest, info);
+                    cordial_native::game_activity::test_focus_textbox(SYNTHETIC_HANDLE, rest, info);
                     format!(
                         "ok fakefocus synthetic handle={SYNTHETIC_HANDLE} multiline={multiline} \
                          x={x} y={y} w={w} h={h} chars={}",
@@ -394,7 +394,7 @@ fn test_seam_verb(verb: &str, it: &mut SplitWhitespace, line: &str) -> Option<St
             None => "err fakefont <id>".into(),
         },
         "fakeblur" => {
-            cordial_linker_sys::game_activity::test_blur_textbox();
+            cordial_native::game_activity::test_blur_textbox();
             "ok fakeblur".into()
         }
         // `enginetext <text>`: deliver `text` as the engine's
@@ -403,7 +403,7 @@ fn test_seam_verb(verb: &str, it: &mut SplitWhitespace, line: &str) -> Option<St
         // the rest of the line. Only the byte count is echoed.
         "enginetext" => {
             let rest = line.split_once(char::is_whitespace).map(|x| x.1).unwrap_or("").trim();
-            cordial_linker_sys::game_activity::test_engine_text(rest);
+            cordial_native::game_activity::test_engine_text(rest);
             format!("ok enginetext synthetic bytes={}", rest.len())
         }
         _ => return None,
@@ -641,7 +641,7 @@ fn xr_info() -> String {
 /// since it may be a password. Counts and caret are always given. Read from the
 /// mirror `adopt_editor_text` keeps, because the widget lives on GTK's thread.
 fn textbox_line() -> String {
-    let focus = cordial_linker_sys::game_activity::focused_textbox();
+    let focus = cordial_native::game_activity::focused_textbox();
     let (text, caret) = crate::android::input::text_buffer_peek();
     // Where the editor actually is, not where the engine said the box is: the two
     // differ while a modal's spec is still zeroed.
@@ -653,7 +653,7 @@ fn textbox_line() -> String {
     format!(
         "ok focus={} gen={} rev={} chars={} bytes={} caret={caret} returns={}{geometry}{} text={}",
         focus.map(|h| h.to_string()).unwrap_or_else(|| "none".into()),
-        cordial_linker_sys::game_activity::textbox_generation(),
+        cordial_native::game_activity::textbox_generation(),
         crate::android::input::text_buffer_revision(),
         text.chars().count(),
         text.len(),
@@ -668,7 +668,7 @@ fn textbox_line() -> String {
 /// (`editor_font.rs`); compare two boxes here if a Roblox build moves a slot.
 /// Nothing here is sensitive.
 fn textbox_font_fields() -> String {
-    let Some(info) = cordial_linker_sys::game_activity::focused_textbox_info() else {
+    let Some(info) = cordial_native::game_activity::focused_textbox_info() else {
         return String::new();
     };
     let resolved = match crate::android::editor_font::font_id(&info) {

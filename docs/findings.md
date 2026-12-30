@@ -148,7 +148,7 @@ commit `e48a905efdffa1ad49a3ebb873895bcff73aa935`, MIT, attribution in
 [`third_party/libbadcpu/README.md`](../third_party/libbadcpu/README.md).
 
 Built as part of Cordial's native subtree (`native/CMakeLists.txt`), which Cargo
-drives via `cordial-linker-sys`'s build script. Meson was dropped when the bionic
+drives via `cordial-native`'s build script. Meson was dropped when the bionic
 linker arrived: that subtree is CMake-and-Clang-only, and two build systems for one
 repository was not worth the small independence libbadcpu had.
 

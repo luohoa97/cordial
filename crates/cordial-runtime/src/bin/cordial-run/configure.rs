@@ -3,7 +3,7 @@
 
 use std::ffi::c_void;
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 
 use crate::activity::{Bringup, EngineDirs};
 use crate::args::Options;

@@ -1,6 +1,6 @@
 //! The end of a launch: what is reported, what is told to plugins, and the exit.
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 use cordial_runtime::stubs;
 
 use crate::args::Options;

@@ -11,7 +11,7 @@ are gated on environment variables that default off, and 0001 only tightens a
 mapping, so a release built from a fresh checkout behaves the same whether or
 not any of them is applied. What a lost working tree destroys is the ability to
 reproduce a measurement. That nearly happened: 132 lines of edits to the three
-files `crates/cordial-linker-sys/build.rs` compiles sat uncommitted for an
+files `crates/cordial-native/build.rs` compiles sat uncommitted for an
 unknown length of time before anything captured them.
 
 A second copy of those same 132 lines used to live at `third_party/patches/`,
@@ -22,7 +22,7 @@ it went.
 
 **0001 to 0003 are not applied automatically.** Applying them is a build-system change
 nobody has made yet, and a patch that silently applies is worse than one that
-does not: `crates/cordial-linker-sys/build.rs` did not watch the loader sources
+does not: `crates/cordial-native/build.rs` did not watch the loader sources
 until recently, so a loader change that failed to take produced a binary that
 behaved exactly as though it had never been written. Apply by hand:
 
@@ -163,7 +163,7 @@ its single `.init_array` entry is stored as `0xcec64` and covered by its
 cases compiled back in, the same load reached `LOADED` and `JNI_OnLoad returned
 0x10006` on three runs out of three.
 
-So it is applied by every build: `crates/cordial-linker-sys/build.rs`
+So it is applied by every build: `crates/cordial-native/build.rs`
 compiles the loader from an overlay of the submodule under `OUT_DIR`, built
 by `patches/apply.rs`, in which the files 0005 and 0006 touch are patched
 copies and everything else is a symlink to the submodule. The submodule
@@ -250,7 +250,7 @@ inside the noise of the runs taken.
 
 ## 0009 — libjnivm: say which Java member was not found
 
-Against `third_party/libjnivm`, applied by `crates/cordial-linker-sys/build.rs`
+Against `third_party/libjnivm`, applied by `crates/cordial-native/build.rs`
 in the same way. Logging only.
 
 libjnivm answers a Java method or field it does not have with a stub that

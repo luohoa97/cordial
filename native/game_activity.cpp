@@ -30,7 +30,7 @@
 #include <vector>
 
 /// One contact as it crosses the C ABI, mirrored on the Rust side as
-/// `cordial_linker_sys::game_activity::TouchContact`; the two have to stay in
+/// `cordial_native::game_activity::TouchContact`; the two have to stay in
 /// step. At file scope because an elaborated `struct CordialTouchContact` in the
 /// `extern "C"` signature below would otherwise declare a second, unrelated
 /// type.
@@ -460,7 +460,7 @@ extern "C" void cordial_ime_restart_input() {
     g_ime_state_generation.fetch_add(1, std::memory_order_acq_rel);
 }
 
-/// Read-side, for `crates/cordial-linker-sys` to expose to `android::input`.
+/// Read-side, for `crates/cordial-native` to expose to `android::input`.
 extern "C" unsigned cordial_ime_state_generation() {
     return g_ime_state_generation.load(std::memory_order_acquire);
 }

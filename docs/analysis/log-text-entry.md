@@ -281,7 +281,7 @@ entry did, before trusting the vertical half of this fix.
 
 **Measured:** `cargo build --release` and `cargo test --workspace` both clean
 on this change, including three new tests and the renamed fields in
-`editor_font.rs`'s and `cordial-linker-sys`'s existing slot tests, which still
+`editor_font.rs`'s and `cordial-native`'s existing slot tests, which still
 pass under the new names -- 156/156 in `cordial-runtime`, 332/332 in
 `cordial-shell`, 0 failures workspace-wide, run twice (once at `-j4`, once at
 `-j2` after a memory advisory) with the same result both times.
@@ -496,7 +496,7 @@ chat entry more than one line tall) had its newlines flattened and its box
 handed a widget that could only ever draw one of them. `HostWindow` now also
 carries `editor_multiline`, a `gtk::TextView` in a `gtk::ScrolledWindow`, and
 `set_text_overlay` picks between the two per-box on `TextOverlay::multiline`,
-in `crates/cordial-shell/src/host_window.rs`. Font family/weight/style/size go
+in `crates/cordial-window/src/host_window.rs`. Font family/weight/style/size go
 through one mutable `GtkTextTag` reapplied across the buffer on every change,
 because `gtk::TextView` has no per-widget attribute list the way `gtk::Text`
 does; horizontal alignment maps onto `set_justification`; the box's own
@@ -523,7 +523,7 @@ closing "newlines into the single-line widget on Wayland are untested".
 in the time available -- Circuit Maker 2's assembler needs a place picked and
 blueprints pasted, which a prior session already tried and could not do
 quickly, and this one did not spend the budget re-trying it. Instead:
-`cordial_linker_sys::game_activity::test_focus_textbox`, the same round trip
+`cordial_native::game_activity::test_focus_textbox`, the same round trip
 `textbox_info_arrives_slot_for_slot` already used inside that crate to prove
 the fifteen-slot FFI layout, is now reachable from devctl as `fakefocus
 <0|1> <x> <y> <w> <h> [text]` (and `fakeblur`), added for exactly this gap.
@@ -825,7 +825,7 @@ confirmed fix**: `CORDIAL_REPAINT_EXTENDED_WAIT`, off by default, makes
 "proceed anyway" behaviour. With the switch unset, `repaint_now` is
 byte-for-byte the pre-existing function -- same deadline, same log line, same
 timing -- which is the control this change is measured against.
-`crates/cordial-shell/src/host_window.rs::repaint_wait_outcome` is the pure
+`crates/cordial-window/src/host_window.rs::repaint_wait_outcome` is the pure
 decision logic pulled out of the wait loop, with seven `#[test]`s in the same
 file covering a paint landing between the two deadlines (caught only when the
 switch is on), a paint that never lands (gives up at the backstop, not

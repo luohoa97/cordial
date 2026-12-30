@@ -330,8 +330,7 @@ fn next_poll_timeout(watching: bool) -> c_int {
 /// for a few seconds around each join.
 fn seed_new_game(game_seed: &mut super::input::NewGameSeed) {
     match game_seed.due(
-        cordial_linker_sys::game_activity::experience_starts()
-            .wrapping_add(cordial_linker_sys::game_activity::games_loaded()),
+        cordial_native::game_activity::experience_starts().wrapping_add(cordial_native::game_activity::games_loaded()),
         std::time::Instant::now(),
     ) {
         super::input::SeedDue::No => {}
@@ -349,7 +348,7 @@ fn report_focus(handle: i64, observed: Option<bool>, reported: &mut Option<bool>
     if let Some(now) = observed
         && *reported != Some(now)
     {
-        if let Err(e) = cordial_linker_sys::game_activity::window_focus(handle, now) {
+        if let Err(e) = cordial_native::game_activity::window_focus(handle, now) {
             tracing::warn!(target: "looper", "onWindowFocusChangedNative({now}) failed: {e}");
         }
         if script.on {
@@ -405,7 +404,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         super::freeze_watch::pump_tick();
         // Each JNI call below creates local references that nothing else frees,
         // so without this frame the process grows with every mouse move.
-        let _locals = cordial_linker_sys::jni::local_frame();
+        let _locals = cordial_native::jni::local_frame();
         if script.on {
             script.run(game_activity_handle);
         }
@@ -441,7 +440,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             if super::input::keepalive_wanted(policy, observed, visible) {
                 super::input::idle_keepalive();
             }
-            super::wayland::hold_screen(cordial_linker_sys::game_activity::in_experience(), observed, visible);
+            super::wayland::hold_screen(cordial_native::game_activity::in_experience(), observed, visible);
             // Gamepads, from the host's joydev nodes, on unless
             // `CORDIAL_GAMEPAD=0`. Outside the keepalive gate: backgrounding
             // should not drop a button press.

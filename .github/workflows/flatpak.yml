@@ -269,7 +269,7 @@ jobs:
       # commit was tagged, and that was the first half of the 2026-10-15 stable
       # race (see the header), because the tag did not exist yet when a
       # branch-push run reached it. `merge` asks the remote instead, late.
-      # What may still read the tags is crates/cordial-shell/build.rs, whose
+      # What may still read the tags is crates/cordial-host-core/build.rs, whose
       # `git describe --tags --exact-match` decides whether a release build
       # shows its commit; whether that runs inside the sandboxed build at all
       # is INFERRED, so the setting stays.

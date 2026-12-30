@@ -36,7 +36,7 @@ cordial-guest = { path = "../cordial-guest", optional = true }
 
 [dependencies]
 tracing = "0.1"
-cordial-linker-sys = { path = "../cordial-linker-sys" }
+cordial-native = { path = "../cordial-native" }
 cordial-plugins = { path = "../cordial-plugins" }
 # ADR-070: the plugin host, without the engine. This crate supplies its
 # environment (`plugin_host.rs`); `cordial-session` supplies another.
@@ -69,12 +69,12 @@ cordial-host-core = { path = "../cordial-host-core" }
 # ADR-075: one subscriber and one filter, `CORDIAL_LOG`.
 cordial-log = { path = "../cordial-log" }
 # `BUILTIN_RUNTIME_ID`, and in `control`'s tests the launcher's end of the wire.
-cordial-runtime-link = { path = "../cordial-runtime-link" }
+cordial-protocol-launcher = { path = "../cordial-protocol-launcher" }
 # The wire between this runtime and the launcher (ADR-055): framing, typed
 # messages, the bounded event queue and the socket helper. `MIT OR Apache-2.0`,
 # and the one dependency here that is not GPL.
 cordial-protocol = { path = "../cordial-protocol" }
-cordial-runtime-core = { path = "../cordial-runtime-core" }
+cordial-protocol-runtime = { path = "../cordial-protocol-runtime" }
 cordial-window-policy = { path = "../cordial-window-policy" }
 # Only for `instr_close_window`, which is how the window-close shutdown path is
 # driven from a scripted run — see `wayland::instr_close_window`. The window

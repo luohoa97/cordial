@@ -135,7 +135,7 @@ concurrency:
 # Stamps every binary built here with the repository that ran the workflow, so
 # a bug report can say "Official build". A fork's own run stamps the fork's
 # name and is reported as that fork's. Triage only, and trivially spoofed:
-# crates/cordial-shell/build.rs and version::Origin say why nothing may ever
+# crates/cordial-host-core/build.rs and version::Origin say why nothing may ever
 # read it back. The AppImage, deb and rpm scripts and makepkg inherit it; the
 # rpm and makepkg legs are INFERRED to pass it through to cargo.
 env:
@@ -269,7 +269,7 @@ jobs:
       - name: Refuse a tag that disagrees with Cargo.toml
         # **The one thing that actually bites when the manifest is the version.**
         # `Cargo.toml` is now the only source of the version -- see
-        # crates/cordial-shell/src/version.rs -- so a `v0.11.0` tag cut against a
+        # crates/cordial-host-core/src/version.rs -- so a `v0.11.0` tag cut against a
         # tree whose manifest still says 0.10.0 produces a release whose binaries
         # announce the wrong number, and nothing else would notice. Package
         # filenames come from the tag and the binary comes from the manifest, so

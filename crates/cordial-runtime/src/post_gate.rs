@@ -195,7 +195,7 @@ pub fn waits_for_home(signed_in_at_start: bool, has_link: bool) -> bool {
 /// Hold the calling thread until the home page is interactive (ADR-076), falling
 /// back to [`hold`]. Never call it from the pump.
 pub fn hold_for_home(logs_dir: &Path) {
-    use cordial_linker_sys::game_activity::{home_interactive, home_ready};
+    use cordial_native::game_activity::{home_interactive, home_ready};
     let until = |count: fn() -> u32, limit: Duration| {
         wait(|| if count() == 0 { Probe::NotYet } else { Probe::Seen }, limit, limit, || std::thread::sleep(TICK))
     };

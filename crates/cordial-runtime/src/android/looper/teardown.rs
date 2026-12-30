@@ -35,10 +35,10 @@ pub fn arm_leave_on_close(symbol: impl Fn(&str) -> Option<*mut c_void>) {
 fn leave_before_closing() {
     let Some(&native) = LEAVE_ON_CLOSE.get() else { return };
     let started = std::time::Instant::now();
-    let left = leave_if_in_game(cordial_linker_sys::game_activity::in_experience(), || {
+    let left = leave_if_in_game(cordial_native::game_activity::in_experience(), || {
         // SAFETY: a `()V` static native of `NativeGLInterface`, resolved under
         // its own name against the loaded engine, which is never unloaded.
-        unsafe { cordial_linker_sys::game_activity::appbridge_leave_game(native as *mut c_void) }
+        unsafe { cordial_native::game_activity::appbridge_leave_game(native as *mut c_void) }
     });
     match left {
         Ok(false) => {}
@@ -68,7 +68,7 @@ pub(super) const TEARDOWN_LIFECYCLE_SEQUENCE: [&str; 4] =
 /// exported: AGDK registers it dynamically, so it is looked up by name like the
 /// others (`game_activity.cpp`).
 pub(super) fn teardown(handle: i64) {
-    use cordial_linker_sys::game_activity;
+    use cordial_native::game_activity;
 
     fn step(name: &str, result: Result<Option<()>, String>) {
         match result {

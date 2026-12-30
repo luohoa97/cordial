@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 
 use crate::args::Options;
 

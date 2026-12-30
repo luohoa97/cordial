@@ -2873,7 +2873,7 @@ and is simply not the one taken.
 The caller label at that one call is **`"RbxStorage"`**, not `"flagLoaded"`, and
 it fires **during `libroblox.so`'s ELF constructors — before `JNI_OnLoad`**.
 Backtrace: `notifylldb` ← `soinfo::call_constructors` ← `do_dlopen` ←
-`cordial_linker_sys::dlopen` ← `load.rs`.
+`cordial_native::dlopen` ← `load.rs`.
 
 And it fails. Under `CORDIAL_TRACE_PATHS=1`, same thread, two runs:
 
@@ -3199,7 +3199,7 @@ precisely:
 
     CRASH: signal SIGSEGV: address not mapped to object (fault address=0x10)
     #3 cordial_init_client_settings
-    #4 cordial_linker_sys::game_activity::init_client_settings
+    #4 cordial_native::game_activity::init_client_settings
     #5 cordial_run::main (load.rs:1214, the CORDIAL_DEFER_PAST_SETTINGS call site)
 
 Fault address `0x10` — a small, fixed offset from a null pointer — is the

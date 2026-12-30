@@ -250,7 +250,7 @@ fn api() -> Option<&'static Api> {
 }
 
 fn field() -> Option<Field> {
-    use cordial_linker_sys::game_activity as ga;
+    use cordial_native::game_activity as ga;
     ga::focused_textbox()?;
     let info = ga::focused_textbox_info();
     Some(Field {

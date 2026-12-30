@@ -13,7 +13,7 @@
 //!
 //! or open Accerciser and look for "Cordial" in the application list.
 
-use cordial_linker_sys::accessibility as ffi;
+use cordial_native::accessibility as ffi;
 
 fn main() {
     eprintln!("==================================================================");

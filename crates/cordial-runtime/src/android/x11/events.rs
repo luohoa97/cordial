@@ -428,7 +428,7 @@ impl HostWindow {
                 if down { "down" } else { "up" },
                 input::redacted(typed_text),
                 keysym_to_android(keysym),
-                cordial_linker_sys::game_activity::focused_textbox(),
+                cordial_native::game_activity::focused_textbox(),
             );
         }
 
@@ -464,7 +464,7 @@ impl HostWindow {
         if down {
             // Only with a box focused (`showKeyboard`): text sent to handle 0 is
             // silently dropped.
-            let Some(which) = cordial_linker_sys::game_activity::focused_textbox() else {
+            let Some(which) = cordial_native::game_activity::focused_textbox() else {
                 return;
             };
             // The editor window owns the text while it holds the keyboard. A key
@@ -499,7 +499,7 @@ impl HostWindow {
                 // AGDK's GameTextInput path, and Roblox's own. Both are driven
                 // for the same reason as the mouse: the first is the documented
                 // contract, the second is what the interface reads.
-                let _ = cordial_linker_sys::game_activity::text_input(handle, &contents, caret, caret);
+                let _ = cordial_native::game_activity::text_input(handle, &contents, caret, caret);
                 pass_text(which, &contents, caret);
                 deliver_surface_redraw(handle);
             }
@@ -657,7 +657,7 @@ impl HostWindow {
             g.format
         };
         set_screen_px(width, height);
-        if let Err(e) = cordial_linker_sys::game_activity::surface_resized(handle, format, width, height) {
+        if let Err(e) = cordial_native::game_activity::surface_resized(handle, format, width, height) {
             trace(format_args!("surface resize failed: {e}"));
         }
     }

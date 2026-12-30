@@ -23,7 +23,7 @@
 /// default 9.
 ///
 /// When a slot is settled, rename it here and in `RawTextBoxInfo` in
-/// `crates/cordial-linker-sys/src/game_activity/text.rs` together. A wrong name
+/// `crates/cordial-native/src/game_activity/text.rs` together. A wrong name
 /// is worse than none, because it would be believed.
 struct CordialTextBoxInfo {
     float x, y, width, height, font_size;
@@ -36,7 +36,7 @@ struct CordialTextBoxInfo {
     // `Center` = 1, `Bottom` = 2, and `Enum.TextXAlignment` is `Left` = 0,
     // `Right` = 1, `Center` = 2, which is not alphabetical order. Sources on
     // `RawTextBoxInfo::x_alignment` in
-    // `crates/cordial-linker-sys/src/game_activity/text.rs`.
+    // `crates/cordial-native/src/game_activity/text.rs`.
     int x_alignment, y_alignment;
     int text_color;
     // Slots 9-11, named from the same constructor order as the two alignments.

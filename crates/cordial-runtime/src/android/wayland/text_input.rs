@@ -77,7 +77,7 @@ impl WaylandWindow {
         super::input::pass_text(which, &text, caret);
         // The same resolution `sync_text_overlay` uses, and through the same
         // function so the two cannot drift apart again.
-        let generation = cordial_linker_sys::game_activity::textbox_generation();
+        let generation = cordial_native::game_activity::textbox_generation();
         let (info, placed) = self.resolve_textbox_geometry(generation);
         self.update_text_overlay(generation, super::input::text_buffer_revision(), &text, caret, info, placed);
     }
@@ -86,7 +86,7 @@ impl WaylandWindow {
     /// same condition `set_text_overlay` shows it on. Deliberately no second
     /// flag that could disagree.
     pub(super) fn editor_owns_text(&self) -> bool {
-        cordial_linker_sys::game_activity::focused_textbox().is_some()
+        cordial_native::game_activity::focused_textbox().is_some()
     }
 
     /// devctl's `paste`/`settext`, applied to whichever editor widget is up
@@ -113,14 +113,14 @@ impl WaylandWindow {
         if self.text_input.is_null() {
             return;
         }
-        let generation = cordial_linker_sys::game_activity::textbox_generation();
+        let generation = cordial_native::game_activity::textbox_generation();
         let (was_enabled, just_focused, just_blurred) = {
             let mut ime = self.ime.lock().unwrap_or_else(|e| e.into_inner());
             if ime.synced_generation == Some(generation) {
                 return;
             }
             ime.synced_generation = Some(generation);
-            let now_focused = cordial_linker_sys::game_activity::focused_textbox().is_some();
+            let now_focused = cordial_native::game_activity::focused_textbox().is_some();
             let was_enabled = ime.enabled;
             ime.enabled = now_focused;
             if now_focused != was_enabled {
@@ -219,7 +219,7 @@ impl WaylandWindow {
     /// Apply one group. Only `done` calls this; the other events just record into
     /// `ImeState::pending`.
     fn apply_ime_done(&self) {
-        let Some(which) = cordial_linker_sys::game_activity::focused_textbox() else {
+        let Some(which) = cordial_native::game_activity::focused_textbox() else {
             // Nothing focused to apply this to — a group that arrived after a
             // blur raced `disable()`. Drop it rather than editing a buffer
             // whose focus generation has already moved on.
@@ -263,7 +263,7 @@ impl WaylandWindow {
         let handle = self.active_handle.load(Ordering::Relaxed);
         if handle != 0 {
             let (committed, caret) = super::input::text_buffer_snapshot();
-            let _ = cordial_linker_sys::game_activity::text_input(handle, &committed, caret, caret);
+            let _ = cordial_native::game_activity::text_input(handle, &committed, caret, caret);
         }
         self.send_current_text(which);
         if handle != 0 {

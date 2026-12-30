@@ -73,7 +73,7 @@ pub fn deliver_gamepad_connect(id: i32, gamepad_type: i32) {
         return;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::gamepad_connect(f, id, gamepad_type) };
+    let r = unsafe { cordial_native::game_activity::gamepad_connect(f, id, gamepad_type) };
     if trace_gamepad() {
         tracing::trace!(target: "input::gamepad", "nativeGamepadConnect(id={id}, type={gamepad_type}) -> {r:?}");
     }
@@ -86,7 +86,7 @@ pub fn deliver_gamepad_disconnect(id: i32) {
         return;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::gamepad_disconnect(f, id) };
+    let r = unsafe { cordial_native::game_activity::gamepad_disconnect(f, id) };
     if trace_gamepad() {
         tracing::trace!(target: "input::gamepad", "nativeGamepadDisconnect(id={id}) -> {r:?}");
     }
@@ -119,7 +119,7 @@ pub fn deliver_gamepad_button(id: i32, key_code: i32, action: i32) {
     }
     let value = gamepad_button_value(action);
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::gamepad_button(f, id, key_code, value) };
+    let r = unsafe { cordial_native::game_activity::gamepad_button(f, id, key_code, value) };
     if trace_gamepad() {
         tracing::trace!(target: "input::gamepad",
             "nativeGamepadButton(id={id}, key={key_code}, action={action}, \
@@ -135,7 +135,7 @@ pub fn deliver_gamepad_axis(id: i32, axis: i32, x: f32, y: f32, z: f32) {
         return;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::gamepad_axis(f, id, axis, x, y, z) };
+    let r = unsafe { cordial_native::game_activity::gamepad_axis(f, id, axis, x, y, z) };
     if trace_gamepad() {
         tracing::trace!(target: "input::gamepad", "nativeGamepadAxis(id={id}, axis={axis}, {x}, {y}, {z}) -> {r:?}");
     }
@@ -148,8 +148,7 @@ pub fn deliver_gamepad_supported_key(id: i32, key_code: i32, supported: bool, ga
         return;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r =
-        unsafe { cordial_linker_sys::game_activity::gamepad_supported_key(f, id, key_code, supported, gamepad_type) };
+    let r = unsafe { cordial_native::game_activity::gamepad_supported_key(f, id, key_code, supported, gamepad_type) };
     if trace_gamepad() {
         tracing::trace!(target: "input::gamepad",
             "nativeSetGamepadSupportedKey(id={id}, key={key_code}, \
@@ -166,7 +165,7 @@ pub fn deliver_gamepad_supported_motion(id: i32, axis: i32, source: i32, support
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe {
-        cordial_linker_sys::game_activity::gamepad_supported_motion(f, id, axis, source, supported, gamepad_type)
+        cordial_native::game_activity::gamepad_supported_motion(f, id, axis, source, supported, gamepad_type)
     };
     if trace_gamepad() {
         tracing::trace!(target: "input::gamepad",

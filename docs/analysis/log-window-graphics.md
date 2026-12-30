@@ -223,7 +223,7 @@ lowered canvas on a different compositor, where a falsely-opaque region left the
 subsurface uncomposited and the window was "a flat sheet of Adwaita grey" while
 the engine presented at sixty frames a second.
 
-`refresh_opaque_region` (`crates/cordial-shell/src/host_window.rs:970-1013`) is
+`refresh_opaque_region` (`crates/cordial-window/src/host_window.rs:970-1013`) is
 the one place Cordial tells the compositor which toplevel pixels are solid. In
 the ordinary state it is exactly two calls: `create_rectangle` over the window's
 bounds, then `subtract_rectangle` of the canvas cutout. **Nothing anywhere in

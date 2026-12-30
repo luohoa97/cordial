@@ -122,12 +122,12 @@ impl std::fmt::Debug for SoftKey {
 /// makes, sent the way it is sent there. No key events, which a focused box is
 /// never given ([`pass_key_event`]), so `handle` may be 0.
 pub fn soft_key(handle: i64, key: SoftKey) {
-    let Some(which) = cordial_linker_sys::game_activity::focused_textbox() else { return };
+    let Some(which) = cordial_native::game_activity::focused_textbox() else { return };
     // The engine's own changes first, since it cuts a box to its maximum length
     // and empties a chat box. Nothing else applies them on X11 under
     // `--app-bridge`.
     apply_engine_text();
-    let multiline = cordial_linker_sys::game_activity::focused_textbox_info().is_some_and(|i| i.multiline != 0);
+    let multiline = cordial_native::game_activity::focused_textbox_info().is_some_and(|i| i.multiline != 0);
     let mut buf = [0u8; 4];
     let edit = match key {
         SoftKey::Char(c) => Edit::Insert(c.encode_utf8(&mut buf)),
@@ -149,7 +149,7 @@ pub fn soft_key(handle: i64, key: SoftKey) {
     if let Some((contents, caret)) = edit_text_buffer(edit) {
         // AGDK's copy, as `script_type`; it refuses handle 0 by name.
         if handle != 0 {
-            let _ = cordial_linker_sys::game_activity::text_input(handle, &contents, caret, caret);
+            let _ = cordial_native::game_activity::text_input(handle, &contents, caret, caret);
         }
         pass_text(which, &contents, caret);
     }
@@ -171,10 +171,10 @@ pub fn script_type(handle: i64, text: &str, now_ms: i64) -> usize {
         // **The release is owed whether or not a box had focus.** Skipping it
         // leaves the key in `KEYS_HELD`, and `idle_keepalive` then sends hovers
         // for as long as the client runs.
-        if let Some(which) = cordial_linker_sys::game_activity::focused_textbox() {
+        if let Some(which) = cordial_native::game_activity::focused_textbox() {
             let mut buf = [0u8; 4];
             if let Some((contents, caret)) = edit_text_buffer(Edit::Insert(c.encode_utf8(&mut buf))) {
-                let _ = cordial_linker_sys::game_activity::text_input(handle, &contents, caret, caret);
+                let _ = cordial_native::game_activity::text_input(handle, &contents, caret, caret);
                 pass_text(which, &contents, caret);
                 delivered += 1;
             }

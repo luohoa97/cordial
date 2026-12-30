@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 // `ListModelExt` and `Cast`, for walking `gdk::Display::monitors()`. The `gtk4` this
 // crate already depends on: see Cargo.toml for why there can be only one version.
 use gtk4::prelude::*;

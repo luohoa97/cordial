@@ -3,7 +3,7 @@
 
 [ADR-036](../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md) makes
 the two-crate boundary a lint rather than a convention: `cordial-runtime` and
-`cordial-linker-sys` are where Roblox's ABI calls into Cordial with raw
+`cordial-native` are where Roblox's ABI calls into Cordial with raw
 pointers, and `unsafe_code` is denied everywhere else. This script is how to
 watch the two counts that matter without waiting for a full release build --
 whether the two allowed crates are growing relative to the rest of the

@@ -1,12 +1,12 @@
 //! The server against the conformance harness, the launcher's own client
-//! (`cordial_runtime_link`) and a launcher that behaves badly. The backend is a
+//! (`cordial_protocol_launcher`) and a launcher that behaves badly. The backend is a
 //! fake, since a real setting or `lifecycle.stop` would act on this test process.
 
 use super::*;
 use cordial_protocol::conformance::{run_against_runtime, Link as ConfLink, Outcome, RuntimeOpts};
 use cordial_protocol::msg::names;
 use cordial_protocol::{decode_line, Code, Frame, LineReader, Next, Reply};
-use cordial_runtime_link::{Link, OpenError, OpenOptions};
+use cordial_protocol_launcher::{Link, OpenError, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;

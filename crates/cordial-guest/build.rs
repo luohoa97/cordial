@@ -68,11 +68,11 @@ fn main() {
     println!("cargo:rustc-link-lib=dylib=rt");
 
     // Watched recursively by directory, for the reason
-    // cordial-linker-sys/build.rs gives: an unwatched source compiles
+    // cordial-native/build.rs gives: an unwatched source compiles
     // nothing and links the previous archive.
     println!("cargo:rerun-if-changed={}", manifest.join("native").display());
     println!("cargo:rerun-if-changed={}", dynarmic.join("src").display());
-    // The compiler-cache selection, as cordial-linker-sys/build.rs explains.
+    // The compiler-cache selection, as cordial-native/build.rs explains.
     println!("cargo:rerun-if-changed={}", root.join("cmake").display());
     println!("cargo:rerun-if-env-changed=CORDIAL_COMPILER_CACHE");
     println!("cargo:rerun-if-env-changed=CMAKE_C_COMPILER_LAUNCHER");

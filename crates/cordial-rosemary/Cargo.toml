@@ -17,7 +17,7 @@ path = "src/main.rs"
 # `play_history`, the file the launcher reads, and `profile::rosemary_processes`.
 cordial-host-core = { path = "../cordial-host-core" }
 cordial-protocol = { path = "../cordial-protocol" }
-cordial-runtime-core = { path = "../cordial-runtime-core" }
+cordial-protocol-runtime = { path = "../cordial-protocol-runtime" }
 cordial-autostart = { path = "../cordial-autostart" }
 cordial-log = { path = "../cordial-log" }
 serde_json = "1"

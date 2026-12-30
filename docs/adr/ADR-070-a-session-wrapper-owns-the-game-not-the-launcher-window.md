@@ -171,7 +171,7 @@ launcher, is decision 3.
 ## Not decided, not measured
 
 - The launcher-to-session protocol (decision 5), and where `cordial-session`
-  builds from, which should be a crate that depends on `cordial-runtime-core`'s
+  builds from, which should be a crate that depends on `cordial-protocol-runtime`'s
   neighbours and on none of GTK.
 - Whether a detached session survives a Flatpak launcher quitting. ADR-031
   measured this for a backgrounded child, not for one started with `setsid`

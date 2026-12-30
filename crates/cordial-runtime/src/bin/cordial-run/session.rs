@@ -1,6 +1,6 @@
 //! A running client: plugins, the message bus and the pump, until it stops.
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 
 use crate::activity::Bringup;
 use crate::disk::{report_disk, DiskMoment};

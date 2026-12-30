@@ -1,5 +1,5 @@
 [package]
-name = "cordial-linker-sys"
+name = "cordial-native"
 description = "Rust bindings to the AOSP bionic linker, built for the host"
 version.workspace = true
 edition.workspace = true

@@ -14,7 +14,7 @@
 //! private-server capabilities and `gameinfo` is a live ticket. Report only the
 //! scheme, parameter names and length ([`JoinUrl::describe`]).
 
-use cordial_linker_sys as linker;
+use cordial_native as linker;
 
 /// `com.roblox.universalapp.linking.JNIBaseUrlProtocol`.
 const BASE_URL: &str = "com/roblox/universalapp/linking/JNIBaseUrlProtocol";

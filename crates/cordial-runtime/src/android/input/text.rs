@@ -18,9 +18,9 @@ use super::{report_unregistered, PASS_TEXT, RETURN_PRESSED, RETURN_PRESSED_CALLS
 /// the engine never issued its handle.
 pub fn return_pressed(which: i64) {
     let n = RETURN_PRESSED_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
-    let synthetic = which == cordial_linker_sys::game_activity::SYNTHETIC_TEXTBOX_HANDLE;
+    let synthetic = which == cordial_native::game_activity::SYNTHETIC_TEXTBOX_HANDLE;
     if trace_text() {
-        let spec = cordial_linker_sys::game_activity::focused_textbox_info();
+        let spec = cordial_native::game_activity::focused_textbox_info();
         tracing::trace!(target: "input::text",
             "return pressed #{n} handle={which}{} multiline={} returnKeyType={} \
              manualFocusRelease={}",
@@ -42,7 +42,7 @@ pub fn return_pressed(which: i64) {
         return;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded; `which` is the handle `showKeyboard` issued for the focused box.
-    let r = unsafe { cordial_linker_sys::game_activity::return_pressed(f, which) };
+    let r = unsafe { cordial_native::game_activity::return_pressed(f, which) };
     if trace_text() {
         tracing::trace!(target: "input::text", "nativeReturnPressedFromOnScreenKeyboard({which}) -> {r:?}");
     }
@@ -59,7 +59,7 @@ pub fn return_pressed(which: i64) {
         } else {
             let (text, caret) = text_buffer_snapshot();
             // SAFETY: `pass` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded; `which` is the handle `showKeyboard` issued for the focused box.
-            let p = unsafe { cordial_linker_sys::game_activity::pass_text(pass, which, &text, true, caret) };
+            let p = unsafe { cordial_native::game_activity::pass_text(pass, which, &text, true, caret) };
             if trace_text() {
                 tracing::trace!(target: "input::text", "nativePassText({which}, <{} bytes>, finished=true) -> {p:?}", text.len());
             }
@@ -74,7 +74,7 @@ pub(super) fn can_return() -> bool {
 
 /// `manualFocusRelease` of the focused box, if there is one.
 fn spec_release_flag() -> Option<i32> {
-    cordial_linker_sys::game_activity::focused_textbox_info().map(|i| i.manual_focus_release)
+    cordial_native::game_activity::focused_textbox_info().map(|i| i.manual_focus_release)
 }
 
 /// `CORDIAL_RETURN_PASSTEXT=0` turns the final-text call off, as the control.
@@ -116,10 +116,10 @@ pub fn editor_consumes_enter(down: bool, evdev: i32) -> bool {
         return false;
     }
     let consumed = if down {
-        let spec = cordial_linker_sys::game_activity::focused_textbox_info();
+        let spec = cordial_native::game_activity::focused_textbox_info();
         let take = enter_belongs_to_editor(
             evdev,
-            cordial_linker_sys::game_activity::focused_textbox().is_some(),
+            cordial_native::game_activity::focused_textbox().is_some(),
             spec.is_some_and(|i| i.multiline != 0),
             !RETURN_PRESSED.load(Ordering::Relaxed).is_null(),
         );
@@ -159,7 +159,7 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
     let sync = SYNC_TEXTBOX.load(std::sync::atomic::Ordering::Relaxed);
     if !sync.is_null() {
         // SAFETY: `sync` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        if let Err(e) = unsafe { cordial_linker_sys::game_activity::sync_textbox(sync, text, cursor) }
+        if let Err(e) = unsafe { cordial_native::game_activity::sync_textbox(sync, text, cursor) }
             && trace_text()
         {
             tracing::trace!(target: "input::text", "syncTextbox failed: {e}");
@@ -183,7 +183,7 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
         static PASS_TEXT_FLAG: OnceLock<bool> = OnceLock::new();
         let flag = *PASS_TEXT_FLAG.get_or_init(|| std::env::var_os("CORDIAL_PASSTEXT_FLAG").is_some());
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        if let Err(e) = unsafe { cordial_linker_sys::game_activity::pass_text(f, which, text, flag, cursor) }
+        if let Err(e) = unsafe { cordial_native::game_activity::pass_text(f, which, text, flag, cursor) }
             && trace_text()
         {
             tracing::trace!(target: "input::text", "passText failed: {e}");
@@ -364,7 +364,7 @@ pub enum Edit<'a> {
 /// and overwriting mid-keystroke is a feedback loop like the focus bounce
 /// (`docs/analysis/log-text-entry.md`).
 fn reseed_if_needed(buf: &mut TextField) {
-    let generation = cordial_linker_sys::game_activity::textbox_generation();
+    let generation = cordial_native::game_activity::textbox_generation();
     let mut seen = TEXT_GENERATION.lock().unwrap_or_else(|e| e.into_inner());
     if *seen != Some(generation) {
         if trace_text() {
@@ -373,18 +373,18 @@ fn reseed_if_needed(buf: &mut TextField) {
             // `setState` never fires; this line would show if that changed.
             tracing::trace!(target: "input::text",
                 "textbox reseed gen={generation} ime_gen={} ime_len={} showkb_len={}",
-                cordial_linker_sys::game_activity::ime_state_generation(),
-                cordial_linker_sys::game_activity::ime_state_text().chars().count(),
-                cordial_linker_sys::game_activity::textbox_text().chars().count(),
+                cordial_native::game_activity::ime_state_generation(),
+                cordial_native::game_activity::ime_state_text().chars().count(),
+                cordial_native::game_activity::textbox_text().chars().count(),
             );
         }
-        if cordial_linker_sys::game_activity::ime_state_generation() > 0 {
-            let text = cordial_linker_sys::game_activity::ime_state_text();
-            let (_, selection_end) = cordial_linker_sys::game_activity::ime_state_selection();
+        if cordial_native::game_activity::ime_state_generation() > 0 {
+            let text = cordial_native::game_activity::ime_state_text();
+            let (_, selection_end) = cordial_native::game_activity::ime_state_selection();
             buf.seed_with_caret(text, selection_end);
         } else {
             // No `setState` yet, which must not blank a pre-filled box.
-            buf.seed(cordial_linker_sys::game_activity::textbox_text());
+            buf.seed(cordial_native::game_activity::textbox_text());
         }
         *seen = Some(generation);
         TEXT_REVISION.fetch_add(1, Ordering::Relaxed);
@@ -471,7 +471,7 @@ pub fn devctl_replace_text(
 ) -> Result<Option<(i64, String, i32)>, String> {
     // Asked here and not read off an empty result: `settext` with no text empties
     // the field, and the engine has to hear about that too.
-    let Some(focused) = cordial_linker_sys::game_activity::focused_textbox() else {
+    let Some(focused) = cordial_native::game_activity::focused_textbox() else {
         return Ok(None);
     };
     let mut buf = TEXT_BUFFER.lock().unwrap_or_else(|e| e.into_inner());
@@ -519,7 +519,7 @@ pub fn adopt_editor_text(text: &str, caret: i32) {
     buf.text = text.to_owned();
     buf.caret = caret;
     *TEXT_GENERATION.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(cordial_linker_sys::game_activity::textbox_generation());
+        Some(cordial_native::game_activity::textbox_generation());
     TEXT_REVISION.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -609,15 +609,15 @@ fn caret_after_engine_text(old: &str, old_caret: usize, new: &str) -> usize {
 /// it, which would be a loop. The next keystroke brings it level.
 pub fn apply_engine_text() -> bool {
     static SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let generation = cordial_linker_sys::game_activity::engine_text_generation();
+    let generation = cordial_native::game_activity::engine_text_generation();
     if SEEN.swap(generation, Ordering::AcqRel) == generation {
         return false;
     }
-    if cordial_linker_sys::game_activity::focused_textbox().is_none() {
+    if cordial_native::game_activity::focused_textbox().is_none() {
         return false;
     }
-    let (text, arrived_under) = cordial_linker_sys::game_activity::engine_text();
-    if arrived_under != cordial_linker_sys::game_activity::textbox_generation() {
+    let (text, arrived_under) = cordial_native::game_activity::engine_text();
+    if arrived_under != cordial_native::game_activity::textbox_generation() {
         if trace_text() {
             tracing::trace!(target: "input::text", "engine text dropped: it was for a previous box");
         }

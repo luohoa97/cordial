@@ -1,5 +1,5 @@
 use super::*;
-use cordial_linker_sys::game_activity::RawTextBoxInfo;
+use cordial_native::game_activity::RawTextBoxInfo;
 
 /// The shipped manifest's shape, written by hand: a fixture lifted from the
 /// APK would be vendored Roblox material.

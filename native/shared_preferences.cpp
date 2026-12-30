@@ -279,7 +279,7 @@ static std::shared_ptr<SharedPreferences> prefs_named(ENV*, const std::string& n
     return p;
 }
 
-/// Test hooks for cordial-linker-sys: one `commit()` through the shared store,
+/// Test hooks for cordial-native: one `commit()` through the shared store,
 /// and the length a value has when a fresh process would read it off disk.
 extern "C" int cordial_prefs_test_commit(const char* name, const char* key, const char* value) {
     auto e = std::make_shared<SharedPreferencesEditor>();

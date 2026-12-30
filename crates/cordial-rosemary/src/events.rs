@@ -7,7 +7,7 @@
 //! marker, because a disconnect and a teleport are not leaving.
 
 use cordial_protocol::msg::{GameJoined, GameLeft, SessionState};
-use cordial_runtime_core::game_log::{parse_line, Event};
+use cordial_protocol_runtime::game_log::{parse_line, Event};
 
 /// What one log line amounted to.
 #[derive(Debug, Clone, PartialEq, Eq)]

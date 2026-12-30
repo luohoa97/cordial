@@ -134,8 +134,7 @@ impl WaylandWindow {
             tracing::info!(target: "instr", "surface_resized -> {pixel_width}x{pixel_height}");
         }
         if handle != 0
-            && let Err(e) =
-                cordial_linker_sys::game_activity::surface_resized(handle, format, pixel_width, pixel_height)
+            && let Err(e) = cordial_native::game_activity::surface_resized(handle, format, pixel_width, pixel_height)
         {
             super::trace(format_args!("wayland: surface resize failed: {e}"));
         }
@@ -149,7 +148,7 @@ impl WaylandWindow {
         // `CORDIAL_NO_REDRAW_NUDGE=1`, has not been run, so delete it if it does
         // not.
         if handle != 0 && !redraw_nudge_disabled() {
-            match cordial_linker_sys::game_activity::surface_redraw_needed(handle) {
+            match cordial_native::game_activity::surface_redraw_needed(handle) {
                 Ok(Some(())) => {}
                 // The engine does not always have a native to call here; that
                 // is not an error, it just means the nudge is unavailable.
