@@ -465,9 +465,10 @@ impl Page {
         let (result, rows) = search_results();
 
         let played = Shelf::new();
-        let character = character::View::new(character::Scene::Logo(branding::current()), crate::live::any_running);
-        let rider = character::View::new(character::Scene::Sleigh, crate::live::any_running);
-        let figure = character::View::new(character::Scene::Standing, crate::live::any_running);
+        let character =
+            character::View::new(character::Scene::Logo(branding::current()), crate::live_settings::any_running);
+        let rider = character::View::new(character::Scene::Sleigh, crate::live_settings::any_running);
+        let figure = character::View::new(character::Scene::Standing, crate::live_settings::any_running);
         figure.add_css_class("landing-figure");
         let stand_in = gtk::Picture::builder()
             .can_target(false)

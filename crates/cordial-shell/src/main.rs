@@ -28,7 +28,7 @@ mod instructions;
 mod landing;
 mod launch;
 mod launch_wrapper;
-mod live;
+mod live_settings;
 mod log_report;
 mod migration;
 mod multi_instance_warning;
@@ -135,7 +135,7 @@ fn main() -> libadwaita::glib::ExitCode {
     let code = app.run();
     // What a game started from the command line failed at, if it did: a launcher
     // that could not start the client says so on stderr and exits with it, where
-    // the interactive one raises a dialog (`window.rs`, `cli::set_status`).
+    // the interactive one raises a dialog (`window/start_game.rs`, `cli::set_status`).
     match cli::status() {
         0 => code,
         status => libadwaita::glib::ExitCode::from(status),
@@ -489,7 +489,7 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
     // Running games follow Settings (ADR-044). Leaked on purpose: the watch has
     // to outlive every window and dropping the guard would stop it.
     cordial_shell::startup_watch::stage("starting the live settings watch");
-    let live_watch = live::start(&config_path, &config.borrow());
+    let live_watch = live_settings::start(&config_path, &config.borrow());
     std::mem::forget(live_watch);
 
     // The offer to fetch a newer build is a dialog, and a game that was told to

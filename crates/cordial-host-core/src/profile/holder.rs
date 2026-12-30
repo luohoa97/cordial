@@ -133,7 +133,7 @@ impl Holder {
     }
 
     /// `SIGKILL` the holder, its family and a wrapped game. Only after [`Self::ask_to_stop`] has
-    /// had its chance (`window.rs` escalates): the engine gets none to finish
+    /// had its chance (`window/profile_busy.rs` escalates): the engine gets none to finish
     /// writing `rbx-storage.db` or a cookie. Guarded like `ask_to_stop`.
     pub fn force_stop(&self) -> Result<(), String> {
         if !self.is_cordial() {

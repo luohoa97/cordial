@@ -280,7 +280,7 @@ impl Report {
             if let Some((_, place)) = bare.split_once(" panicked at ") {
                 panicked = Some(place.trim_end_matches(':').to_string());
             }
-            // Both ways `report_exit` in `window.rs` has of saying it.
+            // Both ways `report_exit` in `window/start_game.rs` has of saying it.
             let ended = ["; showing the crash page", "; quitting"].iter().find_map(|end| bare.strip_suffix(end));
             if let Some((_, status)) = ended.and_then(|l| l.split_once("client ")) {
                 stopped = Some(status.to_string());
