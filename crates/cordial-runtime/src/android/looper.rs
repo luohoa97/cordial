@@ -281,9 +281,12 @@ fn watch_input_sources(for_input: bool) -> bool {
         let _ = watch_input_fd(fd);
     }
     // And GTK's main context, where every message from a web page's process
-    // lands. Only on Wayland, where each turn of the pump iterates it: watched and not
-    // iterated, it would stay readable and spin. X11 has no web windows.
-    if watching && super::backend_is_wayland() && !watch_glib_wakeups(&gtk4::glib::MainContext::default()) {
+    // lands. Only where each turn of the pump iterates it, which on X11 is the
+    // editor's doing: watched and not iterated, it would stay readable and spin.
+    if watching
+        && (super::backend_is_wayland() || super::x11_text::available())
+        && !watch_glib_wakeups(&gtk4::glib::MainContext::default())
+    {
         tracing::debug!(target: "looper", "GLib's wakeup descriptor was not found; web pages will wait on the poll timeout");
     }
     watching
@@ -300,6 +303,9 @@ fn next_poll_timeout(watching: bool) -> c_int {
         if wayland { super::backend_focused() } else { None },
         wayland && super::input::recently_active(PUMP_ACTIVE_WINDOW),
     );
+    if super::x11_text::web_window_open() {
+        poll_timeout = poll_timeout.min(8);
+    }
     if poll_timeout > 0 && watching {
         // Publish "about to sleep" and then look again, so events a render
         // thread queues in between are either seen here or wake us.

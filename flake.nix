@@ -20,7 +20,7 @@
   # AppImage, deb, rpm and AUR builds. It builds on x86_64-linux,
   # `cordial --help` and `--diagnostics` run from the output, `ldd` finds
   # nothing missing, `cordial-run` links WebKitGTK, and games launch. `cargo
-  # test` is skipped (see `doCheck`); `just check` passes in the devShell.
+  # test` is skipped (see `doCheck`).
   #
   # Deliberately out of scope:
   #
@@ -387,6 +387,7 @@
             cmake
             pkg-config
             rustfmt
+            clippy
             rustc
             cargo
             just

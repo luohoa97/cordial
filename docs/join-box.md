@@ -39,7 +39,7 @@ Search results also show how long you have played a game.
 
 - The history stays on this computer, in the profile's folder. To delete it and the pictures kept with it, go to Settings → Roblox → **Clear play history**. If a game is running, it is added again with the time played after that.
 - The launcher asks Roblox for the games' pictures, names, players and last updates, without your account. A profile that requires a VPN asks only while its check passes.
-- For games played in Cordial (rosemary) there is no server, ms or FPS. There is no FPS with OpenGL ES either.
+- For games played in Cordial (rosemary) there is no server, ms or FPS.
 
 Why: [ADR-083](adr/ADR-083-the-server-is-placed-from-a-shipped-table.md).
 

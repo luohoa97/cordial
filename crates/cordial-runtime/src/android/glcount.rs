@@ -102,6 +102,7 @@ extern "C" fn swap_buffers(a: *mut c_void, b: *mut c_void) -> *mut c_void {
     // one register out.
     let f = unsafe { std::mem::transmute::<usize, extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>(f) };
     super::zoom_pacing::wait();
+    super::frame_pacing::record_present();
     super::wayland::present_canvas(|| f(a, b))
 }
 

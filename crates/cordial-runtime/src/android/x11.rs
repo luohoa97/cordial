@@ -3,7 +3,7 @@
 //! loader and asset tests, and "no window" is a runtime condition.
 
 use std::ffi::{c_int, c_long, c_ulong, c_void};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 mod events;
@@ -43,7 +43,6 @@ pub struct HostWindow {
     buffers: Mutex<Geometry>,
     input: Mutex<InputState>,
     pointer_lock: Mutex<PointerLockState>,
-    fullscreen: AtomicBool,
     /// Pixels per logical unit, read once at `open`. See [`scale_from_xft_dpi`].
     scale: f32,
     /// Whether the server reports auto-repeat as presses alone. If not, a
@@ -122,7 +121,6 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
             held_keys: Vec::new(),
         }),
         pointer_lock: Mutex::new(PointerLockState::new()),
-        fullscreen: AtomicBool::new(place.fullscreen),
         scale,
         detectable_autorepeat,
     };
@@ -164,6 +162,42 @@ impl HostWindow {
         (g.width, g.height, g.format)
     }
 
+    /// Whether the window is fullscreen now. Read from the server and not
+    /// remembered: a window manager can end it by itself, as i3 does when another
+    /// window takes the focus, and F11 then did nothing the first time.
+    pub fn is_fullscreen(&self) -> bool {
+        const XA_ATOM: c_ulong = 4;
+        let xlib = &self.xlib;
+        // SAFETY: this struct's own live handles and valid out-pointers. Xlib
+        // returns 32-bit items as an array of `c_ulong`, `n` long, to be freed.
+        unsafe {
+            let name = |s: &std::ffi::CStr| (xlib.intern_atom)(self.display, s.as_ptr(), 0);
+            let (state, fs) = (name(c"_NET_WM_STATE"), name(c"_NET_WM_STATE_FULLSCREEN"));
+            let (mut kind, mut format, mut n, mut left) = (0, 0, 0, 0);
+            let mut data = std::ptr::null_mut();
+            let rc = (xlib.get_window_property)(
+                self.display,
+                self.window,
+                state,
+                0,
+                64,
+                0,
+                XA_ATOM,
+                &mut kind,
+                &mut format,
+                &mut n,
+                &mut left,
+                &mut data,
+            );
+            if rc != 0 || data.is_null() {
+                return false;
+            }
+            let found = format == 32 && std::slice::from_raw_parts(data as *const c_ulong, n as usize).contains(&fs);
+            (xlib.free)(data);
+            found
+        }
+    }
+
     /// Ask the window manager to add or remove `_NET_WM_STATE_FULLSCREEN`, the
     /// message `open` sends for `--fullscreen`. Not the same code path as
     /// Wayland's, so a result here says nothing about `sync_canvas_geometry`.
@@ -188,7 +222,6 @@ impl HostWindow {
             (xlib.flush)(self.display);
             set_compositor_bypass(xlib, self.display, self.window, on);
         }
-        self.fullscreen.store(on, Ordering::Relaxed);
     }
 
     pub fn close(&self) {

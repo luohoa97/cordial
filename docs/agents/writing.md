@@ -93,9 +93,9 @@ Mintlify's components from syntax GitHub already renders, which
 `<!-- cards -->` around a `- [Title](page.md): text` list, and the page's `#`
 heading plus `<!-- description: ... -->` and `<!-- icon: ... -->` for its
 frontmatter. Keep links relative with `.md`. A published page must still parse
-as MDX: a `<placeholder>` goes in backticks, and code blocks are fenced, not
-indented. CI runs `mint validate` and `mint broken-links` on every change to
-`docs/`.
+as MDX: a `<placeholder>` or a `{` goes in backticks that open and close on the
+same line, and code blocks are fenced, not indented. CI runs `mint validate` and
+`mint broken-links` on every change to `docs/`.
 
 **A user page says what to do; the ADR says why.** Every published guide page
 leads with what the feature does and how to use it, then what is broken. Use
@@ -113,8 +113,8 @@ does.** It is read by somebody deciding whether to install Cordial and then
 installing it, and nobody in that state reads twelve hundred lines. It reached
 1,250 on 2026-09-13 and the feedback was "the readme is waay too long. it
 should just be a short description, how to install, faq, etc." -- which is the
-correct table of contents. Everything else has somewhere better to live: a
-changelog belongs in `CHANGELOG.md`, an investigation in `docs/analysis/`, a
+correct table of contents. Everything else has somewhere better to live: what
+changed belongs in `docs/releases/`, an investigation in `docs/analysis/`, a
 feature's fine print in its own page under `docs/`. **When you add to the
 README, say what changed in one or two lines and link out.** If the thing you
 want to explain needs a paragraph, it needs a file.
@@ -133,7 +133,7 @@ that only lists what was added is an advertisement.
 **And a release note is not a report to the maintainer.** It is addressed to
 somebody who just installed this version, so it says what they can now do and
 what will still bite them. Prose about what was fixed, how it was diagnosed and
-what the commit did is the changelog's job and the commit message's job -- put
-it there. That distinction was reported from outside on 2026-09-13, of a
-release whose notes read as an account of the work rather than as anything a
-user could act on.
+what the commit did is the commit message's job, or an ADR's -- put it there.
+`CHANGELOG.md` stops at 0.6.0 and is kept as history. That distinction was
+reported from outside on 2026-09-13, of a release whose notes read as an account
+of the work rather than as anything a user could act on.
