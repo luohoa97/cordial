@@ -1,0 +1,17 @@
+name: tmp-concurrency
+on: pull_request
+permissions: {}
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix: {runner: [ubuntu-latest, ubuntu-24.04-arm]}
+    runs-on: ${{ matrix.runner }}
+    concurrency:
+      group: tmp-build-${{ matrix.runner }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && 'main' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+      cancel-in-progress: true
+    steps: [{run: sleep 100}]
+  merge:
+    needs: build
+    runs-on: ubuntu-latest
+    steps: [{run: sleep 20}]
