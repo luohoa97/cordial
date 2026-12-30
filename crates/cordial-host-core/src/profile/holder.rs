@@ -2,7 +2,10 @@
 
 use std::ffi::c_int;
 use std::path::Path;
-use super::{Error, dir, rosemary_processes};
+
+unsafe extern "C" {
+    fn kill(pid: c_int, sig: c_int) -> c_int;
+}
 
 /// `SIGTERM`, `SIGKILL`, and `ESRCH` for the process having already gone. All
 /// three are stable across every Linux ABI Cordial runs on.
@@ -183,7 +186,7 @@ impl Holder {
 }
 
 /// Which process has `path` open, if it can be told. Not from `/proc/locks`,
-/// which names whoever took the lock: after [`Claim::hand_to`] that is a
+/// which names whoever took the lock: after [`super::Claim::hand_to`] that is a
 /// launcher that has usually exited. The lock follows the open file, so
 /// `/proc/*/fd` is scanned for it.
 ///
@@ -218,4 +221,38 @@ pub(super) fn holder_of(path: &Path) -> Option<Holder> {
         }
     }
     None
+}
+
+/// Processes of this user whose environment names `prefix` as their Rosemary
+/// prefix and which are running Rosemary: the client and the `rosemary server`
+/// that outlives it. Both tests are needed, or a browser started by `xdg-open`
+/// from the game, which inherits the variable, would be killed too. Through
+/// `/proc`, since `cordial-rosemary` may not hold the unsafe code a subreaper
+/// needs (ADR-036).
+pub fn rosemary_processes(prefix: &Path) -> Vec<u32> {
+    let want = format!("ROSEMARY_PREFIX={}", prefix.display());
+    let me = std::process::id();
+    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+    dir.flatten()
+        .filter_map(|e| e.file_name().to_string_lossy().parse::<u32>().ok())
+        .filter(|pid| *pid != me)
+        .filter(|pid| {
+            std::fs::read(format!("/proc/{pid}/environ"))
+                .map(|raw| raw.split(|b| *b == 0).any(|entry| entry == want.as_bytes()))
+                .unwrap_or(false)
+        })
+        .filter(|pid| runs_rosemary(*pid))
+        .collect()
+}
+
+/// Whether `pid` has a program called `rosemary` mapped. Not `/proc/<pid>/exe`,
+/// which is the dynamic loader when the AppImage uses its own glibc. The second
+/// name is what the Nix package's wrapper runs.
+fn runs_rosemary(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/maps")).is_ok_and(|maps| {
+        String::from_utf8_lossy(&maps).lines().any(|line| {
+            let line = line.trim_end_matches(" (deleted)");
+            line.ends_with("/rosemary") || line.ends_with("/.rosemary-wrapped")
+        })
+    })
 }

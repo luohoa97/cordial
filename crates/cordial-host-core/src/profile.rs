@@ -18,7 +18,8 @@ use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 
 mod holder;
-use holder::{Holder, holder_of};
+use holder::holder_of;
+pub use holder::{rosemary_processes, Holder};
 
 unsafe extern "C" {
     fn flock(fd: c_int, operation: c_int) -> c_int;
@@ -26,7 +27,6 @@ unsafe extern "C" {
     // fixed-arity declaration is what makes `CORDIAL_TRACE=1` abort the engine,
     // and the lesson is cheap enough to apply to a two-line `fcntl` call.
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
-    fn kill(pid: c_int, sig: c_int) -> c_int;
 }
 
 /// `LOCK_EX | LOCK_NB` from `sys/file.h`. Non-blocking on purpose: a second
@@ -300,40 +300,6 @@ fn adopt_handed_lock(dir: &Path) -> Option<File> {
     // so no other `File` wraps it, and the lock now lasts as long as the
     // returned `Claim`.
     Some(unsafe { File::from_raw_fd(fd) })
-}
-
-/// Processes of this user whose environment names `prefix` as their Rosemary
-/// prefix and which are running Rosemary: the client and the `rosemary server`
-/// that outlives it. Both tests are needed, or a browser started by `xdg-open`
-/// from the game, which inherits the variable, would be killed too. Through
-/// `/proc`, since `cordial-rosemary` may not hold the unsafe code a subreaper
-/// needs (ADR-036).
-pub fn rosemary_processes(prefix: &Path) -> Vec<u32> {
-    let want = format!("ROSEMARY_PREFIX={}", prefix.display());
-    let me = std::process::id();
-    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
-    dir.flatten()
-        .filter_map(|e| e.file_name().to_string_lossy().parse::<u32>().ok())
-        .filter(|pid| *pid != me)
-        .filter(|pid| {
-            std::fs::read(format!("/proc/{pid}/environ"))
-                .map(|raw| raw.split(|b| *b == 0).any(|entry| entry == want.as_bytes()))
-                .unwrap_or(false)
-        })
-        .filter(|pid| runs_rosemary(*pid))
-        .collect()
-}
-
-/// Whether `pid` has a program called `rosemary` mapped. Not `/proc/<pid>/exe`,
-/// which is the dynamic loader when the AppImage uses its own glibc. The second
-/// name is what the Nix package's wrapper runs.
-fn runs_rosemary(pid: u32) -> bool {
-    std::fs::read(format!("/proc/{pid}/maps")).is_ok_and(|maps| {
-        String::from_utf8_lossy(&maps).lines().any(|line| {
-            let line = line.trim_end_matches(" (deleted)");
-            line.ends_with("/rosemary") || line.ends_with("/.rosemary-wrapped")
-        })
-    })
 }
 
 /// Why a profile could not be claimed. `Busy` is the lock working rather than a

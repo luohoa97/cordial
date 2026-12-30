@@ -1,8 +1,19 @@
 //! What a launch, a cleanup or the move to the store should do, decided from what
 //! is on disk without touching it.
 
+use super::{compare, is_valid_version, Entry, Source};
 use std::path::PathBuf;
-use super::{Entry, Source, compare, is_valid_version, latest};
+
+//
+// Pure functions of what is on disk, handed in: a launch, a garbage collection and the migration
+// decide something destructive or refuse to start a client, and must be testable without building
+// a store (ADR-054).
+
+/// The newest entry a launch may run: complete, with a recorded signer. Ordered by [`compare`],
+/// not by the caller's order.
+pub fn latest(entries: &[Entry]) -> Option<&Entry> {
+    entries.iter().filter(|e| e.launchable()).max_by(|a, b| compare(&a.version, &b.version))
+}
 
 /// What a profile asks of the store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

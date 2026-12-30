@@ -11,7 +11,8 @@
 //! and the launcher's diagnostics share its gate and driver decode.
 
 // ADR-036. Syscalls and extern calls with no safe wrapper, not an Android ABI
-// edge: `profile.rs` takes the ADR-012 lock with `flock`, `fcntl` and `kill`,
+// edge: `profile.rs` takes the ADR-012 lock with `flock` and `fcntl`,
+// `profile/holder.rs` signals its holder with `kill`,
 // `network.rs` kills a VPN check that hangs, `vulkan_probe.rs` asks the Vulkan
 // loader through `dlopen`, `startup_watch.rs` signals a stuck main thread for
 // its backtrace, and `branding.rs` calls `localtime_r`.

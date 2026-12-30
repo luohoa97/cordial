@@ -18,7 +18,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 mod plan;
-use plan::{gc_plan, Legacy};
+pub use plan::{gc_plan, latest, migration_plan, resolve, Choice, Legacy, Refusal, Resolved, Slot, Step};
 
 /// Where the entries live, under the cache root.
 pub const BUILDS: &str = "builds";
@@ -844,18 +844,6 @@ pub fn ensure_verified(root: &Path, trusted: &[String]) -> Vec<(String, Result<S
         out.push((entry.version, verdict));
     }
     out
-}
-
-// ---- planning ----------------------------------------------------------
-//
-// Pure functions of what is on disk, handed in: a launch, a garbage collection and the migration
-// decide something destructive or refuse to start a client, and must be testable without building
-// a store (ADR-054).
-
-/// The newest entry a launch may run: complete, with a recorded signer. Ordered by [`compare`],
-/// not by the caller's order.
-pub fn latest(entries: &[Entry]) -> Option<&Entry> {
-    entries.iter().filter(|e| e.launchable()).max_by(|a, b| compare(&a.version, &b.version))
 }
 
 #[cfg(test)]
