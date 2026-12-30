@@ -79,9 +79,7 @@ pub enum Backend {
 pub fn backend() -> Backend {
     static CHOSEN: OnceLock<Backend> = OnceLock::new();
     *CHOSEN.get_or_init(|| {
-        // Prefer Wayland (ADR-011). Web views attach to the GTK host window,
-        // which only the Wayland backend creates, so on X11 every `openWindow`
-        // (Join, sign-in, Robux) is dropped. `CORDIAL_X11=1` forces X11.
+        // Prefer Wayland (ADR-011). `CORDIAL_X11=1` forces X11.
         //
         // "Is there a compositor" is `gamescope::wayland_usable_here`, not "is
         // `WAYLAND_DISPLAY` set": gamescope without `--expose-wayland` sets it
@@ -100,15 +98,15 @@ pub fn backend() -> Backend {
                 tracing::info!(target: "display", "display backend: Wayland (set CORDIAL_X11=1 to force X11)")
             }
             Backend::X11 if forced => {
-                tracing::info!(target: "display", "display backend: X11 (forced by CORDIAL_X11; web views cannot be attached on this backend)")
+                tracing::info!(target: "display", "display backend: X11 (forced by CORDIAL_X11)")
             }
             Backend::X11 if cordial_host_core::gamescope::inside_here() => tracing::info!(
                 target: "display",
-                "display backend: X11 (inside gamescope, whose Wayland server cannot host the engine's surface; web views cannot be attached on this backend)"
+                "display backend: X11 (inside gamescope, whose Wayland server cannot host the engine's surface)"
             ),
             Backend::X11 => tracing::info!(
                 target: "display",
-                "display backend: X11 (no WAYLAND_DISPLAY; web views cannot be attached on this backend)"
+                "display backend: X11 (no WAYLAND_DISPLAY)"
             ),
         }
         b

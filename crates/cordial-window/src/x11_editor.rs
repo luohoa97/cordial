@@ -188,12 +188,41 @@ pub fn init() -> Result<(), String> {
     gtk::gdk::set_allowed_backends("x11");
     // See `host_window::adopt_user_locale_for_gtk`.
     gtk::disable_setlocale();
+    // Becomes the web windows' `WM_CLASS`, which was empty without it.
+    glib::set_prgname(Some(crate::host_window::APP_ID));
     gtk::init().map_err(|e| format!("GTK would not initialise on X11: {e}"))?;
+    // No minimise button on a web window: gamescope has no way to bring one back.
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_decoration_layout(Some(":close"));
+    }
     let display = gtk::gdk::Display::default().ok_or("GTK has no default display")?;
     if display.type_().name() != "GdkX11Display" {
         return Err(format!("GTK opened a {} where an X11 display was needed", display.type_().name()));
     }
     Ok(())
+}
+
+/// Tell the window manager that `surface`, a GTK window, belongs to the X11
+/// window `game`: kept above it, over it in fullscreen, and floated by a tiling
+/// manager. Before the first map, or a tiling manager has already placed it.
+pub fn set_transient_for(surface: &gtk::gdk::Surface, game: c_ulong) {
+    type SetTransientFor = unsafe extern "C" fn(Display, Window, Window) -> c_int;
+    let (x, set) = match X::load().and_then(|x| Ok((x, load::<SetTransientFor>(c"XSetTransientForHint")?))) {
+        Ok(found) => found,
+        Err(e) => {
+            tracing::warn!(target: "webview", "the window manager was not told which window this belongs to: {e}");
+            return;
+        }
+    };
+    let gdk_display = surface.display();
+    let dpy = gdk_display.as_ptr() as *mut c_void;
+    // SAFETY: a live X11 GdkDisplay and GdkSurface, which is all `init` allows; the
+    // trap keeps an error about a game window that has gone from ending the process.
+    unsafe {
+        (x.trap_push)(dpy);
+        set((x.display_xdisplay)(dpy), (x.surface_xid)(surface.as_ptr() as *mut c_void), game);
+        (x.trap_pop)(dpy);
+    }
 }
 
 /// What the runtime last asked the editor to show.

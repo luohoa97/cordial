@@ -6,8 +6,9 @@ it was trimmed from: the explanations and the incidents behind them.
 
 ## The one rule
 
-**Grep `docs/traces/` before disassembling anything.** It holds a logcat capture
-of the same APK on real Android. When a question comes up about what the engine
+**Search `docs/traces/` before disassembling anything, and use `zgrep`.** It
+holds a logcat capture of the same APK on real Android, gzipped, so plain `grep`
+skips it without saying so. When a question comes up about what the engine
 expects, that capture is a lookup, not an investigation.
 
 Over one long session, **nine consecutive conclusions drawn from reading the
@@ -22,7 +23,8 @@ unusually prone to it because reasoning from a binary feels like progress.
 Sober runs the same engine on the same kind of desktop, so **almost every
 user-facing symptom here has already been reported there, often years earlier
 and often with the environment that distinguishes it.** It is offline, it is one
-`grep`, and it costs nothing.
+`grep`, and it costs nothing. It is not committed: `just sober-corpus-fetch`
+fetches it into a fresh clone or worktree.
 
 ```bash
 python3 - <<'EOF'
@@ -88,10 +90,7 @@ the diagnostics for each.
 table. To find what a build needs that it lacks:
 
 ```bash
-readelf --dyn-syms -W /path/to/libroblox.so \
-  | awk '$7=="UND" {print $8}' | sed 's/@.*//' | sort -u > /tmp/new.txt
-cut -f2 docs/analysis/undefined-symbols.tsv | sort -u > /tmp/old.txt
-comm -23 /tmp/new.txt /tmp/old.txt
+just symbols /path/to/lib/x86_64      # the folder that holds libroblox.so
 ```
 
 **That file used to be the gate, and is not any more.** `symtab::build` reads

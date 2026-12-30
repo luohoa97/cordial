@@ -15,9 +15,11 @@ thirty seconds than any of it.
 
 ```bash
 export PATH=/home/linuxbrew/.linuxbrew/bin:$PATH
-lldb -p $(pgrep -f 'cordial-run.*--profile <yours>') -b \
-     -o 'thread backtrace all -c 12'
+ps -o pid,args -p "$(pidof cordial-run)"      # which client is yours
+lldb -p PID -b -o 'thread backtrace all -c 12'
 ```
+
+Not `pgrep -f`: it matches the shell running it as well.
 
 lldb rather than gdb because Cordial is a Clang project by necessity -- AOSP's
 bionic does not build with GCC -- so it is the toolchain already required.

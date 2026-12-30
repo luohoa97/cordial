@@ -1,7 +1,7 @@
 # ADR-074: The compositor draws the game window's title bar where it can
 
 **Status:** proposed, 2026-12-19.
-**Related:** [ADR-011](ADR-011-wayland-and-libadwaita.md) (amended by this), [ADR-044](ADR-044-settings-reach-a-running-game.md), [ADR-056](ADR-056-the-host-window-keeps-one-pixel-the-engine-does-not-cover.md)
+**Related:** [ADR-103](ADR-103-web-pages-open-inside-the-plain-game-window.md) (amends this), [ADR-011](ADR-011-wayland-and-libadwaita.md) (amended by this), [ADR-044](ADR-044-settings-reach-a-running-game.md), [ADR-056](ADR-056-the-host-window-keeps-one-pixel-the-engine-does-not-cover.md)
 
 ## Decision
 
@@ -64,7 +64,8 @@ A signed-in client on the nested KWin opened a real page (Report history) in its
 own window over the dimmed game, windowed and fullscreen, one run each. Closing it
 told the engine, raised the canvas, and the game took clicks again. Windowed, GTK
 presented no frame within 750 ms, so the canvas was not lowered at first. That
-does no harm here, because the page is not drawn in the window the canvas covers.
+did no harm then, because the page was not drawn in the window the canvas covers.
+Since ADR-103 it is.
 
 labwc 0.20.3 offers the protocol and can be set to prefer clients' own bars.
 Asking only whether it was offered gave the game GTK's bar there, which the
@@ -77,9 +78,9 @@ So the change is not limited to KWin: sway stops drawing two bars.
 
 - **sway keeps its bar on a tiled window set to Hidden.** It did before this
   change too. On a floating window Hidden removes it (29 px).
-- **A web page is a separate window.** An `AdwDialog` floats inside an
-  `adw::Window` and opens its own window over anything else. Its `closed`
-  signal still fires, which is what raises the canvas again.
+- **A web page was a separate window** until
+  [ADR-103](ADR-103-web-pages-open-inside-the-plain-game-window.md), because an
+  `AdwDialog` opens its own window over a plain one.
 - **Switching to Hidden while running loses resizing by the edge on KWin**, until
   the next launch. GTK gives an undecorated plain window no resize edges and
   KWin gives a window without a bar none. Dragging the right edge by 80 px

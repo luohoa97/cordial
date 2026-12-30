@@ -9,8 +9,8 @@ Cordial can start a game straight from the command line, with no launcher window
 cordial --profile P1 --play --fullscreen
 ```
 
-> [!WARNING]
-> **Sign every profile in before you use it here.** Inside gamescope the game opens on X11, which has no in-app web window, so the Sign In button cannot finish. Sign each profile in once from a normal Cordial window, then start it from PartyDeck.
+> [!TIP]
+> **Sign every profile in before you use it here.** It is easier from a normal Cordial window. Inside gamescope a sign-in check covers that player's game until it is finished or closed, and finishing one there has not been tested.
 
 ## Set it up with PartyDeck
 
@@ -72,11 +72,11 @@ Add `--backend headless` to run with no display at all. `--expose-wayland` is no
 
 ## What is broken
 
-> [!WARNING]
-> **No sign-in inside gamescope.** The game opens on X11 there (gamescope's own Wayland server cannot host the engine's surface), and X11 has no web window. Sign in from a normal Cordial window first. A profile that does not exist yet starts signed out and says so on the console.
+> [!NOTE]
+> **Signing in inside gamescope is untested.** Roblox's web windows open, but no real sign-in was made. A profile that does not exist yet starts signed out and says so on the console.
 
 > [!NOTE]
-> **PartyDeck guests do not work.** A guest is named `.Name`, which Cordial refuses as a profile name, and a fresh profile could not sign in anyway. Give every player a named profile.
+> **PartyDeck guests do not work.** A guest is named `.Name`, which Cordial refuses as a profile name. Give every player a named profile.
 
 - **Controllers.** Cordial reads `/dev/input/js*`, and PartyDeck leaves each instance only its own pad, so each player's controller reaches only their window. This was tested with a stand-in device node, not with PartyDeck and real pads. The Flatpak sandbox held no input devices until `--device=input` was added to its manifest, so a Flatpak older than the release after 0.27.0 cannot see a pad; see [Controllers](controllers.md#in-the-flatpak). Whether PartyDeck's one-pad-per-instance binding carries into a Flatpak is untested; Use the native package for split-pad play.
 - **Mouse look.** Pointer capture under gamescope has not been tested, because the test sessions had no pointer. **INFERRED:** it works as on any X11 window. If the camera drifts, `gamescope --force-grab-cursor` is the first thing to try.

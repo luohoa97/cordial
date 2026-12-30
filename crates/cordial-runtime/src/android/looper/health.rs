@@ -21,8 +21,10 @@ impl Heartbeat {
         if self.at.elapsed() < std::time::Duration::from_secs(30) {
             return;
         }
-        // An XR engine never presents, so count its frames too.
-        let now = crate::android::glcount::QUEUE_PRESENT.load(Ordering::Relaxed) + xr_frames();
+        // OpenGL ES swaps instead, and an XR engine does neither.
+        let now = crate::android::glcount::QUEUE_PRESENT.load(Ordering::Relaxed)
+            + crate::android::glcount::SWAP_BUFFERS.load(Ordering::Relaxed)
+            + xr_frames();
         let secs = self.at.elapsed().as_secs_f64();
         let drawn = now.saturating_sub(self.presents);
         tracing::info!(

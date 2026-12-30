@@ -83,7 +83,7 @@ impl Hitches {
 
 /// Every slow frame since the last call, and start counting again. For the
 /// health line only: a second caller would take its counts. `None` before the
-/// first interval, and always on GLES, which does not come through here.
+/// first interval.
 pub fn take_hitches() -> Option<String> {
     (HEAD.load(Ordering::Relaxed) > 0).then(|| HITCHES.take())
 }
@@ -158,7 +158,7 @@ pub fn count_session() {
 /// The average rate of the game being played and its 1% low, the rate that 99 of
 /// 100 frames kept up with. Frames the engine held back because nobody touched
 /// anything, and gaps of five seconds or more, are in neither. `None` for a few
-/// seconds of play, and on GLES.
+/// seconds of play.
 pub fn session_fps() -> Option<(u32, u32)> {
     SESSION.fps()
 }
@@ -169,7 +169,7 @@ fn now_ns() -> u64 {
     base.elapsed().as_nanos() as u64
 }
 
-/// Called once per `vkQueuePresentKHR`, before the present is forwarded.
+/// Called once per `vkQueuePresentKHR` or `eglSwapBuffers`, before it is forwarded.
 pub fn record_present() {
     let now = now_ns();
     let last = LAST_NS.swap(now, Ordering::Relaxed);

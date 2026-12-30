@@ -30,6 +30,21 @@ struct Driver {
 
 thread_local! {
     static DRIVER: RefCell<Option<Rc<Driver>>> = const { RefCell::new(None) };
+    static WEB_WINDOWS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Whether a web window is up. GTK draws it from a timer on X11, which no
+/// descriptor announces, so the looper must not sleep past one.
+pub fn web_window_open() -> bool {
+    WEB_WINDOWS.get() > 0
+}
+
+pub fn web_window_opened() {
+    WEB_WINDOWS.set(WEB_WINDOWS.get() + 1);
+}
+
+pub fn web_window_closed() {
+    WEB_WINDOWS.set(WEB_WINDOWS.get().saturating_sub(1));
 }
 
 fn driver() -> Option<Rc<Driver>> {
