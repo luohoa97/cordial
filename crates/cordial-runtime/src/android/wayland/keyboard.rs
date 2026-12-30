@@ -308,6 +308,22 @@ pub(super) static KEYBOARD_LISTENER: KeyboardListener = KeyboardListener {
     repeat_info: keyboard_repeat_info,
 };
 
+/// What xkb says one key event means.
+struct KeyReading {
+    keysym: std::ffi::c_ulong,
+    unicode: i32,
+    /// UTF-8 the key types, the first `text_len` bytes of `text_buf`.
+    text_buf: [u8; 8],
+    text_len: usize,
+    meta: i32,
+}
+
+impl KeyReading {
+    fn text(&self) -> &str {
+        std::str::from_utf8(&self.text_buf[..self.text_len]).unwrap_or("")
+    }
+}
+
 impl WaylandWindow {
     /// Listen to the seat's keyboard, unless there is one already. Safe with the
     /// window already focused: the compositor sends the keymap and an `enter`.
@@ -337,12 +353,9 @@ impl WaylandWindow {
         self.drop_seat_device(&self.keyboard);
     }
 
-    /// A physical key event from `wl_keyboard`. An active input method takes the
-    /// keys it composes with, so what arrives here it did not consume, and is
-    /// handled like X11's `dispatch_key` without risking double entry.
     // Linux evdev codes for the modifier keys, needed because a modifier's own
     // key event arrives before the compositor's `modifiers` describing it --
-    // see `dispatch_key`'s correction.
+    // see `read_key`'s correction.
     const KEY_LEFTCTRL: u32 = 29;
     const KEY_LEFTSHIFT: u32 = 42;
     const KEY_RIGHTSHIFT: u32 = 54;
@@ -351,60 +364,11 @@ impl WaylandWindow {
     const KEY_RIGHTALT: u32 = 100;
     const KEY_F11: u32 = 87;
 
+    /// A physical key event from `wl_keyboard`. An active input method takes the
+    /// keys it composes with, so what arrives here it did not consume, and is
+    /// handled like X11's `dispatch_key` without risking double entry.
     fn dispatch_key(&self, evdev_key: u32, down: bool) {
-        // `xkb_keycode_t` is evdev's own code offset by 8 — XKB reserves the
-        // low 8 for historical X11 reasons every xkbcommon consumer has to
-        // replicate.
-        let xkbcode = evdev_key + 8;
-
-        let (keysym, unicode, text_len, text_buf, meta) = {
-            let guard = self.xkb.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(xk) = guard.as_ref() else { return };
-            // SAFETY: `xk.state` is live for as long as `guard` is held.
-            let keysym = unsafe { (xk.xkb.state_key_get_one_sym)(xk.state, xkbcode) } as std::ffi::c_ulong;
-            let mut text_buf = [0u8; 8];
-            let n = unsafe {
-                (xk.xkb.state_key_get_utf8)(xk.state, xkbcode, text_buf.as_mut_ptr() as *mut c_char, text_buf.len())
-            };
-            let is_active = |idx: u32| -> bool {
-                idx != 0xffff_ffff
-                    // SAFETY: as above.
-                    && unsafe { (xk.xkb.state_mod_index_is_active)(xk.state, idx, XKB_STATE_MODS_EFFECTIVE) } == 1
-            };
-            let mut meta = 0;
-            if is_active(xk.shift_idx) {
-                meta |= super::input::META_SHIFT_ON;
-            }
-            if is_active(xk.ctrl_idx) {
-                meta |= super::input::META_CTRL_ON;
-            }
-            if is_active(xk.alt_idx) {
-                meta |= super::input::META_ALT_ON;
-            }
-            if is_active(xk.caps_idx) {
-                meta |= super::input::META_CAPS_LOCK_ON;
-            }
-            // **A modifier key's own event carries the mask from before
-            // itself**, because Wayland sends `key` then `modifiers`. So adjust
-            // the bit belonging to the key in hand. Not with
-            // `xkb_state_update_key`, which would apply a toggle twice.
-            let (self_bit, twin) = match evdev_key {
-                Self::KEY_LEFTSHIFT => (super::input::META_SHIFT_ON, Self::KEY_RIGHTSHIFT),
-                Self::KEY_RIGHTSHIFT => (super::input::META_SHIFT_ON, Self::KEY_LEFTSHIFT),
-                Self::KEY_LEFTCTRL => (super::input::META_CTRL_ON, Self::KEY_RIGHTCTRL),
-                Self::KEY_RIGHTCTRL => (super::input::META_CTRL_ON, Self::KEY_LEFTCTRL),
-                Self::KEY_LEFTALT => (super::input::META_ALT_ON, Self::KEY_RIGHTALT),
-                Self::KEY_RIGHTALT => (super::input::META_ALT_ON, Self::KEY_LEFTALT),
-                _ => (0, 0),
-            };
-            if down {
-                meta |= self_bit;
-            } else if !HELD_KEYS.lock().unwrap_or_else(|e| e.into_inner()).contains(&twin) {
-                meta &= !self_bit;
-            }
-            let unicode = if n > 0 { text_buf[0] as i32 } else { 0 };
-            (keysym, unicode, n.max(0) as usize, text_buf, meta)
-        };
+        let Some(key) = self.read_key(evdev_key, down) else { return };
 
         // Escape is not special: it reaches the engine, which opens its menu and
         // drops its cursor request, and the lock follows (see
@@ -432,14 +396,79 @@ impl WaylandWindow {
         let handle = self.active_handle.load(Ordering::Relaxed);
         let now = self.now_ms();
 
+        self.send_key_to_engine(handle, evdev_key, down, now, &key);
+
+        if !down {
+            return;
+        }
+        self.edit_focused_textbox(handle, &key);
+    }
+
+    /// The keysym, text and modifiers xkb gives for this key. `None` before there
+    /// is a keymap.
+    fn read_key(&self, evdev_key: u32, down: bool) -> Option<KeyReading> {
+        // `xkb_keycode_t` is evdev's own code offset by 8 — XKB reserves the
+        // low 8 for historical X11 reasons every xkbcommon consumer has to
+        // replicate.
+        let xkbcode = evdev_key + 8;
+
+        let guard = self.xkb.lock().unwrap_or_else(|e| e.into_inner());
+        let xk = guard.as_ref()?;
+        // SAFETY: `xk.state` is live for as long as `guard` is held.
+        let keysym = unsafe { (xk.xkb.state_key_get_one_sym)(xk.state, xkbcode) } as std::ffi::c_ulong;
+        let mut text_buf = [0u8; 8];
+        let n = unsafe {
+            (xk.xkb.state_key_get_utf8)(xk.state, xkbcode, text_buf.as_mut_ptr() as *mut c_char, text_buf.len())
+        };
+        let is_active = |idx: u32| -> bool {
+            idx != 0xffff_ffff
+                // SAFETY: as above.
+                && unsafe { (xk.xkb.state_mod_index_is_active)(xk.state, idx, XKB_STATE_MODS_EFFECTIVE) } == 1
+        };
+        let mut meta = 0;
+        if is_active(xk.shift_idx) {
+            meta |= super::input::META_SHIFT_ON;
+        }
+        if is_active(xk.ctrl_idx) {
+            meta |= super::input::META_CTRL_ON;
+        }
+        if is_active(xk.alt_idx) {
+            meta |= super::input::META_ALT_ON;
+        }
+        if is_active(xk.caps_idx) {
+            meta |= super::input::META_CAPS_LOCK_ON;
+        }
+        // **A modifier key's own event carries the mask from before
+        // itself**, because Wayland sends `key` then `modifiers`. So adjust
+        // the bit belonging to the key in hand. Not with
+        // `xkb_state_update_key`, which would apply a toggle twice.
+        let (self_bit, twin) = match evdev_key {
+            Self::KEY_LEFTSHIFT => (super::input::META_SHIFT_ON, Self::KEY_RIGHTSHIFT),
+            Self::KEY_RIGHTSHIFT => (super::input::META_SHIFT_ON, Self::KEY_LEFTSHIFT),
+            Self::KEY_LEFTCTRL => (super::input::META_CTRL_ON, Self::KEY_RIGHTCTRL),
+            Self::KEY_RIGHTCTRL => (super::input::META_CTRL_ON, Self::KEY_LEFTCTRL),
+            Self::KEY_LEFTALT => (super::input::META_ALT_ON, Self::KEY_RIGHTALT),
+            Self::KEY_RIGHTALT => (super::input::META_ALT_ON, Self::KEY_LEFTALT),
+            _ => (0, 0),
+        };
+        if down {
+            meta |= self_bit;
+        } else if !HELD_KEYS.lock().unwrap_or_else(|e| e.into_inner()).contains(&twin) {
+            meta &= !self_bit;
+        }
+        let unicode = if n > 0 { text_buf[0] as i32 } else { 0 };
+        Some(KeyReading { keysym, unicode, text_len: n.max(0) as usize, text_buf, meta })
+    }
+
+    /// The key itself, to AGDK and to `nativePassKeyEvent`.
+    fn send_key_to_engine(&self, handle: i64, evdev_key: u32, down: bool, now: i64, key: &KeyReading) {
+        let &KeyReading { keysym, unicode, meta, .. } = key;
         if super::input::trace_text() {
             // A length, not the character. See `input::trace_text_contents`.
             tracing::trace!(target: "input::text",
                 "wayland key {} keysym={keysym:#x} text={} keycode={:?} focus={:?}",
                 if down { "down" } else { "up" },
-                super::input::redacted(
-                    std::str::from_utf8(&text_buf[..text_len]).unwrap_or("")
-                ),
+                super::input::redacted(key.text()),
                 super::input::keysym_to_android(keysym),
                 cordial_linker_sys::game_activity::focused_textbox(),
             );
@@ -491,10 +520,12 @@ impl WaylandWindow {
         if !enter_to_editor {
             super::input::pass_key_event(down, evdev_key as i32, meta);
         }
+    }
 
-        if !down {
-            return;
-        }
+    /// Android text fields are edited by state, so on key-down the focused box's
+    /// new contents are sent too.
+    fn edit_focused_textbox(&self, handle: i64, key: &KeyReading) {
+        let &KeyReading { keysym, meta, .. } = key;
         let Some(which) = cordial_linker_sys::game_activity::focused_textbox() else { return };
 
         // `CORDIAL_NO_TEXT_BUFFER=1` sends key events only and never text. A
@@ -540,7 +571,7 @@ impl WaylandWindow {
             ime.ime_producing
         };
 
-        let typed = std::str::from_utf8(&text_buf[..text_len]).unwrap_or("");
+        let typed = key.text();
         // The same keysym set as `x11/events.rs`'s X11 path; see its comment.
         let edit = match keysym {
             0xff08 => super::input::Edit::Backspace, // XK_BackSpace
