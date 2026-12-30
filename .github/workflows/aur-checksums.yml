@@ -30,9 +30,12 @@ permissions:
 jobs:
   checksums:
     name: Propose the AUR checksum bump
+    # A tag push only, as in apt.yml: "Native packages" also runs for pull
+    # requests, and `head_branch` is then the pull request's branch name.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -45,7 +48,8 @@ jobs:
         run: |
           set -euo pipefail
           tag="${INPUT_TAG:-$RUN_TAG}"
-          case "$tag" in v[0-9]*) ;; *) echo "::error::'$tag' is not a version tag"; exit 1 ;; esac
+          # Exact, because the next step pastes the version into jq and sed.
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a version tag"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
