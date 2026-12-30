@@ -1,59 +1,25 @@
 #!/usr/bin/env bash
-# Build a signed APT repository from one or more already-built .deb files.
-#
-# This is Cordial's own repository -- the analogue of
-# packaging/cordial.flatpakrepo and packaging/build-flatpak.sh for `apt
-# install` rather than `flatpak install`. It does not build Cordial and does
-# not build a .deb; packaging/deb/build-deb.sh already does that, and this
-# script's whole job starts after that one's is finished. See
-# docs/design/apt-repository.md for what this is, what it deliberately is
-# not (an upload to Debian proper), and the procedure for the key.
+# Build a signed APT repository from already-built .deb files (packaging/deb/build-deb.sh builds
+# them). Cordial's own repository, not an upload to Debian; docs/design/apt-repository.md has the
+# design and the key procedure.
 #
 # Usage:
 #     packaging/apt/build-repo.sh [--outdir DIR] [--allow-unsigned] DEB [DEB...]
 #
-# Signing is driven by APT_GPG_KEY_ID, the fingerprint of a secret key
-# already present in the calling GNUPGHOME -- this script never imports a
-# key itself, the same division flatpak.yml's "Import the signing key" step
-# and this script's own caller keep: importing is CI's job (or a
-# maintainer's, by hand), signing-with-an-ID-that's-already-there is this
-# script's. Without APT_GPG_KEY_ID set, the script refuses outright rather
-# than writing a Packages/Release tree that has every file an installable
-# repository needs except the one that makes it trustworthy -- a thing that
-# *looks* finished is worse here than a thing that visibly is not, and an
-# apt repository with no signature only works at all if a user adds
-# `[trusted=yes]`, which is a worse thing to hand someone than an error
-# message. --allow-unsigned overrides that refusal, loudly, for testing the
-# tree shape on a machine with no key.
+# Signing uses APT_GPG_KEY_ID, a secret key already in the calling GNUPGHOME; importing it is CI's
+# job or a maintainer's. Without it the script refuses, because an unsigned repository looks
+# finished but only installs with `[trusted=yes]`. --allow-unsigned overrides that, for testing the
+# tree shape.
 #
-# Needs: ar, tar, gzip, and a checksum tool (sha256sum/md5sum -- GNU
-# coreutils; this script does not attempt the BSD/macOS equivalents because
-# nothing else in packaging/ runs there either). gpg only when signing.
-# apt-ftparchive, from Debian/Ubuntu's apt-utils package, is used when
-# present and produces byte-for-byte the same tool real Debian mirrors use;
-# where it is absent the script falls back to a short hand-rolled equivalent
-# using ar/tar/gzip/sha256sum. CI takes the apt-ftparchive branch. Both
-# branches scan the whole pool/ tree rather than just the .debs passed to
-# this invocation -- an earlier version of the hand-rolled branch did not,
-# and so disagreed with apt-ftparchive about which packages a second release
-# should list; see the "reading control stanzas from the pool" step below,
-# which is what keeps that from recurring.
+# Needs: ar, tar, gzip, sha256sum/md5sum, and gpg when signing. apt-ftparchive (apt-utils) is used
+# when present, as in CI, with a hand-rolled fallback otherwise. Both branches scan the whole pool/,
+# not just the .debs passed to this run.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 
-# SUITE and COMPONENT are still fixed rather than flags: this repository has
-# one suite and one component today, and the brief that produced this script
-# names dists/stable/ specifically. Widen these into flags the day a second
-# suite (e.g. an unstable/nightly channel) is actually wanted -- there is no
-# reason to carry the option before there is a caller for it.
-#
-# ARCH is no longer fixed. It used to be, on the same "widen it the day a
-# second one is wanted" reasoning -- that day is release.yml's `deb` job
-# gaining an aarch64 leg, so this script now reads each .deb's own
-# Architecture field instead of asserting one and refusing the rest. See the
-# per-architecture Packages generation below.
+# SUITE and COMPONENT are fixed: there is one of each. The architecture is read from each .deb.
 SUITE=stable
 COMPONENT=main
 
@@ -79,9 +45,7 @@ for deb in "${debs[@]}"; do
     [ -f "$deb" ] || { echo "error: $deb does not exist" >&2; exit 2; }
 done
 
-# The refusal this script exists to make. An empty APT_GPG_KEY_ID and a
-# missing one are treated alike -- a secret set to the empty string is not a
-# key either.
+# The refusal this script exists to make. A secret set to the empty string is not a key either.
 if [ -z "${APT_GPG_KEY_ID:-}" ] && [ "$allow_unsigned" -ne 1 ]; then
     cat >&2 <<'EOF'
 error: APT_GPG_KEY_ID is not set.
@@ -110,18 +74,8 @@ if [ "$allow_unsigned" -eq 1 ]; then
     echo "::warning::--allow-unsigned: building an UNSIGNED apt repository. Do not publish this tree." >&2
 fi
 
-# Resolve to an absolute path now, once. Every path below ($distdir,
-# $pooldir, $binarydir, and the Packages/Release targets built from them) is
-# captured as a string relative to *this* shell's cwd -- but the
-# apt-ftparchive branch further down `cd`s into $outdir first, because that
-# is the only way to hand apt-ftparchive the "pool/$COMPONENT" argument in
-# the relative form its Filename: output is supposed to take. A relative
-# --outdir left unresolved survives that cd as a string that no longer
-# points where it did: `> "$binarydir/Packages"` re-relativises against the
-# new cwd and tries to create pool/apt-repo/dist/apt-repo/dists/..., which
-# does not exist, and the redirection fails outright. Absolute from here on
-# makes every later use of $outdir safe regardless of which directory the
-# script happens to be sitting in when it runs.
+# Absolute from here on: the apt-ftparchive branch `cd`s into $outdir, after which a relative
+# --outdir no longer points where it did and the Packages redirection fails.
 mkdir -p "$outdir"
 outdir=$(cd "$outdir" && pwd)
 
@@ -136,13 +90,8 @@ mkdir -p "$pooldir"
 workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
 
-# Returns a package's control stanza on stdout, from the control.tar member
-# of a .deb -- a .deb is an `ar` archive of debian-binary, control.tar.*,
-# data.tar.*, in that order (this is not a heuristic; it is the literal
-# format dpkg-deb writes and the format `ar rc` below in this repository's
-# own test harness constructs by hand). Compression on control.tar varies by
-# the dpkg that built it -- gzip historically, xz or zstd on newer
-# toolchains -- so the member name is read rather than assumed.
+# Prints a .deb's control stanza, from the control.tar member of the `ar` archive. Its compression
+# varies with the dpkg that built it (gzip, xz, zstd), so the member name is read, not assumed.
 read_control() {
     local deb="$1"
     local member
@@ -186,13 +135,8 @@ for deb in "${debs[@]}"; do
         exit 1
     fi
 
-    # pool/<component>/<prefix>/<package>/<file>.deb, the standard Debian
-    # archive layout: prefix is the package's first letter, except for a
-    # lib-prefixed package, which uses its first four characters (libg,
-    # libc...) so that the hundreds of libfoo packages on a real mirror do
-    # not all collect under pool/main/l/.  Cordial ships one package and
-    # this branch is exercised only by "cordial" today, but a plugin or a
-    # future split package should not need this rewritten.
+    # Standard Debian pool layout, pool/<component>/<prefix>/<package>/<file>.deb: the prefix is the
+    # first letter, or four characters for a lib package.
     case "$pkg" in
         lib?*) prefix="${pkg:0:4}" ;;
         *)     prefix="${pkg:0:1}" ;;
@@ -211,18 +155,9 @@ if command -v apt-ftparchive >/dev/null 2>&1; then
     have_apt_ftparchive=1
 fi
 
-# Packages must describe every .deb sitting in pool/, not only the ones this
-# invocation was handed -- pool/ persists across runs (see the note by
-# `rm -rf "$distdir"` above) while dists/ is rebuilt from scratch every time,
-# so a Packages file that only ever looked at this run's arguments would
-# forget about an older release's .deb the moment a second one is published
-# alongside it, even though the file is still sitting right there in pool/
-# and apt would otherwise have served it. apt-ftparchive already walks
-# "pool/$COMPONENT" itself and always has; this loop exists so the
-# hand-rolled fallback below does the same walk instead of describing a
-# strict subset of it -- that is what makes the two branches agree, and it
-# is why this scans $pooldir again here rather than reusing the per-.deb
-# work the loop above already did for this invocation's own packages.
+# Packages must describe every .deb in pool/, not only this run's: pool/ persists while dists/ is
+# rebuilt, so an older release's .deb would otherwise drop out of the index. apt-ftparchive walks
+# pool/ itself; this gives the hand-rolled fallback the same walk.
 echo "==> reading control stanzas from the pool"
 packages_body=""
 declare -A archs_seen=()
@@ -246,11 +181,8 @@ while IFS= read -r poolfile; do
     md5=$(md5sum "$poolfile" | cut -d' ' -f1)
     sha256=$(sha256sum "$poolfile" | cut -d' ' -f1)
 
-    # Strip any trailing blank lines from the stanza before appending the
-    # archive-computed fields -- dpkg-deb's control file ends in a newline,
-    # not a blank line, but nothing guarantees that and a spurious blank
-    # line here would split one stanza into two in the eyes of a Packages
-    # parser.
+    # Strip trailing blank lines before appending the archive fields: one there would split the
+    # stanza in two for a Packages parser.
     stanza=$(printf '%s\n' "$control" | sed -e '$ { /^$/d }')
     stanza="${stanza}
 Filename: $relpath
@@ -266,20 +198,11 @@ if [ "${#archs_seen[@]}" -eq 0 ]; then
     echo "error: no .deb found under $pooldir after copying the arguments in" >&2
     exit 1
 fi
-# Sorted so the arch list in Release and the order `find` above already
-# produced for iteration are both deterministic across runs -- bash's
-# associative-array key order otherwise depends on insertion, which here
-# means "whichever order the pool happened to be scanned in".
+# Sorted so the arch list in Release is deterministic; associative-array key order is not.
 mapfile -t archs < <(printf '%s\n' "${!archs_seen[@]}" | sort)
 echo "==> architectures present in the pool: ${archs[*]}"
 
-# One binary-$ARCH directory and one Packages file per architecture, the
-# standard multi-architecture apt layout -- Architecture: is part of a
-# Packages stanza's own identity, not the directory's, so a repository
-# serving both amd64 and arm64 needs both stanza sets kept apart rather than
-# interleaved in one file that every apt would then have to filter itself.
-# This script used to serve exactly one $ARCH, fixed by a variable rather
-# than discovered, from back when release.yml's `deb` job built only one.
+# One binary-$ARCH directory and Packages file per architecture, the standard multi-arch layout.
 raw_packages="$workdir/all-packages"
 if [ "$have_apt_ftparchive" -eq 1 ]; then
     echo "==> apt-ftparchive found; using it for Packages"
@@ -292,12 +215,8 @@ fi
 for arch in "${archs[@]}"; do
     binarydir="$distdir/$COMPONENT/binary-$arch"
     mkdir -p "$binarydir"
-    # Paragraph mode (RS="") treats a Packages file as records separated by a
-    # blank line, which is exactly its own format -- both branches above
-    # write stanzas in that shape already. Matching "Architecture: $arch" as
-    # its own line inside the record, rather than a substring match against
-    # the whole record, is what keeps arm64 from also matching arm64-static
-    # or some future architecture whose name embeds this one.
+    # RS="" reads Packages as blank-line-separated records. Matching "Architecture: $arch" as a
+    # whole line keeps arm64 from also matching a name that contains it.
     awk -v want="$arch" 'BEGIN { RS=""; ORS="\n\n" }
         $0 ~ ("(^|\n)Architecture: " want "(\n|$)") { print }' \
         "$raw_packages" > "$binarydir/Packages"

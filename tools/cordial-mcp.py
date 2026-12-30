@@ -176,12 +176,8 @@ def run_debugger(pid, commands, timeout=60, kind_hint=None):
     `cordial_lldb` is the caller's to get right.
     """
     kind, path = debugger()
-    # `kind_hint` was accepted and ignored until 2026-08-22, when `tool_backtrace`
-    # needed to ask for gdb specifically after lldb returned a stack it could not
-    # unwind. Honoured now: name a debugger and you get that one, or a plain
-    # refusal saying it is absent -- never a silent substitution, because a
-    # caller asking for a particular debugger is doing so precisely because the
-    # other one just failed it.
+    # A named debugger is honoured or refused, never silently substituted: a caller naming one does
+    # so because the other just failed.
     if kind_hint and kind_hint != kind:
         wanted = dict(DEBUGGERS).get(kind_hint)
         found = resolve_debugger(wanted) if wanted else None

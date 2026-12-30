@@ -11,23 +11,12 @@ set -euo pipefail
 
 APPDIR="${APPDIR:-$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)}"
 
-# Bundled libraries ahead of the host's own. The whole reason this AppImage
-# exists rather than a bare tarball of the two binaries is that the host's
-# gtk4/libadwaita can be older than what this workspace builds against, and
-# the failure mode for an ordinary build against an old system library is
-# three *-sys build scripts refusing to configure. The margin is wider than
-# it was -- ADR-032 brought the floor down to gtk4 4.12 and libadwaita 1.5,
-# so far fewer hosts are below it than when this said 4.22/1.9 -- but a
-# bundled copy is what makes the margin irrelevant rather than merely large.
-# An AppImage sidesteps that only if it actually carries its own copies
-# rather than linking the host's, which is what this line is for.
+# Bundled libraries ahead of the host's: the host's gtk4 and libadwaita may be older than this
+# workspace builds against (ADR-032).
 export LD_LIBRARY_PATH="${APPDIR}/usr/lib:${LD_LIBRARY_PATH:-}"
 
-# GSettings schemas are found by path lookup through GIO, not through a
-# symbol linuxdeploy's ELF dependency walk can see -- nothing in
-# cordial-shell references the schema directory by name, so nothing about it
-# survives an ordinary --executable bundling pass. build-appimage.sh compiles
-# a copy into usr/share/glib-2.0/schemas for exactly this reason.
+# GIO finds GSettings schemas by path, so linuxdeploy's ELF walk misses them; build-appimage.sh
+# compiles a copy into usr/share/glib-2.0/schemas.
 export GSETTINGS_SCHEMA_DIR="${APPDIR}/usr/share/glib-2.0/schemas"
 
 export XDG_DATA_DIRS="${APPDIR}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"

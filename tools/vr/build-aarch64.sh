@@ -50,9 +50,8 @@ if [ -e "$sysroot" ] && [ -n "$(ls -A "$sysroot")" ] && [ ! -f "$sysroot/.image-
     exit 1
 fi
 
-# Built every time rather than only when missing: an unchanged Dockerfile is a
-# layer-cache hit in about a second, and a changed one (mesa-vulkan-drivers was
-# added after the first image existed) would otherwise never reach the sysroot.
+# Built every time: an unchanged Dockerfile is a layer-cache hit, and a changed one would otherwise
+# never reach the sysroot.
 docker build -q --platform "$platform" -f "$repo/tools/vr/Dockerfile.sysroot" \
     -t "$image" "$repo/tools/vr" >/dev/null
 
@@ -79,11 +78,9 @@ if [ "$(cat "$sysroot/.image-id" 2>/dev/null)" != "$image_id" ]; then
     fi
     echo "$image_id" > "$sysroot/.image-id"
 fi
-# Docker leaves empty placeholders for the three files it bind-mounts into a
-# running container. The sysroot doubles as qemu-user's `-L` prefix when the
-# aarch64 client runs, and qemu opens the prefixed path first, so an empty
-# resolv.conf there meant every lookup went to 127.0.0.1:53 and failed with
-# "Temporary failure in name resolution". Without them the host's are read.
+# Docker leaves empty placeholders for the files it bind-mounts. The sysroot is also qemu-user's
+# `-L` prefix, and qemu opens the prefixed path first, so an empty resolv.conf there breaks every
+# lookup.
 rm -f "$sysroot/etc/resolv.conf" "$sysroot/etc/hosts" "$sysroot/etc/hostname"
 
 rustup target add "$rust_target" >/dev/null
@@ -139,9 +136,8 @@ export PKG_CONFIG_SYSROOT_DIR="$sysroot"
 export PKG_CONFIG_LIBDIR="$sysroot/usr/lib/$triple/pkgconfig:$sysroot/usr/share/pkgconfig:$sysroot/usr/lib/pkgconfig"
 unset PKG_CONFIG_PATH
 
-# patches/0005-0009 are applied by the build scripts themselves, to a copy
-# under the target directory (patches/apply.rs), the same as for a plain
-# `cargo build`; this script used to apply them to the submodules in place.
+# patches/0005-0009 are applied by the build scripts themselves, to a copy under the target
+# directory (patches/apply.rs).
 
 cd "$repo"
 # `cargo <subcommand> ...` runs that instead of building the client, so tests

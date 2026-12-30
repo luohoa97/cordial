@@ -1,35 +1,21 @@
 #!/usr/bin/env bash
-# Does Sober patch the engine's code, or run it honestly?
+# Does Sober patch the engine's code, or run it unmodified?
 #
-# This is the last open question in the RbxStorage investigation and it decides
-# whether that investigation's conclusion is right.
+# This decides whether docs/analysis/flag-init.md §30 is right that the value RbxStorage fails on
+# cannot be reached through any host interface, leaving only the memory write ADR-001 rules out.
+# Sober reaches `RbxStorage::init [INIT] user: flagLoaded`, so:
 #
-# docs/analysis/flag-init.md §30 concludes the value RbxStorage fails on is
-# engine-internal and unreachable through any interface Roblox exposes to a host
-# application — twenty-one candidates eliminated with controls, the last one
-# instrumented rather than inferred. If that is true, the only route left is the
-# memory write ADR-001 makes deliberately absent, and that is a decision about
-# Cordial's security posture rather than an engineering problem.
+#   0 differing bytes  -> a legitimate route exists and §30 is wrong.
+#   anything above 0   -> Sober patches, §30 stands, and the decision is ADR-001's.
 #
-# Sober reaches `RbxStorage::init [INIT] user: flagLoaded` on this machine. It is
-# the only existence proof that the state is reachable by *something*. So:
-#
-#   0 differing bytes  -> Sober runs the engine honestly. A legitimate route
-#                         exists and §30 is wrong. Worth a great deal.
-#   anything above 0   -> Sober patches like mocktail, and nobody has solved this
-#                         without writing to the engine. §30 stands, and the
-#                         decision is ADR-001's, not engineering's.
-#
-# **Zero is not proof of innocence.** A data byte can be forced without touching
-# text — mocktail's own flags-loaded patch does exactly that. What zero rules out
-# is code patching, which is the 116 `PatchCode` sites mocktail has beside it.
+# **Zero is not proof of innocence**: a data byte can be forced without touching text. Zero only
+# rules out code patching.
 #
 # ## Why it needs root
 #
-# Sober is a Flatpak. Its engine runs inside the sandbox's PID namespace, so no
-# host /proc/<pid>/maps contains the mapping at all, and `flatpak enter` needs
-# CAP_SYS_ADMIN. `nsenter -p -m` crosses it. Cordial reads clean as the control,
-# and you can check that first without any privileges:
+# Sober is a Flatpak whose engine runs in the sandbox's PID namespace, so no host /proc/<pid>/maps
+# shows the mapping and `flatpak enter` needs CAP_SYS_ADMIN. `nsenter -p -m` crosses it. Check the
+# control first, without privileges:
 #
 #     tools/engine-text-diff.py            # against a running cordial-run
 #

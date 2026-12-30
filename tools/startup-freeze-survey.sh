@@ -1,72 +1,14 @@
 #!/usr/bin/env bash
 # One launch of the client, with no input at all, measured. Prints one TSV row.
 #
-# This exists because the startup freeze is a race and every conclusion drawn
-# about it from a handful of launches has been wrong. Measured on 2026-08-25
-# over twenty-five launches of one signed-in profile: **eight frozen, seventeen
-# healthy**. At a 32% base rate, three runs agreeing happens about one time in
-# thirty, and this bug has twice been "reliably reproduced" and twice been
-# something else. Do not believe a change to it on fewer than about twenty runs
-# in each arm.
+# The startup freeze is a race, so do not believe a change to it on fewer than about twenty runs in
+# each arm. **It is a signed-in phenomenon:** 16 of 20 signed-in runs froze (presents stuck at 1 to
+# 7) against 0 of 40 signed-out ones, so sign in before measuring it (docs/analysis/
+# startup-freeze-capture.md, docs/analysis/log-startup.md).
 #
 #   tools/startup-freeze-survey.sh <run-number> [profile]
 #
 # Columns:
-#
-# **2026-08-26, and this is the finding to start from: the freeze is a
-# signed-in phenomenon.** Twenty runs on a signed-in profile froze SIXTEEN
-# times. Forty runs earlier the same evening on a signed-out one froze not
-# once. Same machine, same binary, same hour.
-#
-#     signed in  (ready=RootSwitchNavigator)   16 / 20 frozen   80%
-#     signed out (ready=Landing)                0 / 40 frozen    0%
-#
-# A frozen signed-in run stops almost immediately -- presents of 1, 2, 4 and 7
-# at ten seconds and unchanged at twenty-five -- against about 320 for a
-# healthy one. There is no ambiguity in the reading and no need for statistics
-# to separate the arms.
-#
-# **So every measurement taken on a signed-out profile is about something
-# else**, including the twenty-per-arm nudge experiment recorded below, which
-# concluded nothing because nothing froze. That was not bad luck. Sign in
-# before measuring this bug.
-#
-# It also turns an intermittent bug into a reproducible one. At 80% a frozen
-# client is two launches away, which makes catching one under gdb -- with
-# `cordial_loopers` for the descriptor counts and the process CPU beside the
-# stacks -- a matter of minutes rather than a day of waiting.
-#
-# **2026-08-26 (earlier): forty runs, twenty per arm, and not one freeze.** Nudged versus
-# not, strictly interleaved, on this machine after a reboot. At the 32% base
-# rate above you would expect about thirteen; the chance of none is about three
-# in ten million. So the freeze did not reproduce at all that day, and the arm
-# that was supposed to test it could not be judged -- you cannot measure whether
-# input prevents a freeze when nothing freezes.
-#
-# **The compositor is no longer fixed to sway.** `COMPOSITOR=kwin` uses KWin's
-# virtual backend and `HEADLESS_DIRECT=1` runs it on this host instead of in the
-# distrobox. The default is still sway wherever it is installed, because every
-# rate recorded above was measured on it. **`NOFOCUS=1` needs KWin**
-# and picks it. sway ignores `no_focus` for the first window in a workspace, and
-# the client is the only one, so every sway row taken with it measured a focused
-# client. See ADR-077.
-#
-# The nudge instrument was live this time, which is the part worth keeping. The
-# previous NUDGE arm was a silent no-op: the virtual pointer holder was started
-# after the client had already latched seat capabilities at open(), so nothing
-# was ever delivered and the arm measured nothing at all. This one drove
-# Cordial's own entry points through the MCP instead and recorded proof --
-# `first_ok_move_at=0.017 ok=1710 errreply=0` per run. It also had a visible
-# effect on something: nudged runs sit at a p25 median of 3578 presents against
-# 2838, which is the idle throttle being held off, exactly as it should be.
-#
-# What that leaves is an open question rather than an answer. Either the freeze
-# has been fixed by something committed since 2026-08-25, or its conditions
-# differ from this harness. Note that every run here reached `Landing` -- the
-# signed-out screen -- while the original 25-run measurement was taken on a
-# signed-in profile. **Before spending another day on the freeze, re-run this
-# on a signed-in profile that reaches a game**, because a bug that only appears
-# past the login screen would look exactly like this.
 #
 #   run         the number you passed, so rows collate
 #   ready       the last `app ready:` screen the shell reached
@@ -77,47 +19,32 @@
 #               DEAD when the client had exited, NO-ANSWER when it gave no count
 #   stage       the last `StartupController started: stage` the ENGINE logged
 #
-# **No input is driven, deliberately.** The freeze is reported as happening when
-# nobody touches the client while it loads, so touching it measures something
-# else -- and a run that was nudged is not comparable with one that was not.
+# **No input is driven by default**, because the freeze is reported when nobody touches the client
+# while it loads, and a nudged run is not comparable with one that was not. Read the count, not the
+# verdict, when a row looks odd.
 #
-# `presents=1` is the usual frozen reading but not the only one: the survey saw
-# 0, 1 and 5. Read the count, not the verdict, when a row looks odd.
+# `COMPOSITOR=kwin` uses KWin's virtual backend and `HEADLESS_DIRECT=1` runs it on this host
+# instead of in the distrobox. sway is the default wherever installed, because the recorded rates
+# were measured on it. `NOFOCUS=1` needs KWin and picks it: sway ignores `no_focus` for the first
+# window in a workspace (ADR-077).
 #
-# `GAME_ACTIVITY=0` drops `--game-activity`, which is the arm worth running.
-# **Two working references say that path is the wrong one.** Roblox's own
-# Android build does not take it -- `EnableGameActivity8` resolves to false in
-# `docs/traces/waydroid-roblox-startup.log.gz:626`, and no GameActivity native
-# appears anywhere in that capture -- and mocktail defaults all three of its
-# GameActivity switches off with the comment that the path "currently stalls V2
-# init on surface flags" and that its lifecycle callbacks "can block on
-# `android_app_set_activity_state` in some Linux shims"
-# (`src/legacy/legacy_runtime.cc:2867-2873`, Apache-2.0).
+# `GAME_ACTIVITY=0` drops `--game-activity`. Roblox's own Android build does not take that path
+# (`EnableGameActivity8` is false, docs/traces/waydroid-roblox-startup.log.gz:626), and mocktail
+# defaults it off because it "currently stalls V2 init on surface flags" and its lifecycle callbacks
+# "can block on `android_app_set_activity_state` in some Linux shims"
+# (`src/legacy/legacy_runtime.cc:2867-2873`, Apache-2.0). Cordial drives the V2 app bridge and
+# GameActivity together. The default stays on so older rows stay comparable.
 #
-# Cordial drives the ASMA/V2 app-bridge *and* GameActivity on top of it, which
-# is the combination that comment names. Whether that is this freeze is a
-# measurement and not an argument, and this is the switch that takes it. The
-# default is on, so every row measured before 2026-08-27 stays comparable.
+# Set `CORDIAL_POLL_COALESCE_US=0` to run the looper's idle backoff off as a control,
+# `CORDIAL_BRIDGE_DELAY_MS=<n>` to hold the app bridge back before it starts the Lua app, and
+# `TAG=<word>` to keep one arm's logs from overwriting another's.
 #
-# Set `CORDIAL_POLL_COALESCE_US=0` to run the looper's idle backoff off as a
-# control, `CORDIAL_BRIDGE_DELAY_MS=<n>` to hold the app bridge back before it
-# starts the Lua app, and `TAG=<word>` to keep one arm's logs from overwriting
-# another's.
+# `LOAD=<n>` runs n busy loops for the duration of the launch. Suspect the machine before the code:
+# compare arms only under the same load.
 #
-# `LOAD=<n>` runs n busy loops for the duration of the launch. **Suspect the
-# machine before the code here:** eight consecutive launches on an otherwise
-# idle machine came back healthy, against a third frozen measured earlier the
-# same evening while builds and greps were running alongside. That is not proof
-# of anything yet, but it means the first two arms of this survey compared code
-# while the load differed, and neither of them is safe to quote.
-#
-# `NUDGE=1` drives real pointer motion through the nested compositor from the
-# moment the client starts until the shell is ready. That is the one arm that
-# is *not* a clean measurement of the bug -- it is a measurement of the user's
-# own report, which is that giving the client input while it loads stops it
-# freezing. It has never been tested. It is not a fix and must not become one:
-# see AGENTS.md on synthesising input, and note this only ever happens inside
-# the harness's own compositor.
+# `NUDGE=1` sends pointer moves through devctl from the moment the client starts until the shell is
+# ready, to test the report that input while loading stops the freeze. It is not a clean measurement
+# of the bug, not a fix and must not become one (AGENTS.md on synthesising input).
 set -uo pipefail
 RUN="${1:-0}"
 PROFILE="${2:-default}"
@@ -138,28 +65,23 @@ STATE="$COMP/state.json"
 python3 "$ROOT/tools/headless_compositor.py" stop --state "$STATE" >/dev/null 2>&1 || true
 sleep 3
 
-# Windowed every time. Cordial remembers window state per profile, and a run
-# that inherited fullscreen from the previous one is a different experiment --
-# that cost two runs before anyone noticed the file.
+# Windowed every time: Cordial remembers window state per profile, and inheriting fullscreen from
+# the previous run is a different experiment.
 printf '{\n  "fullscreen": false,\n  "maximised": false,\n  "width": null,\n  "height": null\n}\n' \
   > "$HOME/.local/share/cordial/profiles/$PROFILE/game-window.json"
 
-# The compositor is chosen by the harness, not baked into this script. It is
-# still headless -- `--virtual` under KWin, `WLR_BACKENDS=headless` under sway
-# -- and its socket is under a private `XDG_RUNTIME_DIR`, so nothing appears on
-# the developer's session.
+# The harness picks the compositor. It is headless and its socket is under a private
+# `XDG_RUNTIME_DIR`, so nothing appears on the developer's session.
 #
-# `NOFOCUS=1` keeps the client's window from ever taking keyboard focus, which
-# is the user's own report: press Launch, do not click the new window, and it
-# freezes. `tools/headless_compositor.py` does that with a window rule, which
-# only KWin honours for a lone window, so it refuses to start on sway.
+# `NOFOCUS=1` keeps the client's window from ever taking keyboard focus, for the report that
+# pressing Launch and not clicking the new window freezes it. Only KWin honours that rule for a lone
+# window, so `tools/headless_compositor.py` refuses to start on sway.
 COMPOSITOR_ARGS=()
 [ -n "${COMPOSITOR:-}" ] && COMPOSITOR_ARGS+=(--backend "$COMPOSITOR")
 [ "${HEADLESS_DIRECT:-0}" = "1" ] && COMPOSITOR_ARGS+=(--direct)
 [ "${NOFOCUS:-0}" = "1" ] && COMPOSITOR_ARGS+=(--no-focus)
-# The nudge arm needs the wlroots virtual pointer, so it must not be handed a
-# launch-only backend. `--require` makes that a startup error instead of an arm
-# that silently delivers nothing.
+# The nudge arm needs the wlroots virtual pointer; `--require` makes a backend without it a startup
+# error instead of an arm that silently delivers nothing.
 [ "${NUDGE:-0}" = "1" ] && COMPOSITOR_ARGS+=(--require virtual_input)
 if ! python3 "$ROOT/tools/headless_compositor.py" \
        start --state "$STATE" --out-dir "$COMP" --width 1280 --height 800 \
@@ -170,23 +92,11 @@ fi
 # Handed to the client alone and never exported: a `distrobox enter` that
 # inherits a private `XDG_RUNTIME_DIR` cannot find its container.
 mapfile -t COMP_ENV < <(python3 "$ROOT/tools/headless_compositor.py" env --state "$STATE")
-# The LOAD loops as well: a script's background jobs ignore Ctrl-C, and were left
-# running to disturb the next run.
+# The LOAD loops too: a script's background jobs ignore Ctrl-C and would disturb the next run.
 trap 'kill ${LOAD_PIDS:-} 2>/dev/null; python3 "$ROOT/tools/headless_compositor.py" stop --state "$STATE" >/dev/null 2>&1 || true' EXIT
 
-# GDK_BACKEND=wayland explicitly: the container exports x11, and a GTK window
-# that lands on the host's X server is a window nobody in the harness can see.
-# **`env`, not a bare assignment prefix.** `${VAR:+VAR=value}` looks like one
-# and is not: bash decides what is an assignment before it expands, so the
-# expanded word becomes the command name and the run dies with
-# `CORDIAL_POLL_COALESCE_US=0: command not found` -- which this script then
-# scores as a freeze, because a client that never started never presents. That
-# turned a whole control arm into noise before anyone read the log.
-# **The virtual pointer has to exist before the client connects.** A headless
-# seat with no input device reports `capabilities: 0`, and older builds never
-# look at a pointer created afterwards -- so when surveying one, the whole nudge
-# arm becomes a silent no-op that reads exactly like a null result. It was
-# written the other way round first and produced one.
+# The virtual pointer has to exist before the client connects: a seat with no input device reports
+# `capabilities: 0`, and older builds never look at a pointer created afterwards.
 NUDGING=
 if [ "${NUDGE:-0}" = "1" ]; then
   HOLDER="${CORDIAL_HOLDER_BIN:-/tmp/cordial-wl-holders}/wl-pointer-holder"
@@ -201,11 +111,8 @@ if [ "${NUDGE:-0}" = "1" ]; then
   NUDGING=1
 fi
 
-# `LOAD=<n>` keeps n busy loops running for the launch. The freeze is a race and
-# the machine it was reported on is a slow laptop, so whether contention changes
-# the rate is a real question -- and it has to be part of the harness rather
-# than "whatever else the developer happened to be running", which is what
-# confounded the first two arms of this survey.
+# `LOAD=<n>` keeps n busy loops running for the launch. The freeze is a race, so contention is part
+# of the harness rather than whatever else the developer happens to be running.
 # The mark the engine log's freshness is judged against; see where it is used.
 STAMP_BEFORE=$OUT/.stamp-${TAG:-run}$RUN
 : > "$STAMP_BEFORE"
@@ -216,22 +123,15 @@ for _ in $(seq 1 "${LOAD:-0}"); do
   LOAD_PIDS="$LOAD_PIDS $!"
 done
 
-# GDK_BACKEND=wayland explicitly: the container exports x11, and a GTK window
-# that lands on the host's X server is one nobody in this harness can see.
+# GDK_BACKEND=wayland explicitly: the container exports x11, and a GTK window that lands on the
+# host's X server is one nobody in this harness can see.
 #
-# **`env`, not a bare assignment prefix.** `${VAR:+VAR=value}` looks like one and
-# is not: bash decides what is an assignment before it expands, so the expanded
-# word becomes the command name and the run dies with
-# `CORDIAL_POLL_COALESCE_US=0: command not found` -- which this script then
-# scores as a freeze, because a client that never started never presents. That
-# turned a whole control arm into noise before anyone read the log.
-# Cordial's own stdout has no timestamps, and the difference between a frozen
-# startup and a healthy one opens *before* the engine's first shared log line --
-# so the engine's log cannot localise it and this can. Stamped through a fifo
-# rather than a pipeline, so `$!` is still the client and not the last stage of
-# a pipe; and stamped by the harness rather than built into the binary, because
-# a harness that can add this without touching the binary cannot invalidate the
-# binary under test by adding it.
+# **`env`, not a bare assignment prefix.** Bash decides what is an assignment before it expands, so
+# `${VAR:+VAR=value}` becomes the command name, the client never starts, and the run scores as a
+# freeze.
+# Cordial's stdout has no timestamps, and a frozen startup diverges from a healthy one before the
+# engine's first shared log line, so the harness stamps it: through a fifo, so `$!` is still the
+# client, and outside the binary, so adding it cannot invalidate the binary under test.
 STDOUT_FIFO=$OUT/stdout-${TAG:-run}$RUN.fifo
 rm -f "$STDOUT_FIFO"; mkfifo "$STDOUT_FIFO"
 python3 -u -c '
@@ -251,21 +151,10 @@ env -u DISPLAY "${COMP_ENV[@]}" GDK_BACKEND=wayland CORDIAL_DEV_CONTROL=1 \
 CLIENT=$!
 
 if [ -n "$NUDGING" ]; then
-  # **Through Cordial's own entry point, because the compositor route does not
-  # arrive.** This arm has now been a silent no-op three times. The first two
-  # started a virtual pointer after the client had latched seat capabilities;
-  # this version wrote into a holder's fifo and was measured, on 2026-08-27,
-  # delivering exactly nothing -- `accepted=0` on the client's own counter
-  # after a full run of it.
-  #
-  # devctl `move` is the one path proven to arrive: twenty moves into a live
-  # frozen client took `accepted` from 0 to 20. It costs a socket that only
-  # exists once the client has bound it, so this waits for the socket rather
-  # than assuming it and reports what it managed.
-  #
-  # **Read `accepted=` in the client's own `info` before believing this arm.**
-  # An arm that cannot be shown to have delivered has measured nothing, and
-  # three no-ops in a row is what that costs.
+  # **Through devctl `move`, because input written to the virtual pointer holder does not arrive.**
+  # It needs the client's socket, so this waits for that and reports how many moves it sent.
+  # **Read `accepted=` in the client's own `info` before believing this arm**: one that cannot be
+  # shown to have delivered has measured nothing.
   ( i=0; sent=0
     while kill -0 $CLIENT 2>/dev/null && [ $i -lt 1200 ]; do
       SK=$(ls -t "$HOME/.local/share/cordial/profiles/$PROFILE"/**/devctl.sock \
@@ -324,17 +213,10 @@ sleep 10; P10=$(ask); sleep 15; P25=$(ask)
 COOKIES=$(grep -oE "\[cookies\] restored [0-9]+ domain" "$LOG" | grep -oE "[0-9]+" | tail -1)
 [ -n "$COOKIES" ] || COOKIES=none
 
-# The engine's own narration, which is the instrument that finally separated a
-# frozen run from a healthy one. It prunes its own directory, so read it now.
-# `profiles/`, not `instances/` -- the latter holds no `_Player_` logs at all.
-# And only if it is *this* run's: a run that produced none would otherwise be
-# scored from the previous run's log, silently, which is the worst kind of
-# wrong number because it looks plausible.
-# **Against a stamp taken before the launch, not against `$LOG`.** The stdout log
-# keeps being written after the engine has stopped, so on a frozen run the
-# engine log is older than it and the freshness test failed -- on exactly the
-# runs whose engine log is the evidence. Six of them were scored `stage=none`
-# and had their logs pruned before anyone noticed.
+# The engine's own log tells a frozen run from a healthy one. It prunes its own directory, so read
+# it now, from `profiles/` (`instances/` holds no `_Player_` logs), and only if it is this run's, or
+# a run with none is scored from the previous one. Freshness is judged against a stamp taken before
+# launch, not against `$LOG`, which keeps being written after the engine stops.
 ELOG=$(ls -t "$HOME/.local/share/cordial/profiles/$PROFILE/data/files/appData/logs/"*_Player_*.log 2>/dev/null | head -1)
 if [ -n "$ELOG" ] && [ "$ELOG" -nt "$STAMP_BEFORE" ]; then
   STAGE=$(grep -oE "StartupController started: stage = [0-9]+" "$ELOG" | tail -1 | grep -oE "[0-9]+$")
@@ -357,10 +239,8 @@ fi
 [ -n "$P10" ] || P10=-
 [ -n "$P25" ] || P25=-
 
-# `CAPTURE=1` photographs a frozen client before it is killed. Off by default
-# because it costs a gdb attach on every frozen run and the survey's job is to
-# count them, not to explain one -- but at an 80% rate on a signed-in profile,
-# catching one alive is two launches away and this is where to do it.
+# `CAPTURE=1` photographs a frozen client before it is killed. Off by default because it costs a
+# gdb attach on every frozen run.
 if [ "${CAPTURE:-0}" = "1" ] && [ "$VERDICT" = "FROZEN" ]; then
   CAP="$OUT/capture-${TAG:-run}$RUN"
   mkdir -p "$CAP"
@@ -406,20 +286,9 @@ except Exception as e:
   done
   [ -n "$ELOG" ] && cp "$ELOG" "$CAP/engine.log" 2>/dev/null
   cp "$LOG" "$CAP/stdout.log" 2>/dev/null
-  # **The decisive experiment, run on the specimen while it is still alive.**
-  #
-  # Three captures agree on the shape: an engine thread spinning on its own
-  # app-glue command pipe, and Cordial's main thread with no Wayland event for
-  # twenty-five seconds. That is consistent with a starvation cycle -- the
-  # engine waits for a command, the command comes from work the main thread
-  # drives, the main thread waits for events, and the events come from
-  # presenting, which needs the engine. If that is what this is, then one input
-  # event should break it, and the user's original report is exactly that:
-  # it freezes if you do not touch it.
-  #
-  # So: poke it through Cordial's own entry point -- never the compositor --
-  # and read the present count again. A count that climbs after the poke and
-  # not before is the mechanism confirmed.
+  # **Run on the specimen while it is still alive.** An engine thread spinning on its app-glue pipe
+  # beside a main thread with no Wayland events suggests a starvation cycle that one input event
+  # should break. So poke it through devctl, never the compositor, and read the present count again.
   python3 -c "
 import socket, time
 def ask(line):

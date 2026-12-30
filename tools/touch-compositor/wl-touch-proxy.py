@@ -132,8 +132,8 @@ class Connection:
         self.t0 = time.monotonic()
 
     def run(self, direction):
-        # However it ends. A direction that died on an exception used to leave
-        # the other one open, and the dead client's window up in the compositor.
+        # However it ends: one direction dying on an exception must not leave the other open and the
+        # dead client's window up.
         try:
             direction()
         finally:

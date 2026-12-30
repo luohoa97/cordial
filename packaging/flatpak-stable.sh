@@ -12,14 +12,10 @@
 #                   empty; only used to warn
 #   FLATPAK_GPG_HOME, FLATPAK_GPG_KEY_ID   both set, or neither
 #
-# **Stable is decided here, at the last moment before the tree is uploaded, and
-# not by the build.** On 2026-10-15 it was decided twice too early. The run for
-# the 0.28.0 commit asked "is this commit tagged?" in the first minute, before
-# the tag existed. After a rerun fixed that, the run for the next commit (an
-# AUR-only change) was nine minutes old and had pulled the live `stable` when it
-# started, which was still 0.27.0; it deployed thirty seconds after the 0.28.0
-# run and put 0.27.0 back. Pages has no incremental publish, so whichever
-# deployment finishes last is the site, whatever it was built from.
+# **Stable is decided here, just before the tree is uploaded, not by the build.** A build can start
+# before its tag exists, and a run that pulled `stable` minutes earlier can deploy after a newer one
+# and put the old release back: Pages has no incremental publish, so the last deployment is the
+# site.
 #
 # So this runs inside the one job that holds the `flatpak-pages` concurrency
 # group from here to the deploy, reads the live channel now, and then:
@@ -127,13 +123,9 @@ for master_ref in "${masters[@]}"; do
 
   if [ "$move" = true ]; then
     echo "$stable_ref: $tag is on this commit; stable now points at this build"
-    # A new commit, not a second name for master's. Every commit
-    # flatpak-builder exports carries ostree.ref-binding naming the one ref
-    # it was built for, and both `flatpak install` and `ostree pull` refuse a
-    # ref whose commit does not list it ("Commit has no requested ref ...
-    # stable in ref binding metadata (...master)"). An alias made with
-    # `refs --create` broke every stable install from v0.17.0 and then deleted
-    # stable outright on the next push.
+    # A new commit, not a second name for master's: each commit carries ostree.ref-binding naming
+    # the ref it was built for, and `flatpak install` and `ostree pull` refuse a ref it does not
+    # list, so an alias made with `refs --create` breaks every stable install.
     args=(--no-update-summary --src-ref="$master_ref")
     if [ -n "${FLATPAK_GPG_KEY_ID:-}" ]; then
       args+=(--gpg-homedir="$FLATPAK_GPG_HOME" --gpg-sign="$FLATPAK_GPG_KEY_ID")
@@ -148,10 +140,9 @@ for master_ref in "${masters[@]}"; do
     final_ver=""
   fi
 
-  # The residual window: a tagged run that was displaced from the concurrency
-  # queue by a newer push never publishes its stable, and the newer, untagged
-  # run then carries the old one forward. Nothing here can build the missing
-  # release, but it must not be silent -- silence is how 0.28.0 was lost.
+  # The residual window: a tagged run displaced from the concurrency queue by a newer push never
+  # publishes its stable, and the newer, untagged run carries the old one forward. Nothing here can
+  # build the missing release, but it must not be silent.
   if [ -n "$newest" ] && [ -n "$final_ver" ] && ver_gt "${newest#v}" "$final_ver"; then
     echo "::warning::$stable_ref is at $final_ver but $newest is already tagged below this commit; the run that built $newest did not publish stable. Rerun it."
   fi

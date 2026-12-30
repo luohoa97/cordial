@@ -1,37 +1,17 @@
 #!/usr/bin/env bash
-# Build a signed dnf/yum repository from one or more already-built .rpm files.
-#
-# This is Cordial's own repository -- the analogue of packaging/apt/build-repo.sh
-# for `dnf install` rather than `apt install`, and of packaging/cordial.flatpakrepo
-# for a channel with no single downloadable remote definition that embeds the
-# key itself. It does not build Cordial and does not build an .rpm;
-# packaging/rpm/build-rpm.sh already does that (by way of make-srpm.sh), and
-# this script's whole job starts after that one's is finished. See
-# docs/design/rpm-repository.md for what this is, what it deliberately is
-# not (submission to Fedora's own repos), and the procedure for the key.
+# Build a signed dnf/yum repository from already-built .rpm files (packaging/rpm/build-rpm.sh builds
+# them). Cordial's own repository, not a submission to Fedora; docs/design/rpm-repository.md has the
+# design and the key procedure.
 #
 # Usage:
 #     packaging/rpm/build-repo.sh [--outdir DIR] [--allow-unsigned] RPM [RPM...]
 #
-# Signing is driven by RPM_GPG_KEY_ID, the fingerprint of a secret key already
-# present in the calling GNUPGHOME -- this script never imports a key itself,
-# the same division apt.yml's "Import the signing key" step and
-# packaging/apt/build-repo.sh keep between them. Without RPM_GPG_KEY_ID set,
-# this script refuses outright, for the same reason packaging/apt/build-repo.sh
-# does: a repository that has every file dnf needs to install from it except
-# the one that makes it trustworthy is a worse thing to publish than nothing,
-# because it still *works*, silently, for anyone willing to add
-# `gpgcheck=0` -- and unlike apt, which needs a user to type `[trusted=yes]`
-# to get there, a dnf .repo file with `gpgcheck=0` baked in asks for no such
-# admission from whoever downloads it. That asymmetry is argued at length in
-# docs/design/rpm-repository.md; the short version is that it makes the
-# unsigned case *more* dangerous here, not less, so this script draws the
-# same line apt's does rather than a softer one. --allow-unsigned overrides
-# the refusal for inspecting the tree's shape locally; publishing what it
-# produces is the one thing that flag does not make acceptable.
+# Signing uses RPM_GPG_KEY_ID, a secret key already in the calling GNUPGHOME; importing it is the
+# caller's job. Without it the script refuses, because a .repo file with `gpgcheck=0` still installs
+# and asks the user for no admission, unlike apt's `[trusted=yes]`. --allow-unsigned is for
+# inspecting the tree locally, never for publishing.
 #
-# Needs: createrepo_c (Debian/Ubuntu's createrepo-c, Fedora's createrepo_c)
-# and gpg. yum.yml runs this on ubuntu-latest.
+# Needs: createrepo_c (Debian/Ubuntu's createrepo-c) and gpg.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -59,9 +39,7 @@ for rpm in "${rpms[@]}"; do
     [ -f "$rpm" ] || { echo "error: $rpm does not exist" >&2; exit 2; }
 done
 
-# The refusal this script exists to make. An empty RPM_GPG_KEY_ID and a
-# missing one are treated alike -- a secret set to the empty string is not a
-# key either.
+# The refusal this script exists to make. A secret set to the empty string is not a key either.
 if [ -z "${RPM_GPG_KEY_ID:-}" ] && [ "$allow_unsigned" -ne 1 ]; then
     cat >&2 <<'EOF'
 error: RPM_GPG_KEY_ID is not set.
@@ -96,22 +74,9 @@ command -v createrepo_c >/dev/null 2>&1 || { echo "error: createrepo_c is not in
 mkdir -p "$outdir"
 outdir=$(cd "$outdir" && pwd)
 
-# One directory per Fedora release, so that `baseurl=.../rpm/$releasever/$basearch`
-# resolves for whichever release actually has a build in it and 404s for any
-# that does not, rather than a bare directory serving one release's .rpm to
-# every dnf version that asks. This is deliberately not a merged "latest wins"
-# tree: release.yml builds on Fedora 44 and 45 today, so this script populates
-# those two directories, and a dnf on any other release gets a clean 404 from
-# the baseurl rather than a binary it did not ask for.
-# See docs/design/rpm-repository.md for the fuller argument -- a 404 here is
-# the correct failure, not a gap to paper over with a "latest" symlink.
-#
-# The release number is read from each .rpm's own filename rather than
-# asked of the package with `rpm`: release.yml's own
-# naming convention (packaging/rpm/make-srpm.sh's %dist tag, e.g.
-# cordial-0.12.1-1.fc44.x86_64.rpm) already carries the answer in the name a
-# real rpmbuild wrote, so parsing it here needs nothing this script does not
-# already have.
+# One directory per Fedora release, for `baseurl=.../rpm/$releasever/$basearch`: a release with no
+# build gets a 404 rather than another release's binary (docs/design/rpm-repository.md). The release
+# is read from each filename's %dist tag, e.g. cordial-0.12.1-1.fc44.x86_64.rpm.
 echo "==> sorting ${#rpms[@]} package(s) by Fedora release"
 declare -A dirs_seen=()
 for rpm in "${rpms[@]}"; do
@@ -133,11 +98,7 @@ done
 
 echo "==> running createrepo_c over $(( ${#dirs_seen[@]} )) release/arch director$([ "${#dirs_seen[@]}" -eq 1 ] && echo y || echo ies)"
 for d in "${!dirs_seen[@]}"; do
-    # --update would only touch entries newer than what is already in
-    # repodata/, and pool contents here are only ever added, never edited in
-    # place, so a plain (re)generation each run is simpler than reasoning
-    # about --update's staleness rules and costs nothing extra: this script
-    # is handed the whole set of .rpm for a release, not an incremental one.
+    # A plain (re)generation rather than --update: this run is handed every .rpm for a release.
     createrepo_c "$d"
 done
 
@@ -145,30 +106,16 @@ if [ "$allow_unsigned" -eq 1 ]; then
     echo "==> --allow-unsigned: not signing any repomd.xml, and not exporting a public key"
 else
     echo "==> signing with $RPM_GPG_KEY_ID"
-    # One signature per release/arch directory's own repomd.xml, the same
-    # shape apt's Release/InRelease takes: repomd.xml's own manifest already
-    # carries the checksum of primary.xml.gz, and primary.xml.gz carries the
-    # checksum of every .rpm createrepo_c indexed, so one signature roots a
-    # hash chain that covers the lot. **Individual .rpm are deliberately
-    # never re-signed here** (no `rpm --addsign`): doing that would rewrite
-    # the package's own header and produce a different file at this URL than
-    # the one release.yml built and release.yml's own cosign step already
-    # signed on the release page, for no security this design does not
-    # already get from signing repomd.xml. gpgcheck therefore stays 0 in
-    # packaging/cordial.repo permanently, not as a placeholder for later --
-    # see that file's own comment.
+    # One signature per release/arch repomd.xml, which carries the checksums down to every .rpm.
+    # **The .rpm are never re-signed** (no `rpm --addsign`): it rewrites the package, which would no
+    # longer be the file release.yml built and cosign signed. So gpgcheck stays 0 in
+    # packaging/cordial.repo permanently.
     for d in "${!dirs_seen[@]}"; do
         gpg --batch --yes --local-user "$RPM_GPG_KEY_ID" \
             --detach-sign --armor -o "$d/repodata/repomd.xml.asc" "$d/repodata/repomd.xml"
     done
 
-    # The public half, once for the whole tree rather than once per release
-    # directory -- it is the same key regardless of which Fedora release a
-    # user's dnf is asking for. Exported armoured (`--armor`), which is the
-    # form every RPM-GPG-KEY-* file ships in on a real Fedora install (unlike
-    # apt's `signed-by=`, which wants the binary form) -- `pacman-key --add`
-    # and `rpm --import` both read the armoured form directly, and it is
-    # readable in a browser if anyone opens the URL out of curiosity.
+    # The public key, once for the whole tree. Armoured, the form `rpm --import` reads.
     gpg --batch --yes --armor --export "$RPM_GPG_KEY_ID" > "$outdir/RPM-GPG-KEY-cordial"
 fi
 

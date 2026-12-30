@@ -305,11 +305,8 @@ def run_cases(case, dev, kbd, ptr, args):
     time.sleep(0.5)
     case.check("the engine's request is honoured", dev.lock().get("requested"), "true")
 
-    # **Escape is no longer special.** It used to set a suppression latch here
-    # and this block asserted the toggle. Cordial does not second-guess the
-    # lock while the window has focus any more -- the compositor owns the way
-    # out (Super, an overview) and the protocol requires it to have one. With
-    # the engine's answer pinned true by the seam, Escape must change nothing.
+    # Escape is not special: the compositor owns the way out of a lock, so with the engine's answer
+    # pinned true Escape must change nothing.
     kbd.cmd("key Escape")
     time.sleep(0.5)
     case.check("Escape does not override a focused engine request",

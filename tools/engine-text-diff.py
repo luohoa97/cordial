@@ -178,8 +178,7 @@ def main():
             break
         # Only when a reference actually exists. With `seg_size` at -1 the
         # comparison below matches almost any mapping, and it did: the first
-        # run of this inside Sober's namespace selected a 73 KB region and then
-        # died trying to read a reference that was never there.
+        # Only with a reference: at `seg_size` -1 the comparison below matches almost any mapping.
         if seg_size > 0 and abs((hi - lo) - seg_size) <= args.tolerance:
             found = (pid, lo, hi, line, args.lib, seg_off, seg_size)
             break

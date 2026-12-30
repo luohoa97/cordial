@@ -101,10 +101,8 @@ class Devctl:
         """Parse the `textbox` reply into a dict; `text` stays a real string."""
         line = self.send("textbox")
         head, _, text = line.partition(" text=")
-        # Quoted values, not just bare ones: `family` reports what fontconfig
-        # calls the face and half of Roblox's shipped families have a space in
-        # them ("Builder Sans", "Press Start 2P"). A plain `head.split()` cut
-        # those in half and silently kept the first word.
+        # Quoted values too: half of Roblox's font families have a space in them ("Builder Sans"),
+        # which `head.split()` would cut.
         d = {k: json.loads(v) if v.startswith('"') else v
              for k, v in re.findall(r'(\w+)=("[^"]*"|\S*)', head)}
         # `redacted` emits Rust's `{:?}`, which for these strings is JSON.
@@ -265,11 +263,7 @@ def main():
 
     os.makedirs(OUT, exist_ok=True)
     log_path = os.path.join(OUT, "client.log")
-    # Overridable for the same reason CORDIAL_APK/CORDIAL_LIB_DIR already are:
-    # AGENTS.md's build split means a host that builds in the toolbox
-    # container has no `target/release` at all, and building bare cargo into
-    # one to satisfy this default would be the two-CARGO_TARGET_DIRs mistake
-    # that file warns about, not a fix.
+    # Overridable because a host that builds in the toolbox container has no `target/release`.
     binary = os.environ.get("CORDIAL_E2E_BINARY", os.path.join(ROOT, "target/release/cordial-run"))
     apk = os.environ.get(
         "CORDIAL_APK",
@@ -298,9 +292,8 @@ def main():
         display = comp.wayland_display
         print(f"== nested {comp.backend.name} on {display}, {args.width}x{args.height}")
 
-        # Both devices before the client, so the seat advertises a keyboard and
-        # a pointer at the moment Cordial reads its capabilities. This is the
-        # whole reason the double-insert guard has never been exercised.
+        # Both devices before the client, so the seat advertises a keyboard and a pointer when
+        # Cordial reads its capabilities; the double-insert guard is not exercised otherwise.
         kbd = Holder(f"{HOLDERS}/wl-keyboard-holder")
         ptr = Holder(f"{HOLDERS}/wl-pointer-holder", [str(args.width), str(args.height)])
         caps = comp.seat_capabilities()
@@ -319,10 +312,9 @@ def main():
             # /tmp and is not something to paste into an issue.
             "CORDIAL_TRACE_TEXT_SHOW_PASSWORDS": "1",
         })
-        # **Redirecting XDG_* for the whole script breaks `distrobox`**, which
-        # finds its container store through XDG_DATA_HOME: sway never starts and
-        # nothing says why. CORDIAL_E2E_XDG_ROOT redirects the client alone
-        # (all three variables, as AGENTS.md requires) and leaves the harness's.
+        # Redirecting XDG_* for the whole script breaks `distrobox`, which finds its container store
+        # through XDG_DATA_HOME, and sway then never starts. CORDIAL_E2E_XDG_ROOT redirects the
+        # client alone, all three variables as AGENTS.md requires.
         xdg_root = os.environ.get("CORDIAL_E2E_XDG_ROOT")
         if xdg_root:
             env.update(XDG_DATA_HOME=f"{xdg_root}/data", XDG_CACHE_HOME=f"{xdg_root}/cache",
@@ -344,10 +336,8 @@ def main():
                 sys.exit(f"FAIL: the client exited with {client.returncode} before it was ready; "
                          f"see {log_path}")
             text = open(log_path, errors="replace").read()
-            # Specifically Home or Landing. The shell announces several routers
-            # before either -- `PlatformAccountRouter` arrives first and is not
-            # a screen with a search box on it -- and taking the first `app
-            # ready` cost a whole run clicking at a page that had not loaded.
+            # Home or Landing only: the shell announces routers such as `PlatformAccountRouter`
+            # first, and those have no search box.
             m = re.search(r"app ready: (Home|Landing)", text)
             if m:
                 ready = m.group(1)
@@ -359,13 +349,7 @@ def main():
         # Ready is not laid out, and nothing in the log marks that.
         time.sleep(14)
 
-        # XDG_DATA_HOME-aware: AGENTS.md tells agents to redirect it so a
-        # throwaway run does not collide with someone else's `default`
-        # profile, and a hardcoded `~/.local/share` here would silently watch
-        # the wrong socket (or none) for exactly the run that most needs
-        # isolation -- confirmed the hard way, `ConnectionRefusedError`
-        # against the real home directory while the client's actual socket
-        # sat under the redirected one.
+        # XDG_DATA_HOME-aware: a redirected run has its socket there, not under `~/.local/share`.
         data_home = env.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
         dev = Devctl(os.path.join(data_home, "cordial", "profiles", args.profile, "devctl.sock"))
         print(f"== {dev.send('info')}")
@@ -767,11 +751,8 @@ def run_cases(case, dev, kbd, ptr, log_path, args, display):
     placed = re.findall(r"text editor placed from ([a-z ]+) x=", log)
     case.check("the editor ends up on the box", placed[-1] if placed else None,
                "engine geometry")
-    # The editor must never be *seen* anywhere else on the way there. A focus
-    # whose geometry has not arrived yet used to drop the editor into a bar at
-    # the bottom of the window for about a second and then jump it back up,
-    # which is visible and is a large part of what "the text field looks wrong"
-    # means.
+    # The editor must never be seen elsewhere on the way there: a focus whose geometry has not
+    # arrived must not flash in the fallback bar.
     case.check("the editor never flashed in the fallback bar",
                placed.count("fallback bar"), 0)
 
@@ -921,22 +902,11 @@ def run_cases(case, dev, kbd, ptr, log_path, args, display):
         case.check("typing works after a refocus", s["text"], "second")
 
     print("\n-- 12c. the editor follows the window when it resizes")
-    # **The case docs/analysis/log-text-entry.md says was never tested.** `editor_rect` is in
-    # surface coordinates and the input region is punched from it, and the
-    # region is rebuilt on placement and stacking changes -- not on a
-    # configure. So the question is whether anything re-places the editor after
-    # the surface changes size, or whether the hole is left where the box used
-    # to be.
-    #
-    # It is not obviously broken: `sync_text_overlay` runs off the pump about
-    # twenty times a second, re-reads the engine's geometry every 100ms, and
-    # rebuilds when what it is about to draw differs from what it drew. If the
-    # engine re-lays-out on resize, that should self-heal within a tick or two.
-    # This asserts it rather than assuming it either way.
-    #
-    # Sober #1026 is the reason to care: same engine, same kind of desktop, and
-    # users report the textbox dying *only* in fullscreen, only on Wayland, one
-    # of them pinning it to the surface being exactly the output size.
+    # **Resize with an editor open** (docs/analysis/log-text-entry.md). `editor_rect` is in surface
+    # coordinates and the input region is punched from it, rebuilt on placement and stacking changes
+    # but not on a configure. `sync_text_overlay` should re-place the editor if the engine
+    # re-lays-out; this asserts that. Sober #1026 reports the textbox dying only in fullscreen on
+    # Wayland.
     if box2["focus"] != "none":
         before = dev.textbox()
         case.note("editor rect before resize",
@@ -948,12 +918,8 @@ def run_cases(case, dev, kbd, ptr, log_path, args, display):
             got_mode = "{}x{}".format(*COMP.output_mode())
         except Exception as e:
             got_mode = f"error: {e}"
-        # **Prove the resize happened before asserting anything about it.**
-        # The first version of this case did not, and passed while reporting a
-        # byte-identical rectangle either side -- which is exactly what a
-        # compositor that silently did nothing would produce. An instrument
-        # that cannot fail is not evidence, and this suite exists because that
-        # mistake has already been made here more than once.
+        # **Prove the resize happened before asserting anything**: a compositor that silently does
+        # nothing gives identical rectangles and a pass.
         case.note("compositor output", got_mode)
         case.check("the output really did change size",
                    got_mode, f"{new_w}x{new_h}")
@@ -1111,19 +1077,15 @@ def visibility_case(case, label, dev, kbd, pid, display, multiline=False):
     """Type into a synthetic box and assert the composited output changed where the editor is."""
     dev.send("fakeblur")
     time.sleep(0.6)
-    # Inside the canvas at whatever size it is. A box that does not fit is
-    # refused for the fallback bar (`info_fits_canvas`), correctly: an early
-    # scale-2 run put a box outside it and read the bar's behaviour as a
-    # finding. The engine's space is the canvas's physical pixels.
+    # Inside the canvas at whatever size it is: a box that does not fit is refused for the fallback
+    # bar (`info_fits_canvas`). The engine's space is the canvas's physical pixels.
     org = COMP.window_origin(pid)
     ext = re.search(r"extent=(\d+)x(\d+)", dev.send("info"))
     cw, ch = int(ext.group(1)), int(ext.group(2))
     if cw == 0 or ch == 0:
-        # The GLES engine reports no swapchain extent (`extent=0x0`), and a box
-        # sized from it is zero-sized, which the client answers with the
-        # fallback bar -- the first no-Vulkan run measured that bar and called
-        # it the editor's placement. Size from the window instead: its content
-        # is the window less a 46 px header bar, unless it fills the output.
+        # The GLES engine reports `extent=0x0`, and a box sized from that goes to the fallback bar.
+        # Size from the window instead: its content is the window less a 46 px header bar, unless it
+        # fills the output.
         _, _, _, oh_, win_w_, win_h_ = org
         cw, ch = win_w_, win_h_ - (0 if win_h_ >= oh_ - 1 else 46)
     bw, bh = min(400, int(cw * 0.6)), (120 if multiline else 40)
@@ -1146,10 +1108,8 @@ def visibility_case(case, label, dev, kbd, pid, display, multiline=False):
         return
     ox, oy, ow, oh, win_w, win_h = origin
     box = dev.textbox()
-    # The editor's rectangle is in the engine's surface coordinates, and the
-    # surface is the window less its header bar. Taking the window's own origin
-    # put the rectangle 46 px too high, and four single-line cases "failed"
-    # photographing empty space above the box.
+    # The editor's rectangle is in the engine's surface coordinates, and the surface is the window
+    # less its header bar, so the window's own origin puts the rectangle 46 px too high.
     ext = re.search(r"extent=(\d+)x(\d+)", dev.send("info"))
     # Engine pixels per logical one: the output's scale, since #144.
     px = int(ext.group(1)) / win_w or 1.0
@@ -1669,12 +1629,10 @@ def run_x11(case, dev, xs, log_path, args):
         bx, by, bw, bh = (int(float(box[k])) for k in ("x", "y", "w", "h"))
 
         def refocus(dy):
-            # A fresh spec for the box, `dy` pixels lower. A resize does not make
-            # the engine re-report a box, and `text_geometry::Resolver` (the same
-            # rule Wayland has) treats a rectangle repeated *exactly* under a
-            # different canvas as stale and sends it to the fallback bar -- which
-            # is a different assertion, and was read here as a failure of the
-            # origin. sway resizes the window in the same step as it moves it.
+            # A fresh spec for the box, `dy` pixels lower. A resize does not make the engine
+            # re-report a box, and `text_geometry::Resolver` treats a rectangle repeated exactly
+            # under a different canvas as stale and uses the fallback bar. sway resizes the window
+            # in the same step as it moves it.
             dev.send("fakeblur"); time.sleep(0.5)
             dev.send(f"fakefocus 0 {bx} {by + dy} {bw} {bh}")
             wait_for(dev, lambda b: b["focus"] != "none" and b["x"] != "none" and float(b["w"]) > 0, timeout=5.0)
@@ -1793,10 +1751,8 @@ def run_x11(case, dev, xs, log_path, args):
             xs.cmd("key ctrl+a"); xs.cmd("key BackSpace")
             wait_for(dev, lambda b: b["chars"] == 0)
 
-    # X10 clicks fixed fractions of the landing page, whose layout moves after
-    # any resize or fullscreen round trip (it was 30 px lower after X7 and X8,
-    # and the click then missed the Sign In button). So it runs first, on the
-    # page as it is when the client comes up.
+    # X10 clicks fixed fractions of the landing page, whose layout moves after a resize or
+    # fullscreen round trip, so it runs first.
     every = [("X1", x1), ("X10", x10), ("X2", x2), ("X3", x3), ("X4", x4), ("X5", x5), ("X6", x6),
              ("X7", x7), ("X8", x8), ("X9", x9)]
     chosen = {c.strip().upper() for c in args.cases.split(",")} if args.cases else None
