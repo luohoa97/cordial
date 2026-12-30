@@ -16,8 +16,14 @@ just mcp             # what an agent's MCP configuration runs; finds the socket 
 ```
 
 `just dev` and `just client` turn the control surface on by default, and `just
-mcp` finds whichever client bound a socket most recently. There is no pid to
-look up and nothing to configure.
+mcp` finds whichever client bound a socket most recently, so there is no pid to
+look up.
+
+It searches only `$XDG_DATA_HOME/cordial`, with its own `XDG_DATA_HOME`. A test
+client with its own data root is somewhere else, so an MCP server started with the
+normal environment does not see it and attaches to the user's client if one is
+running. Start the server with the client's `XDG_DATA_HOME`, or give it the socket
+with `just mcp --socket PATH`.
 
 What it gives you, and why each one exists:
 
@@ -30,7 +36,12 @@ What it gives you, and why each one exists:
   apart it is the single best test for a wedged client**, because a wedged
   engine leaves it fixed while everything else keeps running. That reading — 42
   presents against 74 million polls — is what finally characterised the
-  2026-08-21 freeze, in seconds, after a day of guessing.
+  2026-08-21 freeze, in seconds, after a day of guessing. It counts
+  `vkQueuePresentKHR` and nothing else: on OpenGL ES it stays at 0 however healthy
+  the client is, and in VR the count to read is `xr_frames`.
+- **`cordial_fps`** measures a frame rate. It drives pointer motion for the whole
+  measurement and reports the input rate beside the result, because without input
+  the engine throttles itself to one present a second.
 - **`cordial_click` / `cordial_move` / `cordial_key` / `cordial_text` /
   `cordial_scroll`** drive Cordial's own input entry points. Never synthesise
   input at the compositor; see the caution near the end of this file.

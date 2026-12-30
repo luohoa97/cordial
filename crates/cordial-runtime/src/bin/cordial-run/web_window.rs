@@ -15,12 +15,8 @@ pub(crate) fn install_webview_presenter() {
         // published from there, the cookies would be read back out of the engine from
         // inside its own call.
         gtk4::glib::idle_add_once(move || {
-            let Some(window) = cordial_runtime::android::wayland::current() else {
-                tracing::warn!(
-                    target: "webview",
-                    "presenter ran with no Wayland host window open; nothing to attach \
-                     the web window to"
-                );
+            let Some(host) = Host::current() else {
+                tracing::warn!(target: "webview", "there is no game window to open the web window over");
                 return;
             };
             // Read here and not in `on_open_window`: this is the looper thread, which may
@@ -33,17 +29,16 @@ pub(crate) fn install_webview_presenter() {
                 cordial_runtime::profile::engine_data().join("files/appData/LocalStorage/appStorage.json");
             let theme = cordial_runtime::webview::page_theme(&std::fs::read_to_string(app_storage).unwrap_or_default());
             let shell_request = cordial_runtime::webview::to_shell_request(&request, cookies, theme);
-            match cordial_window::webview::open(window.window(), &shell_request) {
+            let fullscreen = host.is_x11_fullscreen();
+            match host.open(&shell_request) {
                 Some(dialog) => {
                     tracing::debug!(target: "webview", "presented an openWindow request");
-                    // Lower the engine's subsurface while a dialog is up. Every
-                    // dismissal must also tell the engine, which stays blank until
-                    // then (`report_window_closed`).
+                    // Every dismissal must also tell the engine, which stays blank
+                    // until then (`report_window_closed`).
                     use libadwaita::prelude::AdwDialogExt;
-                    window.webview_dialog_opened();
-                    let host = window;
+                    host.opened();
                     dialog.connect_closed(move |_| {
-                        host.webview_dialog_closed();
+                        host.closed(fullscreen);
                         cordial_runtime::webview::report_window_closed();
                         if cordial_window::webview::take_sign_in_refused() {
                             tracing::info!(target: "webview", "the check was not passed; naming Quick Sign-in in the game window");
@@ -77,17 +72,73 @@ pub(crate) fn install_webview_presenter() {
     });
     tracing::debug!(target: "webview", "presenter installed; an openWindow request will now be attached to the host window");
 
-    // Said at startup: on X11 there is no host window to attach a dialog to, and by the
-    // first `openWindow` this reads as a broken button.
-    if cordial_runtime::android::wayland::current().is_none() {
+    // Said at startup, because by the first `openWindow` this reads as a broken button.
+    if Host::current().is_none() {
         tracing::warn!(
             target: "webview",
-            "there is no Wayland host window, so nothing can be attached \
-             to and every openWindow (Join, sign-in, Robux) will be dropped. This run is on the \
-             X11 backend -- either CORDIAL_X11 is set, there is no WAYLAND_DISPLAY to use, or this is \
-             inside gamescope, whose Wayland server cannot host the engine's surface. \
-             Web views need the Wayland backend."
+            "GTK is not running on X11 (see the text editor's line above), so no web window can \
+             open: a sign-in check, Robux and other Roblox pages will do nothing"
         );
+    }
+}
+
+/// The game window a web window opens over.
+#[cfg(feature = "webview")]
+#[derive(Clone, Copy)]
+enum Host {
+    Wayland(&'static cordial_runtime::android::wayland::WaylandWindow),
+    /// The game's X11 window. GTK is up there only if the text editor is.
+    X11(std::ffi::c_ulong),
+}
+
+#[cfg(feature = "webview")]
+impl Host {
+    fn current() -> Option<Self> {
+        use cordial_runtime::android::{wayland, window, x11_text};
+        wayland::current()
+            .map(Self::Wayland)
+            .or_else(|| window::current().filter(|_| x11_text::available()).map(|w| Self::X11(w.egl_native_window())))
+    }
+
+    fn open(self, request: &cordial_window::webview::WindowRequest) -> Option<libadwaita::Dialog> {
+        match self {
+            Self::Wayland(window) => cordial_window::webview::open(window.window(), request),
+            Self::X11(window) => cordial_window::webview::open_over(window, request),
+        }
+    }
+
+    /// On Wayland the engine's subsurface is lowered while a dialog is up.
+    fn opened(self) {
+        match self {
+            Self::Wayland(window) => window.webview_dialog_opened(),
+            Self::X11(_) => cordial_runtime::android::x11_text::web_window_opened(),
+        }
+    }
+
+    /// Read before opening: i3 ends the game's fullscreen when the web window
+    /// takes the focus.
+    fn is_x11_fullscreen(self) -> bool {
+        matches!(self, Self::X11(_))
+            && cordial_runtime::android::window::current().is_some_and(|game| game.is_fullscreen())
+    }
+
+    fn closed(self, was_fullscreen: bool) {
+        match self {
+            Self::Wayland(window) => window.webview_dialog_closed(),
+            Self::X11(_) => {
+                cordial_runtime::android::x11_text::web_window_closed();
+                if was_fullscreen && let Some(game) = cordial_runtime::android::window::current() {
+                    game.set_fullscreen(true);
+                }
+            }
+        }
+    }
+
+    fn notice(self, text: &str) {
+        match self {
+            Self::Wayland(window) => window.notice(text),
+            Self::X11(window) => cordial_window::webview::notice_over(window, text),
+        }
     }
 }
 

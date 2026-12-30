@@ -10,7 +10,7 @@ nobody repeats them.
 So: what did you run, and what did it print? Paste it. "Should work" and "builds
 cleanly" are not measurements.
 
-- [ ] `cargo test --workspace` passes
+- [ ] `just check` passes
 - [ ] `cargo build --release` is warning-clean for the code I touched
 - [ ] the client still launches — repeatedly, not once
 

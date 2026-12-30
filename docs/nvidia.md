@@ -70,7 +70,7 @@ It does not switch the game's renderer, window system or GPU for you.
 |---|---|
 | Game closes as the window first appears or is resized (driver 535 or 550) | Update to driver 580 or newer, or set **Settings, Graphics, Renderer** to **OpenGL ES** and relaunch. OpenGL ES has been shown to reach the landing page, not to be stable in play |
 | Game exits at start with `vkGetPhysicalDeviceSurfacePresentModesKHR failed` (two-GPU laptop) | Use the NVIDIA GPU once after boot before launching, see [Laptops with two GPUs](#laptops-with-two-gpus) |
-| Window will not appear, or the compositor drops it (Wayland) | `CORDIAL_X11=1` for the game. The cost: the embedded web windows do not attach on X11 |
+| Window will not appear, or the compositor drops it (Wayland) | `CORDIAL_X11=1` for the game. Roblox's web windows then open as separate windows |
 | No NVIDIA GPU found, or the integrated one is used and it runs slowly (Flatpak) | The sandbox's driver does not match yours, see [Flatpak](#flatpak) |
 | Game crashes a few seconds after joining on a Nintendo Switch | Update Cordial and stay on Vulkan: OpenGL ES crashes there too. If it still crashes, send the log |
 | `RBXCRASH: OutOfMemoryGraphics` some minutes into a big place | See [Out of graphics memory](#out-of-graphics-memory) |

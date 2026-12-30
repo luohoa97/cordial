@@ -364,7 +364,7 @@ impl HostWindow {
         let meta = android_meta_state(state);
         if keyval == 0xffc8 {
             if down {
-                self.set_fullscreen(!self.fullscreen.load(Ordering::Relaxed));
+                self.set_fullscreen(!self.is_fullscreen());
             }
             return true;
         }
@@ -415,7 +415,7 @@ impl HostWindow {
         // launcher and therefore cannot inherit its `win.fullscreen` action.
         if keysym == 0xffc8 {
             if down {
-                self.set_fullscreen(!self.fullscreen.load(Ordering::Relaxed));
+                self.set_fullscreen(!self.is_fullscreen());
             }
             return;
         }

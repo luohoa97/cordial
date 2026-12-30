@@ -83,9 +83,9 @@ continues in the older notes they link.
   (rosemary). To report it, close the check first, then use **Report a
   Problem → Save logs…** and add the file to an issue. It says how each press
   went and whether the check was completed.
-- **Roblox's web windows do not open on X11**, including inside gamescope. That
-  covers some sign-in checks and pages such as Marketplace. Sign in once from a
-  Wayland session.
+- **On X11, Roblox's web windows open as separate windows**, and inside gamescope
+  they cover the game until closed. Finishing a sign-in check there has not been
+  tested.
 - **The AppImage's web windows probably do not open on Ubuntu 24.04 and newer**
   (`INFERRED`), because Ubuntu blocks something they need. Use the
   [Flatpak](install.md) there.
@@ -119,7 +119,8 @@ continues in the older notes they link.
   ([#154](https://github.com/luohoa97/cordial/issues/154)). If you still see that, add your log there.
 - **On Cordial (rosemary)**, if the mouse is not held in place on sway or KDE, or
   the cursor is not centred in first person, update Rosemary to 0.5.32 on the
-  Version page. Those fixes were only tried with a simulated mouse ([#413](https://github.com/luohoa97/cordial/issues/413)).
+  Version page. A user confirmed this on sway; on KDE it was only tried with a
+  simulated mouse ([#413](https://github.com/luohoa97/cordial/issues/413)).
 
 ## Not tested
 

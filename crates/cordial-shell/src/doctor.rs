@@ -340,9 +340,8 @@ pub fn session(env: &Env) -> Check {
         check(
             Level::Warn,
             "this is inside gamescope, so the game opens on X11 through the Xwayland it provides",
-            "gamescope's own Wayland server cannot host the game's surface, and X11 has no in-app \
-             web views, so sign each profile in once from a normal Cordial window and launch \
-             it here afterwards.",
+            "gamescope's own Wayland server cannot host the game's surface. Roblox's web windows take the \
+             whole screen here until they are closed.",
         )
     } else if env.session_type.as_deref() == Some("wayland") {
         check(
@@ -687,7 +686,7 @@ fn modeset(host: &NvidiaHost) -> Check {
             "nvidia-drm modeset is off, and the game opens on Wayland",
             "Add nvidia-drm.modeset=1 to the kernel command line and reboot; drivers before 595 need it for \
              Wayland, and 595 and later turn it on themselves. If the game window will not appear, CORDIAL_X11=1 \
-             opens it on X11 instead, at the cost of the embedded web windows. docs/nvidia.md has the detail.",
+             opens it on X11 instead. docs/nvidia.md has the detail.",
         ),
         None => check(
             Level::Info,

@@ -612,7 +612,8 @@ fn window_verb(verb: &str, it: &mut SplitWhitespace) -> Option<String> {
 /// Counters that tell a frozen client from a slow one: a wedged engine leaves
 /// `presents` fixed while `polls` keeps climbing.
 fn info_line() -> String {
-    let presents = crate::android::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
+    use crate::android::glcount::{QUEUE_PRESENT, SWAP_BUFFERS};
+    let presents = QUEUE_PRESENT.load(Ordering::Relaxed) + SWAP_BUFFERS.load(Ordering::Relaxed);
     let (w, h) = crate::android::vulkan::last_extent();
     format!(
         "ok presents={presents}{}{} accepted={} extent={w}x{h} pid={}",
