@@ -446,7 +446,7 @@ mcp *args:
 client-text *args:
     @CORDIAL_LOG=info,engine=debug,input::text=trace just client {{ args }}
 
-# What a new APK needs that the stub table lacks: just symbols --lib-dir DIR
+# What a new APK needs that the stub table lacks: just symbols DIR
 symbols lib_dir:
     #!/usr/bin/env bash
     set -euo pipefail
