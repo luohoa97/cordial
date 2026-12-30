@@ -314,9 +314,18 @@ struct KeyReading {
     keysym: std::ffi::c_ulong,
     unicode: i32,
     /// UTF-8 the key types, the first `text_len` bytes of `text_buf`.
-    text_buf: [u8; 8],
+    text_buf: [u8; TEXT_BUF],
     text_len: usize,
     meta: i32,
+}
+
+/// Room for a key that types several characters, which a keymap may define.
+const TEXT_BUF: usize = 64;
+
+/// The bytes xkb wrote. Like `snprintf` it returns the whole length even when the
+/// text was cut to fit, and the last byte is always the NUL.
+fn text_len(returned: c_int) -> usize {
+    returned.clamp(0, TEXT_BUF as c_int - 1) as usize
 }
 
 impl KeyReading {
@@ -417,7 +426,7 @@ impl WaylandWindow {
         let xk = guard.as_ref()?;
         // SAFETY: `xk.state` is live for as long as `guard` is held.
         let keysym = unsafe { (xk.xkb.state_key_get_one_sym)(xk.state, xkbcode) } as std::ffi::c_ulong;
-        let mut text_buf = [0u8; 8];
+        let mut text_buf = [0u8; TEXT_BUF];
         // SAFETY: as above, and `text_buf` is a live local of the length passed.
         let n = unsafe {
             (xk.xkb.state_key_get_utf8)(xk.state, xkbcode, text_buf.as_mut_ptr() as *mut c_char, text_buf.len())
@@ -459,7 +468,7 @@ impl WaylandWindow {
             meta &= !self_bit;
         }
         let unicode = if n > 0 { text_buf[0] as i32 } else { 0 };
-        Some(KeyReading { keysym, unicode, text_len: n.max(0) as usize, text_buf, meta })
+        Some(KeyReading { keysym, unicode, text_len: text_len(n), text_buf, meta })
     }
 
     /// The key itself, to AGDK and to `nativePassKeyEvent`.
@@ -601,6 +610,17 @@ impl WaylandWindow {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// Three CJK characters on one key are 9 bytes, which overran the old 8.
+    #[test]
+    fn a_key_that_types_more_than_fits_is_cut_and_not_a_panic() {
+        assert_eq!(text_len(-1), 0);
+        assert_eq!(text_len(9), 9);
+        assert_eq!(text_len(TEXT_BUF as c_int), TEXT_BUF - 1);
+        let key = |n| KeyReading { keysym: 0, unicode: 0, text_buf: [b'a'; TEXT_BUF], text_len: text_len(n), meta: 0 };
+        assert_eq!(key(9).text(), "aaaaaaaaa");
+        assert_eq!(key(1000).text().len(), TEXT_BUF - 1);
+    }
 
     #[test]
     fn a_keymap_is_read_from_its_start_and_ends_at_its_nul() {
