@@ -172,10 +172,10 @@ pub fn native_descriptors(apk: &Path) -> Result<HashMap<String, String>, String>
         let natives = natives_in(&b).ok_or_else(|| format!("{n}: not a dex this parser can read"))?;
         for (class, name, proto) in natives {
             let (short, long) = jni_names(&class, &name, &proto);
-            if let Some(prev) = map.insert(short.clone(), proto.clone()) {
-                if prev != proto {
-                    ambiguous.push(short);
-                }
+            if let Some(prev) = map.insert(short.clone(), proto.clone())
+                && prev != proto
+            {
+                ambiguous.push(short);
             }
             map.insert(long, proto);
         }

@@ -31,13 +31,13 @@ const MIN_RUN: usize = 9;
 pub fn installed_version(lib_dir: &Path) -> Option<String> {
     let library = lib_dir.join(LIBRARY);
     let stamp = stamp_of(&library);
-    if let Some(stamp) = &stamp {
-        if let Some(cached) = cached_version(lib_dir, stamp) {
-            // An empty record is a remembered "the shape was not unique here".
-            // Kept, because rescanning 118 MB every launch to reach the same
-            // answer is the case this exists to avoid.
-            return if cached.is_empty() { None } else { Some(cached) };
-        }
+    if let Some(stamp) = &stamp
+        && let Some(cached) = cached_version(lib_dir, stamp)
+    {
+        // An empty record is a remembered "the shape was not unique here".
+        // Kept, because rescanning 118 MB every launch to reach the same
+        // answer is the case this exists to avoid.
+        return if cached.is_empty() { None } else { Some(cached) };
     }
     let found = version_of(&library);
     if let Some(stamp) = &stamp {
@@ -123,15 +123,13 @@ pub fn scan<R: Read>(mut source: R) -> Option<String> {
                 }
                 continue;
             }
-            if !overlong {
-                if let Some(candidate) = version_in_run(&run) {
-                    match &found {
-                        // Two distinct candidates means the shape is not unique
-                        // in this build and the assumption behind reading it
-                        // has stopped holding. Say nothing rather than pick.
-                        Some(previous) if *previous != candidate => return None,
-                        _ => found = Some(candidate),
-                    }
+            if !overlong && let Some(candidate) = version_in_run(&run) {
+                match &found {
+                    // Two distinct candidates means the shape is not unique
+                    // in this build and the assumption behind reading it
+                    // has stopped holding. Say nothing rather than pick.
+                    Some(previous) if *previous != candidate => return None,
+                    _ => found = Some(candidate),
                 }
             }
             run.clear();
@@ -139,12 +137,10 @@ pub fn scan<R: Read>(mut source: R) -> Option<String> {
         }
     }
     // The last run, if the file ends inside one.
-    if !overlong {
-        if let Some(candidate) = version_in_run(&run) {
-            match &found {
-                Some(previous) if *previous != candidate => return None,
-                _ => found = Some(candidate),
-            }
+    if !overlong && let Some(candidate) = version_in_run(&run) {
+        match &found {
+            Some(previous) if *previous != candidate => return None,
+            _ => found = Some(candidate),
         }
     }
     found

@@ -344,10 +344,11 @@ fn connect_application(app: &libadwaita::Application) {
             // A second invocation with nothing on it is somebody starting
             // Cordial again — from the desktop icon, most likely — and what
             // they want is the window they already have, in front.
-            if links == 0 && !cli::playing() {
-                if let Some(shell) = shell.borrow().as_ref() {
-                    shell.present();
-                }
+            if links == 0
+                && !cli::playing()
+                && let Some(shell) = shell.borrow().as_ref()
+            {
+                shell.present();
             }
             // The invoking process's status, which a browser waits on. A
             // refused link is reported here, not to it.
@@ -443,34 +444,34 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
     cordial_shell::startup_watch::stage("moving the build store");
     let migrated = migration::run(&mut config.borrow_mut());
     migrated.print();
-    if migrated.config_changed() {
-        if let Err(e) = shell_config::save(&config_path, &config.borrow()) {
-            tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
-        }
+    if migrated.config_changed()
+        && let Err(e) = shell_config::save(&config_path, &config.borrow())
+    {
+        tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
     }
 
     // The command line, over what was read from disk. After the migration's
     // save, the one write this process may make: from here `shell_config::save`
     // does nothing.
     let playing = cli::playing();
-    if let Some(command_line) = cli::active() {
-        if command_line.profile.is_some() || command_line.play || !command_line.settings.is_empty() {
-            shell_config::hold_unsaved(command_line.settings.clone());
-            let changed = shell_config::with_overrides(&config.borrow(), &command_line.settings);
-            if let Ok(changed) = changed {
-                *config.borrow_mut() = changed;
-            }
-            if let Some(profile) = &command_line.profile {
-                config.borrow_mut().profile = profile.clone();
-                // Said, not refused: a new profile is a new account, but a typo
-                // makes one too, and under gamescope there is no sign-in to
-                // recover with (docs/partydeck.md).
-                if !cordial_shell::profile::list().iter().any(|p| p == profile) {
-                    tracing::warn!(
-                        target: "profile",
-                        "profile {profile:?} does not exist yet, so it starts signed out"
-                    );
-                }
+    if let Some(command_line) = cli::active()
+        && (command_line.profile.is_some() || command_line.play || !command_line.settings.is_empty())
+    {
+        shell_config::hold_unsaved(command_line.settings.clone());
+        let changed = shell_config::with_overrides(&config.borrow(), &command_line.settings);
+        if let Ok(changed) = changed {
+            *config.borrow_mut() = changed;
+        }
+        if let Some(profile) = &command_line.profile {
+            config.borrow_mut().profile = profile.clone();
+            // Said, not refused: a new profile is a new account, but a typo
+            // makes one too, and under gamescope there is no sign-in to
+            // recover with (docs/partydeck.md).
+            if !cordial_shell::profile::list().iter().any(|p| p == profile) {
+                tracing::warn!(
+                    target: "profile",
+                    "profile {profile:?} does not exist yet, so it starts signed out"
+                );
             }
         }
     }

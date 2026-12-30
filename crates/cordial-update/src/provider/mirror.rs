@@ -259,10 +259,10 @@ fn urls_in(record: &[u8]) -> Vec<String> {
         }
         // The record may end inside the length, with no URL after it.
         let Some(url) = record.get(begin..j) else { break };
-        if let Ok(url) = std::str::from_utf8(url) {
-            if url.starts_with("https://") {
-                out.push(url.to_string());
-            }
+        if let Ok(url) = std::str::from_utf8(url)
+            && url.starts_with("https://")
+        {
+            out.push(url.to_string());
         }
         at = x + 4;
     }
@@ -343,10 +343,10 @@ fn downloads_for(d: &[u8], version: &str) -> Vec<String> {
         let end = marks.get(i + 1).map(|n| n.start).unwrap_or(d.len());
         // One URL per record: the first is the artefact, the rest are the same
         // file behind other names.
-        if let Some(url) = urls_in(&d[m.colon + 1..end]).into_iter().next() {
-            if !out.contains(&url) {
-                out.push(url);
-            }
+        if let Some(url) = urls_in(&d[m.colon + 1..end]).into_iter().next()
+            && !out.contains(&url)
+        {
+            out.push(url);
         }
     }
     out
@@ -395,13 +395,13 @@ fn receive(
     }
 
     let mut total = header(&response, "content-length").and_then(|v| v.parse::<u64>().ok());
-    if let Some(t) = total {
-        if t > MAX_ARCHIVE {
-            return Err(Unreachable::Malformed {
-                url: final_url,
-                why: format!("the archive declares {t} bytes, which exceeds its size limit"),
-            });
-        }
+    if let Some(t) = total
+        && t > MAX_ARCHIVE
+    {
+        return Err(Unreachable::Malformed {
+            url: final_url,
+            why: format!("the archive declares {t} bytes, which exceeds its size limit"),
+        });
     }
 
     let name = dest.file_name().unwrap_or_default().to_string_lossy().to_string();

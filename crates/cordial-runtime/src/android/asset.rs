@@ -480,10 +480,10 @@ fn roots_signature() -> (usize, std::time::SystemTime) {
     for layer in layers() {
         for (_, path) in walk_root(&layer.root) {
             count += 1;
-            if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) {
-                if modified > newest {
-                    newest = modified;
-                }
+            if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified())
+                && modified > newest
+            {
+                newest = modified;
             }
         }
     }

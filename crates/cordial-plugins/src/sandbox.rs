@@ -70,17 +70,17 @@ fn interpreter_at(found: PathBuf, private: &[PathBuf]) -> (PathBuf, Vec<PathBuf>
     let text = real.display().to_string();
     if let Some(cut) = text.find("/Cellar/") {
         binds.push(PathBuf::from(&text[..cut]));
-    } else if let Some(bin) = real.parent().filter(|p| p.file_name().is_some_and(|n| n == "bin")) {
-        if let Some(prefix) = bin.parent() {
-            binds.push(prefix.to_path_buf());
-        }
+    } else if let Some(bin) = real.parent().filter(|p| p.file_name().is_some_and(|n| n == "bin"))
+        && let Some(prefix) = bin.parent()
+    {
+        binds.push(prefix.to_path_buf());
     }
     // The path as it appears on `PATH` too, when that is a symlink into the
     // above: resolving it here does not stop the loader from following it.
-    if found != real {
-        if let Some(parent) = found.parent().and_then(|p| p.parent()) {
-            binds.push(parent.to_path_buf());
-        }
+    if found != real
+        && let Some(parent) = found.parent().and_then(|p| p.parent())
+    {
+        binds.push(parent.to_path_buf());
     }
     // **Of the user's own directories, only the executable is ever bound.** The prefix of
     // `~/.local/bin/deno` is `~/.local`, which holds the profiles and the login in them, so a

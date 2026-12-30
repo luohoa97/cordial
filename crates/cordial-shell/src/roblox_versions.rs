@@ -594,10 +594,8 @@ fn connect_use(
                     // the Settings picker said last: the button sits inside it.
                     if let Some(view) = view.upgrade() {
                         let changed = view.config.borrow_mut().game_runtime.take().is_some();
-                        if changed {
-                            if let Err(e) = crate::shell_config::save(&view.config_path, &view.config.borrow()) {
-                                tracing::warn!(target: "settings", "could not save the runtime choice: {e}");
-                            }
+                        if changed && let Err(e) = crate::shell_config::save(&view.config_path, &view.config.borrow()) {
+                            tracing::warn!(target: "settings", "could not save the runtime choice: {e}");
                         }
                     }
                     repopulate_soon(&view);

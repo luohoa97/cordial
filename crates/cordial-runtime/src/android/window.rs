@@ -1447,10 +1447,10 @@ impl HostWindow {
         if keyval == 0xff1b {
             let now = self.now_ms();
             let handle = super::x11_text::active_handle();
-            if let Some(android) = keysym_to_android(keyval as c_ulong) {
-                if handle != 0 {
-                    deliver_key(handle, down, android, keycode as i32, meta, 0, 0, now, now);
-                }
+            if let Some(android) = keysym_to_android(keyval as c_ulong)
+                && handle != 0
+            {
+                deliver_key(handle, down, android, keycode as i32, meta, 0, 0, now, now);
             }
             pass_key_event(down, keycode as i32 - 8, meta);
         }

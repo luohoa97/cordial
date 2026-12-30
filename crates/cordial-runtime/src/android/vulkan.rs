@@ -1323,10 +1323,10 @@ fn device_identity(physical_device: *mut c_void) -> Option<DeviceIdentity> {
     if physical_device.is_null() {
         return None;
     }
-    if let Ok(known) = DEVICE_IDENTITIES.lock() {
-        if let Some((_, id)) = known.iter().find(|(pd, _)| *pd == physical_device as usize) {
-            return Some(id.clone());
-        }
+    if let Ok(known) = DEVICE_IDENTITIES.lock()
+        && let Some((_, id)) = known.iter().find(|(pd, _)| *pd == physical_device as usize)
+    {
+        return Some(id.clone());
     }
     let h = host()?;
     let instance = HOST_INSTANCE.load(std::sync::atomic::Ordering::Relaxed);
@@ -1724,48 +1724,47 @@ extern "C" fn vk_get_physical_device_surface_capabilities_khr(
     };
     if caps.current_extent.width == VK_WHOLE_SIZE_UNDEFINED_EXTENT
         && caps.current_extent.height == VK_WHOLE_SIZE_UNDEFINED_EXTENT
+        && let Some(w) = crate::android::wayland::current()
     {
-        if let Some(w) = crate::android::wayland::current() {
-            let (width, height, _) = w.geometry();
-            // `CORDIAL_INSTR=1`: log the extent the swapchain is built from. If it
-            // disagrees with the window after a fullscreen toggle, the content is
-            // offset (issue #7).
-            static INSTR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            if *INSTR.get_or_init(|| std::env::var_os("CORDIAL_INSTR").is_some()) {
-                tracing::info!(target: "instr", "surface_caps currentExtent <- geometry() {width}x{height}");
-            }
-            // Clamped into the advertised range, so the substitution cannot
-            // return an out-of-range extent.
-            let clamp = |v: i32, lo: u32, hi: u32| (v.max(0) as u32).clamp(lo, hi);
-            let raw = (
-                clamp(width, caps.min_image_extent.width, caps.max_image_extent.width),
-                clamp(height, caps.min_image_extent.height, caps.max_image_extent.height),
-            );
-            // Throttled, see `settle_resize_extent` (issue #39).
-            let settled = {
-                let mut guard = RESIZE_SETTLE_STATE.lock().unwrap();
-                let (reported, next) = settle_resize_extent(*guard, raw, std::time::Instant::now(), resize_max_lag());
-                *guard = Some(next);
-                reported
-            };
-            caps.current_extent.width = settled.0;
-            caps.current_extent.height = settled.1;
-            crate::android::trace(format_args!(
-                "wayland: vkGetPhysicalDeviceSurfaceCapabilitiesKHR currentExtent was undefined \
+        let (width, height, _) = w.geometry();
+        // `CORDIAL_INSTR=1`: log the extent the swapchain is built from. If it
+        // disagrees with the window after a fullscreen toggle, the content is
+        // offset (issue #7).
+        static INSTR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *INSTR.get_or_init(|| std::env::var_os("CORDIAL_INSTR").is_some()) {
+            tracing::info!(target: "instr", "surface_caps currentExtent <- geometry() {width}x{height}");
+        }
+        // Clamped into the advertised range, so the substitution cannot
+        // return an out-of-range extent.
+        let clamp = |v: i32, lo: u32, hi: u32| (v.max(0) as u32).clamp(lo, hi);
+        let raw = (
+            clamp(width, caps.min_image_extent.width, caps.max_image_extent.width),
+            clamp(height, caps.min_image_extent.height, caps.max_image_extent.height),
+        );
+        // Throttled, see `settle_resize_extent` (issue #39).
+        let settled = {
+            let mut guard = RESIZE_SETTLE_STATE.lock().unwrap();
+            let (reported, next) = settle_resize_extent(*guard, raw, std::time::Instant::now(), resize_max_lag());
+            *guard = Some(next);
+            reported
+        };
+        caps.current_extent.width = settled.0;
+        caps.current_extent.height = settled.1;
+        crate::android::trace(format_args!(
+            "wayland: vkGetPhysicalDeviceSurfaceCapabilitiesKHR currentExtent was undefined \
                  (0xFFFFFFFF), reporting the window's own {}x{} (raw {}x{})",
-                caps.current_extent.width, caps.current_extent.height, raw.0, raw.1,
-            ));
-            // Logged once per change: on Wayland this is the only source of the
-            // surface size, and a per-call line would be unreadable.
-            let packed = ((caps.current_extent.width as u64) << 32) | caps.current_extent.height as u64;
-            static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            if LAST.swap(packed, std::sync::atomic::Ordering::Relaxed) != packed {
-                tracing::debug!(
-                    target: "vulkan",
-                    "reporting surface extent {}x{} to the engine",
-                    caps.current_extent.width, caps.current_extent.height,
-                );
-            }
+            caps.current_extent.width, caps.current_extent.height, raw.0, raw.1,
+        ));
+        // Logged once per change: on Wayland this is the only source of the
+        // surface size, and a per-call line would be unreadable.
+        let packed = ((caps.current_extent.width as u64) << 32) | caps.current_extent.height as u64;
+        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if LAST.swap(packed, std::sync::atomic::Ordering::Relaxed) != packed {
+            tracing::debug!(
+                target: "vulkan",
+                "reporting surface extent {}x{} to the engine",
+                caps.current_extent.width, caps.current_extent.height,
+            );
         }
     }
     rc

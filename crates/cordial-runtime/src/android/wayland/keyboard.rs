@@ -222,11 +222,12 @@ unsafe extern "C" fn keyboard_leave(_data: *mut c_void, _kb: *mut c_void, _seria
         let mut held = HELD_KEYS.lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *held)
     };
-    if !stranded.is_empty() && !hold_keys_unfocused() {
-        if let Some(w) = current() {
-            for key in stranded {
-                w.dispatch_key(key, false);
-            }
+    if !stranded.is_empty()
+        && !hold_keys_unfocused()
+        && let Some(w) = current()
+    {
+        for key in stranded {
+            w.dispatch_key(key, false);
         }
     }
     KEYBOARD_FOCUSED.store(false, Ordering::Release);

@@ -557,10 +557,10 @@ fn after_filing(store: &crate::install::Store, version: &str, slot: &Path) {
             .into_iter()
             .filter(|e| e.complete)
             .max_by(|a, b| crate::store::compare(&a.version, &b.version));
-        if let Some(entry) = newest {
-            if let Err(e) = crate::store::point_current_at(slot, &entry.dir) {
-                tracing::warn!(target: "update", "could not point {} at Roblox {}: {e}", slot.display(), entry.version);
-            }
+        if let Some(entry) = newest
+            && let Err(e) = crate::store::point_current_at(slot, &entry.dir)
+        {
+            tracing::warn!(target: "update", "could not point {} at Roblox {}: {e}", slot.display(), entry.version);
         }
     }
     let mut keep = (store.protect)();

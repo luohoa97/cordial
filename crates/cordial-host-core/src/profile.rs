@@ -1421,10 +1421,10 @@ mod tests {
     /// What the helper wrote, once it has written it.
     fn report(path: &Path) -> String {
         for _ in 0..200 {
-            if let Ok(text) = std::fs::read_to_string(path) {
-                if !text.is_empty() {
-                    return text;
-                }
+            if let Ok(text) = std::fs::read_to_string(path)
+                && !text.is_empty()
+            {
+                return text;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }

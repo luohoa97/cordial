@@ -341,11 +341,11 @@ impl WaylandWindow {
         // A compositor may decline, and the only sign is that `locked` never comes. Say
         // so once.
         let mut requested = self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(at) = *requested {
-            if at.elapsed() > std::time::Duration::from_secs(1) {
-                *requested = None;
-                report_lock_refused();
-            }
+        if let Some(at) = *requested
+            && at.elapsed() > std::time::Duration::from_secs(1)
+        {
+            *requested = None;
+            report_lock_refused();
         }
     }
 

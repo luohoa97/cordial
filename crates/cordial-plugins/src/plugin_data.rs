@@ -67,27 +67,27 @@ pub fn forget(profile_dir: &Path, id: &str) -> Result<(), String> {
     let mut failures: Vec<String> = Vec::new();
 
     let dir = settings_dir(profile_dir, id);
-    if dir.is_dir() {
-        if let Err(e) = std::fs::remove_dir_all(&dir) {
-            failures.push(format!("{}: {e}", dir.display()));
-        }
+    if dir.is_dir()
+        && let Err(e) = std::fs::remove_dir_all(&dir)
+    {
+        failures.push(format!("{}: {e}", dir.display()));
     }
 
     let grants_path = grants::path_in(profile_dir);
     let mut all = grants::load(&grants_path);
-    if all.remove(id).is_some() {
-        if let Err(e) = save_grants(&grants_path, &all) {
-            failures.push(format!("{}: {e}", grants_path.display()));
-        }
+    if all.remove(id).is_some()
+        && let Err(e) = save_grants(&grants_path, &all)
+    {
+        failures.push(format!("{}: {e}", grants_path.display()));
     }
 
     // `set_enabled(.., true)` is precisely "remove the entry", because only the
     // exceptions are stored. Reusing it keeps the write shape -- write a
     // sibling, rename over -- in the one module that owns that file.
-    if enablement::load(&enablement::path_in(profile_dir)).contains_key(id) {
-        if let Err(e) = enablement::set_enabled(profile_dir, id, true) {
-            failures.push(format!("{}: {e}", enablement::path_in(profile_dir).display()));
-        }
+    if enablement::load(&enablement::path_in(profile_dir)).contains_key(id)
+        && let Err(e) = enablement::set_enabled(profile_dir, id, true)
+    {
+        failures.push(format!("{}: {e}", enablement::path_in(profile_dir).display()));
     }
 
     if failures.is_empty() {

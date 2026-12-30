@@ -159,10 +159,10 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
     let sync = SYNC_TEXTBOX.load(std::sync::atomic::Ordering::Relaxed);
     if !sync.is_null() {
         // SAFETY: `sync` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        if let Err(e) = unsafe { cordial_linker_sys::game_activity::sync_textbox(sync, text, cursor) } {
-            if trace_text() {
-                tracing::trace!(target: "input::text", "syncTextbox failed: {e}");
-            }
+        if let Err(e) = unsafe { cordial_linker_sys::game_activity::sync_textbox(sync, text, cursor) }
+            && trace_text()
+        {
+            tracing::trace!(target: "input::text", "syncTextbox failed: {e}");
         }
     }
     // `nativePassText` is not driven per keystroke. `syncTextbox` updates
@@ -183,10 +183,10 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
         static PASS_TEXT_FLAG: OnceLock<bool> = OnceLock::new();
         let flag = *PASS_TEXT_FLAG.get_or_init(|| std::env::var_os("CORDIAL_PASSTEXT_FLAG").is_some());
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        if let Err(e) = unsafe { cordial_linker_sys::game_activity::pass_text(f, which, text, flag, cursor) } {
-            if trace_text() {
-                tracing::trace!(target: "input::text", "passText failed: {e}");
-            }
+        if let Err(e) = unsafe { cordial_linker_sys::game_activity::pass_text(f, which, text, flag, cursor) }
+            && trace_text()
+        {
+            tracing::trace!(target: "input::text", "passText failed: {e}");
         }
     }
     if trace_text() {

@@ -62,23 +62,21 @@ pub(super) unsafe fn located(info: u64, n: u32, views: u64, make_parallel: bool)
             [at(0).read(), at(1).read()],
         )
     };
-    if make_parallel {
-        if let Some(p) = parallel(v) {
-            static SAID: std::sync::Once = std::sync::Once::new();
-            SAID.call_once(|| {
+    if make_parallel && let Some(p) = parallel(v) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
                 super::say(format!(
                     "the runtime's eyes [{}] are given to the engine level, as [{}] (CORDIAL_XR_PARALLEL_VIEWS=0 stops this)",
                     pair_text(&v),
                     pair_text(&p)
                 ))
             });
-            // SAFETY: as the caller promises; the runtime wrote the same bytes.
-            unsafe {
-                at(0).write(p[0]);
-                at(1).write(p[1]);
-            }
-            v = p;
+        // SAFETY: as the caller promises; the runtime wrote the same bytes.
+        unsafe {
+            at(0).write(p[0]);
+            at(1).write(p[1]);
         }
+        v = p;
     }
     let mut l = LOCATED.lock().unwrap();
     l.retain(|o| (o.time, o.space) != (time, space));

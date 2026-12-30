@@ -362,10 +362,10 @@ fn display_of(reference: &str) -> String {
     // Only the documented prefixes are unwrapped. A backticked `true` or a bare
     // code sample has no dots to strip and must survive untouched.
     const PREFIXES: [&str; 6] = ["Class.", "Enum.", "Datatype.", "Global.", "Library.", "Property."];
-    if PREFIXES.iter().any(|p| reference.starts_with(p)) {
-        if let Some(last) = reference.rsplit('.').next() {
-            return last.to_string();
-        }
+    if PREFIXES.iter().any(|p| reference.starts_with(p))
+        && let Some(last) = reference.rsplit('.').next()
+    {
+        return last.to_string();
     }
     reference.to_string()
 }

@@ -62,10 +62,10 @@ pub(super) fn serve(
     // `running`, or a replacement's own registration could be undone here.
     if !plugin_dir.join("overlay").is_dir() || !enabled_in_profile(store.profile_dir(), &id) {
         env().unregister_overlay(&id);
-    } else if changed_overlay {
-        if let Err(e) = resolve_within(&plugin_dir, "overlay").and_then(|dir| env().register_overlay(&id, dir)) {
-            tracing::warn!(target: "plugins", "plugin {id}: overlay/ not applied again: {e}");
-        }
+    } else if changed_overlay
+        && let Err(e) = resolve_within(&plugin_dir, "overlay").and_then(|dir| env().register_overlay(&id, dir))
+    {
+        tracing::warn!(target: "plugins", "plugin {id}: overlay/ not applied again: {e}");
     }
     // And the reconciler's record. `stop_one` waits for this removal before a
     // restart spawns the replacement. Removed here so that a plugin exiting on
@@ -81,10 +81,10 @@ pub(super) fn serve(
 /// capability is granted and revoked again.
 pub(super) fn note_denial(seen: &mut BTreeSet<Capability>, path: &Path, id: &str, capability: &str) {
     let Some(cap) = Capability::parse(capability) else { return };
-    if seen.insert(cap) {
-        if let Err(e) = denials::record(path, id, cap) {
-            tracing::warn!(target: "plugins", "plugin {id}: could not record the {capability} denial: {e}");
-        }
+    if seen.insert(cap)
+        && let Err(e) = denials::record(path, id, cap)
+    {
+        tracing::warn!(target: "plugins", "plugin {id}: could not record the {capability} denial: {e}");
     }
 }
 

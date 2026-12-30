@@ -17,10 +17,13 @@ pub(crate) fn requested_resolution() -> (u32, u32) {
         return (1280, 720);
     };
     let mut parts = v.split(['x', 'X']).map(str::trim);
-    if let (Some(Ok(w)), Some(Ok(h))) = (parts.next().map(str::parse::<u32>), parts.next().map(str::parse::<u32>)) {
-        if w >= 320 && h >= 240 && w <= 7680 && h <= 4320 {
-            return (w, h);
-        }
+    if let (Some(Ok(w)), Some(Ok(h))) = (parts.next().map(str::parse::<u32>), parts.next().map(str::parse::<u32>))
+        && w >= 320
+        && h >= 240
+        && w <= 7680
+        && h <= 4320
+    {
+        return (w, h);
     }
     tracing::warn!(target: "window", "CORDIAL_RESOLUTION={v:?} is not <w>x<h> within reason; using 1280x720");
     (1280, 720)
@@ -88,17 +91,17 @@ pub(crate) fn wire_refresh_rate(lib: linker::Library) {
                 }
             }
             let current = cordial_runtime::refresh::current_for(&outputs);
-            if cordial_runtime::refresh::worth_announcing(previous_current.get(), current) {
-                if let Some(hz) = current {
-                    // The engine still runs at 60; "Display refresh" is the scheduler
-                    // target. Record before asking for the re-apply (ADR-044).
-                    cordial_runtime::refresh::note_announced(hz);
-                    cordial_runtime::flag_reapply::request_apply();
-                    // SAFETY: `current_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-                    match unsafe { linker::game_activity::pass_current_refresh_rate(current_native, hz) } {
-                        Ok(()) => tracing::info!(target: "display", "nativePassCurrentDisplayRefreshRate {hz}"),
-                        Err(e) => tracing::warn!(target: "display", "nativePassCurrentDisplayRefreshRate failed: {e}"),
-                    }
+            if cordial_runtime::refresh::worth_announcing(previous_current.get(), current)
+                && let Some(hz) = current
+            {
+                // The engine still runs at 60; "Display refresh" is the scheduler
+                // target. Record before asking for the re-apply (ADR-044).
+                cordial_runtime::refresh::note_announced(hz);
+                cordial_runtime::flag_reapply::request_apply();
+                // SAFETY: `current_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+                match unsafe { linker::game_activity::pass_current_refresh_rate(current_native, hz) } {
+                    Ok(()) => tracing::info!(target: "display", "nativePassCurrentDisplayRefreshRate {hz}"),
+                    Err(e) => tracing::warn!(target: "display", "nativePassCurrentDisplayRefreshRate failed: {e}"),
                 }
             }
             previous_current.set(current);

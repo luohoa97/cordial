@@ -159,10 +159,10 @@ impl Plugin {
         }
         let entry = self.inside("entry", &self.manifest.entry)?;
         // One that does not resolve is not there to run, and fails as that.
-        if let (Some(Ok(folder)), Ok(dir)) = (entry.parent().map(Path::canonicalize), self.dir.canonicalize()) {
-            if !folder.starts_with(&dir) {
-                return Err(format!("entry {:?} leads out of the plugin directory", self.manifest.entry));
-            }
+        if let (Some(Ok(folder)), Ok(dir)) = (entry.parent().map(Path::canonicalize), self.dir.canonicalize())
+            && !folder.starts_with(&dir)
+        {
+            return Err(format!("entry {:?} leads out of the plugin directory", self.manifest.entry));
         }
         Ok(entry)
     }
@@ -235,12 +235,12 @@ pub fn system_plugin_root() -> PathBuf {
     // Derived from the running binary (`<prefix>/bin/..` to `<prefix>/share/cordial/plugins`), not
     // `/app`: the deb, rpm and Arch installs use other prefixes, and an AppImage mounts somewhere
     // new on every launch.
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(prefix) = exe.parent().and_then(|bin| bin.parent()) {
-            let beside = prefix.join("share/cordial/plugins");
-            if beside.is_dir() {
-                return beside;
-            }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(prefix) = exe.parent().and_then(|bin| bin.parent())
+    {
+        let beside = prefix.join("share/cordial/plugins");
+        if beside.is_dir() {
+            return beside;
         }
     }
     // Flatpak last and still present: inside the sandbox the check above

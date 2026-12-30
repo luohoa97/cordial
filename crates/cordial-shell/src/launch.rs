@@ -33,12 +33,11 @@ const DEFAULT_RUN_SECONDS: u64 = 0;
 /// works in a checkout and in the Flatpak. `PATH` is the fallback for a
 /// deliberate install elsewhere.
 pub fn loader_path() -> Result<PathBuf, String> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(sibling) = exe.parent().map(|d| d.join(LOADER)) {
-            if sibling.is_file() {
-                return Ok(sibling);
-            }
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(sibling) = exe.parent().map(|d| d.join(LOADER))
+        && sibling.is_file()
+    {
+        return Ok(sibling);
     }
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
@@ -440,10 +439,8 @@ fn apply_client_settings(command: &mut Command, config: &shell_config::ShellConf
     // the one state in which a plugin's `CordialDeviceProfile` counts. Not for
     // VR: `cordial-run --guest-arm64` picks `meta-quest` itself, and a phone
     // profile would make games read `VREnabled` false (flags.rs).
-    if !vr {
-        if let Some(profile) = config.graphics_optimization_mode.device_profile_env() {
-            command.env("CORDIAL_DEVICE_PROFILE", profile);
-        }
+    if !vr && let Some(profile) = config.graphics_optimization_mode.device_profile_env() {
+        command.env("CORDIAL_DEVICE_PROFILE", profile);
     }
 }
 
@@ -480,12 +477,11 @@ fn capture_output(child: &mut Child, game: u32, command_line: &str) -> Tail {
 /// [`loader_path`] and for the same reason.
 pub fn rosemary_runtime_path() -> Result<PathBuf, String> {
     const NAME: &str = "cordial-rosemary";
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(sibling) = exe.parent().map(|d| d.join(NAME)) {
-            if sibling.is_file() {
-                return Ok(sibling);
-            }
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(sibling) = exe.parent().map(|d| d.join(NAME))
+        && sibling.is_file()
+    {
+        return Ok(sibling);
     }
     std::env::var_os("PATH")
         .and_then(|path| std::env::split_paths(&path).map(|d| d.join(NAME)).find(|c| c.is_file()))
@@ -499,10 +495,10 @@ pub const ROSEMARY_RUNTIME_ID: &str = "io.github.luohoa97.cordial.rosemary";
 /// [`rosemary_runtime_path`] finds the runtime.
 fn session_binary_path() -> Option<PathBuf> {
     const NAME: &str = "cordial-session";
-    if let Some(sibling) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(NAME))) {
-        if sibling.is_file() {
-            return Some(sibling);
-        }
+    if let Some(sibling) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(NAME)))
+        && sibling.is_file()
+    {
+        return Some(sibling);
     }
     std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(NAME)).find(|c| c.is_file()))
 }
@@ -670,10 +666,10 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
 
     let game = next_game();
     let tail = capture_output(&mut child, game, &command_line);
-    if let Some(path) = &detached_log {
-        if let Ok(file) = std::fs::File::open(path) {
-            pump(FollowFile { file, pid: child.id() }, tail.clone(), game, false);
-        }
+    if let Some(path) = &detached_log
+        && let Ok(file) = std::fs::File::open(path)
+    {
+        pump(FollowFile { file, pid: child.id() }, tail.clone(), game, false);
     }
     drop(claim);
 
@@ -738,19 +734,19 @@ fn rosemary_output(
         _ => None,
     };
     let detached_log = output_log.as_ref().and_then(|path| std::fs::File::create(path).ok());
-    if let Some(file) = &detached_log {
-        if let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone()) {
-            command.stdin(Stdio::null()).stdout(out).stderr(err);
-            // SAFETY: `setsid` is async-signal-safe and runs between fork
-            // and exec; a failure (already a leader) is harmless.
-            unsafe {
-                std::os::unix::process::CommandExt::pre_exec(command, || {
-                    libc::setsid();
-                    Ok(())
-                });
-            }
-            return output_log;
+    if let Some(file) = &detached_log
+        && let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone())
+    {
+        command.stdin(Stdio::null()).stdout(out).stderr(err);
+        // SAFETY: `setsid` is async-signal-safe and runs between fork
+        // and exec; a failure (already a leader) is harmless.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(command, || {
+                libc::setsid();
+                Ok(())
+            });
         }
+        return output_log;
     }
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     None
@@ -1730,14 +1726,14 @@ mod tests {
 
         // The test binary is not beside `cordial-run`, so reach it through the
         // `PATH` fallback rather than teaching the lookup about test layouts.
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(release) = exe.parent().and_then(|p| p.parent()) {
-                let path = std::env::var_os("PATH").unwrap_or_default();
-                let mut dirs = vec![release.to_path_buf()];
-                dirs.extend(std::env::split_paths(&path));
-                // SAFETY: test only, see ADR-036.
-                unsafe { std::env::set_var("PATH", std::env::join_paths(dirs).unwrap()) };
-            }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(release) = exe.parent().and_then(|p| p.parent())
+        {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let mut dirs = vec![release.to_path_buf()];
+            dirs.extend(std::env::split_paths(&path));
+            // SAFETY: test only, see ADR-036.
+            unsafe { std::env::set_var("PATH", std::env::join_paths(dirs).unwrap()) };
         }
 
         // The cache, not `temp_dir`: the engine writes hundreds of megabytes

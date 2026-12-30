@@ -529,16 +529,12 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     // of waiting out up to 50 ms. The timeout stays so the loop notices
     // `deadline`; `pump_poll_timeout_ms` shortens it.
     let watching = game_activity_handle.is_some() && super::connection_fd().is_some_and(watch_input_fd);
-    if watching {
-        if let Some(l) = Looper::for_thread() {
-            INPUT_PUMP_WAKE_FD.store(l.wake, Ordering::Release);
-        }
+    if watching && let Some(l) = Looper::for_thread() {
+        INPUT_PUMP_WAKE_FD.store(l.wake, Ordering::Release);
     }
     // The X11 editor has its own connection, read by GTK, so watch that as well.
-    if watching {
-        if let Some(fd) = super::x11_text::connection_fd() {
-            let _ = watch_input_fd(fd);
-        }
+    if watching && let Some(fd) = super::x11_text::connection_fd() {
+        let _ = watch_input_fd(fd);
     }
     // And GTK's main context, where every message from a web page's process
     // lands. Only on Wayland, where each turn below iterates it: watched and not
@@ -747,12 +743,10 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     super::input::pass_mouse_move(x, y);
                 }
             }
-            if motion_touch {
-                if let Some(handle) = game_activity_handle {
-                    let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
-                    let ms = (t * 1000.0) as i64;
-                    super::input::deliver_mouse(handle, super::input::ACTION_HOVER_MOVE, x, y, 0, 0, ms, 0);
-                }
+            if motion_touch && let Some(handle) = game_activity_handle {
+                let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
+                let ms = (t * 1000.0) as i64;
+                super::input::deliver_mouse(handle, super::input::ACTION_HOVER_MOVE, x, y, 0, 0, ms, 0);
             }
             if motion_look && game_activity_handle.is_some() {
                 let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
@@ -952,20 +946,20 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 Some(f) => Some(f),
                 None => super::backend_focused(),
             };
-            if let Some(now) = observed {
-                if focus_reported != Some(now) {
-                    if let Err(e) = cordial_linker_sys::game_activity::window_focus(handle, now) {
-                        tracing::warn!(target: "looper", "onWindowFocusChangedNative({now}) failed: {e}");
-                    }
-                    if instr {
-                        tracing::info!(
-                            target: "instr",
-                            "t={:5.1}s focus -> {now}",
-                            start.elapsed().as_secs_f64()
-                        );
-                    }
-                    focus_reported = Some(now);
+            if let Some(now) = observed
+                && focus_reported != Some(now)
+            {
+                if let Err(e) = cordial_linker_sys::game_activity::window_focus(handle, now) {
+                    tracing::warn!(target: "looper", "onWindowFocusChangedNative({now}) failed: {e}");
                 }
+                if instr {
+                    tracing::info!(
+                        target: "instr",
+                        "t={:5.1}s focus -> {now}",
+                        start.elapsed().as_secs_f64()
+                    );
+                }
+                focus_reported = Some(now);
             }
             // The engine's idle throttle answers to `nativePassMouseMove`, not to
             // a held key, so a player walking without touching the mouse would be

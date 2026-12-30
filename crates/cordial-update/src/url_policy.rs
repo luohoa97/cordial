@@ -140,10 +140,10 @@ pub fn check(url: &str, allowed: &Allowed) -> Result<String, Rejected> {
         return Err(Rejected::CarriesCredentials { url: url.to_string() });
     }
 
-    if let Some(port) = uri.port_u16() {
-        if port != 443 {
-            return Err(Rejected::UnexpectedPort { url: url.to_string(), port });
-        }
+    if let Some(port) = uri.port_u16()
+        && port != 443
+    {
+        return Err(Rejected::UnexpectedPort { url: url.to_string(), port });
     }
 
     let host = uri.host().ok_or_else(|| Rejected::Unparseable { url: url.to_string() })?;

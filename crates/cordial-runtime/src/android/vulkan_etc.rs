@@ -498,14 +498,14 @@ extern "C" fn get_format_props2(pd: *mut c_void, format: u32, out: *mut c_void) 
     let emulate = etc.is_some() && emulate_for(pd);
     let Some((_, sub, name)) = etc.filter(|_| emulate) else {
         f(pd, format, out);
-        if let Some((_, _, name)) = etc {
-            if !out.is_null() {
-                let p: [u32; 3] = rd(out, 16);
-                trace(format_args!(
-                    "vkGetPhysicalDeviceFormatProperties2({name}): passthrough linear=0x{:x} optimal=0x{:x} buffer=0x{:x}",
-                    p[0], p[1], p[2]
-                ));
-            }
+        if let Some((_, _, name)) = etc
+            && !out.is_null()
+        {
+            let p: [u32; 3] = rd(out, 16);
+            trace(format_args!(
+                "vkGetPhysicalDeviceFormatProperties2({name}): passthrough linear=0x{:x} optimal=0x{:x} buffer=0x{:x}",
+                p[0], p[1], p[2]
+            ));
         }
         return;
     };
@@ -1092,11 +1092,11 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
 }
 
 extern "C" fn destroy_image(device: *mut c_void, image: u64, alloc: *const c_void) {
-    if LIVE_IMAGES.load(Relaxed) != 0 {
-        if let Some(emu) = state().images.write().unwrap_or_else(|e| e.into_inner()).remove(&image) {
-            LIVE_IMAGES.fetch_sub(1, Relaxed);
-            note_live(-(emu.bytes as i64), -(emu.rgba_bytes as i64));
-        }
+    if LIVE_IMAGES.load(Relaxed) != 0
+        && let Some(emu) = state().images.write().unwrap_or_else(|e| e.into_inner()).remove(&image)
+    {
+        LIVE_IMAGES.fetch_sub(1, Relaxed);
+        note_live(-(emu.bytes as i64), -(emu.rgba_bytes as i64));
     }
     if let Some(f) = H_DESTROY_IMAGE.get() {
         f(device, image, alloc);

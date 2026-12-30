@@ -357,10 +357,10 @@ pub fn parse_kernel_module_version(text: &str) -> Option<String> {
 /// is what Flatpak itself reads to choose the extension, and a plain version
 /// string with no prefix.
 pub fn host_driver_version() -> Option<String> {
-    if let Ok(text) = std::fs::read_to_string("/proc/driver/nvidia/version") {
-        if let Some(v) = parse_kernel_module_version(&text) {
-            return Some(v);
-        }
+    if let Ok(text) = std::fs::read_to_string("/proc/driver/nvidia/version")
+        && let Some(v) = parse_kernel_module_version(&text)
+    {
+        return Some(v);
     }
     let text = std::fs::read_to_string("/sys/module/nvidia/version").ok()?;
     parse_kernel_module_version(text.trim())
@@ -496,10 +496,10 @@ pub fn graphics_line_for(host: Option<&str>, flatpak: &FlatpakGl) -> String {
         }
         FlatpakGl::NotFlatpak | FlatpakGl::NoNvidiaModule => {}
     }
-    if let Some(v) = DriverVersion::parse(host) {
-        if driver_advisory(v.major).is_some() {
-            line.push_str("; a series reported to crash Roblox's Vulkan renderer (docs/nvidia.md)");
-        }
+    if let Some(v) = DriverVersion::parse(host)
+        && driver_advisory(v.major).is_some()
+    {
+        line.push_str("; a series reported to crash Roblox's Vulkan renderer (docs/nvidia.md)");
     }
     line
 }

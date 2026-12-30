@@ -245,10 +245,10 @@ impl StartingDialog {
     }
 
     fn close(&self) {
-        if !self.closed.replace(true) {
-            if let Some(window) = &self.window {
-                window.close();
-            }
+        if !self.closed.replace(true)
+            && let Some(window) = &self.window
+        {
+            window.close();
         }
     }
 
@@ -1274,14 +1274,12 @@ fn record_last_build(profile_name: &str, lib_dir: &std::path::Path) {
     // What this profile's client is running, for the Version page's warning
     // about moving it to an older build. Only a store entry is recorded: the
     // `CORDIAL_APK` override and the Quest build are not versions of the store.
-    if let Some(entry) = cordial_update::store::entry_at(lib_dir) {
-        if let Some(version) = entry.file_name().and_then(|n| n.to_str()) {
-            if let Ok(dir) = profile::dir(profile_name) {
-                if let Err(e) = profile::record_last_roblox_version(&dir, version) {
-                    tracing::warn!(target: "launch", "could not record the build {profile_name:?} last ran: {e}");
-                }
-            }
-        }
+    if let Some(entry) = cordial_update::store::entry_at(lib_dir)
+        && let Some(version) = entry.file_name().and_then(|n| n.to_str())
+        && let Ok(dir) = profile::dir(profile_name)
+        && let Err(e) = profile::record_last_roblox_version(&dir, version)
+    {
+        tracing::warn!(target: "launch", "could not record the build {profile_name:?} last ran: {e}");
     }
 }
 

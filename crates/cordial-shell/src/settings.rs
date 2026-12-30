@@ -148,10 +148,10 @@ pub(crate) fn choose_file(parent: &gtk::Window, title: &str, directory: bool, on
         // A dismissed dialog arrives here as an error, and it is the common
         // case rather than a fault — reporting it would mean an error message
         // every time somebody changes their mind.
-        if let Ok(file) = result {
-            if let Some(path) = file.path() {
-                on_chosen(path);
-            }
+        if let Ok(file) = result
+            && let Some(path) = file.path()
+        {
+            on_chosen(path);
         }
     };
     if directory {
@@ -185,33 +185,33 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
     let mut next = root.first_child();
     while let Some(widget) = next {
         apply_runtime_support(&widget, runtime);
-        if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
-            if let Some(reason) = rosemary_cannot(&row.widget_name()) {
-                // The row's own subtitle and sensitivity are kept on it while
-                // it is greyed, so switching back restores both. A row can be
-                // dead before this for a reason of its own.
-                const KEY: &str = "cordial-original-row";
-                if rosemary {
-                    // SAFETY: only this function sets or takes the data under `KEY`, always a
-                    // `(String, bool)`, and the reference is cloned before anything can drop it.
-                    let (original, _) = unsafe {
-                        match row.data::<(String, bool)>(KEY) {
-                            Some(p) => p.as_ref().clone(),
-                            None => {
-                                let subtitle = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
-                                let now = (subtitle, row.get_sensitive());
-                                row.set_data(KEY, now.clone());
-                                now
-                            }
+        if let Some(row) = widget.downcast_ref::<adw::ActionRow>()
+            && let Some(reason) = rosemary_cannot(&row.widget_name())
+        {
+            // The row's own subtitle and sensitivity are kept on it while
+            // it is greyed, so switching back restores both. A row can be
+            // dead before this for a reason of its own.
+            const KEY: &str = "cordial-original-row";
+            if rosemary {
+                // SAFETY: only this function sets or takes the data under `KEY`, always a
+                // `(String, bool)`, and the reference is cloned before anything can drop it.
+                let (original, _) = unsafe {
+                    match row.data::<(String, bool)>(KEY) {
+                        Some(p) => p.as_ref().clone(),
+                        None => {
+                            let subtitle = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
+                            let now = (subtitle, row.get_sensitive());
+                            row.set_data(KEY, now.clone());
+                            now
                         }
-                    };
-                    row.set_sensitive(false);
-                    row.set_subtitle(format!("{reason} {original}").trim());
-                // SAFETY: only this function sets the data under `KEY`, always a `(String, bool)`.
-                } else if let Some((original, sensitive)) = unsafe { row.steal_data::<(String, bool)>(KEY) } {
-                    row.set_sensitive(sensitive);
-                    row.set_subtitle(&original);
-                }
+                    }
+                };
+                row.set_sensitive(false);
+                row.set_subtitle(format!("{reason} {original}").trim());
+            // SAFETY: only this function sets the data under `KEY`, always a `(String, bool)`.
+            } else if let Some((original, sensitive)) = unsafe { row.steal_data::<(String, bool)>(KEY) } {
+                row.set_sensitive(sensitive);
+                row.set_subtitle(&original);
             }
         }
         next = widget.next_sibling();

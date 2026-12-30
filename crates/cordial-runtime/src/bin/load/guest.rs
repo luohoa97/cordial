@@ -434,11 +434,12 @@ fn code_cache_resident_kib() -> u64 {
     for line in smaps.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         let Some(first) = f.first() else { continue };
-        if let Some((a, b)) = first.split_once('-') {
-            if u64::from_str_radix(a, 16).is_ok() && u64::from_str_radix(b, 16).is_ok() {
-                in_cache = f.get(1).is_some_and(|p| p.contains('x')) && f.len() == 5;
-                continue;
-            }
+        if let Some((a, b)) = first.split_once('-')
+            && u64::from_str_radix(a, 16).is_ok()
+            && u64::from_str_radix(b, 16).is_ok()
+        {
+            in_cache = f.get(1).is_some_and(|p| p.contains('x')) && f.len() == 5;
+            continue;
         }
         if in_cache && *first == "Rss:" {
             total += f.get(1).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);

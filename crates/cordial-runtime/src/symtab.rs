@@ -152,15 +152,15 @@ enum Class {
 
 fn classify(symbol: &str) -> Class {
     // `gl`/`egl` followed by a capital, so `glob` and friends do not match.
-    if let Some(rest) = symbol.strip_prefix("egl") {
-        if rest.starts_with(char::is_uppercase) {
-            return Class::Khronos("libEGL.so");
-        }
+    if let Some(rest) = symbol.strip_prefix("egl")
+        && rest.starts_with(char::is_uppercase)
+    {
+        return Class::Khronos("libEGL.so");
     }
-    if let Some(rest) = symbol.strip_prefix("gl") {
-        if rest.starts_with(char::is_uppercase) {
-            return Class::Khronos("libGLESv2.so");
-        }
+    if let Some(rest) = symbol.strip_prefix("gl")
+        && rest.starts_with(char::is_uppercase)
+    {
+        return Class::Khronos("libGLESv2.so");
     }
     for (prefix, lib) in ANDROID_PREFIXES {
         if symbol.starts_with(prefix) {

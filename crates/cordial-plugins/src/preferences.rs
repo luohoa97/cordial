@@ -231,23 +231,23 @@ impl Declaration {
                 self.key
             ));
         }
-        if let Some(group) = &self.group {
-            if !is_drawable(group) {
-                return Err(format!(
-                    "preference {:?} names a group with a line break or control character in it",
-                    self.key
-                ));
-            }
+        if let Some(group) = &self.group
+            && !is_drawable(group)
+        {
+            return Err(format!(
+                "preference {:?} names a group with a line break or control character in it",
+                self.key
+            ));
         }
         match &self.field {
             Field::Int { default, minimum, maximum, step, slider } => {
                 if *slider && (minimum.is_none() || maximum.is_none()) {
                     return Err(format!("preference {:?} is a slider, so it needs a minimum and a maximum", self.key));
                 }
-                if let (Some(lo), Some(hi)) = (minimum, maximum) {
-                    if lo > hi {
-                        return Err(format!("preference {:?} has minimum {lo} above maximum {hi}", self.key));
-                    }
+                if let (Some(lo), Some(hi)) = (minimum, maximum)
+                    && lo > hi
+                {
+                    return Err(format!("preference {:?} has minimum {lo} above maximum {hi}", self.key));
                 }
                 // A default outside its range would show an impossible value, or clamp and save
                 // one the author never chose.
@@ -257,10 +257,10 @@ impl Declaration {
                         self.key
                     ));
                 }
-                if let Some(step) = step {
-                    if *step <= 0 {
-                        return Err(format!("preference {:?} has a step of {step}; it must be positive", self.key));
-                    }
+                if let Some(step) = step
+                    && *step <= 0
+                {
+                    return Err(format!("preference {:?} has a step of {step}; it must be positive", self.key));
                 }
             }
             Field::Choice { default, options } => {

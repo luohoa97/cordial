@@ -103,11 +103,11 @@ fn editor_view(path: Option<PathBuf>) -> gtk::TextView {
     // before it did would undo the choice. Unsaved typing is kept instead.
     if let Some(path) = path {
         view.connect_map(move |view| {
-            if !view.buffer().is_modified() {
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    view.buffer().set_text(shown(&text));
-                    view.buffer().set_modified(false);
-                }
+            if !view.buffer().is_modified()
+                && let Ok(text) = std::fs::read_to_string(&path)
+            {
+                view.buffer().set_text(shown(&text));
+                view.buffer().set_modified(false);
             }
         });
     }

@@ -374,10 +374,10 @@ mod tests {
 
     /// The Download button, wherever it is under `widget`.
     fn find_button(widget: &gtk::Widget) -> Option<gtk::Button> {
-        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
-            if button.label().as_deref() == Some(FETCH) {
-                return Some(button.clone());
-            }
+        if let Some(button) = widget.downcast_ref::<gtk::Button>()
+            && button.label().as_deref() == Some(FETCH)
+        {
+            return Some(button.clone());
         }
         let mut child = widget.first_child();
         while let Some(c) = child {

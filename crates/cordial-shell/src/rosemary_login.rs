@@ -163,10 +163,10 @@ fn seed_with(prefix: &Path, load: impl FnOnce() -> Option<String>) -> Seeded {
     if let Err(why) = check_parent(prefix) {
         return Seeded::Skipped(why);
     }
-    if let Some(parent) = prefix.parent().filter(|p| !p.as_os_str().is_empty()) {
-        if let Err(e) = std::fs::create_dir_all(parent) {
-            return Seeded::Skipped(format!("could not create the prefix parent: {e}"));
-        }
+    if let Some(parent) = prefix.parent().filter(|p| !p.as_os_str().is_empty())
+        && let Err(e) = std::fs::create_dir_all(parent)
+    {
+        return Seeded::Skipped(format!("could not create the prefix parent: {e}"));
     }
     match std::fs::create_dir(prefix) {
         Ok(()) => {}

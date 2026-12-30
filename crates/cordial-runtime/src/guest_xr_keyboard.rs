@@ -788,12 +788,11 @@ fn synced(v: &[u64], r: i32) {
                 .and_then(|panel| keys::ray(locate(api, k.aim_spaces[hand], k.local, time)?, panel));
             let symbols = k.panel.symbols;
             k.hover[hand] = uv.and_then(|uv| keys::key_at(symbols, uv));
-            if k.triggers[hand].step(value, uv.is_some()) {
-                if let Some(i) = k.hover[hand] {
-                    if let Some(key) = k.panel.press(keys::cells(symbols)[i].key) {
-                        (api.send)(key);
-                    }
-                }
+            if k.triggers[hand].step(value, uv.is_some())
+                && let Some(i) = k.hover[hand]
+                && let Some(key) = k.panel.press(keys::cells(symbols)[i].key)
+            {
+                (api.send)(key);
             }
         }
     });

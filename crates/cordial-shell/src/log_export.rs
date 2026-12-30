@@ -447,10 +447,11 @@ impl Redactor {
         if let Some(home) = &self.identity.home {
             s = s.replace(home.as_str(), "~");
         }
-        if let Some(user) = &self.identity.os_user {
-            if user.len() >= 3 && user != "root" {
-                s = replace_bounded(&s, user, "<os-user>", is_word);
-            }
+        if let Some(user) = &self.identity.os_user
+            && user.len() >= 3
+            && user != "root"
+        {
+            s = replace_bounded(&s, user, "<os-user>", is_word);
         }
         s = replace_after(&s, "/home/", "<user>");
         s = replace_after(&s, "instances/", "<profile>");
@@ -583,11 +584,12 @@ fn engine_logs(profile_dir: &Path) -> Vec<LogFile> {
 pub(crate) fn read_session(path: &Path) -> std::io::Result<String> {
     let (mut tail, mut cut) = read_tail(path, LOG_BYTES)?;
     let room = LOG_BYTES.saturating_sub(tail.len() as u64);
-    if !cut && room > 0 {
-        if let Ok((older, older_cut)) = read_tail(&path.with_extension("log.1"), room) {
-            tail.insert_str(0, &older);
-            cut = older_cut;
-        }
+    if !cut
+        && room > 0
+        && let Ok((older, older_cut)) = read_tail(&path.with_extension("log.1"), room)
+    {
+        tail.insert_str(0, &older);
+        cut = older_cut;
     }
     if !cut {
         return Ok(tail);
@@ -617,10 +619,8 @@ fn read_tail(path: &Path, most: u64) -> std::io::Result<(String, bool)> {
     let mut bytes = Vec::new();
     file.take(most).read_to_end(&mut bytes)?;
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
-    if cut {
-        if let Some(nl) = text.find('\n') {
-            text.drain(..=nl);
-        }
+    if cut && let Some(nl) = text.find('\n') {
+        text.drain(..=nl);
     }
     Ok((text, cut))
 }

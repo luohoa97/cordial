@@ -489,12 +489,11 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
 
     // The additional attributes come after the certificates. They are read for one field, for the
     // reason at [`ATTR_STRIPPING_PROTECTION`].
-    if v3.is_none() {
-        if let Some(claimed) = stripping_protection(&mut sd) {
-            if claimed > 2 {
-                return Err(Refusal::SchemeStripped { claimed });
-            }
-        }
+    if v3.is_none()
+        && let Some(claimed) = stripping_protection(&mut sd)
+        && claimed > 2
+    {
+        return Err(Refusal::SchemeStripped { claimed });
     }
 
     let fingerprint: [u8; 32] = Sha256::digest(certificate).into();

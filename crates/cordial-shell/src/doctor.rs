@@ -777,10 +777,10 @@ fn kernel_gpu_vendors() -> Vec<u32> {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(entry.path().join("device/vendor")) else { continue };
-        if let Some(id) = parse_hex(text.trim()) {
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
+        if let Some(id) = parse_hex(text.trim())
+            && !ids.contains(&id)
+        {
+            ids.push(id);
         }
     }
     ids.sort_unstable();
@@ -983,13 +983,12 @@ fn default_in(text: &str, scheme: &str) -> Option<String> {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
             in_section = trimmed == "[Default Applications]";
-        } else if in_section {
-            if let Some((key, value)) = trimmed.split_once('=') {
-                if key.trim() == scheme {
-                    // A list is allowed; the first entry is the default.
-                    return value.split(';').map(str::trim).find(|v| !v.is_empty()).map(String::from);
-                }
-            }
+        } else if in_section
+            && let Some((key, value)) = trimmed.split_once('=')
+            && key.trim() == scheme
+        {
+            // A list is allowed; the first entry is the default.
+            return value.split(';').map(str::trim).find(|v| !v.is_empty()).map(String::from);
         }
     }
     None

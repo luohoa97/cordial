@@ -102,14 +102,13 @@ fn restore_cookies(lib: linker::Library) {
                     cordial_runtime::cookies::where_kept()
                 );
                 // Off by default because it puts a marker cookie in the engine's jar.
-                if std::env::var_os("CORDIAL_COOKIE_PROBE").is_some() {
-                    if let Some(g) =
+                if std::env::var_os("CORDIAL_COOKIE_PROBE").is_some()
+                    && let Some(g) =
                         lib.symbol("Java_com_roblox_engine_jni_NativeSettingsInterface_nativeGetCookiesForDomain")
-                    {
-                        // SAFETY: `f`/`g` are natives resolved via symbol lookups against the loaded libroblox.so, which is never unloaded.
-                        unsafe {
-                            cordial_runtime::cookies::probe(f, g, "restore");
-                        }
+                {
+                    // SAFETY: `f`/`g` are natives resolved via symbol lookups against the loaded libroblox.so, which is never unloaded.
+                    unsafe {
+                        cordial_runtime::cookies::probe(f, g, "restore");
                     }
                 }
             }
@@ -140,11 +139,11 @@ fn push_user_id(lib: linker::Library) {
 /// testing timing ideas. Neither start-up speed nor load explains the startup freeze
 /// (docs/analysis/log-startup.md).
 fn hold_bridge_back() {
-    if let Ok(ms) = std::env::var("CORDIAL_BRIDGE_DELAY_MS") {
-        if let Ok(ms) = ms.parse::<u64>() {
-            tracing::info!(target: "startup", "holding the bridge back {ms}ms before StartLuaAppDM");
-            std::thread::sleep(std::time::Duration::from_millis(ms));
-        }
+    if let Ok(ms) = std::env::var("CORDIAL_BRIDGE_DELAY_MS")
+        && let Ok(ms) = ms.parse::<u64>()
+    {
+        tracing::info!(target: "startup", "holding the bridge back {ms}ms before StartLuaAppDM");
+        std::thread::sleep(std::time::Duration::from_millis(ms));
     }
 }
 
@@ -195,23 +194,24 @@ fn foreground_task_scheduler(lib: linker::Library) {
 /// does. Without it the engine logs `MaquettesDataNotification: SDK not initialized`
 /// on every menu change. `CORDIAL_NO_MAQUETTES_INIT` is the control.
 fn init_maquettes(opt: &Options, lib: linker::Library) {
-    if opt.app_bridge && std::env::var_os("CORDIAL_NO_MAQUETTES_INIT").is_none() {
-        if let Some(f) = lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_initMaquettesSDK") {
-            let addr = f as usize;
-            let spawned = std::thread::Builder::new().name("maquettes-sdk".into()).spawn(move || {
-                match unsafe {
-                    linker::game_activity::call_static_activity(
-                        addr as *mut std::ffi::c_void,
-                        "com/roblox/engine/jni/NativeGLInterface",
-                    )
-                } {
-                    Ok(()) => tracing::debug!(target: "startup", "initMaquettesSDK returned"),
-                    Err(e) => tracing::warn!(target: "startup", "initMaquettesSDK failed: {e}"),
-                }
-            });
-            if let Err(e) = spawned {
-                tracing::debug!(target: "startup", "initMaquettesSDK: no thread: {e}");
+    if opt.app_bridge
+        && std::env::var_os("CORDIAL_NO_MAQUETTES_INIT").is_none()
+        && let Some(f) = lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_initMaquettesSDK")
+    {
+        let addr = f as usize;
+        let spawned = std::thread::Builder::new().name("maquettes-sdk".into()).spawn(move || {
+            match unsafe {
+                linker::game_activity::call_static_activity(
+                    addr as *mut std::ffi::c_void,
+                    "com/roblox/engine/jni/NativeGLInterface",
+                )
+            } {
+                Ok(()) => tracing::debug!(target: "startup", "initMaquettesSDK returned"),
+                Err(e) => tracing::warn!(target: "startup", "initMaquettesSDK failed: {e}"),
             }
+        });
+        if let Err(e) = spawned {
+            tracing::debug!(target: "startup", "initMaquettesSDK: no thread: {e}");
         }
     }
 }

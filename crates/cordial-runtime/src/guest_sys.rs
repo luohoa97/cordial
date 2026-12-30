@@ -198,11 +198,11 @@ fn pthread_getattr_np_guest() -> Handler {
         let (t, attr) = (c.x(0), c.x(1) as *mut c_void);
         // SAFETY: the guest's attr, which is glibc's layout on this host.
         let r = unsafe { pthread_getattr_np(t, attr) };
-        if r == 0 {
-            if let Some((lo, hi)) = cordial_guest::guest_stack_of(t) {
-                // SAFETY: as above, and just initialised.
-                unsafe { pthread_attr_setstack(attr, lo as *mut c_void, (hi - lo) as usize) };
-            }
+        if r == 0
+            && let Some((lo, hi)) = cordial_guest::guest_stack_of(t)
+        {
+            // SAFETY: as above, and just initialised.
+            unsafe { pthread_attr_setstack(attr, lo as *mut c_void, (hi - lo) as usize) };
         }
         c.set_x(0, r as u32 as u64);
         Ok(())

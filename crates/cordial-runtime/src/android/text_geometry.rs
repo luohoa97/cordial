@@ -138,10 +138,10 @@ impl Resolver {
             *last = Some(LastPlacement { info, at: Instant::now(), canvas });
             return (info, Placed::Engine);
         }
-        if let Some(p) = last.as_ref() {
-            if p.at.elapsed() < CARRY_OVER {
-                return (p.info, Placed::Carried);
-            }
+        if let Some(p) = last.as_ref()
+            && p.at.elapsed() < CARRY_OVER
+        {
+            return (p.info, Placed::Carried);
         }
         (fallback_info(canvas), Placed::Fallback)
     }

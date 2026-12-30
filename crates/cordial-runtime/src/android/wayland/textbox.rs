@@ -351,10 +351,10 @@ impl WaylandWindow {
         // **Hold still rather than jump.** The search modal focuses with a zero
         // spec and replaces the search bar in the same place, so staying put
         // beats a second at the bottom of the window.
-        if let Some(p) = last.as_ref() {
-            if p.at.elapsed() < CARRY_OVER {
-                return (p.info, Placed::Carried);
-            }
+        if let Some(p) = last.as_ref()
+            && p.at.elapsed() < CARRY_OVER
+        {
+            return (p.info, Placed::Carried);
         }
         (self.fallback_textbox_info(), Placed::Fallback)
     }

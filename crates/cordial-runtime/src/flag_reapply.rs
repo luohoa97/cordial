@@ -142,10 +142,10 @@ impl Trigger {
         if self.held_until.is_some_and(|until| now < until) {
             return None;
         }
-        if let Some(last) = self.last_applied {
-            if now.saturating_duration_since(last) < self.min_gap {
-                return None;
-            }
+        if let Some(last) = self.last_applied
+            && now.saturating_duration_since(last) < self.min_gap
+        {
+            return None;
         }
         if self.requested {
             return Some(Reason::Requested);
