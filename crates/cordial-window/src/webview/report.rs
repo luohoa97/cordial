@@ -1,24 +1,19 @@
 //! What a web window did, summed up for the log when it closes.
+//!
+//! Runs for every window [`super::open`] builds, prints no query string, cookie
+//! or page text, and touches nothing inside the page (#293). Challenge pages
+//! look for injected script, so presses are counted from GTK's side and the
+//! in-page probe ([`super::press_probe_enabled`]) stays opt-in.
 
-use adw::prelude::*;
-use gtk4::prelude::*;
-use libadwaita as adw;
-use libadwaita::glib;
-use webkit6::prelude::*;
 use crate::{web_session, webview_policy};
 use cordial_webview_core::report::{bump, check_outcome, check_provider, counted, Counts, Hold, Refusals};
-
-thread_local! {
-    /// The dialog [`open`] last presented, so a close the user did not make (the
-    /// engine's `close-window`, or a join starting) can close it. Thread-local: GTK
-    /// objects belong to the GTK main thread, where [`open`] and [`close_current`]
-    /// run.
-    static CURRENT_DIALOG: std::cell::RefCell<Option<adw::Dialog>> = const { std::cell::RefCell::new(None) };
-}
+use gtk4::prelude::*;
+use libadwaita::glib;
+use webkit6::prelude::*;
 
 /// One web window's account of itself, printed as one line when it closes.
 #[derive(Default)]
-struct WindowReport {
+pub(super) struct WindowReport {
     opened: Option<std::time::Instant>,
     signed_in: bool,
     presses: u32,
@@ -27,10 +22,10 @@ struct WindowReport {
     longest_hold: std::time::Duration,
     /// The latest press. Kept after its release, for the requests that follow it.
     hold: Option<Hold>,
-    bridge: Counts,
+    pub(super) bridge: Counts,
     hosts: Counts,
     refusals: Refusals,
-    blocked: u32,
+    pub(super) blocked: u32,
     unresponsive: u32,
     ended: Option<String>,
 }
@@ -85,7 +80,7 @@ static SIGN_IN_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 
 /// Whether the web window that just closed held a sign-in check that never let
 /// a person through although they held its button. Says so once. For a `closed`
-/// handler connected after [`open`] returned, which runs after its own.
+/// handler connected after [`super::open`] returned, which runs after its own.
 pub fn take_sign_in_refused() -> bool {
     SIGN_IN_REFUSED.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
@@ -284,7 +279,7 @@ fn during_press(f: impl FnOnce(&mut Hold)) {
 }
 
 /// The session settings a security check can react to, read back from WebKit
-/// rather than repeated from [`open`]. Never a cookie, only the rules for them.
+/// rather than repeated from [`super::open`]. Never a cookie, only the rules for them.
 fn log_session(view: &webkit6::WebView) {
     let Some(session) = view.network_session() else { return };
     let on = |yes: bool| if yes { "on" } else { "off" };

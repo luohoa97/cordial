@@ -1,10 +1,11 @@
 //! The GTK text editors drawn over a focused Roblox text box.
 
-use crate::editor::{cursor, editor_colour_sheet, gtk_justification, gtk_xalign, multiline_placement, pango_weight, vertical_placement};
-use gdk4_wayland::prelude::*;
+use super::{ActivatedSink, ChangedSink, HostWindow, Rect};
+use crate::editor::{
+    cursor, editor_colour_sheet, gtk_justification, gtk_xalign, multiline_placement, pango_weight, vertical_placement,
+};
 use libadwaita::gtk;
 use libadwaita::prelude::*;
-use super::{ActivatedSink, ChangedSink, Rect};
 
 /// The bare `gtk::Text` for a one-line box, hidden until a box takes focus.
 pub(super) fn single_line_editor(

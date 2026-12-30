@@ -1,11 +1,11 @@
 //! Which parts of the window take input and which are opaque.
 
+use super::{HostWindow, Rect};
 use gdk4_wayland::prelude::*;
 use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
 use std::time::{Duration, Instant};
-use super::Rect;
 
 /// Geometry and surface key cached by [`HostWindow::set_canvas_cutout`] so
 /// identical per-tick syncs do not rebuild the opaque region. The input region
@@ -18,10 +18,46 @@ pub(super) struct CutoutKey {
     transform: (u64, u64),
 }
 
+/// GTK lays out and paints a new size inside `pump`, so a region rewritten after
+/// that waits a frame, and a shrinking window claims the old size and shows black
+/// beside the header (#266). This runs after GTK's own allocation handler. Only
+/// for a shrink: while growing the late claim is the safe one, and Mutter under
+/// load has shown a newer size before its buffer.
+pub(super) fn claim_shrinks_at_once(
+    window: &gtk::Window,
+    toolbar: &adw::ToolbarView,
+    canvas_rect: &std::rc::Rc<std::cell::Cell<Option<Rect>>>,
+    opaque_unsized: &std::rc::Rc<std::cell::Cell<bool>>,
+) {
+    let (toolbar, canvas_rect, opaque_unsized) = (toolbar.clone(), canvas_rect.clone(), opaque_unsized.clone());
+    window.connect_realize(move |window| {
+        let Some(surface) = window.surface() else { return };
+        let (window, toolbar) = (window.downgrade(), toolbar.downgrade());
+        let (canvas_rect, opaque_unsized) = (canvas_rect.clone(), opaque_unsized.clone());
+        let last = std::cell::Cell::new((0, 0));
+        surface.connect_layout(move |surface, width, height| {
+            let (w, h) = last.replace((width, height));
+            if width >= w && height >= h {
+                return;
+            }
+            let (Some(window), Some(toolbar)) = (window.upgrade(), toolbar.upgrade()) else { return };
+            let region = HostWindow::opaque_region(&window, &toolbar, canvas_rect.get(), &opaque_unsized);
+            HostWindow::write_opaque_region(surface, region);
+        });
+    });
+}
+
 /// The rectangle an opaque region should cover, or `None` without a usable size.
 /// It is the window's, not the GTK surface's, which includes the decoration
 /// shadow: an opaque shadow drags a stale halo and loses the rounded corners.
-fn opaque_bounds(window_w: i32, window_h: i32, _surface_w: i32, _surface_h: i32, dx: f64, dy: f64) -> Option<Rect> {
+pub(super) fn opaque_bounds(
+    window_w: i32,
+    window_h: i32,
+    _surface_w: i32,
+    _surface_h: i32,
+    dx: f64,
+    dy: f64,
+) -> Option<Rect> {
     if window_w <= 0 || window_h <= 0 {
         return None;
     }
@@ -29,7 +65,7 @@ fn opaque_bounds(window_w: i32, window_h: i32, _surface_w: i32, _surface_h: i32,
 }
 
 /// The overlap of two `(x, y, w, h)` rectangles, zero-sized when disjoint.
-fn intersect_rects(a: Rect, b: Rect) -> Rect {
+pub(super) fn intersect_rects(a: Rect, b: Rect) -> Rect {
     let x = a.0.max(b.0);
     let y = a.1.max(b.1);
     let right = (a.0 + a.2).min(b.0 + b.2);
@@ -49,7 +85,7 @@ const WINDOW_CORNER_RADIUS: i32 = 12;
 /// The opaque region's rectangles with the rounded corners left out: GTK draws
 /// nothing there, so claiming them opaque paints them black. Two overlapping bands
 /// cover all but the corner squares. A window too small to inset claims nothing.
-fn corner_safe_rects(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Vec<Rect> {
+pub(super) fn corner_safe_rects(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Vec<Rect> {
     if radius <= 0 {
         return vec![(x, y, w, h)];
     }
@@ -149,7 +185,7 @@ impl HostWindow {
         Self::write_opaque_region(&surface, self.compute_opaque_region());
     }
 
-    pub(super) fn write_opaque_region(surface: &gtk::gdk::Surface, region: Option<Option<gtk::cairo::Region>>) {
+    fn write_opaque_region(surface: &gtk::gdk::Surface, region: Option<Option<gtk::cairo::Region>>) {
         match region {
             // Nothing computable yet (no surface size, no canvas rectangle) --
             // leave whatever was set before rather than guessing.
@@ -179,7 +215,7 @@ impl HostWindow {
 
     /// [`Self::compute_opaque_region`] without a `self`, for the surface's layout
     /// signal.
-    pub(super) fn opaque_region(
+    fn opaque_region(
         window: &gtk::Window,
         toolbar: &adw::ToolbarView,
         canvas_rect: Option<Rect>,
@@ -293,7 +329,7 @@ impl HostWindow {
 /// only inside the toplevel's input region, so while the canvas is on top and the
 /// lock path wants it the cut-out must go; the subsurface's own region still takes
 /// the clicks. Not while see-through, when the editor needs the usual cut-out.
-fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_through: bool) -> bool {
+pub(super) fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_through: bool) -> bool {
     cordial_window_policy::claims_whole_window(dialog_up, canvas_in_input_region, see_through)
 }
 
@@ -304,7 +340,12 @@ fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_throug
 /// content area's (as `gtk::Fixed::move_` uses). Without the offset the hole lands
 /// a header bar too high: visible text, unclickable. `surface` includes any CSD
 /// shadow and is widened to cover the content if briefly smaller.
-fn input_region(surface: (i32, i32), content: Rect, editor: Option<Rect>, modal: bool) -> gtk::cairo::Region {
+pub(super) fn input_region(
+    surface: (i32, i32),
+    content: Rect,
+    editor: Option<Rect>,
+    modal: bool,
+) -> gtk::cairo::Region {
     let (cx, cy, cw, ch) = content;
     let w = surface.0.max(cx + cw);
     let h = surface.1.max(cy + ch);

@@ -10,9 +10,7 @@
 //! It stays deliberately thin. Settings, themes and plugin views belong to the
 //! UI plugin, not here.
 
-use crate::editor::{
-    cursor, editor_colour_sheet, gtk_justification, gtk_xalign, multiline_placement, pango_weight, vertical_placement,
-};
+use crate::editor::cursor;
 use gdk4_wayland::prelude::*;
 use libadwaita as adw;
 use libadwaita::glib;
@@ -21,12 +19,13 @@ use libadwaita::prelude::*;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
-mod text_overlay;
-mod regions;
 mod present_probe;
-use text_overlay::{single_line_editor, multiline_editor};
-use regions::CutoutKey;
+mod regions;
+mod text_overlay;
 use present_probe::PresentProbe;
+use regions::{claim_shrinks_at_once, CutoutKey};
+pub use text_overlay::TextOverlay;
+use text_overlay::{multiline_editor, single_line_editor};
 
 /// Whether GTK's built-in Inspector (`Ctrl+Shift+I` / `Ctrl+Shift+D`) should be
 /// suppressed for Cordial windows, overridable via `CORDIAL_GTK_INSPECTOR=1`.
@@ -198,35 +197,6 @@ type ChangedSink = std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, i32)>>
 /// The same for Enter in the single-line editor.
 type ActivatedSink = std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn()>>>>;
 
-/// GTK lays out and paints a new size inside `pump`, so a region rewritten after
-/// that waits a frame, and a shrinking window claims the old size and shows black
-/// beside the header (#266). This runs after GTK's own allocation handler. Only
-/// for a shrink: while growing the late claim is the safe one, and Mutter under
-/// load has shown a newer size before its buffer.
-fn claim_shrinks_at_once(
-    window: &gtk::Window,
-    toolbar: &adw::ToolbarView,
-    canvas_rect: &std::rc::Rc<std::cell::Cell<Option<Rect>>>,
-    opaque_unsized: &std::rc::Rc<std::cell::Cell<bool>>,
-) {
-    let (toolbar, canvas_rect, opaque_unsized) = (toolbar.clone(), canvas_rect.clone(), opaque_unsized.clone());
-    window.connect_realize(move |window| {
-        let Some(surface) = window.surface() else { return };
-        let (window, toolbar) = (window.downgrade(), toolbar.downgrade());
-        let (canvas_rect, opaque_unsized) = (canvas_rect.clone(), opaque_unsized.clone());
-        let last = std::cell::Cell::new((0, 0));
-        surface.connect_layout(move |surface, width, height| {
-            let (w, h) = last.replace((width, height));
-            if width >= w && height >= h {
-                return;
-            }
-            let (Some(window), Some(toolbar)) = (window.upgrade(), toolbar.upgrade()) else { return };
-            let region = HostWindow::opaque_region(&window, &toolbar, canvas_rect.get(), &opaque_unsized);
-            HostWindow::write_opaque_region(surface, region);
-        });
-    });
-}
-
 /// A built, not-yet-presented shell window.
 ///
 /// Holds GTK objects that only the thread which ran [`init_wayland`] may touch.
@@ -317,7 +287,7 @@ pub struct HostWindow {
     /// input region can be rebuilt when only the editor moves.
     canvas_rect: std::rc::Rc<std::cell::Cell<Option<Rect>>>,
     last_cutout: std::cell::Cell<Option<CutoutKey>>,
-    /// Whether a web-view dialog is up, so [`input_region`] stops punching the
+    /// Whether a web-view dialog is up, so `input_region` stops punching the
     /// canvas out of what GTK will accept clicks for.
     ///
     /// Separate from `canvas_see_through`, which both the editor and a dialog
@@ -693,7 +663,7 @@ impl HostWindow {
     }
 
     /// A web-view dialog is up, so the input region must stop punching out the
-    /// canvas; see [`input_region`].
+    /// canvas; see `input_region` in `regions`.
     pub fn set_dialog_up(&self, up: bool) {
         if self.dialog_up.replace(up) == up {
             return;

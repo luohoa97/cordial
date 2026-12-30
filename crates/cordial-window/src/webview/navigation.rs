@@ -1,13 +1,15 @@
 //! Which pages a web window may go to, and the windows a page opens itself.
 
+use super::report::report;
+use super::{
+    empty_once_closed, install_console_log, offer_reload, present_with_size, register_bridge, wire_bridge_messages,
+};
+use crate::webview_policy;
 use adw::prelude::*;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::glib;
 use webkit6::prelude::*;
-use crate::webview_policy;
-use super::{empty_once_closed, install_console_log, offer_reload, present_with_size, register_bridge, wire_bridge_messages};
-use super::report::report;
 
 /// Refuse `decision` and say so. The path too, which tells `about:srcdoc` from
 /// `about:blank#...`; `loggable_path` drops query and fragment. Of a `data:`
@@ -212,7 +214,7 @@ fn install_scheme_probe() {
 /// otherwise builds and logs nothing. A popup needs the same bridge and policy.
 /// Modelled on mocktail's `OnCreatePopup`/`CreateSurface`
 /// (`third_party/mocktail-webview/mocktail_webview_helper.cc`, Apache-2.0).
-/// `chrome_parent` is what [`open`] presents against.
+/// `chrome_parent` is what [`super::open`] presents against.
 pub(super) fn install_popup_handling(view: &webkit6::WebView, chrome_parent: gtk4::Widget, user_agent: Option<String>) {
     view.connect_create(move |parent_view, action| {
         let uri = action.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
@@ -245,7 +247,7 @@ fn create_popup_view(
     let user_content = webkit6::UserContentManager::new();
     register_bridge(&user_content);
 
-    // No `settings` construct property, unlike [`open`]: mocktail applies them
+    // No `settings` construct property, unlike [`super::open`]: mocktail applies them
     // afterwards for related views, and the combination is untried here.
     let view = webkit6::WebView::builder()
         .related_view(parent_view)

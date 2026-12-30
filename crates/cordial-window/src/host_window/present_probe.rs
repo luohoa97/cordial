@@ -1,6 +1,6 @@
 //! Whether GTK painted after the engine's first frame, for the log.
 
-use gdk4_wayland::prelude::*;
+use super::HostWindow;
 use libadwaita::glib;
 use libadwaita::prelude::*;
 

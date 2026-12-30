@@ -1,10 +1,7 @@
 //! The JavaScript a web window runs in Roblox's pages: the bridge objects they
 //! look for, and the probes Cordial reads answers from.
 
-use adw::prelude::*;
-use gtk4::prelude::*;
-use webkit6::prelude::*;
-use super::{BRIDGE_EXECUTE_ROBLOX, BRIDGE_PROBE, HYBRID_LAUNCH_LOG, bridge_probe_enabled, hybrid_launch_enabled};
+use super::{bridge_probe_enabled, hybrid_launch_enabled, BRIDGE_EXECUTE_ROBLOX, BRIDGE_PROBE, HYBRID_LAUNCH_LOG};
 
 /// The DOM event that carries a message from the page's world to [`bridge_relay`].
 /// Not a secret: only the page's own origin can dispatch on its document.
@@ -376,7 +373,7 @@ pub(super) fn bridge_shim() -> String {
     )
 }
 
-/// The other half of [`bridge_shim`], in [`BRIDGE_WORLD`]: posts what the page
+/// The other half of [`bridge_shim`], in [`super::BRIDGE_WORLD`]: posts what the page
 /// hands over to the handler it names.
 pub(super) fn bridge_relay() -> String {
     format!(
@@ -389,8 +386,8 @@ pub(super) fn bridge_relay() -> String {
     )
 }
 
-/// [`press_probe_enabled`]'s script, injected into **every frame** since the
-/// challenge is likely a cross-origin iframe. It reports through [`PRESS_PROBE`],
+/// [`super::press_probe_enabled`]'s script, injected into **every frame** since the
+/// challenge is likely a cross-origin iframe. It reports through [`super::PRESS_PROBE`],
 /// registered only while the switch is on, and times holds within the frame.
 pub(super) fn press_probe_script() -> String {
     r#"(() => {

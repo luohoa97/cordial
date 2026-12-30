@@ -141,7 +141,7 @@ impl WaylandWindow {
             // previous box's place is still sitting on a real field and must
             // not suddenly grow a background.
             fallback: placed == Placed::Fallback,
-            // Passed through; `host_window.rs` does the Android-to-Pango
+            // Passed through; `host_window/text_overlay.rs` does the Android-to-Pango
             // conversions. See `RawTextBoxInfo::x_alignment`.
             x_alignment: info.x_alignment,
             y_alignment: info.y_alignment,

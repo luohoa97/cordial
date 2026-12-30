@@ -27,14 +27,15 @@ use webkit6::prelude::*;
 
 pub use crate::web_session::{forget as forget_cookies, keep_cookies_in, CookieStore};
 use crate::{web_session, webview_captcha, webview_policy};
-use cordial_webview_core::report::{bump, check_outcome, check_provider, counted, Counts, Hold, Refusals};
+use cordial_webview_core::report::bump;
 
-mod scripts;
-mod report;
 mod navigation;
-use scripts::{bridge_shim, bridge_relay, press_probe_script};
-use report::{report, install_window_report, finish_window_report};
-use navigation::{install_navigation_policy, install_nav_probe, install_popup_handling};
+mod report;
+mod scripts;
+use navigation::{install_nav_probe, install_navigation_policy, install_popup_handling};
+pub use report::take_sign_in_refused;
+use report::{finish_window_report, install_window_report, report};
+use scripts::{bridge_relay, bridge_shim, press_probe_script};
 
 /// The bridge's message handler, and the method the page calls on
 /// `window.__globalRobloxAndroidBridge__`. mocktail registers the iOS app's
@@ -81,6 +82,14 @@ const HYBRID_LAUNCH_DISABLE_VAR: &str = "CORDIAL_WEBVIEW_DISABLE_HYBRID_LAUNCH";
 /// servers are untested. See `docs/analysis/app-bridge.md` section 9.
 fn hybrid_launch_enabled() -> bool {
     std::env::var_os(HYBRID_LAUNCH_DISABLE_VAR).is_none()
+}
+
+thread_local! {
+    /// The dialog [`open`] last presented, so a close the user did not make (the
+    /// engine's `close-window`, or a join starting) can close it. Thread-local: GTK
+    /// objects belong to the GTK main thread, where [`open`] and [`close_current`]
+    /// run.
+    static CURRENT_DIALOG: std::cell::RefCell<Option<adw::Dialog>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Where a bridge message goes once it passes
@@ -874,13 +883,6 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
         });
     }
 }
-
-// ---------------------------------------------------- what a report needs, always
-//
-// Runs for every window `open` builds, prints no query string, cookie or
-// page text, and touches nothing inside the page (#293). Challenge pages
-// look for injected script, so presses are counted from GTK's side and the
-// in-page probe ([`press_probe_enabled`]) stays opt-in.
 
 #[cfg(test)]
 mod tests {
