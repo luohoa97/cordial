@@ -203,6 +203,9 @@ env:
                                      with few. Off by default: on two cores it
                                      traded fewer long freezes for more short
                                      hitches. Restart the client to undo it
+  CORDIAL_NO_ZOOM_PACING=1           do not slow frames for a moment after a
+                                     zoom. The control: with a high frame rate
+                                     the avatar can then stay see-through
   CORDIAL_FRAME_SPACING=<ms>         hold a frame that is ready early for up to
                                      this long (0 to 8, and never over a quarter
                                      of a frame), so frames leave evenly spaced.
