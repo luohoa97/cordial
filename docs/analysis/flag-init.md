@@ -3594,7 +3594,7 @@ hypothesis it tested being retracted here.)*
 
 §31 named three ways native code can ask "where am I" before `JNI_OnLoad` and
 said to establish which one the engine reads before patching one and hoping.
-`patches/0004-android-libpath-experiment.patch` (applied) makes all three
+`patches/0004-android-libpath-experiment.patch` (applied then, since deleted) makes all three
 observable and one of them controllable: `mcpelauncher_set_realpath`
 overwrites what the linker's `soinfo` reports as a loaded library's own path
 — pure metadata, nothing reopened or remapped — and `CORDIAL_TRACE_DLADDR=1`

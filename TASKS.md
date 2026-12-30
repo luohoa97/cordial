@@ -13,7 +13,7 @@ All unconfirmed: recorded as open and not re-checked.
 - T4: ANGLE fallback, deferred until some hardware needs it.
 - Camera: the engine's `CameraManager` calls are unanswered.
 - Gamepad: button glyphs for some brands.
-- U2: a new Roblox build is not validated before adoption, and there is no way back.
+- U2: a new Roblox build is not validated before adoption, and there is no way back. The last good build must mean the last one that launched, not the last one that downloaded, and a build that failed must not be fetched again.
 - C1: a rejected login cookie may still fall back to guest silently.
 - C2: whoever implements `pthread_create` must allow for glibc's static TLS eating the requested stack.
 - I2: camera sensitivity spikes through a full turn, then settles.

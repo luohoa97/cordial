@@ -6,7 +6,7 @@ change made inside them can be committed locally, but the submodule pointer woul
 then name a commit nobody else can fetch, and a fresh clone would fail. So
 changes to the loader live here as patches until somebody decides to fork.
 
-**What is at stake is the instrument, not the behaviour.** 0002, 0003 and 0004
+**What is at stake is the instrument, not the behaviour.** 0002 and 0003
 are gated on environment variables that default off, and 0001 only tightens a
 mapping, so a release built from a fresh checkout behaves the same whether or
 not any of them is applied. What a lost working tree destroys is the ability to
@@ -20,7 +20,7 @@ and not the mapping change or the constructor split it also carried. It has been
 removed: its content is exactly these four patches, checked line for line before
 it went.
 
-**0001 to 0004 are not applied automatically.** Applying them is a build-system change
+**0001 to 0003 are not applied automatically.** Applying them is a build-system change
 nobody has made yet, and a patch that silently applies is worse than one that
 does not: `crates/cordial-linker-sys/build.rs` did not watch the loader sources
 until recently, so a loader change that failed to take produced a binary that
@@ -105,7 +105,10 @@ state only libroblox.so's own constructors set up, so Android's actual
 ordering (settings before storage) cannot be reproduced this way from
 outside the engine.
 
-## 0004 — an Android-shaped library path, and tracing `dladdr`/`dl_iterate_phdr`
+## 0004 — an Android-shaped library path, and tracing `dladdr`/`dl_iterate_phdr` (deleted)
+
+The patch no longer applied to the loader and its question is answered, so only
+the result is kept; git history has the file.
 
 Two additions, both inert unless something calls the new export or sets the
 new trace variable. `linker.cpp` gets `mcpelauncher_set_realpath`, which
