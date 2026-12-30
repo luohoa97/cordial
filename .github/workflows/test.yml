@@ -38,7 +38,7 @@ on:
 # A push to a pull request cancels the run for the commit it replaced. Only
 # there: every other run gets a group of its own, because GitHub drops a
 # *pending* run when a newer one joins its group even with cancelling off
-# (flatpak.yml tells how that lost two releases their Flatpak). Why: ADR-069.
+# (ADR-104 tells how that lost two releases their Flatpak). Why: ADR-069.
 concurrency:
   group: test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
