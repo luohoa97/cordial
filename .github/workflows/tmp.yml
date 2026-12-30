@@ -10,7 +10,7 @@ jobs:
     concurrency:
       group: tmp-build-${{ matrix.runner }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && 'main' || format('{0}-{1}', github.run_id, github.run_attempt) }}
       cancel-in-progress: true
-    steps: [{run: sleep 100}]
+    steps: [{run: sleep 300}]
   merge:
     needs: build
     runs-on: ubuntu-latest
