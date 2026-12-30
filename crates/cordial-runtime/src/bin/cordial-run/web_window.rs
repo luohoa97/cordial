@@ -94,10 +94,10 @@ enum Host {
 #[cfg(feature = "webview")]
 impl Host {
     fn current() -> Option<Self> {
-        use cordial_runtime::android::{wayland, window, x11_text};
+        use cordial_runtime::android::{wayland, x11, x11_text};
         wayland::current()
             .map(Self::Wayland)
-            .or_else(|| window::current().filter(|_| x11_text::available()).map(|w| Self::X11(w.egl_native_window())))
+            .or_else(|| x11::current().filter(|_| x11_text::available()).map(|w| Self::X11(w.egl_native_window())))
     }
 
     fn open(self, request: &cordial_window::webview::WindowRequest) -> Option<libadwaita::Dialog> {
@@ -119,7 +119,7 @@ impl Host {
     /// takes the focus.
     fn is_x11_fullscreen(self) -> bool {
         matches!(self, Self::X11(_))
-            && cordial_runtime::android::window::current().is_some_and(|game| game.is_fullscreen())
+            && cordial_runtime::android::x11::current().is_some_and(|game| game.is_fullscreen())
     }
 
     fn closed(self, was_fullscreen: bool) {
@@ -127,7 +127,7 @@ impl Host {
             Self::Wayland(window) => window.webview_dialog_closed(),
             Self::X11(_) => {
                 cordial_runtime::android::x11_text::web_window_closed();
-                if was_fullscreen && let Some(game) = cordial_runtime::android::window::current() {
+                if was_fullscreen && let Some(game) = cordial_runtime::android::x11::current() {
                     game.set_fullscreen(true);
                 }
             }

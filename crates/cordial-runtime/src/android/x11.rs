@@ -3,7 +3,7 @@
 //! loader and asset tests, and "no window" is a runtime condition.
 
 use std::ffi::{c_int, c_long, c_ulong, c_void};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 mod events;
