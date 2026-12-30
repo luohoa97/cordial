@@ -21,12 +21,22 @@ just dev --play      # opens the window and starts playing, no button press
 just mcp             # what an agent's MCP configuration runs; finds the socket itself
 ```
 
+**`just mcp` looks only under its own `XDG_DATA_HOME`, and takes the newest
+socket there.** For a client with its own data root (see
+[Practical cautions](#practical-cautions)), start it with the same
+`XDG_DATA_HOME`, or as `just mcp --socket PATH`. Otherwise it misses your client
+and may drive the user's.
+
 - `cordial_screenshot` reads the engine's swapchain, so occlusion does not
   matter. It cannot see the GTK editor over a focused TextBox;
   `cordial_textbox` is the only readback of typed text.
 - `cordial_info` twice, a few seconds apart, is the best test for a wedged
-  client: the present count stays fixed.
+  client: the present count stays fixed. It counts Vulkan presents only. On
+  OpenGL ES it stays at 0 in a healthy client, and there is no screenshot; in VR,
+  read `xr_frames` instead.
+- `cordial_fps` measures a frame rate and drives input while it does.
 - `cordial_loopers` separates a stuck client from an idle one.
+- `cordial_log_filter` changes what a running client logs, without a restart.
 - `cordial_backtrace` quotes CPU beside the stacks; `cordial_debugger` runs
   arbitrary debugger commands.
 - `cordial_click`, `_move`, `_key`, `_text`, `_scroll` drive Cordial's own input.
@@ -39,16 +49,18 @@ question, and say why in the commit.** More: [docs/agents/mcp.md](docs/agents/mc
 
 ## The one rule
 
-**Grep `docs/traces/` before disassembling anything.** It holds a logcat capture
-of the same APK on real Android, so what the engine expects is a lookup, not an
-investigation. Conclusions from reading the stripped binary have repeatedly been
-wrong; conclusions from running something have held.
+**Search `docs/traces/` before disassembling anything, and use `zgrep`.** It
+holds a logcat capture of the same APK on real Android, so what the engine
+expects is a lookup, not an investigation. The capture is gzipped, so plain
+`grep` skips it without saying so. Conclusions from reading the stripped binary
+have repeatedly been wrong; conclusions from running something have held.
 
 ## Search Sober's issues before investigating a user-facing bug
 
 `tools/sober-corpus/data/raw.jsonl` is a local copy of Sober's tracker
 ([ADR-017](docs/adr/ADR-017-sober-issue-corpus.md)). Sober runs the same engine
-on the same kind of desktop.
+on the same kind of desktop. The file is not committed: in a fresh clone or
+worktree, fetch it with `just sober-corpus-fetch`.
 
 ```bash
 python3 - <<'EOF'
@@ -92,10 +104,7 @@ diagnostics.
 **Missing symbols.** To find what a build needs that the stub table lacks:
 
 ```bash
-readelf --dyn-syms -W /path/to/libroblox.so \
-  | awk '$7=="UND" {print $8}' | sed 's/@.*//' | sort -u > /tmp/new.txt
-cut -f2 docs/analysis/undefined-symbols.tsv | sort -u > /tmp/old.txt
-comm -23 /tmp/new.txt /tmp/old.txt
+just symbols /path/to/lib/x86_64      # the folder that holds libroblox.so
 ```
 
 Ordinary libc and libm imports resolve from the host without that file
@@ -108,6 +117,8 @@ client by name, deliberately, and a missing data symbol fails at load time.
 A stub that returns success is worse than one that returns failure: the engine
 proceeds on an untrue answer and fails somewhere unrelated. Report failure, as
 `native/opensles.cpp` does with `SL_RESULT_FEATURE_UNSUPPORTED`.
+
+More on the sections above: [docs/agents/investigating.md](docs/agents/investigating.md).
 
 ## Permanently out of scope
 
@@ -138,10 +149,14 @@ document, it is too broad and wants splitting.
 
 ## The ADRs are the decision record
 
-Read `docs/adr/` before proposing something that contradicts it. **Arguing with
-an ADR is welcome**; quietly contradicting one in code is not. If a change makes
-an ADR wrong, update it in the same change, and mark the old one superseded
-rather than deleting its reasoning.
+Search `docs/adr/` for your topic, and read what it finds, before proposing
+something: `git grep -il WORD docs/adr`. **Arguing with an ADR is welcome**;
+quietly contradicting one in code is not. If a change makes an ADR wrong, update
+it in the same change, and mark the old one superseded rather than deleting its
+reasoning.
+
+Before numbering a new ADR, check the open pull requests as well as `main`:
+branches have taken the same number several times.
 
 ## Style
 
@@ -185,7 +200,8 @@ or screenshots. Write the fact: which symptom, on what, and what the run showed.
   are most of what makes writing read as generated.
 - **Release notes say what is broken**, and are addressed to somebody who just
   installed the version: what they can do and what will bite them. How it was
-  fixed goes in the changelog and commit.
+  fixed goes in the commit, or an ADR. `CHANGELOG.md` stops at 0.6.0 and is kept
+  as history.
 
 | Where | For |
 |---|---|
@@ -208,8 +224,9 @@ notes go in `docs/.mintignore`. Write plain Markdown that reads well on GitHub;
   for frontmatter
 
 Keep links relative with `.md`. A published page must parse as MDX: a
-`<placeholder>` goes in backticks, and code blocks are fenced, not indented. CI
-runs `mint validate` and `mint broken-links` on changes to `docs/`.
+`<placeholder>` or a `{` goes in backticks that open and close on the same line,
+and code blocks are fenced, not indented. CI runs `mint validate` and
+`mint broken-links` on changes to `docs/`.
 
 More: [docs/agents/writing.md](docs/agents/writing.md).
 
@@ -222,9 +239,17 @@ cargo fmt --all -- --check
 just clippy                # any warning fails; CI pins the Rust version it uses
 ```
 
-All must pass. Run them; do not assume. A change to the VR mode needs build and
-test again with `--features cordial-runtime/vr`, which needs Boost's headers,
-and `lld` and `llvm` for its tests.
+All must pass. Run them; do not assume.
+
+**A plain `cargo build` or `cargo test` has no web view and no VR**, though every
+package ships both. Its web windows open in the browser, which is not a bug. CI
+tests with `--features cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr`,
+which needs WebKitGTK and Boost's headers. Without `lld` and `llvm`, some VR tests
+are ignored.
+
+A change to the launcher or to a window also needs
+`tools/display-tests.sh --workspace`, with the same features and `weston`
+installed. Without Deno the plugin tests skip themselves and still pass.
 
 **Two builds must never share one `target/`.** It produces code that looks
 compiled and has no effect. Give a worktree its own `CARGO_TARGET_DIR` on disk
@@ -254,7 +279,7 @@ Useful switches: `CORDIAL_LOG=input::text=trace`,
 
 Presents drop to 1.0 a second when idle: that is a throttle, not a frame rate.
 If you need a frame rate, **drive input for the whole measurement** and report
-the input rate beside it.
+the input rate beside it. `cordial_fps` does both.
 
 **Do not measure timing under `WAYLAND_DEBUG=1`.** It changes what it measures.
 
@@ -280,7 +305,17 @@ answer there is. Installing and using lldb and gdb:
 - **Zero CPU does not disprove a deadlock.**
 - Sample twice.
 
-## Two practical cautions
+## Practical cautions
+
+**Kill only processes you started, by PID.** Never `$PPID`: a test script's
+parent can be the user's `systemd --user`, and killing that logs them out. Never
+`pkill -f` or `pgrep -f` with a Cordial pattern, which also match the shell
+running them. `pgrep -x cordial-run` finds nothing, because the engine renames its
+main thread. `pidof cordial-run` works, and lists the user's own client too.
+
+**Never print a sign-in.** A Roblox cookie is full access to the account, and a
+transcript or a log keeps it. Do not run `secret-tool search`: it prints the
+secrets along with their names.
 
 **Never synthesise input with `XTestFake*`, `ydotool`, `wlr-virtual-keyboard`,
 the `RemoteDesktop` portal, or anything else that injects at the compositor.**
