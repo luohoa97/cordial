@@ -45,7 +45,7 @@ pub(super) fn build_graphics_page(config: Rc<RefCell<ShellConfig>>, config_path:
 fn frame_spacing_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::SwitchRow {
     let row = adw::SwitchRow::builder()
         .name("frame_spacing")
-        .title("Frame spacing")
+        .title("Smooth Frames (frame spacing)")
         .subtitle("Evens out frames. Can add about 2 ms of input delay at 60 fps.")
         .active(config.borrow().frame_spacing)
         .build();

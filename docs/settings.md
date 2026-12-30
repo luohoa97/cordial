@@ -85,9 +85,9 @@ camera itself, or a wall pushes it into you.
 It works in Cordial (android) only: Roblox's macOS client ignores the flag, so the
 row is greyed out with Cordial (rosemary).
 
-## Frame spacing
+## Smooth Frames (frame spacing)
 
-**Settings → Graphics → Frame spacing**, on by default, holds frames that are ready
+**Settings → Graphics → Smooth Frames (frame spacing)**, on by default, holds frames that are ready
 early so they leave evenly spaced. It can add about 2 ms of input delay at 60 fps. A
 change applies at the next launch. It works in Cordial (android) with Vulkan, and a
 `CORDIAL_FRAME_SPACING` you set yourself wins over the switch. More:
