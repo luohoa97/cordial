@@ -123,6 +123,8 @@ fn arm_message_bus(up: &Bringup, apk_path: &str) {
     // engine answers it itself.
     if up.opt.app_bridge {
         cordial_runtime::game_launch::arm(|name| lib.symbol(name), apk_path, up.width, up.height);
+    } else {
+        cordial_runtime::android::looper::arm_leave_on_close(|name| lib.symbol(name));
     }
 }
 
