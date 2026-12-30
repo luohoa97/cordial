@@ -1556,6 +1556,55 @@ and neither VR nor a game.
   quiet machine; two busier pairs did not separate either). It also cost about
   50 MiB at 40 Jits. A VR game has some 130 Jits and was not measured.
 
+## 9.14 Where a frame's time goes
+
+For issue 499. CPU use alone does not explain the drop. In game, from the
+reporter's two logs (Steam Frame at 90 Hz, Ryzen 5 7600), averaged over 3 and 4
+minutes:
+
+| Frames/s | Frame | `Main` runs | Busiest worker runs | `Main` not running |
+|---|---|---|---|---|
+| 72.8 | 13.7 ms | 8.0 ms | 9.3 ms | 5.7 ms |
+| 59.2 | 16.9 ms | 9.7 ms | 12.6 ms | 7.2 ms |
+
+`Main` alone fits in the 11.1 ms a frame has. What it waits for in the other 6 to
+7 ms was not in the log: the headset's runtime, the graphics card, or a worker.
+So "the translated threads are too slow" is still `INFERRED`, and only the third
+of those would confirm it.
+
+The log now says, every ten seconds (`guest/frame_time.rs`):
+
+    [guest] frames: 270 in 3.1s, each 11.6 ms on thread 215: 3.3 running, blocked 3.8 in xrWaitFrame, 0.0 in other OpenXR calls, 0.0 on graphics, 4.4 on other threads or a processor; ...
+
+Each call that can block is timed on the wall clock and on the thread's own CPU
+clock, and the difference is what it blocked for. The last part is what no timed
+call explains. The `cpu over` line also gives each thread's time queued for a
+processor (`queued`), which separates the two halves of that part.
+
+**Checked against Monado's simulated headset** at 90 Hz, with a stand-in for the
+game that works for a known time, 270 frames a row. *Other* is work on a second
+thread that the first waits for.
+
+| Own work | Other | Frame | Running | In `xrWaitFrame` | Other threads |
+|---|---|---|---|---|---|
+| 0 ms | 0 ms | 11.4 ms | 0.4 | 9.5 | 1.3 |
+| 3 ms | 0 ms | 11.1 ms | 3.3 | 7.7 | 0.2 |
+| 3 ms | 4 ms | 11.6 ms | 3.3 | 3.8 | 4.4 |
+| 9 ms | 5 ms | 33.1 ms | 7.7 | 17.1 | 8.2 |
+| 3 ms | 12 ms | 32.9 ms | 3.0 | 16.3 | 13.6 |
+
+The last two rows matter for reading a real log: 14 to 15 ms of work would fit in
+two refreshes, 22.2 ms, but Monado's pacing made it three. Frames can be lost in
+the runtime's wait after a small overrun, so a large `xrWaitFrame` share in a slow
+game points at pacing and not at the translator. Whether SteamVR does the same
+is not known. The reporter's frame times are not multiples of 11.1 ms, which
+suggests it does not (`INFERRED`), but in the slower run both logged in-game
+samples of the runtime's display period were 22.2 ms, two refreshes. So the line
+also gives the average display period; that was added after this check and has only
+its unit test.
+
+Not run: the Quest build, a game, or a headset.
+
 ## Top risks
 
 1. **CPU throughput** (§6). This could end the project at M3/M7.

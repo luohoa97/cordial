@@ -49,7 +49,9 @@ of them. `cordial-run --help` lists the translator's own beside the rest.
 With none of these set, `xrEndFrame #n` lines still give, at frames 1, 2, 4, 8
 and so on, each eye's position, orientation and field of view, how the right eye
 lies from the left, and whether the engine submitted what the runtime located.
-The `health:` line counts XR frames as presents, with their intervals.
+The `health:` line counts XR frames as presents, with their intervals. Every ten
+seconds a `[guest] frames:` line splits the average frame into running, waiting for
+the headset, for the graphics card, and for other threads (design §9.14).
 
 | Variable | What it does |
 |---|---|

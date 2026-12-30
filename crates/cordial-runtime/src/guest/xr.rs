@@ -39,6 +39,12 @@ use frames::{
 };
 pub use frames::{info, END_FRAMES};
 
+/// How long the runtime expects this frame to be shown: the headset's refresh,
+/// or a multiple of it when it expects the engine to miss some.
+pub(super) fn display_period_ns() -> u64 {
+    LAST_PERIOD.load(Ordering::Relaxed)
+}
+
 const XR_SUCCESS: i32 = 0;
 const XR_ERROR_VALIDATION_FAILURE: i32 = -1;
 const XR_ERROR_FUNCTION_UNSUPPORTED: i32 = -7;
@@ -305,7 +311,7 @@ fn handler(_rt: &Arc<Runtime>, name: &'static str, host: usize) -> Handler {
             let after = keyboard::hooked(name, observer(name));
             let logged = input::hook(name);
             let said: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
-            Box::new(move |c| {
+            let call: Handler = Box::new(move |c| {
                 let mut vals = cordial_guest::collect(c, args);
                 let copy = after.before.as_ref().and_then(|before| before(&mut vals));
                 // SAFETY: the host loader's function for `name`, whose SysV
@@ -332,7 +338,8 @@ fn handler(_rt: &Arc<Runtime>, name: &'static str, host: usize) -> Handler {
                     say(format!("{name} -> {}", result_name(r)));
                 }
                 Ok(())
-            })
+            });
+            super::frame_time::timed(name, call)
         }
     }
 }

@@ -108,7 +108,7 @@ fn wrap(rt: &Arc<Runtime>, name: &str, host: usize) -> Result<u64, Fault> {
 /// callback-carrying create info translated first where the command has one,
 /// and the handle kinds [`live`] follows tracked around it.
 fn command(name: &'static str, host: usize, args: &'static [Ty], ret: Ret) -> Handler {
-    let inner = call(name, host, args, ret);
+    let inner = super::frame_time::timed(name, call(name, host, args, ret));
     match live::kind_of(name) {
         Some(k) => live::tracked(name, k, inner),
         None => inner,
