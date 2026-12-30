@@ -60,6 +60,8 @@ struct LaunchLifecycle {
     /// Home starts with an empty `PendingJoin`, so an exiting client that asked
     /// its own took the launcher away from a link still being looked up.
     links: Option<PendingJoin>,
+    /// The live settings and their file, for the crash page's switch.
+    settings: Option<(Rc<RefCell<ShellConfig>>, Rc<PathBuf>)>,
 }
 
 impl LaunchLifecycle {
@@ -273,7 +275,11 @@ pub fn build(
     // is never; `AdwBanner` takes no space while it is not revealed.
     let join = PendingJoin::new();
     let signed_out = browser_sign_in::SignedOutBar::new(config.clone(), join.banner());
-    let lifecycle = LaunchLifecycle { links: Some(join.clone()), ..Default::default() };
+    let lifecycle = LaunchLifecycle {
+        links: Some(join.clone()),
+        settings: Some((config.clone(), config_path.clone())),
+        ..Default::default()
+    };
 
     // The header bar's start, a labelled menu button (`profile_switcher.rs`).
     // Its caption is hidden unless the profile changes what Play does.
@@ -1519,12 +1525,15 @@ fn report_exit(
         ExitPresentation::Crash => {
             tracing::warn!(target: "launch", "the {client} {status}; showing the crash page");
             window.present();
+            let send_logs = lifecycle.settings.as_ref().filter(|_| crate::usage::counted_here());
+            let send_logs = send_logs.map(|(config, path)| settings::send_logs_row(config, path));
             crash::present(
                 window,
                 &status,
                 &instance.command_line,
                 &output,
                 crash::pinned_hint(pinned, started_at.elapsed()),
+                send_logs.as_ref(),
             );
         }
         ExitPresentation::Close => {

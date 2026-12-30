@@ -65,7 +65,7 @@ fn count_today(profile: &str) -> Result<bool, String> {
     // Before sending, so that a file that cannot be written means no event
     // rather than one at every start.
     std::fs::write(&state, &today).map_err(|e| format!("could not write {}: {e}", state.display()))?;
-    send(&event).inspect_err(|_| {
+    post(ENDPOINT, &event).inspect_err(|_| {
         let _ = std::fs::write(&state, &before);
     })?;
     Ok(true)
@@ -107,17 +107,17 @@ fn first_in(before: &str, today: &str) -> Option<First> {
     day.then_some(First { this_week, this_month })
 }
 
-/// What the event says about the machine.
-struct Machine {
-    package: String,
-    os: (String, String),
-    desktop: String,
-    session: String,
-    gpu: String,
+/// What the event, and a log report (ADR-101), say about the machine.
+pub struct Machine {
+    pub package: String,
+    pub os: (String, String),
+    pub desktop: String,
+    pub session: String,
+    pub gpu: String,
 }
 
 impl Machine {
-    fn here() -> Self {
+    pub fn here() -> Self {
         let var = |name| clean(&std::env::var(name).unwrap_or_default());
         // The first is the host's, seen from inside a Flatpak.
         let os_release = ["/run/host/os-release", "/etc/os-release", "/usr/lib/os-release"]
@@ -221,13 +221,14 @@ fn event(now: &glib::DateTime, first: First, machine: &Machine) -> Result<Value,
     }))
 }
 
-fn send(event: &Value) -> Result<(), String> {
+/// Hand `body` to Aptabase as Cordial's.
+pub fn post(endpoint: &str, body: &Value) -> Result<(), String> {
     let agent = cordial_update::url_policy::agent(Duration::from_secs(10), Duration::from_secs(20));
     let mut response = agent
-        .post(ENDPOINT)
+        .post(endpoint)
         .header("App-Key", APP_KEY)
         .header("Content-Type", "application/json")
-        .send(event.to_string())
+        .send(body.to_string())
         .map_err(|e| e.to_string())?;
     let body = response.body_mut().with_config().limit(64 * 1024).read_to_string().map_err(|e| e.to_string())?;
     recorded(response.status().as_u16(), &body)

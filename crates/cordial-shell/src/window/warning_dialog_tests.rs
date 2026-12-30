@@ -125,7 +125,7 @@ fn escape_closes_the_setup_crash_and_update_windows() {
     for title in ["Set up Roblox", "Roblox stopped", "Roblox build"] {
         match title {
             "Set up Roblox" => crate::instructions::present(&parent, || false),
-            "Roblox stopped" => crate::crash::present(&parent, &status, "cordial-run", "", None),
+            "Roblox stopped" => crate::crash::present(&parent, &status, "cordial-run", "", None, None),
             _ => crate::updater::present(&parent, config(), Rc::default(), gtk::Button::new(), Rc::default()),
         }
         let open = || {
