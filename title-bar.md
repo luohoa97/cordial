@@ -16,7 +16,6 @@ icon: "window-maximize"
 - With the bar hidden, use your desktop's window shortcuts to move or close the game, and the Cordial launcher to change this setting.
 - A direct `cordial-run` launch takes `CORDIAL_TITLE_BAR=hidden` for the same mode.
 - To keep Cordial's header bar on KDE Plasma or sway, start Cordial with `CORDIAL_SERVER_DECORATIONS=off`.
-- Where your desktop draws the bar, web pages Roblox opens inside Cordial appear in a window of their own.
 - On Hyprland, choose Hidden for a game window with no bar, like other windows there, or Compact for a small one. Cordial 0.36.2 showed no bar whichever you chose.
 - On sway, Hidden does not remove sway's own bar from a tiled window. Use sway's `border` setting for that.
 - On KDE Plasma, a game started with Hidden can be resized by its edges. One switched to Hidden while running cannot until you start it again, and one started with Hidden shows Cordial's header bar if you switch it back.
