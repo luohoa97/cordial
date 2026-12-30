@@ -1,6 +1,6 @@
 //! The window's menu, its actions and their shortcuts.
 
-use super::browser_join::PendingJoin;
+use super::browser_join::{PendingJoin, Shell};
 use super::start_game::{activate_roblox, LaunchLifecycle};
 use super::{browser_sign_in, Mode, DEFAULT_HEIGHT};
 use crate::settings;
@@ -32,7 +32,62 @@ pub(super) fn primary_menu_button() -> gtk::MenuButton {
         .build()
 }
 
-pub(super) fn settings_action(
+/// Every `win.` action, in one group on the window.
+pub(super) fn install_actions(
+    shell: &Shell,
+    toasts: &adw::ToastOverlay,
+    lifecycle: &LaunchLifecycle,
+    page: &crate::landing::Page,
+    signed_out: browser_sign_in::SignedOutBar,
+    profile_button: gtk::MenuButton,
+) {
+    let Shell { window, join, config, config_path, refresh_profiles } = shell;
+
+    // For a Settings row that changes how the launcher looks.
+    let refresh_action = gtk::gio::SimpleAction::new("refresh-launcher", None);
+    refresh_action.connect_activate({
+        let refresh = refresh_profiles.clone();
+        move |_, _| refresh()
+    });
+    let settings_action = settings_action(window, config, config_path, refresh_profiles.clone());
+    let profile_action = profile_action(profile_button);
+    let fullscreen_action = fullscreen_action(window);
+    let (launch_action, home_action, launch_vr_action) = launch_actions(window, toasts, config, join, lifecycle);
+    let join_action = join_action(window, toasts, config, join);
+    let report_action = report_action(window, config);
+    let about_action = about_action(window, config);
+
+    let closed_action = gtk::gio::SimpleAction::new("game-closed", None);
+    {
+        let (page, signed_out) = (page.clone(), signed_out.clone());
+        closed_action.connect_activate(move |_, _| {
+            page.look_again();
+            signed_out.refresh();
+        });
+    }
+    let sign_in_action = gtk::gio::SimpleAction::new("browser-sign-in", None);
+    {
+        let window = window.clone();
+        sign_in_action.connect_activate(move |_, _| browser_sign_in::explain(&window, &signed_out));
+    }
+
+    let actions = gtk::gio::SimpleActionGroup::new();
+    actions.add_action(&closed_action);
+    actions.add_action(&sign_in_action);
+    actions.add_action(&about_action);
+    actions.add_action(&report_action);
+    actions.add_action(&launch_action);
+    actions.add_action(&join_action);
+    actions.add_action(&home_action);
+    actions.add_action(&launch_vr_action);
+    actions.add_action(&settings_action);
+    actions.add_action(&refresh_action);
+    actions.add_action(&profile_action);
+    actions.add_action(&fullscreen_action);
+    window.insert_action_group("win", Some(&actions));
+}
+
+fn settings_action(
     window: &adw::Window,
     config: &Rc<RefCell<ShellConfig>>,
     config_path: &Rc<PathBuf>,
@@ -70,7 +125,7 @@ pub(super) fn settings_action(
     settings_action
 }
 
-pub(super) fn profile_action(profile_button: gtk::MenuButton) -> gtk::gio::SimpleAction {
+fn profile_action(profile_button: gtk::MenuButton) -> gtk::gio::SimpleAction {
     // The busy-profile dialog reaches the profile switcher through this.
     let profile_action = gtk::gio::SimpleAction::new("profile", None);
     // Open the menu, not merely focus the button, which looks like nothing
@@ -84,7 +139,7 @@ pub(super) fn profile_action(profile_button: gtk::MenuButton) -> gtk::gio::Simpl
     profile_action
 }
 
-pub(super) fn fullscreen_action(window: &adw::Window) -> gtk::gio::SimpleAction {
+fn fullscreen_action(window: &adw::Window) -> gtk::gio::SimpleAction {
     // F11 rather than a header button, which would vanish in fullscreen when
     // needed to come back.
     let fullscreen_action = gtk::gio::SimpleAction::new("fullscreen", None);
@@ -101,7 +156,7 @@ pub(super) fn fullscreen_action(window: &adw::Window) -> gtk::gio::SimpleAction 
 }
 
 /// Play, Home and "Play in VR": the three actions that start a game.
-pub(super) fn launch_actions(
+fn launch_actions(
     window: &adw::Window,
     toasts: &adw::ToastOverlay,
     config: &Rc<RefCell<ShellConfig>>,
@@ -162,7 +217,7 @@ pub(super) fn launch_actions(
     (launch_action, home_action, launch_vr_action)
 }
 
-pub(super) fn join_action(
+fn join_action(
     window: &adw::Window,
     toasts: &adw::ToastOverlay,
     config: &Rc<RefCell<ShellConfig>>,
@@ -217,7 +272,7 @@ pub(super) fn join_action(
     join_action
 }
 
-pub(super) fn report_action(window: &adw::Window, config: &Rc<RefCell<ShellConfig>>) -> gtk::gio::SimpleAction {
+fn report_action(window: &adw::Window, config: &Rc<RefCell<ShellConfig>>) -> gtk::gio::SimpleAction {
     // The report screen, the only place the diagnostics block lives. The
     // primary menu, X11 notice and About's issue row all open it, under a name
     // for what the user is trying to do.
@@ -230,7 +285,7 @@ pub(super) fn report_action(window: &adw::Window, config: &Rc<RefCell<ShellConfi
     report_action
 }
 
-pub(super) fn about_action(window: &adw::Window, config: &Rc<RefCell<ShellConfig>>) -> gtk::gio::SimpleAction {
+fn about_action(window: &adw::Window, config: &Rc<RefCell<ShellConfig>>) -> gtk::gio::SimpleAction {
     // About's issue row opens the report screen, not the web form, as the form
     // asks for the block copied there.
     let about_action = gtk::gio::SimpleAction::new("about", None);

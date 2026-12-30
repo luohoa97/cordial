@@ -8,6 +8,8 @@ use super::{alert, Mode};
 use crate::install::{self, NotFound};
 use crate::shell_config::ShellConfig;
 use crate::{crash, instructions, launch, multi_instance_warning, root_warning, settings};
+use cordial_shell::profile::Claim;
+use cordial_shell::secrets::Store;
 use cordial_shell::{freeze_recovery, profile};
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -466,7 +468,7 @@ fn start(
 #[derive(Clone)]
 pub(super) struct Attempt {
     pub(super) restarts: u32,
-    pub(super) carried: Option<(Option<String>, Option<cordial_shell::secrets::Store>)>,
+    pub(super) carried: Option<(Option<String>, Option<Store>)>,
 }
 
 impl Attempt {
@@ -488,22 +490,20 @@ fn record_last_build(profile_name: &str, lib_dir: &std::path::Path) {
     }
 }
 
-pub(super) fn start_attempt(
-    window: &gtk::Window,
+/// Claim the profile and settle what this launch carries: the account store a
+/// routed link matched and the link itself. `Err` is why nothing is started.
+fn claim_for(
     join: &PendingJoin,
-    lifecycle: &LaunchLifecycle,
     profile_name: &str,
-    build: install::Build,
-    vr: Option<launch::VrLaunch>,
-    attempt: Attempt,
-) -> Outcome {
+    attempt: &Attempt,
+) -> Result<(Claim, Option<Store>, Option<String>), Outcome> {
     // ADR-012's claim, before the process exists so a refusal costs nothing.
     // One lock covers both builds: the Quest storage is inside the profile
     // (ADR-053).
     let claim = match profile::acquire(profile_name) {
         Ok(claim) => claim,
-        Err(profile::Error::Busy(name, holder)) => return Outcome::ProfileBusy(name, holder),
-        Err(e) => return Outcome::Failed(e.to_string()),
+        Err(profile::Error::Busy(name, holder)) => return Err(Outcome::ProfileBusy(name, holder)),
+        Err(e) => return Err(Outcome::Failed(e.to_string())),
     };
 
     // Account routing authenticated exact identity and cookie bytes before the
@@ -515,7 +515,7 @@ pub(super) fn start_attempt(
             Ok(store) => store,
             Err(()) => {
                 join.clear_profile_match();
-                return Outcome::ProfileChanged;
+                return Err(Outcome::ProfileChanged);
             }
         },
     };
@@ -527,6 +527,24 @@ pub(super) fn start_attempt(
         Some((url, _)) => url.clone(),
         None => join.peek(),
     };
+
+    Ok((claim, secret_store, url))
+}
+
+pub(super) fn start_attempt(
+    window: &gtk::Window,
+    join: &PendingJoin,
+    lifecycle: &LaunchLifecycle,
+    profile_name: &str,
+    build: install::Build,
+    vr: Option<launch::VrLaunch>,
+    attempt: Attempt,
+) -> Outcome {
+    let (claim, secret_store, url) = match claim_for(join, profile_name, &attempt) {
+        Ok(claimed) => claimed,
+        Err(refused) => return refused,
+    };
+
     let relaunch = (url.clone(), secret_store, vr.clone());
     // A restart after a freeze carries its link with it, so whatever is waiting
     // by now was clicked since and is not this launch's to clear.

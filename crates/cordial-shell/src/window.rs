@@ -41,10 +41,7 @@ mod actions;
 mod freeze;
 mod profile_busy;
 mod start_game;
-use actions::{
-    about_action, bind_accels, fullscreen_action, join_action, launch_actions, open_on_start, primary_menu_button,
-    profile_action, report_action, settings_action,
-};
+use actions::{bind_accels, install_actions, open_on_start, primary_menu_button};
 use start_game::LaunchLifecycle;
 
 pub fn build(
@@ -170,48 +167,7 @@ pub fn build(
         refresh_profiles: refresh_profile_row.clone(),
     };
 
-    // For a Settings row that changes how the launcher looks.
-    let refresh_action = gtk::gio::SimpleAction::new("refresh-launcher", None);
-    refresh_action.connect_activate({
-        let refresh = refresh_profile_row.clone();
-        move |_, _| refresh()
-    });
-    let settings_action = settings_action(&window, &config, &config_path, refresh_profile_row);
-    let profile_action = profile_action(profile_button);
-    let fullscreen_action = fullscreen_action(&window);
-    let (launch_action, home_action, launch_vr_action) = launch_actions(&window, &toasts, &config, &join, &lifecycle);
-    let join_action = join_action(&window, &toasts, &config, &join);
-    let report_action = report_action(&window, &config);
-    let about_action = about_action(&window, &config);
-
-    let closed_action = gtk::gio::SimpleAction::new("game-closed", None);
-    {
-        let (page, signed_out) = (page.clone(), signed_out.clone());
-        closed_action.connect_activate(move |_, _| {
-            page.look_again();
-            signed_out.refresh();
-        });
-    }
-    let sign_in_action = gtk::gio::SimpleAction::new("browser-sign-in", None);
-    {
-        let window = window.clone();
-        sign_in_action.connect_activate(move |_, _| browser_sign_in::explain(&window, &signed_out));
-    }
-
-    let actions = gtk::gio::SimpleActionGroup::new();
-    actions.add_action(&closed_action);
-    actions.add_action(&sign_in_action);
-    actions.add_action(&about_action);
-    actions.add_action(&report_action);
-    actions.add_action(&launch_action);
-    actions.add_action(&join_action);
-    actions.add_action(&home_action);
-    actions.add_action(&launch_vr_action);
-    actions.add_action(&settings_action);
-    actions.add_action(&refresh_action);
-    actions.add_action(&profile_action);
-    actions.add_action(&fullscreen_action);
-    window.insert_action_group("win", Some(&actions));
+    install_actions(&browser_shell, &toasts, &lifecycle, &page, signed_out, profile_button);
 
     // Start without a press (`just dev --play`, `cordial --play`, ADR-058),
     // through `win.launch`. The delay lets the window be presented first, or a
