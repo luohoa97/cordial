@@ -623,7 +623,11 @@ FLOOREOF
 fi
 
 echo "==> appimagetool"
-outfile="$outdir/Cordial-${CORDIAL_DESCRIBE}-${appimage_arch}.AppImage"
+# A release is named by its version alone, so a script can work out the download
+# URL from the tag. Any other build keeps the commit in its name.
+name=$CORDIAL_DESCRIBE
+[ -n "$CORDIAL_GIT_SHA" ] || name=$CORDIAL_VERSION
+outfile="$outdir/Cordial-${name}-${appimage_arch}.AppImage"
 mkdir -p "$outdir"
 # Tells AppImage updaters where newer releases are. Tags only: any other build
 # would offer to "update" itself to the latest release, which may be older.

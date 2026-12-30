@@ -40,7 +40,8 @@
 # Sets:
 #   CORDIAL_DESCRIBE   the raw `git describe --tags --long` string with the
 #                      leading v stripped, e.g. 0.7.0-37-gcbd53e5. Used to name
-#                      the AppImage and to build the .deb and .rpm versions.
+#                      an AppImage that is not a release, and to build the
+#                      .deb and .rpm versions.
 #                      It once fed a CORDIAL_BUILD_VERSION that no longer
 #                      exists; nothing reads that variable now.
 #   CORDIAL_VERSION    the tag alone, e.g. 0.7.0
