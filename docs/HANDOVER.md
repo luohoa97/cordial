@@ -468,14 +468,6 @@ it before disassembling anything. Note that the startup log is gzipped, so a
 plain `grep -r` silently misses it — use `zgrep`, and do not read a zero hit as
 evidence of absence.
 
-## The two profile modules
-
-`cordial_shell::profile` and `cordial_runtime::profile` implement the same
-contract twice. That is not a design; `cordial-runtime` depends on
-`cordial-shell` for `host_window`, so the dependency cannot be inverted without
-a cycle. The shell's copy is the live one — `cordial-run` never calls its own.
-Unifying them is a genuinely good first contribution.
-
 ## A whole class of bug: hooks that register and never bind
 
 **libjnivm binds by descriptor, and a mismatch fails silently in both
