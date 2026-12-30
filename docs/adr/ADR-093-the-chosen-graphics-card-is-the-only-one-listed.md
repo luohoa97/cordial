@@ -3,7 +3,7 @@
 **Status:** accepted
 **Date:** 2026-12-27
 **Issue:** #536
-**Related:** [ADR-001](ADR-001-in-process-hooking.md), [ADR-042](ADR-042-texture-format-query-observability.md), [ADR-071](ADR-071-settings-that-every-runtime-gets.md)
+**Related:** [ADR-001](ADR-001-in-process-hooking.md), [ADR-042](ADR-042-texture-format-query-observability.md), [ADR-071](ADR-071-settings-apply-to-the-runtime-through-one-path.md)
 **User page:** [`docs/settings.md`](../settings.md)
 
 ## Context

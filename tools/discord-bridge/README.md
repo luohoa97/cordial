@@ -246,9 +246,9 @@ forms that still exist, and say so politely for one that does not.
 
 ## Deploying
 
-It is one stateless handler with two routes, so anywhere that serves a request will do. On Deno
-Deploy, point the entry at `main.ts` and set the variables above; there is nothing else to
-provision.
+It is one stateless handler with two routes, so anywhere that serves a request will do.
+`.github/workflows/deploy-issue-bridge.yml` deploys `worker.ts` to Cloudflare Workers on a push to
+`main`. A Deno host runs `serve_deno.ts`, with the variables above.
 
 ## What is not verified
 
