@@ -1,6 +1,6 @@
 //! Trace targets, the switches that turn an input path off, and the pump stall note.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use super::keyboard::KEYS_HELD;
@@ -24,9 +24,10 @@ const PUMP_STALL_MS: u64 = 1000;
 
 /// Whether a gap between two input pumps is one to report: long enough to
 /// matter, and not during start-up, when the loop is legitimately busy loading
-/// the engine for tens of seconds. Pure so the cases are tested.
-pub(super) fn pump_gap_is_a_stall(gap_ms: u64, since_first_pump_ms: u64) -> bool {
-    gap_ms >= PUMP_STALL_MS && since_first_pump_ms >= 60_000
+/// the engine for tens of seconds. A gap that began in a game always counts: a
+/// join can be a few seconds after the first pump. Pure so the cases are tested.
+pub(super) fn pump_gap_is_a_stall(gap_ms: u64, since_first_pump_ms: u64, began_in_game: bool) -> bool {
+    gap_ms >= PUMP_STALL_MS && (began_in_game || since_first_pump_ms >= 60_000)
 }
 
 /// Called once per input pump by both backends; logs when the pump has not run
@@ -35,10 +36,12 @@ pub(super) fn pump_gap_is_a_stall(gap_ms: u64, since_first_pump_ms: u64) -> bool
 pub fn note_pump_tick() {
     static START: OnceLock<std::time::Instant> = OnceLock::new();
     static LAST_MS: AtomicU64 = AtomicU64::new(u64::MAX);
+    static LAST_IN_GAME: AtomicBool = AtomicBool::new(false);
     let start = *START.get_or_init(std::time::Instant::now);
     let now = start.elapsed().as_millis() as u64;
     let last = LAST_MS.swap(now, Ordering::Relaxed);
-    if last != u64::MAX && pump_gap_is_a_stall(now.saturating_sub(last), now) {
+    let began_in_game = LAST_IN_GAME.swap(cordial_native::game_activity::in_experience(), Ordering::Relaxed);
+    if last != u64::MAX && pump_gap_is_a_stall(now.saturating_sub(last), now, began_in_game) {
         tracing::warn!(
             target: "input",
             "input pump: the loop that delivers input did not run for {} ms; keys and \

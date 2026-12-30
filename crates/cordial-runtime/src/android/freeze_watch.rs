@@ -23,8 +23,8 @@ const STEP: Duration = Duration::from_secs(1);
 const STALL_SECS: u32 = 5;
 
 /// Nothing is reported this soon after the pump starts, while loading keeps the
-/// loop busy for tens of seconds (same allowance as
-/// `input::trace::pump_gap_is_a_stall`). A stall still going afterwards is
+/// loop busy for tens of seconds. Unlike `input::trace::pump_gap_is_a_stall`,
+/// also in a game. A stall still going afterwards is
 /// reported then. The launcher handles the signed-in startup freeze (#92) well
 /// inside this.
 const STARTUP_SECS: u32 = 60;

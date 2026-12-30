@@ -11,9 +11,10 @@ fn enter_goes_to_the_editor_only_where_something_can_act_on_it() {
     assert!(enter_belongs_to_editor(28, true, false, true));
     // A game's own box sends its final text after the return call; a box that
     // releases its own focus (the sign-in fields) does not.
-    assert!(!pump_gap_is_a_stall(999, 120_000));
-    assert!(pump_gap_is_a_stall(1000, 120_000));
-    assert!(!pump_gap_is_a_stall(30_000, 20_000), "loading the engine is not a stall");
+    assert!(!pump_gap_is_a_stall(999, 120_000, true));
+    assert!(pump_gap_is_a_stall(1000, 120_000, false));
+    assert!(!pump_gap_is_a_stall(30_000, 20_000, false), "loading the engine is not a stall");
+    assert!(pump_gap_is_a_stall(1000, 20_000, true), "a join can be seconds after the start");
     let inside = pump_phase_sentence(3057, 3051, 3055);
     assert!(inside.contains("ran for 3055 ms (3051 ms of that in GTK's main loop)"), "{inside}");
     assert!(inside.contains("so 2 ms of the gap were outside"), "{inside}");
