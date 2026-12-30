@@ -416,6 +416,9 @@ pub struct ShellConfig {
     /// the key reads as Automatic, which the client takes as MAILBOX.
     #[serde(default)]
     pub present_mode: PresentMode,
+    /// Whether early frames are held for an even beat (ADR-086). Off becomes
+    /// `CORDIAL_FRAME_SPACING=0`; on leaves the client's automatic mode.
+    pub frame_spacing: bool,
     /// Whether Cordial reads `/dev/input/js*` and tells Roblox about pads. Off is for
     /// wrong button glyphs (`gamepadType` is not established, Sober #584, #1810) or a
     /// device `gamepad::is_a_controller` wrongly accepts.
@@ -517,6 +520,7 @@ impl Default for ShellConfig {
             touchscreen: Touchscreen::default(),
             sound_delay: SoundDelay::default(),
             render_scale: 100,
+            frame_spacing: true,
             graphics: "automatic".to_string(),
             graphics_optimization_mode: GraphicsOptimization::default(),
             gpu: None,
@@ -712,6 +716,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         touchscreen: Touchscreen::Always,
         sound_delay: SoundDelay::Lowest,
         render_scale: 75,
+        frame_spacing: false,
         automatic_updates: cordial_update::settings::Automatic::Manual,
         download_on: cordial_update::settings::DownloadOn { metered: true },
         graphics: "gles".into(),
