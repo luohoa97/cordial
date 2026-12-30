@@ -56,15 +56,17 @@ jobs:
     container: archlinux:base-devel
     steps:
       - name: Install what makepkg and the push need
-        run: pacman -Sy --noconfirm --needed git openssh
+        run: pacman -Sy --noconfirm --needed git
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Work out which tag this is
         id: tag
+        env:
+          RAW_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          tag="${{ inputs.tag || github.ref_name }}"
+          tag="$RAW_TAG"
           case "$tag" in
             v*) ;;
             *) echo "::error::'$tag' is not a v-prefixed tag"; exit 1 ;;
@@ -76,9 +78,11 @@ jobs:
       # for five releases. Mirrors release.yml's "Refuse a tag that disagrees
       # with Cargo.toml" step, for the same reason and in the same spirit.
       - name: Refuse a tag whose PKGBUILD disagrees with it
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
         run: |
           set -euo pipefail
-          want="${{ steps.tag.outputs.version }}"
+          want="$VERSION"
           got=$(sed -n '/^pkgver=/{s///;p;q;}' packaging/aur/cordial/PKGBUILD)
           if [ "$got" != "$want" ]; then
             echo "::error::packaging/aur/cordial/PKGBUILD says pkgver=$got but the tag is v$want."
@@ -115,6 +119,7 @@ jobs:
       - name: Push to the packaging repository
         env:
           TOKEN: ${{ secrets.PACKAGING_REPO_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
           if [ -z "${TOKEN:-}" ]; then
@@ -122,7 +127,7 @@ jobs:
             echo "::notice::Chaotic-AUR builds whatever that repository last held, so it will stay on the previous release."
             exit 0
           fi
-          tag="${{ steps.tag.outputs.tag }}"
+          tag="$TAG"
           git config --global user.name  "cordial-ci"
           git config --global user.email "ci@users.noreply.github.com"
           git clone --depth=1 \
