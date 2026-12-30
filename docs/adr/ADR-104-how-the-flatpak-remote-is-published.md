@@ -107,5 +107,6 @@ fails.
   next run carries the old stable forward. The script warns when a newer tag
   below the commit is ahead of the stable it publishes. The remedy is
   `gh run rerun` on the dropped run.
-- A deployment can carry package repositories one push behind the Flatpak beside
-  them. Removing that means merging the three workflows into this one.
+- A release's apt, dnf and pacman packages go live with the first deployment from
+  main after their workflows have finished, which can be later than the Flatpak.
+  Removing that means merging the three workflows into this one.

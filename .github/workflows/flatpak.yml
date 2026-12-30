@@ -434,8 +434,8 @@ jobs:
       # The apt, dnf and pacman trees are built by apt.yml, yum.yml and
       # pacman.yml, which stop at an artifact: Pages has one deployment for the
       # whole site, and this job owns it. Each pair of steps below takes that
-      # workflow's latest successful run, not one for this commit, so a tree can
-      # be a push behind.
+      # workflow's latest successful run, so a release's packages go live with the
+      # first deployment after that run has finished.
       #
       # continue-on-error: such a run is green with nothing uploaded when its
       # signing secret is absent (skipped steps do not fail a job), and the

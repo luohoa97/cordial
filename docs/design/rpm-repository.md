@@ -198,7 +198,7 @@ Three files, three jobs, in order, the same shape
    from a softer "publish it anyway, unsigned" reading, and it diverges on
    purpose).
 3. **`flatpak.yml`** is the one workflow that deploys to GitHub Pages, for
-   the reason its own long header gives and `apt-repository.md` repeats:
+   the reason ADR-104 gives and `apt-repository.md` repeats:
    Pages has no per-path incremental publish, so a second workflow deploying
    independently would replace the site rather than add to it.
    `flatpak.yml`'s "Assemble the Pages tree" step looks up `yum.yml`'s latest
