@@ -49,7 +49,7 @@ hands-on session is noted under "Not established" below.
    way a handler is attached and accepts only the stub page's next free
    slot, and an `svc` anywhere but at the start of its own stub is the
    guest's syscall, as arm64 Linux treats any `svc`. `tests/stub_page.rs`,
-   the `jit` unit test and `guest_link`'s
+   the `jit` unit test and `guest::link`'s
    `every_function_import_resolves_to_a_registered_stub` fail without it.
 
 3. **The user supplies the Quest build, and Cordial downloads none.** Settings
