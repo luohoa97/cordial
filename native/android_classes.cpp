@@ -29,6 +29,10 @@
 #include <string>
 #include <vector>
 
+// Defined in engine_progress.cpp.
+extern "C" void cordial_note_game_loaded(long long place_id);
+extern "C" void cordial_note_home_interactive(void);
+
 /// Set when the engine reports `gameDidLeave`; taken by `game_launch::tick`.
 static std::atomic<bool> g_game_left{false};
 extern "C" int cordial_take_game_left() { return g_game_left.exchange(false, std::memory_order_acq_rel) ? 1 : 0; }
@@ -886,6 +890,11 @@ public:
 jint BuildVersion::SDK_INT = 33;
 
 } // namespace cordial
+
+// Defined in shared_preferences.cpp.
+namespace cordial {
+void register_shared_preferences(jnivm::ENV* env);
+}
 
 // Defined in accessibility.cpp.
 namespace cordial {
