@@ -268,10 +268,10 @@ enum Host {
 
 /// Present `dialog`, and give the window it may get of its own a size to report.
 ///
-/// Where the compositor draws the title bar (KWin) the host is a plain
-/// `gtk::Window`, and `AdwDialog` then opens a separate window with no default
-/// size. WebKitGTK answers `outerWidth` and `outerHeight` with the default size,
-/// so every page was told its browser window is 0 by 0.
+/// Over X11, or a window with no room for dialogs (ADR-103), `AdwDialog` opens a
+/// separate window with no default size. WebKitGTK answers `outerWidth` and
+/// `outerHeight` with the default size, so the page would be told its browser
+/// window is 0 by 0.
 fn present_with_size(dialog: &adw::Dialog, host: &Host) {
     match host {
         Host::Widget(parent) => dialog.present(Some(parent)),
@@ -309,9 +309,11 @@ fn set_missing_font_dpi() {
     }
 }
 
-/// Open a web window for `request`, attached to `parent`. Returns the dialog for a
-/// later `closeWindow` or `mutateWindow`. A URL the policy refuses opens nothing
-/// and says so, so it cannot look as though nobody was listening.
+/// Open a web window for `request`, inside the window `parent` is in. `parent` has to
+/// be a widget in it: over a plain `gtk::Window` itself no room for a dialog is found
+/// (ADR-103). Returns the dialog for a later `closeWindow` or `mutateWindow`. A URL
+/// the policy refuses opens nothing and says so, so it cannot look as though nobody
+/// was listening.
 pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) -> Option<adw::Dialog> {
     // `Clone::clone(parent)`, because `parent.clone()` would copy the reference
     // rather than the widget.

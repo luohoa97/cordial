@@ -234,7 +234,9 @@
           "adr/ADR-099-a-flatpak-keeps-sign-ins-in-an-encrypted-file",
           "adr/ADR-100-a-daily-usage-count",
           "adr/ADR-101-log-reports-are-opt-in-and-filtered",
-          "adr/ADR-102-web-windows-open-on-x11-over-the-game"
+          "adr/ADR-101-log-reports-are-opt-in-and-filtered",
+          "adr/ADR-102-web-windows-open-on-x11-over-the-game",
+          "adr/ADR-103-web-pages-open-inside-the-plain-game-window"
         ]
       }
     ]

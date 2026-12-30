@@ -273,21 +273,36 @@ fn the_compositor_draws_the_game_windows_bar_where_it_can() {
     spin(800);
     assert_eq!(canvas_fills("after fullscreen", under_bar), with_bar);
 
-    // An `AdwDialog` has nowhere to float inside a plain window, so a web page
-    // is a window of its own here. Its `closed` is what raises the canvas again
-    // (`webview_dialog_closed`), so that has to fire in this form too.
-    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
-    let dialog = libadwaita::Dialog::builder().title("page").child(&gtk4::Label::new(Some("page"))).build();
-    let seen = closed.clone();
-    dialog.connect_closed(move |_| seen.set(true));
-    dialog.present(Some(game.window()));
-    spin(600);
-    let own = dialog.root().and_downcast::<gtk4::Window>().expect("the dialog is in a window");
-    assert!(&own != game.window() && own.is_mapped());
-    assert_eq!(own.transient_for().as_ref(), Some(game.window()), "it stays above the game");
-    dialog.close();
-    spin(600);
-    assert!(closed.get(), "closing it is still reported");
+    // A web page floats inside this window as it does inside an `adw::Window`
+    // (ADR-103), and its `closed` is what raises the canvas again.
+    for fullscreen in [false, true] {
+        game.set_fullscreen(fullscreen);
+        spin(800);
+        let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let button = gtk4::Button::with_label("page");
+        let dialog = libadwaita::Dialog::builder().title("page").child(&button).build();
+        dialog.set_content_width(300);
+        dialog.set_content_height(200);
+        let seen = closed.clone();
+        dialog.connect_closed(move |_| seen.set(true));
+        dialog.present(Some(game.toolbar()));
+        spin(600);
+        assert_eq!(
+            dialog.root().and_downcast::<gtk4::Window>().as_ref(),
+            Some(game.window()),
+            "fullscreen {fullscreen}"
+        );
+        assert!(button.is_mapped() && button.width() > 0);
+        let focus = gtk4::prelude::GtkWindowExt::focus(game.window()).expect("something has the focus");
+        assert!(focus.is_ancestor(&dialog), "the keyboard is the page's");
+        dialog.close();
+        spin(600);
+        assert!(closed.get(), "closing it is still reported");
+        assert!(!button.is_mapped());
+    }
+    game.set_fullscreen(false);
+    spin(800);
+    assert_eq!(canvas_fills("after the pages", under_bar), with_bar);
 
     println!("server-side bar: {} px, window {with_bar} / hidden {hidden}", hidden - with_bar);
     launcher.window().close();

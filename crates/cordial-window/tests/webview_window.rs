@@ -175,19 +175,24 @@ fn a_closed_web_window_is_freed() {
     gtk4::Settings::default().expect("settings").set_gtk_enable_animations(false);
     let request =
         cordial_window::webview::WindowRequest { url: "https://www.roblox.com/".into(), ..Default::default() };
-    // Both kinds of host window: plain where the compositor draws the title bar,
-    // libadwaita's where Cordial does. Only the second draws the dialog inside
-    // itself, and that is where one was kept.
-    for window in [gtk4::Window::new(), adw::Window::new().upcast()] {
+    // Every kind of host window: a bare one, the game's where the compositor draws
+    // the title bar (ADR-103), and libadwaita's where Cordial does. The last two draw
+    // the dialog inside themselves, and that is where one was kept.
+    let content: gtk4::Widget = gtk4::Label::new(Some("game")).upcast();
+    let roomy = gtk4::Window::new();
+    roomy.set_child(Some(&cordial_window::host_window::with_room_for_dialogs(&content)));
+    for (window, inside) in [(gtk4::Window::new(), false), (roomy, true), (adw::Window::new().upcast(), true)] {
         window.set_default_size(1280, 720);
         window.present();
-        let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows roblox.com");
+        let parent = if content.is_ancestor(&window) { content.clone() } else { window.clone().upcast() };
+        let dialog = cordial_window::webview::open(&parent, &request).expect("the policy allows roblox.com");
+        assert_eq!(dialog.root().is_some_and(|root| root == *window.upcast_ref::<gtk4::Root>()), inside);
         let page = page_in(&dialog);
         page.load_html("<p>size</p>", Some("https://www.roblox.com/"));
         run(10, || !page.is_loading());
-        // The window the page is in: its own on a plain host, the host itself on
-        // libadwaita's, which a small display may have shrunk.
-        let (width, height) = if window.is::<adw::Window>() { window.default_size() } else { (900, 700) };
+        // The window the page is in: its own over a bare one, else the host itself,
+        // which a small display may have shrunk.
+        let (width, height) = if inside { window.default_size() } else { (900, 700) };
         let size = format!("{width}x{height}");
         assert_eq!(ask(&page, "outerWidth + 'x' + outerHeight"), size, "{}", window.type_().name());
         drop(page);
@@ -211,6 +216,39 @@ fn a_closed_web_window_is_freed() {
         }
         close_and_expect_freed(dialog, window.type_().name());
         window.destroy();
+    }
+}
+
+/// The engine can close a page while its pop-up is up, and the game is then drawn
+/// over anything left in the window.
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn web_pop_ups_close_with_their_page() {
+    adw::init().unwrap();
+    gtk4::Settings::default().expect("settings").set_gtk_enable_animations(false);
+    let request = cordial_window::webview::WindowRequest { url: "about:blank".into(), ..Default::default() };
+    // Drawn inside the window, and as windows of their own.
+    for host in [adw::Window::new().upcast(), gtk4::Window::new()] {
+        host.present();
+        let dialog = cordial_window::webview::open(&host, &request).expect("the policy allows about:blank");
+        let page = page_in(&dialog);
+        webkit6::prelude::WebViewExt::settings(&page).unwrap().set_javascript_can_open_windows_automatically(true);
+        run(10, || !page.is_loading());
+        let pages = || {
+            let mut found = Vec::new();
+            for window in gtk4::Window::list_toplevels() {
+                find::<webkit6::WebView>(&window, &|page| page.is_mapped(), &mut found);
+            }
+            found.len()
+        };
+        ask(&page, "window.open('about:blank'); ''");
+        run(10, || pages() == 2);
+        assert_eq!(pages(), 2, "no pop-up over {}", host.type_().name());
+
+        assert!(cordial_window::webview::close_current());
+        run(10, || pages() == 0);
+        assert_eq!(pages(), 0, "something was left open over {}", host.type_().name());
+        host.destroy();
     }
 }
 
