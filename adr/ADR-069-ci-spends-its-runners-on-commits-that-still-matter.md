@@ -29,6 +29,13 @@ and the .rpm and Arch ones compiled and ran the test suite again.
   `Cargo.lock`, a `Cargo.toml`, a `build.rs` or a `CMakeLists.txt`) gets one of
   each kind, on x86-64, since 2026-12-30: `test` builds the same commit on
   aarch64 and on the older Fedora, and main builds all nine.
+- **Main builds all nine twice a day, and not for every push of source**
+  (2026-12-30). A push that only edits source gets the .deb, like its pull request;
+  one that touches the packaging or a build input still gets all nine, and so does
+  every tag. In the four days before, 78 of main's 106 packaging runs were source
+  only. They took 3,818 runner minutes, 338 of them for that .deb, and 56 of the 78
+  were cancelled by the next push. Three .rpm jobs failed on main in that time: a
+  mirror was down, a timing test was slow, and one passed when run again.
 - **A pull request that only edits the AUR recipes builds the Arch package**
   (2026-12-30), the one package made from them, and no Flatpak. The checksum
   pull request after each release is one: #638 cost 131 runner minutes.
@@ -75,7 +82,9 @@ Until it reaches main, a source-only change is not built as an AppImage, .rpm or
 Arch package, nor as an aarch64 .deb, and its tests run unoptimised only. A
 change to a manifest or a submodule is not built as any aarch64 package, nor as
 the older Fedora's .rpm. A failure peculiar to one of those is found after the
-merge.
+merge, by the next scheduled build, which GitHub has started hours late. A push of
+source also cancels main's unfinished build of all nine, and then the scheduled one
+is the first to finish.
 
 ## Measurements
 

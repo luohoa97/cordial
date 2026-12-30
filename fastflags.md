@@ -198,11 +198,11 @@ On a 60 Hz display, do not set a target above 60. On a 60 Hz output a cap of 90 
 
 </Warning>
 
-## Make frames more even (experimental)
+## Even frames
 
-Start Cordial (android) with `CORDIAL_FRAME_SPACING=4` to hold frames that are ready early, for up to 4 ms, so they leave evenly spaced. It is off by default and takes `0` to `8`.
+When a game reaches its frame rate limit with time to spare, Cordial (android) holds frames that are ready early, for up to 4 ms, so they leave evenly spaced. It adds about 2 ms of delay at 60 fps. When your processor or graphics card is the limit, no frame is held. It does not remove freezes.
 
-It adds about 2 ms of delay at 60 fps, and lowers the frame rate by 7 to 17% in games where your processor cannot reach the limit, so use it only with a limit your PC holds. It does not remove freezes. It has been measured in three games, where frames got clearly more even at 60 fps, but nobody has said yet whether they can see it. Why: [ADR-086](/adr/ADR-086-early-frames-can-be-held-for-an-even-beat).
+Start Cordial with `CORDIAL_FRAME_SPACING=0` to turn it off. A number from `1` to `8` holds frames for up to that many milliseconds all the time, which lowers the frame rate by up to 17% in games that do not reach the limit. It works with Vulkan only. Nobody has said yet whether they can see the difference. Why: [ADR-086](/adr/ADR-086-early-frames-can-be-held-for-an-even-beat).
 
 ## Import a list from another launcher
 
