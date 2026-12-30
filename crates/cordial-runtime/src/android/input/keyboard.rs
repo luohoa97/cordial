@@ -238,6 +238,7 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
         );
     }
     track_key_held(down, evdev_code);
+    crate::android::zoom_pacing::key(down, evdev_code);
     let key_code = evdev_code;
     let f = PASS_KEY_EVENT.load(std::sync::atomic::Ordering::Relaxed);
     if f.is_null() {

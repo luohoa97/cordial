@@ -430,6 +430,10 @@ pub fn pass_mouse_button(x: f32, y: f32, down: bool, android_button: i32) {
 pub fn wheel(handle: i64, x: f32, y: f32, hscroll: f32, vscroll: f32, event_time_ms: i64) {
     let scale = wheel_scale();
     let (h, v) = (hscroll * scale, vscroll * scale);
+    // Vertical only: that is what zooms.
+    if v != 0.0 {
+        crate::android::zoom_pacing::scrolled();
+    }
     if handle != 0 {
         deliver_scroll(handle, x, y, h, v, event_time_ms);
     }
