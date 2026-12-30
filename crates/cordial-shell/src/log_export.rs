@@ -739,11 +739,80 @@ pub fn entries(inputs: &Inputs) -> Vec<Entry> {
     out
 }
 
-/// The archive as `.zip` bytes.
+/// The archive's tamper check: one tag per entry, then one over those lines.
+const MANIFEST: &str = "manifest.txt";
+/// Public, like the rest of the source, so this catches a hand edit and not
+/// somebody who reads this line and recomputes the tags.
+const MANIFEST_KEY: &[u8] = b"cordial log archive manifest v1";
+/// The most of one entry [`verify`] reads, since the archive is somebody else's.
+const VERIFY_BYTES: u64 = 16 * 1024 * 1024;
+
+fn tag(parts: &[&[u8]]) -> String {
+    let mut ctx = ring::hmac::Context::with_key(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, MANIFEST_KEY));
+    for part in parts {
+        ctx.update(part);
+    }
+    ctx.sign().as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn manifest(entries: &[Entry]) -> String {
+    let mut out: String =
+        entries.iter().map(|e| format!("{}  {}\n", tag(&[e.name.as_bytes(), b"\0", &e.data]), e.name)).collect();
+    let total = tag(&[out.as_bytes()]);
+    out.push_str(&total);
+    out.push('\n');
+    out
+}
+
+/// Each file of a saved archive against its manifest, as (name, `OK`, `changed`,
+/// `added` or `missing`). `None` when there is no manifest.
+pub fn verify(zip: &[u8]) -> Result<Option<Vec<(String, &'static str)>>, String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| e.to_string())?;
+    let mut found = Vec::new();
+    let mut listing = None;
+    for i in 0..archive.len() {
+        let file = archive.by_index(i).map_err(|e| e.to_string())?;
+        if file.is_dir() {
+            continue;
+        }
+        let name = file.name().map_err(|e| e.to_string())?.into_owned();
+        let mut data = Vec::new();
+        file.take(VERIFY_BYTES).read_to_end(&mut data).map_err(|e| format!("{name}: {e}"))?;
+        if name == MANIFEST {
+            listing = Some(String::from_utf8_lossy(&data).into_owned());
+        } else {
+            found.push((name, data));
+        }
+    }
+    let Some(listing) = listing else { return Ok(None) };
+
+    let body = listing.trim_end_matches('\n');
+    let (lines, total) = body.rsplit_once('\n').map_or(("", body), |(l, t)| (l, t));
+    let mut expected: Vec<(&str, &str)> =
+        lines.lines().filter_map(|l| l.split_once("  ")).map(|(t, n)| (n, t)).collect();
+
+    let mut out = Vec::new();
+    if tag(&[lines.as_bytes(), b"\n"]) != total {
+        out.push((MANIFEST.to_string(), "changed"));
+    }
+    for (name, data) in found {
+        let state = match expected.iter().position(|(n, _)| *n == name) {
+            Some(at) if expected.remove(at).1 == tag(&[name.as_bytes(), b"\0", &data]) => "OK",
+            Some(_) => "changed",
+            None => "added",
+        };
+        out.push((name, state));
+    }
+    out.extend(expected.iter().map(|(n, _)| (n.to_string(), "missing")));
+    Ok(Some(out))
+}
+
+/// The archive as `.zip` bytes, with its manifest last.
 pub fn zip_bytes(entries: &[Entry]) -> Result<Vec<u8>, String> {
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    for entry in entries {
+    let manifest = Entry { name: MANIFEST.into(), data: manifest(entries).into_bytes() };
+    for entry in entries.iter().chain([&manifest]) {
         writer.start_file(entry.name.as_str(), options).map_err(|e| e.to_string())?;
         writer.write_all(&entry.data).map_err(|e| e.to_string())?;
     }

@@ -352,6 +352,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "percent-encoding",
+ "ring",
  "serde",
  "serde_json",
  "signal-hook",

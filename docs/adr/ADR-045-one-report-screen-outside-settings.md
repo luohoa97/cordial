@@ -108,6 +108,12 @@ session cookie included.
 - Why before the form: it opens in a browser, so there is no later moment at
   which this window can tell the user to attach something.
 
+**Added 2026-12-30: a manifest.** `manifest.txt` holds an HMAC-SHA256 of each
+entry's name and content, and one over that list; `cordial --verify-logs
+FILE.zip` prints each file as OK, changed, added or missing. The key is a
+constant in the source, so it catches edits, not a determined forger, and it says
+nothing about source logs edited before saving.
+
 **Not verified:** the redaction against every line a real session prints. It is
 tested on the shapes the repository's own fixtures use; a secret in a shape
 nobody has seen will get through.

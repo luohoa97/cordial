@@ -28,6 +28,10 @@ same screen before you start Roblox, make it happen, then press **Save logs…**
 The switch only affects games started after you turn it on, and it turns off when
 Cordial closes.
 
+The `.zip` carries a `manifest.txt`, and `cordial --verify-logs FILE.zip` says
+which files changed since it was saved. It catches edits, not a determined forger:
+the key is in the source.
+
 ## Logs from earlier sessions
 
 Cordial keeps a log of each session, with your account details removed, so you

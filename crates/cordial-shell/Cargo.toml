@@ -66,6 +66,8 @@ percent-encoding = "2"
 # `gnome_42` is GLib 2.72, which GTK 4.12 needs anyway: the bindings only offer
 # `GPowerProfileMonitor` (2.70) when told so.
 gtk4 = { version = "0.11", features = ["v4_12", "gnome_42"] }
+# HMAC for the log archive's manifest; `cordial-host-core` already brings it.
+ring = "0.17"
 # Getting `libroblox.so` out of the APK. On a split build it is inside
 # `split_config.x86_64.apk` rather than `base.apk`, so the shell has to open a
 # zip to set a user up rather than telling them to run `unzip` first. Same
