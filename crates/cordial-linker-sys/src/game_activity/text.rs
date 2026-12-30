@@ -44,7 +44,7 @@ pub fn textbox_generation() -> u32 {
 
 /// Bumped by `onLuaTextBoxPropertyChangedCallback`, deliberately a
 /// separate counter from [`textbox_generation`] — see the comment on
-/// `g_textbox_property_generation` in `native/android_classes.cpp` for
+/// `g_textbox_property_generation` in `native/textbox_state.cpp` for
 /// why folding the two together would be wrong, not just redundant.
 pub fn textbox_property_generation() -> u32 {
     // SAFETY: a plain atomic load on the C++ side.
@@ -54,7 +54,7 @@ pub fn textbox_property_generation() -> u32 {
 /// The spec for the editor drawn over the focused text box, as the engine handed
 /// it to `showKeyboard`.
 ///
-/// A `#[repr(C)]` mirror of `CordialTextBoxInfo` in `native/android_classes.cpp`,
+/// A `#[repr(C)]` mirror of `CordialTextBoxInfo` in `native/textbox_state.h`,
 /// so the layout must match field for field. The values are the fifteen arguments
 /// of `NativeTextBoxInfo`'s constructor, `(FFFFFZIIIIIIZZZ)`. The dex lists the
 /// class's fields by name and never gives the constructor's order, so the slot

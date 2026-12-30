@@ -109,7 +109,7 @@ fn failed_hidden_launch_reveals_recovery_ui() {
     shell.config.borrow_mut().roblox.apk = Some(root.path().join("missing.apk"));
     let toasts = adw::ToastOverlay::new();
     // When the real launch path refuses that installation before spawning.
-    super::super::launch_now(&shell.window.clone().upcast(), &toasts, &shell.config, &shell.join);
+    super::super::start_game::launch_now(&shell.window.clone().upcast(), &toasts, &shell.config, &shell.join);
     // Then the recovery dialog has a visible parent.
     assert!(shell.window.is_visible());
     assert_eq!(launches.get(), 0);
@@ -124,7 +124,7 @@ fn hidden_browser_launch_does_not_show_starting_dialog() {
     adw::init().unwrap();
     let parent = adw::Window::new();
     // When the normal launch path creates its progress dialog.
-    let dialog = super::super::starting_dialog(&parent.clone().upcast(), "fixture", true);
+    let dialog = super::super::start_game::starting_dialog(&parent.clone().upcast(), "fixture", true);
     // Then neither launcher surface appears ahead of the player.
     assert!(dialog.is_none());
     assert!(!parent.is_visible());

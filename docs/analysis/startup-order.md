@@ -1,6 +1,6 @@
 # The order `cordial-run` starts in
 
-`crates/cordial-runtime/src/bin/load/main.rs` lists the phases and
+`crates/cordial-runtime/src/bin/cordial-run/main.rs` lists the phases and
 `activity.rs` the calls that bring Roblox up. Most of them have to be where they
 are, and the compiler cannot see a wrong order. Read this before moving one.
 

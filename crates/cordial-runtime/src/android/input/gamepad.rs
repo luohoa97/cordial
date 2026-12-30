@@ -24,7 +24,7 @@ static GAMEPAD_SUPPORTED_MOTION: std::sync::atomic::AtomicPtr<c_void> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 /// Store the gamepad natives, or refuse the lot and return the names that did not
-/// resolve. Names are in argument order, as in `load.rs`. Nothing is logged here
+/// resolve. Names are in argument order, as in `cordial-run`. Nothing is logged here
 /// so this is testable without a library.
 pub fn set_gamepad_natives(
     connect: *mut c_void,

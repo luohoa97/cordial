@@ -18,7 +18,7 @@ rather than asking its author to wait for XI2: the work is not a stopgap that
 gets thrown away, it is the branch that runs when the modern one is
 unavailable.
 
-Concretely, in `crates/cordial-runtime/src/android/window.rs`:
+Concretely, in `crates/cordial-runtime/src/android/x11.rs`:
 
 - **Pointer motion comes from `XI_RawMotion`**, not `MotionNotify`, and the
   pointer lock stops warping. `XIQueryVersion` negotiates, `XISelectEvents`
@@ -27,13 +27,13 @@ Concretely, in `crates/cordial-runtime/src/android/window.rs`:
 - **The grab and the cursor hiding do not change.** `XGrabPointer` with
   `confine_to` set to Cordial's own window, and `XDefineCursor` with a 1×1
   bitmap. Not `XFixesHideCursor`: the bitmap needs no library Cordial does not
-  already have open, and `window.rs` loads Xlib by `dlsym` by hand rather than
+  already have open, and `x11.rs` loads Xlib by `dlsym` by hand rather than
   through a crate, so every additional `.so` is a new failure mode on somebody
   else's distribution.
 - **Scroll comes from valuator axes** rather than core buttons 4–7, which needs
   XI 2.1.
 - **Touch becomes available** through `XI_TouchBegin`/`Update`/`End`, which
-  needs XI 2.2. `window.rs` already records that "X11 core input has no touch at
+  needs XI 2.2. `x11.rs` already records that "X11 core input has no touch at
   all"; this is what changes that, if anyone wants it.
 
 ## Why
@@ -125,7 +125,7 @@ when the greying goes in, and the fix is the same code.
 
 **After [PR #22](https://github.com/luohoa97/cordial/pull/22) lands, not
 alongside it.** That change rewrites the same pointer path, and CLAUDE.md names
-`window.rs` as a file parallel work has already collided on more than once.
+`x11.rs` as a file parallel work has already collided on more than once.
 PR #22's warp-based lock is a working improvement on the grab-only capture that
 preceded it and should land on its own terms. The warp and its
 `ignore_next_warp` latch are **not** deleted afterwards: they become the branch

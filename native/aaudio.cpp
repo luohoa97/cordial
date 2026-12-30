@@ -263,7 +263,7 @@ struct Stream {
     // Output only. Frames with any non-zero sample over the stream's life, which
     // tells sound from punctual zeroes, and the slowest engine callback since
     // the last line, how close it came to PipeWire's deadline (it matters under
-    // the arm64 translator, guest_audio.rs).
+    // the arm64 translator, guest/audio.rs).
     uint64_t trace_nonsilent = 0;
     int64_t trace_slowest_ns = 0;
     std::chrono::steady_clock::time_point trace_last{};

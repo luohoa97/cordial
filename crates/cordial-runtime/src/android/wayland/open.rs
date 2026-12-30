@@ -703,7 +703,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         buffers: Mutex::new(Geometry {
             width: canvas.pixel_width,
             height: canvas.pixel_height,
-            format: super::window::WINDOW_FORMAT_RGBA_8888,
+            format: super::x11::WINDOW_FORMAT_RGBA_8888,
         }),
         scale: AtomicU32::new(canvas.scale.to_bits()),
         placed_at: Mutex::new((cx, cy)),

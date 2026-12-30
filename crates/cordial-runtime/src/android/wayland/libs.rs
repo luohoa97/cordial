@@ -53,7 +53,7 @@ pub(super) struct WlClient {
 // SAFETY: every field is either a function pointer (inherently `Send + Sync`
 // — it is a code address, not aliased state) or a pointer into a host shared
 // library that is dlopen'd once and never closed, exactly like `Xlib` in
-// `window.rs`.
+// `x11.rs`.
 unsafe impl Send for WlClient {}
 unsafe impl Sync for WlClient {}
 

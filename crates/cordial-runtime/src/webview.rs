@@ -359,7 +359,7 @@ pub fn roblox_cookies(dir: &std::path::Path) -> (Option<String>, Vec<(&'static s
     (session, extract_device_cookies(jar.expose()))
 }
 
-/// What presents a parsed request as a window. `bin/load/`'s
+/// What presents a parsed request as a window. `bin/cordial-run/`'s
 /// `install_webview_presenter` installs one after [`arm`]: it marshals onto the
 /// GTK thread, fetches the cookies with [`roblox_cookies`] and calls
 /// `cordial_window::webview::open`.
@@ -409,7 +409,7 @@ extern "C" fn on_close_window(_json: *const c_char) {
 /// [`parse_open_window`]: a real `openWindow` needs a click in signed-in UI, and
 /// synthesising compositor input is ruled out.
 ///
-/// Only for `bin/load/` under `CORDIAL_WEBVIEW_TEST`, which must stay off by
+/// Only for `bin/cordial-run/` under `CORDIAL_WEBVIEW_TEST`, which must stay off by
 /// default. [`cordial_window::webview_policy::evaluate`] still applies, and the
 /// chrome is set so a screenshot cannot mistake it for a real window.
 pub fn dev_trigger_open_window(url: String) {

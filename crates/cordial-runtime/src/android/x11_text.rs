@@ -90,7 +90,7 @@ pub fn init(engine: c_ulong) {
     // Keys the engine must hear although the editor has the keyboard: Escape
     // (the engine decides whether a box blurs), F11 and the recording hotkey.
     editor.connect_key_forward(Box::new(|keyval, keycode, state, down| {
-        super::window::current().is_some_and(|w| w.forward_editor_key(keyval, keycode, state, down))
+        super::x11::current().is_some_and(|w| w.forward_editor_key(keyval, keycode, state, down))
     }));
 
     DRIVER.with(|d| {
@@ -152,7 +152,7 @@ pub fn pump(handle: i64) {
 }
 
 fn canvas() -> (i32, i32) {
-    super::window::current().map(|w| w.geometry()).map_or((0, 0), |(w, h, _)| (w, h))
+    super::x11::current().map(|w| w.geometry()).map_or((0, 0), |(w, h, _)| (w, h))
 }
 
 fn sync_text_overlay(d: &Driver) {

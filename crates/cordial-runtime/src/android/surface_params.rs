@@ -2,7 +2,7 @@
 //!
 //! The Java side calls `nativeAppBridgeV2UpdateSurface{App,Game}WithPlatformParams`
 //! whenever a `SurfaceView` it owns changes, well after startup too. Cordial
-//! calls them at start (`bin/load/`), again for the app when a session ends
+//! calls them at start (`bin/cordial-run/`), again for the app when a session ends
 //! (`game_launch`), and on demand through the development control socket's
 //! `updatesurface` verb. That verb is an experiment: whether a missing delivery
 //! is why WASD and Space do nothing after a join from the app shell's Play
@@ -15,7 +15,7 @@ static UPDATE_APP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static UPDATE_GAME: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static GEOMETRY: Mutex<Option<(String, i32, i32)>> = Mutex::new(None);
 
-/// Remember the natives and the arguments `bin/load/` delivered them with, so a
+/// Remember the natives and the arguments `bin/cordial-run/` delivered them with, so a
 /// later call builds the same objects.
 pub fn register(app: *mut c_void, game: *mut c_void, assets: &str, width: i32, height: i32) {
     UPDATE_APP.store(app, Ordering::Relaxed);
@@ -46,7 +46,7 @@ pub fn redeliver(app: bool, game: bool) -> Vec<String> {
             continue;
         }
         // SAFETY: `ptr` was resolved by symbol lookup against the loaded
-        // libroblox.so in `bin/load/` and the library is never unloaded.
+        // libroblox.so in `bin/cordial-run/` and the library is never unloaded.
         let r = unsafe { cordial_linker_sys::game_activity::appbridge_update_surface(ptr, &assets, w, h, is_game) };
         said.push(match r {
             Ok(()) => format!("{which}: delivered at {w}x{h}"),

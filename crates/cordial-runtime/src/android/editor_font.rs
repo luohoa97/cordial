@@ -386,7 +386,7 @@ fn pick_default(by_id: &BTreeMap<i32, Face>) -> Option<Face> {
 /// Read `font-mappings.json` into id, filename and `fromRbxFontRatio` rows.
 /// Parsed as a `serde_json::Value` because this crate has no `serde` derive.
 ///
-/// `host_window.rs` multiplies `font_size` by the ratio; without it the editor's
+/// `host_window/text_overlay.rs` multiplies `font_size` by the ratio; without it the editor's
 /// text is visibly larger than the engine's (`docs/analysis/log-text-entry.md`).
 fn parse_mappings(bytes: &[u8]) -> Result<Vec<(i32, String, f32)>, String> {
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;

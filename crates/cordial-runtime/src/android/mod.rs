@@ -1,5 +1,5 @@
 //! Cordial's implementation of the Android NDK APIs in `libandroid.so`:
-//! `AAsset*` in [`asset`], `ANativeWindow_*` over a host window in [`window`] and
+//! `AAsset*` in [`asset`], `ANativeWindow_*` over a host window in [`x11`] and
 //! [`wayland`], `ALooper_*` over epoll in [`looper`] and `AConfiguration_*` in
 //! [`config`].
 //!
@@ -14,6 +14,7 @@ pub mod clipboard;
 pub mod config;
 pub mod editor_font;
 pub mod etc_decode;
+pub mod etc_emulation;
 pub mod frame_pacing;
 mod frame_spacing;
 pub mod freeze_watch;
@@ -28,10 +29,9 @@ pub mod surface_params;
 pub mod system;
 pub mod text_geometry;
 pub mod vulkan;
-pub mod vulkan_etc;
 pub mod wayland;
-pub mod window;
 pub mod wl_dmabuf;
+pub mod x11;
 pub mod x11_text;
 // VR only: it mirrors the guest engine's OpenXR left eye into the window.
 #[cfg(feature = "vr")]
@@ -63,7 +63,7 @@ pub(crate) fn trace(args: std::fmt::Arguments<'_>) {
 
 // ------------------------------------------------------------ display backend
 //
-// ADR-011: Wayland is the target, and X11 (`window.rs`, over Xwayland) is a
+// ADR-011: Wayland is the target, and X11 (`x11.rs`, over Xwayland) is a
 // diagnosable fallback. The choice is made once from the environment and fixed
 // for the life of the process, because `open_window` and `overrides()` must
 // agree on it.
@@ -116,10 +116,10 @@ pub fn backend() -> Backend {
 }
 
 /// The open window, whichever backend it came from. For native handles (EGL,
-/// Vulkan) go through [`window::current`] or [`wayland::current`], whose shapes
+/// Vulkan) go through [`x11::current`] or [`wayland::current`], whose shapes
 /// differ.
 pub enum WindowHandle {
-    X11(&'static window::HostWindow),
+    X11(&'static x11::HostWindow),
     Wayland(&'static wayland::WaylandWindow),
 }
 
@@ -136,7 +136,7 @@ impl WindowHandle {
 pub fn open_window(width: u32, height: u32, title: &str) -> Result<WindowHandle, String> {
     match backend() {
         Backend::Wayland => wayland::open(width, height, title).map(WindowHandle::Wayland),
-        Backend::X11 => window::open(width, height, title).map(WindowHandle::X11),
+        Backend::X11 => x11::open(width, height, title).map(WindowHandle::X11),
     }
 }
 
@@ -145,7 +145,7 @@ pub fn open_window(width: u32, height: u32, title: &str) -> Result<WindowHandle,
 pub fn canvas_size() -> (i32, i32) {
     let g = match backend() {
         Backend::Wayland => wayland::current().map(|w| w.geometry()),
-        Backend::X11 => window::current().map(|w| w.geometry()),
+        Backend::X11 => x11::current().map(|w| w.geometry()),
     };
     g.map(|(w, h, _)| (w, h)).unwrap_or((0, 0))
 }
@@ -156,7 +156,7 @@ pub fn canvas_size() -> (i32, i32) {
 pub fn display_scale() -> f32 {
     match backend() {
         Backend::Wayland => wayland::current().map_or(1.0, |w| w.scale()),
-        Backend::X11 => window::current().map_or(1.0, |w| w.scale()),
+        Backend::X11 => x11::current().map_or(1.0, |w| w.scale()),
     }
 }
 
@@ -236,7 +236,7 @@ pub fn describe_display(window: &WindowHandle) {
 pub fn connection_fd() -> Option<c_int> {
     match backend() {
         Backend::Wayland => wayland::current().map(|w| w.connection_fd()),
-        Backend::X11 => window::current().map(|w| w.connection_fd()),
+        Backend::X11 => x11::current().map(|w| w.connection_fd()),
     }
 }
 
@@ -263,7 +263,7 @@ pub fn backend_set_fullscreen(on: bool) {
     match backend() {
         Backend::Wayland => wayland::instr_set_fullscreen(on),
         Backend::X11 => {
-            if let Some(w) = window::current() {
+            if let Some(w) = x11::current() {
                 w.set_fullscreen(on);
             }
         }
@@ -284,7 +284,7 @@ pub fn backend_close_window() {
 pub fn window_closed() -> bool {
     match backend() {
         Backend::Wayland => wayland::window_closed(),
-        Backend::X11 => window::window_closed(),
+        Backend::X11 => x11::window_closed(),
     }
 }
 
@@ -357,7 +357,7 @@ pub fn backend_has_pending_events() -> bool {
 pub fn pump_input_events(handle: i64) {
     match backend() {
         Backend::Wayland => wayland::pump_input_events(handle),
-        Backend::X11 => window::pump_input_events(handle),
+        Backend::X11 => x11::pump_input_events(handle),
     }
 }
 
@@ -381,7 +381,7 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
     // window's defaults, which look right and are not.
     v.extend(match backend() {
         Backend::Wayland => wayland::overrides(),
-        Backend::X11 => window::overrides(),
+        Backend::X11 => x11::overrides(),
     });
     // The counting wrapper paces too, so there is one `eglSwapBuffers` either way.
     if std::env::var_os("CORDIAL_COUNT_GL").is_some() {

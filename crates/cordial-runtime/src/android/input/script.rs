@@ -103,7 +103,7 @@ pub fn script_button(handle: i64, x: f32, y: f32, down: bool, android_button: i3
     }
 }
 
-/// A key of the on-screen keyboard in VR (`guest_xr_keyboard`).
+/// A key of the on-screen keyboard in VR (`guest::xr::keyboard`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SoftKey {
     Char(char),

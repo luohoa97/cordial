@@ -311,7 +311,8 @@ fn triggers_reported_as_gas_and_brake_are_triggers() {
 /// it is.
 #[test]
 fn a_dualshock_4_on_the_old_driver_has_its_right_stick_on_z_and_rz() {
-    use super::{quirk_for, DeviceId, Layout};
+    use super::layout::quirk_for;
+    use super::{DeviceId, Layout};
     let sony = |version| DeviceId { vendor: 0x054c, product: 0x05c4, version };
     let quirk = quirk_for(&sony(0x0111)).expect("hid-sony reports version 0x0111");
     let mut layout = Layout::from_capabilities("", "3003f");
@@ -326,7 +327,8 @@ fn a_dualshock_4_on_the_old_driver_has_its_right_stick_on_z_and_rz() {
 
 #[test]
 fn the_axis_override_names_a_pair_per_comma_and_says_what_it_cannot_read() {
-    use super::{parse_axis_overrides as parse, Layout};
+    use super::layout::parse_axis_overrides as parse;
+    use super::Layout;
     assert_eq!(parse("z=rz, rz=z").unwrap(), vec![(2, Some(14)), (5, Some(11))]);
     assert_eq!(parse("rx=ltrigger,0x10=none,4=18").unwrap(), vec![(3, Some(17)), (16, None), (4, Some(18))]);
     assert_eq!(parse("").unwrap(), vec![]);

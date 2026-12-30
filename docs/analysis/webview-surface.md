@@ -522,7 +522,7 @@ disabled, feature.
 
 ### What Cordial does about it
 
-Reports it, and nothing else. `webview.rs` prints the line above once per
+Reports it, and nothing else. `webview/probes.rs` prints the line above once per
 process on the first finished load.
 
 **Deliberately no polyfill.** A shim standing in for

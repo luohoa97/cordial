@@ -136,7 +136,7 @@ contained any OpenXR code when it was written: `git log --all -S` for
 appear in nothing earlier than the fork. "The only demonstrated way to construct a
 device" above is also no longer true. What now exists is the fork's: the Quest engine
 itself creates its Vulkan device through `xrCreateVulkanDeviceKHR`, which
-`guest_xr.rs` passes to the host runtime with Cordial's own `vkGetInstanceProcAddr`,
+`guest/xr.rs` passes to the host runtime with Cordial's own `vkGetInstanceProcAddr`,
 rather than Cordial taking device creation over from the engine. Hand tracking and
 scripted poses over Monado's `remote` driver have not been done.
 

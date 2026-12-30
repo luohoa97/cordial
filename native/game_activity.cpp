@@ -417,7 +417,7 @@ public:
 // The objects the engine calls `setState`, `setSoftKeyboardActive` and
 // `restartInput` on (docs/analysis/log-text-entry.md).
 //
-// Kept apart from the `g_textbox_*` globals in `android_classes.cpp`: `setState`
+// Kept apart from the `g_textbox_*` globals in `textbox_state.cpp`: `setState`
 // is the editing state, `showKeyboard` is which field has focus. Both are
 // written from the engine's thread and read from the input thread.
 namespace {
@@ -1054,7 +1054,7 @@ int cordial_game_activity_text_input(long handle, const char* text, int sel_star
 /// `GameActivity.setInputConnectionNative(J, InputConnection)`.
 ///
 /// Java calls this once on Android; here it is called once, early (see
-/// `bin/load/`), with `cordial::shared_input_connection`.
+/// `bin/cordial-run/`), with `cordial::shared_input_connection`.
 ///
 /// Returns 0 on success, -1 on error (`err` set), or -2 if the native is not
 /// registered yet.
@@ -1575,7 +1575,7 @@ int cordial_game_activity_scroll(long handle, float x, float y, float hscroll, f
 /// Deliver a synthesised mouse pointer event through `onTouchEventNative`.
 ///
 /// `action` is an Android `MotionEvent.ACTION_*`; the X11 policy is in
-/// `android::window`. Returns 0 with `*consumed` set, -1 on error (`err` set),
+/// `android::x11`. Returns 0 with `*consumed` set, -1 on error (`err` set),
 /// or -2 if the native is not registered yet. Each event runs in a local frame,
 /// see `deliver_motion`.
 int cordial_game_activity_touch(long handle, int action, float x, float y, int button_state,

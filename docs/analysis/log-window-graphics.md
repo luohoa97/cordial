@@ -495,7 +495,7 @@ a real keystroke, because that needs a human; the code path is a strict subset o
 the one that was tested.
 
 **Now that Wayland presents frames, [ADR-011](../adr/ADR-011-wayland-and-libadwaita.md)'s
-removal trigger is close but not met.** The ADR is explicit that `window.rs`
+removal trigger is close but not met.** The ADR is explicit that `x11.rs`
 and the X11 backend are deleted "when the Wayland backend can reach sign-in",
 not when it renders — and sign-in is still blocked on §2 below, unrelated to
 anything in this section. X11 stays in the tree, and stays load-bearing as
@@ -1112,7 +1112,7 @@ deliberately. `import -window` does work against the X11 backend, which is why
 this session's text-entry screenshots (§1) are all X11.
 
 **Tried and it did not help: `onSurfaceRedrawNeededNative` on a geometry
-change.** `window.rs` drives that native from the final X11 `Expose` and this
+change.** `x11.rs` drives that native from the final X11 `Expose` and this
 backend drove it from nowhere at all, so the argument was that an idle engine has
 nothing telling it the canvas moved. Two otherwise identical 240-second runs,
 minutes apart in one session, over the idle fullscreen cycle: **~75 presents
@@ -1166,7 +1166,7 @@ section asks for, skipped.
 
 The specific "suspected, not confirmed" theory this section used to carry —
 that `android::mod::overrides()` appending `glcount::overrides()` *after* the
-backend's own list lets the counting wrapper silently replace `window.rs`/
+backend's own list lets the counting wrapper silently replace `x11.rs`/
 `wayland.rs`'s `eglCreateWindowSurface` — is **confirmed false**, by reading
 `glcount::overrides()` directly rather than running anything: it registers
 `eglMakeCurrent`, `glClear`, `glDrawElements`, `glDrawArrays`,
@@ -1202,5 +1202,5 @@ made swaps return in under a millisecond, which puts the block in Mesa's
 DRI3/Present vblank wait. `INFERRED`: the X server was rootless Xwayland under
 Mutter, which owns no CRTC and cannot answer `GetMSC`, so `loader_dri3` paced
 swaps on a synthetic 1 Hz interval. Vulkan's WSI does not take that path and the
-same host presented at about 27 fps. `egl_swap_interval` in `android/window.rs`
+same host presented at about 27 fps. `egl_swap_interval` in `android/x11.rs`
 forces the interval to 0.

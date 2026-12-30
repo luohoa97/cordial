@@ -1,4 +1,14 @@
+use super::overlay::{
+    build_index, cordial_overlay_resolve, index, invalidate, register_plugin_root, reload, resolve_asset_path,
+    resolve_overlay, roots_signature, set_asset_root, start_watcher, unregister_plugin_root, walk_root, watch_enabled,
+    watch_tick, OverlayLayer, OverlaySource, PLUGIN_OVERLAYS,
+};
+use super::report::{
+    is_client_version, record, requested, shadow_report, stale, stale_report, unrequested, write_trace, Served,
+    REQUESTED,
+};
 use super::*;
+use std::collections::BTreeSet;
 use std::ffi::CStr;
 
 /// The overlay stack, index and recorder are process-wide, so every test

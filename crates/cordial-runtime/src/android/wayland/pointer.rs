@@ -67,7 +67,7 @@ pub(super) fn to_pixels(logical: i32, scale: f32) -> i32 {
     ((logical as f64 * scale as f64).round() as i32).max(1)
 }
 
-/// `wl_pointer.button` reports evdev `BTN_*` codes; see `window.rs`'s table for
+/// `wl_pointer.button` reports evdev `BTN_*` codes; see `x11/events.rs`'s table for
 /// the primary/secondary/tertiary mismatch.
 fn linux_button_to_android(button: u32) -> Option<i32> {
     const BTN_LEFT: u32 = 0x110;
