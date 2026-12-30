@@ -5,6 +5,10 @@
 # launches the client. `just client` skips it and runs the engine directly,
 # which is what a debugging session wants and nobody else does.
 
+# What every package is built with, and so what `test` and `clippy` cover. A plain
+# `cargo build` or `cargo test` has neither the web view nor VR.
+shipped := "cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr"
+
 _default:
     @just --list
 
@@ -168,18 +172,18 @@ build where="host":
         ;;
     esac
 
-# Run the workspace tests
+# Run the workspace tests with the shipped features, as CI does (needs WebKitGTK and Boost)
 test:
-    cargo test --workspace
+    cargo test --workspace --features {{ shipped }}
 
 # Clippy as CI runs it: any warning fails, except the undocumented unsafe blocks ADR-036 counts
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings -A clippy::undocumented_unsafe_blocks
-    cargo clippy --workspace --all-targets --features cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr \
+    cargo clippy --workspace --all-targets --features {{ shipped }} \
         -- -D warnings -A clippy::undocumented_unsafe_blocks
 
-# Format check, build and test, the pre-pull-request gate
-check: && build test
+# Format check, Clippy, build and test, the pre-pull-request gate
+check: && clippy build test
     cargo fmt --all -- --check
 
 # Start Cordial: just dev [--in host|toolbox|distrobox|nix] [--apk PATH] [--play]
