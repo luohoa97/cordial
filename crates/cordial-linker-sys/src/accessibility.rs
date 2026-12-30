@@ -180,6 +180,8 @@ pub fn next_event() -> Option<(i32, String, String)> {
 /// Inject one synthetic node, bypassing JNI. Test-only, see
 /// `cordial_accessibility_test_seed_node` in `native/accessibility.cpp`.
 /// Returns the assigned id.
+// The arguments mirror the C function this forwards to.
+#[allow(clippy::too_many_arguments)]
 pub fn test_seed_node(
     class_name: &str,
     text: &str,

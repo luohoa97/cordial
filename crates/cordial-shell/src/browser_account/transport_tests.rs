@@ -146,14 +146,13 @@ fn the_characters_address_is_asked_for_with_the_login_and_a_redirect_is_not_foll
     let elsewhere = format!("Location: {base}/elsewhere\r\n");
     let server = std::thread::spawn(move || {
         let answers = [("200 OK", ""), ("302 Found", elsewhere.as_str()), ("401 Unauthorized", "")];
-        let requests = answers.map(|(status, more)| {
+        answers.map(|(status, more)| {
             let mut socket = accept(&listener);
             let lines = BufReader::new(socket.try_clone().unwrap()).lines().map(Result::unwrap);
             let request: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
             write!(socket, "HTTP/1.1 {status}\r\n{more}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
             request.join("\n")
-        });
-        requests
+        })
     });
     let cookie = SessionCookie::from_value("FAKE-SESSION").unwrap();
     let got = [(); 3].map(|()| avatar_3d_at(&cookie, 7, &format!("{base}/avatar-3d")));

@@ -187,7 +187,6 @@ pub fn textbox_info_native() -> *mut c_void {
     GET_TEXTBOX_INFO.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn set_input_natives(
     mouse_move: *mut c_void,
     mouse_button: *mut c_void,

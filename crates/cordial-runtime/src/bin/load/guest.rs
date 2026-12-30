@@ -260,7 +260,7 @@ fn guest_stats_reporter(rt: std::sync::Arc<cordial_guest::Runtime>) {
             // an OpenXR honest failure or a Meta platform stop included.
             first.sort();
             println!("[guest] first called in this window ({}): {}", first.len(), first.join(" "));
-            if (t0.elapsed().as_secs() / 10) % 6 == 0 {
+            if (t0.elapsed().as_secs() / 10).is_multiple_of(6) {
                 cordial_runtime::guest_libc::report();
             }
             per.sort_by(|a, b| b.1.total_cmp(&a.1));

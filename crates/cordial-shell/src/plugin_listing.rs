@@ -21,6 +21,8 @@ pub struct DevEntry {
 }
 
 #[derive(Debug)]
+// Only a handful exist, built when the Settings page is drawn, so the size gap costs nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum DevState {
     /// Parsed, and nothing else claims its id: the client will start it.
     Loaded(Plugin),

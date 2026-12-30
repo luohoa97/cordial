@@ -98,12 +98,15 @@ fn whose_page(id: &str, granted: &BTreeSet<Capability>) -> String {
     text
 }
 
+/// A group on the page and the rows in it, by key.
+type Group = (glib::WeakRef<adw::PreferencesGroup>, Vec<(String, glib::WeakRef<gtk::Widget>)>);
+
 /// The answers on one open page, and the widgets that depend on them. The rows'
 /// handlers own this, so what it holds of the widgets is weak.
 struct Live {
     fields: Vec<Declaration>,
     values: RefCell<BTreeMap<String, Value>>,
-    groups: RefCell<Vec<(glib::WeakRef<adw::PreferencesGroup>, Vec<(String, glib::WeakRef<gtk::Widget>)>)>>,
+    groups: RefCell<Vec<Group>>,
     preview: Option<(String, glib::WeakRef<gtk::Picture>)>,
     samples: BTreeMap<String, String>,
     /// Whether the preview is already due to be redrawn.

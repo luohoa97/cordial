@@ -169,8 +169,8 @@ unsafe fn report(signal: c_int, info: &libc::siginfo_t, context: &libc::ucontext
             continue;
         }
         seen = true;
-        for word in scratch.chunk[..got as usize].chunks_exact(8) {
-            let word = usize::from_ne_bytes(word.try_into().unwrap_or_default());
+        for word in scratch.chunk[..got as usize].as_chunks::<8>().0 {
+            let word = usize::from_ne_bytes(*word);
             // A deep recursion is one address over and over.
             if word == last || found == MAX_CALLERS || scratch.modules.find(word).is_none() {
                 continue;

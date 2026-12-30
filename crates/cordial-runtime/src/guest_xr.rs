@@ -1462,6 +1462,8 @@ unsafe fn end_frame(info: u64) {
         let stride = type_size(48).map_or(96, |t| t.1);
         let mut vs = Vec::new();
         let mut submitted = Vec::new();
+        // The loop runs over the layer's views, and `eyes` holds only the first two.
+        #[allow(clippy::needless_range_loop)]
         for v in 0..vc as usize {
             let sub = views as usize + v * stride + off("XrCompositionLayerProjectionView", "subImage");
             // SAFETY: a projection view's XrSwapchainSubImage.

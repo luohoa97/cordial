@@ -1307,8 +1307,7 @@ mod tests {
         let filter = || {
             let mut command = Command::new("true");
             apply_detailed_log(&mut command);
-            let set = command.get_envs().any(|(k, v)| k == "CORDIAL_LOG" && v == Some(DETAILED_FILTER.as_ref()));
-            set
+            command.get_envs().any(|(k, v)| k == "CORDIAL_LOG" && v == Some(DETAILED_FILTER.as_ref()))
         };
         assert!(!filter());
         set_detailed_log(true);

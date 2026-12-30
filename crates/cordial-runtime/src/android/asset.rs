@@ -774,7 +774,9 @@ pub fn client_version() -> Option<String> {
     // at even offsets with NULs between them. Pulling those out gives a
     // readable ribbon of the whole pool without decoding it properly.
     let ribbon: String = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .filter(|c| c[1] == 0)
         .map(|c| if c[0].is_ascii_graphic() { c[0] as char } else { '\n' })
         .collect();

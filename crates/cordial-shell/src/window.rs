@@ -1729,6 +1729,8 @@ fn run_seconds_override() -> Option<u64> {
 /// The refusal for a held profile. Not phrased as an error, and not "close the
 /// other window": the holder may have none. It names the process and offers to
 /// stop it or choose another profile.
+// These are what a launch needs to be retried, and no existing struct groups them.
+#[allow(clippy::too_many_arguments)]
 fn profile_busy(
     parent: &gtk::Window,
     toasts: &adw::ToastOverlay,
@@ -1810,6 +1812,8 @@ fn busy_body(holder: Option<&profile::Holder>) -> String {
 /// Stop the client holding a profile, then launch once it is gone. Waits on
 /// [`profile::Holder::has_exited`], not a sleep, and escalates: see
 /// [`escalation_for`] and [`profile::Holder::force_stop`].
+// These are what a launch needs once the other client has gone, and no existing struct groups them.
+#[allow(clippy::too_many_arguments)]
 fn close_then_launch(
     window: gtk::Window,
     toasts: adw::ToastOverlay,
@@ -2026,6 +2030,8 @@ mod tests {
     /// The built-in size must keep covering what Settings asks for, or
     /// shrinking the launcher silently crushes every page of the dialog.
     #[test]
+    // The test is about two constants, and a failing test names both numbers.
+    #[allow(clippy::assertions_on_constants)]
     fn the_default_size_leaves_room_for_the_settings_dialog() {
         assert!(
             DEFAULT_WIDTH >= crate::settings::CONTENT_WIDTH,

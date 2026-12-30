@@ -92,30 +92,30 @@ mod census {
 
     impl Slot {
         const fn new() -> Slot {
-            const Z: AtomicU64 = AtomicU64::new(0);
+            const fn z() -> AtomicU64 {
+                AtomicU64::new(0)
+            }
             Slot {
-                tid: Z,
-                calls: Z,
-                t_block: Z,
-                t_zero: Z,
-                t_short: Z,
-                t_long: Z,
-                r_empty: Z,
-                r_wake: Z,
-                r_callback: Z,
-                r_ident: Z,
-                r_unclaimed: Z,
-                last_unclaimed_fd: Z,
-                ns: Z,
-                ns_samples: Z,
-                prev_calls: Z,
+                tid: z(),
+                calls: z(),
+                t_block: z(),
+                t_zero: z(),
+                t_short: z(),
+                t_long: z(),
+                r_empty: z(),
+                r_wake: z(),
+                r_callback: z(),
+                r_ident: z(),
+                r_unclaimed: z(),
+                last_unclaimed_fd: z(),
+                ns: z(),
+                ns_samples: z(),
+                prev_calls: z(),
             }
         }
     }
 
-    #[allow(clippy::declare_interior_mutable_const)]
-    const FREE: Slot = Slot::new();
-    pub static SLOTS_TABLE: [Slot; SLOTS] = [FREE; SLOTS];
+    pub static SLOTS_TABLE: [Slot; SLOTS] = [const { Slot::new() }; SLOTS];
     pub static OVERFLOW: AtomicU64 = AtomicU64::new(0);
 
     /// One writer per counter, so a separate load and store is enough.

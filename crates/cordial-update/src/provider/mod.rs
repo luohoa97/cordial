@@ -159,7 +159,8 @@ fn order_by_version(
     progress: &mut dyn FnMut(Progress),
     absent: &mut Vec<String>,
 ) -> Vec<Box<dyn Provider>> {
-    let mut scored: Vec<(Option<(u64, u64)>, usize, Box<dyn Provider>)> = Vec::new();
+    type Scored = (Option<(u64, u64)>, usize, Box<dyn Provider>);
+    let mut scored: Vec<Scored> = Vec::new();
     for (position, source) in sources.into_iter().enumerate() {
         let version = match source.newest(progress) {
             Ok(v) => crate::version::major_and_build(&v.name),

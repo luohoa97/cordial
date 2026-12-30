@@ -414,13 +414,12 @@ pub unsafe fn describe(device: *mut c_void, props2: PfnVoid, props1: PfnVoid) ->
         // SAFETY: `device` came from the enumeration above and `props` is
         // valid for the call.
         unsafe { f(device, &mut props) };
-    } else if let Some(f) = props1 {
+    } else {
+        let f = props1?;
         // SAFETY: as above, for the Vulkan 1.0 command.
         let f: unsafe extern "C" fn(VkPhysicalDevice, *mut Properties) = unsafe { std::mem::transmute(f) };
         // SAFETY: as above.
         unsafe { f(device, &mut props.properties) };
-    } else {
-        return None;
     }
     let bytes: Vec<u8> = props.properties.raw.iter().flat_map(|w| w.to_ne_bytes()).collect();
     let word = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().expect("four bytes"));

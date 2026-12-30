@@ -41,7 +41,6 @@ type Many = extern "C" fn(
 ) -> f64;
 
 /// The same computation as `guest_many` in tests/guest/m1.c, natively.
-#[allow(clippy::too_many_arguments)]
 extern "C" fn native_many(
     env: i64,
     obj: i64,
