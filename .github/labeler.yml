@@ -61,7 +61,6 @@ area:input:
           - 'crates/cordial-native/src/game_activity/gamepad.rs'
           - 'tools/pointer-lock-e2e.py'
           - 'tools/touch-compositor/**'
-          - 'crates/cordial-runtime/src/android/input/text.rs'
           - 'crates/cordial-runtime/src/android/wayland/text_input.rs'
           - 'crates/cordial-runtime/src/android/wayland/textbox.rs'
           - 'crates/cordial-runtime/src/android/text_geometry.rs'

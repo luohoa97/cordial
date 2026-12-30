@@ -84,7 +84,7 @@ jobs:
             git switch -q --orphan mintlify
           fi
           git clean -fdxq
-          cp -r "$SITE"/. .
+          cp -R "$SITE"/. .
           git add -A
           if git diff --cached --quiet; then
             echo "site unchanged"

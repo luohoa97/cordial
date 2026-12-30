@@ -25,7 +25,9 @@ on:
   pull_request:
     paths: *paths
   # Roblox updates on its own schedule, so a new build can break Cordial with no
-  # change here. A daily run stops early once a version has passed.
+  # change here. A daily run stops early if this version is remembered as passed.
+  # That memory is a cache entry, and the repository's 10 GB limit often evicts it
+  # within the day, so most runs test the same version again.
   schedule:
     - cron: '41 6 * * *'
   workflow_dispatch:
