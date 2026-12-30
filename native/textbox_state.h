@@ -3,8 +3,7 @@
 // Which text box the engine has focus in, learned from
 // `NativeGLJavaInterface::showKeyboard` and needed by `nativePassText`. Written
 // from the engine's thread, read from the input thread when a key is
-// dispatched, so it is guarded.
-// Defined in textbox_state.cpp.
+// dispatched, so it is guarded. The state is in textbox_state.cpp.
 
 /// The `NativeTextBoxInfo` the engine built for the box it is focusing, in the
 /// order its constructor takes its arguments: `(FFFFFZIIIIIIZZZ)`.

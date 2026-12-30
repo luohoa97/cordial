@@ -13,6 +13,8 @@
 namespace cordial {
 /// Defined in `game_activity.cpp`.
 jnivm::ENV* process_env();
+/// Defined in `init_params.cpp`.
+std::shared_ptr<jnivm::String> S_pub(const char* v);
 } // namespace cordial
 
 extern "C" {

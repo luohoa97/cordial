@@ -24,12 +24,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
-#include <memory>
 
 /// Set when the engine reports `gameDidLeave`; taken by `game_launch::tick`.
 static std::atomic<bool> g_game_left{false};
@@ -134,7 +132,7 @@ public:
 /// `com.roblox.engine.jni.model.NativeTextBoxInfo`
 ///
 /// The spec for the editor Android lays over the focused text box. See
-/// `CordialTextBoxInfo` at the top of this file for the values and what is
+/// `CordialTextBoxInfo` in textbox_state.h for the values and what is
 /// established about their order.
 class NativeTextBoxInfo : public Object {
 public:

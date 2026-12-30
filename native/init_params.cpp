@@ -30,7 +30,7 @@
 #include <mutex>
 #include <string>
 
-// Defined in android_classes.cpp. Both game-loaded callbacks feed one counter
+// Defined in engine_progress.cpp. Both game-loaded callbacks feed one counter
 // so the join watchdog does not have to know which of them a given build calls.
 extern "C" void cordial_note_game_loaded(long long place_id);
 extern "C" void cordial_note_app_loaded(void);
