@@ -1,9 +1,5 @@
-# Deploy the Discord issue bridge when its code reaches main.
-#
-# The bridge is a Cloudflare Worker (ADR-030), and until this existed it was
-# deployed by hand from a laptop -- which is the arrangement where the running
-# bridge and the committed one quietly diverge, and nobody finds out until a
-# fix that was "shipped" turns out never to have been.
+# Deploy the Discord issue bridge, a Cloudflare Worker (ADR-030), when its code
+# reaches main, so that the running bridge and the committed one do not drift apart.
 #
 # **It runs the tests first and will not deploy past a failure.** The bridge
 # has no staging and no rollback story beyond redeploying, and its whole job is
@@ -21,9 +17,9 @@ on:
     paths:
       - 'tools/discord-bridge/**'
       - '.github/workflows/deploy-issue-bridge.yml'
-      # The forms are fetched at runtime rather than baked in, so editing one
-      # needs no deploy -- but `deno task check` is how a template that no
-      # longer fits a modal gets caught, and that is worth running here too.
+      # The bridge fetches the forms when it runs, so editing one needs no
+      # deploy. Listed for `deno task check`, which catches a form that no longer
+      # fits a modal; the unchanged Worker is deployed again as a side effect.
       - '.github/ISSUE_TEMPLATE/**'
   # So a deploy can be forced without an empty commit, which is what people do
   # otherwise.
@@ -43,6 +39,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
@@ -56,7 +53,6 @@ jobs:
       # comes from npm so that the same import works under Workers' bundler,
       # and Deno resolves it out of `node_modules` -- so a `deno task` run
       # before this fails with "Could not find yaml in a node_modules folder".
-      # That is exactly how this workflow failed on its first run.
       - name: Install the Worker's dependencies
         working-directory: tools/discord-bridge
         run: npm ci --no-audit --no-fund
@@ -91,7 +87,7 @@ jobs:
           for i in $(seq 1 10); do
             body=$(curl -fsS -m 15 https://cordial-issues.cordial-7d5.workers.dev/health) && {
               echo "$body"
-              echo "$body" | grep -q '"ok":true' && exit 0
+              grep -q '"ok":true' <<<"$body" && exit 0
               echo "health answered but not ok" >&2; exit 1
             }
             echo "attempt $i: no answer yet"; sleep 6
