@@ -30,6 +30,7 @@ use crate::{web_session, webview_captcha, webview_policy};
 use cordial_webview_core::report::bump;
 
 mod navigation;
+mod probes;
 mod report;
 mod scripts;
 use navigation::{install_nav_probe, install_navigation_policy, install_popup_handling};
@@ -293,59 +294,9 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
         return None;
     }
 
-    let network_session = web_session::session(request.roblox_session_cookie.as_deref());
-    let set = |name: &str, value: &str, http_only: bool| {
-        let mut cookie = webkit6::soup::Cookie::new(name, value, ".roblox.com", "/", -1);
-        cookie.set_secure(true);
-        cookie.set_http_only(http_only);
-        web_session::add_cookie(&network_session, cookie);
-    };
-    if let Some(login) = &request.roblox_session_cookie {
-        set(".ROBLOSECURITY", login, true);
-    }
-    for &(name, ref value, http_only) in &request.device_cookies {
-        set(name, value, http_only);
-    }
-    if let Some(theme) = request.theme {
-        // Not `HttpOnly`: the page's own script is what reads it.
-        set("RBXThemeOverride", theme, false);
-    }
+    let network_session = seeded_session(request);
 
-    // The context every web window shares. Left alone with no language to give it.
-    let languages = page_languages(&glib::language_names());
-    if let Some(context) = webkit6::WebContext::default().filter(|_| !languages.is_empty()) {
-        context.set_preferred_languages(&languages.iter().map(String::as_str).collect::<Vec<_>>());
-    }
-
-    // Registered whatever `policy` said about the opening url: each message is
-    // checked against the address it arrives from. Shared with popups
-    // ([`register_bridge`]).
-    let user_content = webkit6::UserContentManager::new();
-    register_bridge(&user_content);
-
-    // The User-Agent (see [`WindowRequest::user_agent`]) goes on a `Settings`
-    // handed to the builder, not set on the view afterwards, so that the first
-    // navigation already carries it.
-    let settings = webkit6::Settings::new();
-    settings.set_enable_developer_extras(false);
-    if let Some(ua) = &request.user_agent {
-        settings.set_user_agent(Some(ua));
-    }
-    install_console_log(&user_content);
-
-    set_missing_font_dpi();
-    let view = webkit6::WebView::builder()
-        .network_session(&network_session)
-        .user_content_manager(&user_content)
-        .settings(&settings)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-
-    // [`set_bridge_sink`] is the receiver. A message that fails policy, or arrives
-    // with no sink installed, is reported rather than dropped: a page that believes
-    // its command was delivered when nothing received it would be a lie.
-    wire_bridge_messages(&user_content, &view);
+    let view = build_view(&network_session, request.user_agent.as_deref());
 
     // The policy is applied again on every navigation, not just the first. A
     // page that is allowed to load may redirect, and the address that matters
@@ -359,188 +310,10 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // the reference rather than the widget.
     install_popup_handling(&view, Clone::clone(parent).upcast(), request.user_agent.clone());
 
-    // roblox.com decides from the User-Agent whether it runs inside an app,
-    // and as a desktop site nothing it does reaches the engine (#83). Log
-    // `Roblox.Hybrid.Bridge.isNative` for every window, a couple of seconds
-    // after loading because the page builds `Roblox.Hybrid` late.
-    view.connect_load_changed(|v, event| {
-        if event != webkit6::LoadEvent::Finished {
-            return;
-        }
-        let view = v.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
-            const ASK: &str = "(window.Roblox && Roblox.Hybrid && Roblox.Hybrid.Bridge) \
-                ? String(Roblox.Hybrid.Bridge.isNative) : 'no Roblox.Hybrid.Bridge on this page'";
-            view.evaluate_javascript(ASK, None, None, gtk4::gio::Cancellable::NONE, |r| match r {
-                Ok(value) => tracing::debug!(
-                    target: "webview",
-                    "the page's hybrid bridge is native: {}",
-                    value.to_str()
-                ),
-                Err(e) => tracing::warn!(target: "webview", "could not ask the page whether its bridge is native: {e}"),
-            });
-        });
-    });
+    log_hybrid_bridge(&view);
+    probes::install_first_load_probes(&view);
 
-    // Ask once per process whether this WebKitGTK has WebAuthn: without it a
-    // passkey account fails sign-in with a silent exception
-    // (`docs/analysis/webview-surface.md` section 9).
-    //
-    // Do not polyfill `navigator.credentials.get`: the page would believe an
-    // authenticator had refused.
-    view.connect_load_changed(|v, event| {
-        if event != webkit6::LoadEvent::Finished {
-            return;
-        }
-        static PROBED: std::sync::Once = std::sync::Once::new();
-        PROBED.call_once(|| {
-            // Types and a boolean only: this page is usually the sign-in page.
-            const PROBE: &str = "[typeof PublicKeyCredential, typeof navigator.credentials, \
-                String(window.isSecureContext)].join(' ')";
-            // A named script world, so a page's own `window.PublicKeyCredential`
-            // cannot fake a capability the build lacks.
-            const WORLD: &str = "cordial-capability-probe";
-            v.evaluate_javascript(PROBE, Some(WORLD), None, gtk4::gio::Cancellable::NONE, |r| match r {
-                Ok(value) => {
-                    let answer = value.to_str();
-                    if answer.starts_with("undefined") {
-                        tracing::info!(
-                            target: "webview",
-                            "this WebKitGTK build has no WebAuthn \
-                             (PublicKeyCredential/navigator.credentials/isSecureContext = \
-                             {answer}) -- a passkey sign-in cannot complete in this window; \
-                             see docs/analysis/webview-surface.md section 9"
-                        );
-                    } else {
-                        tracing::debug!(target: "webview", "WebAuthn is present in this build ({answer})");
-                    }
-                }
-                Err(e) => tracing::warn!(target: "webview", "could not ask the page about WebAuthn: {e}"),
-            });
-
-            // `CORDIAL_WEBVIEW_BRIDGE_TEST=1`: make the page call the bridge, to
-            // check the JS-to-engine path without a signed-in click; success logs
-            // `forwarded a bridge message`. `=hybrid` instead calls the page's own
-            // `Roblox.Hybrid.Navigation.navigateToFeature`, which tests whether it
-            // believes it is in an app (#83); `=1` passes under any User-Agent.
-            if let Some(mode) = std::env::var_os("CORDIAL_WEBVIEW_BRIDGE_TEST") {
-                const SELF_TEST: &str = r#"(() => {
-  const bridge = window.__globalRobloxAndroidBridge__;
-  if (!bridge || typeof bridge.executeRoblox !== "function") { return "no bridge on this page"; }
-  bridge.executeRoblox(JSON.stringify({ cordial: "bridge-self-test" }));
-  return "called";
-})()"#;
-                const HYBRID_TEST: &str = r#"(() => {
-  const nav = window.Roblox && Roblox.Hybrid && Roblox.Hybrid.Navigation;
-  if (!nav || typeof nav.navigateToFeature !== "function") { return "no Roblox.Hybrid.Navigation on this page"; }
-  nav.navigateToFeature({ feature: "CaptchaShown" }, () => {});
-  return "called the page's own navigateToFeature";
-})()"#;
-                let hybrid = mode == "hybrid";
-                let view = v.clone();
-                let run = move || {
-                    view.evaluate_javascript(
-                        if hybrid { HYBRID_TEST } else { SELF_TEST },
-                        None,
-                        None,
-                        gtk4::gio::Cancellable::NONE,
-                        |r| match r {
-                            Ok(value) => tracing::info!(
-                                target: "webview",
-                                "bridge self-test: {} (a `forwarded a bridge message` \
-                                 line below is the round trip; its absence is the finding)",
-                                value.to_str()
-                            ),
-                            Err(e) => tracing::warn!(target: "webview", "bridge self-test could not run: {e}"),
-                        },
-                    );
-                };
-                if hybrid {
-                    glib::timeout_add_local_once(std::time::Duration::from_secs(3), run);
-                } else {
-                    run();
-                }
-            }
-
-            // `CORDIAL_WEBVIEW_CLICK_PROBE=1`: click the Servers list's Join (#40),
-            // to tell a touch-only handler from a page that never calls the bridge.
-            //
-            // **Keep the scoping**: only a leaf reading exactly "Join" under "of N
-            // people max", since a looser match would click promotional or paid
-            // "Join" buttons. The rows load late, so Rust retries five times, 1.5 s
-            // apart.
-            if std::env::var_os("CORDIAL_WEBVIEW_CLICK_PROBE").is_some() {
-                const CLICK_PROBE: &str = r#"(() => {
-  const candidates = Array.from(document.querySelectorAll("*")).filter((el) => {
-    return el.children.length === 0 && (el.textContent || "").trim() === "Join";
-  });
-  for (const el of candidates) {
-    let node = el, onCard = false;
-    for (let i = 0; i < 6 && node; i++, node = node.parentElement) {
-      if (/of\s+\d+\s+people max/i.test(node.textContent || "")) { onCard = true; break; }
-    }
-    if (onCard) {
-      el.click();
-      return "clicked a server-row Join element";
-    }
-  }
-  return `no server-row Join element found yet (${candidates.length} bare "Join" text node(s) on the page)`;
-})()"#;
-                // Retries are scheduled from inside the completion callback, or one
-                // could click Join again after a success.
-                fn tick(v: webkit6::WebView, attempts_left: u32) {
-                    v.evaluate_javascript(CLICK_PROBE, None, None, gtk4::gio::Cancellable::NONE, {
-                        let v = v.clone();
-                        move |r| {
-                            let found = matches!(&r, Ok(value) if value.to_str().starts_with("clicked"));
-                            match &r {
-                                Ok(value) => tracing::info!(
-                                    target: "webview",
-                                    "click probe (CORDIAL_WEBVIEW_CLICK_PROBE=1): {}",
-                                    value.to_str()
-                                ),
-                                Err(e) => tracing::warn!(target: "webview", "click probe could not run: {e}"),
-                            }
-                            if found || r.is_err() {
-                                return;
-                            }
-                            if attempts_left == 0 {
-                                tracing::warn!(
-                                    target: "webview",
-                                    "click probe: giving up after 5 attempts over ~7.5s"
-                                );
-                                return;
-                            }
-                            glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
-                                tick(v, attempts_left - 1)
-                            });
-                        }
-                    });
-                }
-                tick(v.clone(), 4);
-            }
-        });
-    });
-
-    let header = adw::HeaderBar::new();
-    // `showDomainAsTitle` exists because a user in a payment flow needs to be
-    // able to see who they are actually talking to. When the engine asks for it,
-    // the host wins over whatever title the page would like to call itself.
-    let title =
-        cordial_webview_core::dialog_title(request.show_domain_as_title, request.title.as_deref(), &policy.host);
-    header.set_title_widget(Some(&adw::WindowTitle::new(&title, "")));
-    header.set_visible(!request.hide_header);
-    header.set_show_start_title_buttons(request.back_button_visible);
-
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&header);
-    toolbar.set_content(Some(&view));
-
-    let dialog = adw::Dialog::new();
-    dialog.set_child(Some(&toolbar));
-    dialog.set_content_width(900);
-    dialog.set_content_height(700);
-    dialog.set_title(&title);
+    let (dialog, toolbar) = build_dialog(&view, request, &policy.host);
 
     empty_once_closed(&dialog, || ());
     offer_reload(&view, &toolbar, &dialog);
@@ -569,6 +342,120 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     });
 
     Some(dialog)
+}
+
+/// The shared network session, with the engine's cookies set for `request`.
+/// Before the view navigates, so the first load is already signed in.
+fn seeded_session(request: &WindowRequest) -> webkit6::NetworkSession {
+    let network_session = web_session::session(request.roblox_session_cookie.as_deref());
+    let set = |name: &str, value: &str, http_only: bool| {
+        let mut cookie = webkit6::soup::Cookie::new(name, value, ".roblox.com", "/", -1);
+        cookie.set_secure(true);
+        cookie.set_http_only(http_only);
+        web_session::add_cookie(&network_session, cookie);
+    };
+    if let Some(login) = &request.roblox_session_cookie {
+        set(".ROBLOSECURITY", login, true);
+    }
+    for &(name, ref value, http_only) in &request.device_cookies {
+        set(name, value, http_only);
+    }
+    if let Some(theme) = request.theme {
+        // Not `HttpOnly`: the page's own script is what reads it.
+        set("RBXThemeOverride", theme, false);
+    }
+    network_session
+}
+
+/// A view on `network_session` with the bridge registered and answered. The
+/// caller installs the navigation policy before it loads anything.
+fn build_view(network_session: &webkit6::NetworkSession, user_agent: Option<&str>) -> webkit6::WebView {
+    // The context every web window shares. Left alone with no language to give it.
+    let languages = page_languages(&glib::language_names());
+    if let Some(context) = webkit6::WebContext::default().filter(|_| !languages.is_empty()) {
+        context.set_preferred_languages(&languages.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+
+    // Registered whatever the opening url's verdict was: each message is
+    // checked against the address it arrives from. Shared with popups
+    // ([`register_bridge`]).
+    let user_content = webkit6::UserContentManager::new();
+    register_bridge(&user_content);
+
+    // The User-Agent (see [`WindowRequest::user_agent`]) goes on a `Settings`
+    // handed to the builder, not set on the view afterwards, so that the first
+    // navigation already carries it.
+    let settings = webkit6::Settings::new();
+    settings.set_enable_developer_extras(false);
+    if let Some(ua) = user_agent {
+        settings.set_user_agent(Some(ua));
+    }
+    install_console_log(&user_content);
+
+    set_missing_font_dpi();
+    let view = webkit6::WebView::builder()
+        .network_session(network_session)
+        .user_content_manager(&user_content)
+        .settings(&settings)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+
+    // [`set_bridge_sink`] is the receiver. A message that fails policy, or arrives
+    // with no sink installed, is reported rather than dropped: a page that believes
+    // its command was delivered when nothing received it would be a lie.
+    wire_bridge_messages(&user_content, &view);
+    view
+}
+
+/// Log whether each page believes it is running inside an app.
+fn log_hybrid_bridge(view: &webkit6::WebView) {
+    // roblox.com decides from the User-Agent whether it runs inside an app,
+    // and as a desktop site nothing it does reaches the engine (#83). Log
+    // `Roblox.Hybrid.Bridge.isNative` for every window, a couple of seconds
+    // after loading because the page builds `Roblox.Hybrid` late.
+    view.connect_load_changed(|v, event| {
+        if event != webkit6::LoadEvent::Finished {
+            return;
+        }
+        let view = v.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
+            const ASK: &str = "(window.Roblox && Roblox.Hybrid && Roblox.Hybrid.Bridge) \
+                ? String(Roblox.Hybrid.Bridge.isNative) : 'no Roblox.Hybrid.Bridge on this page'";
+            view.evaluate_javascript(ASK, None, None, gtk4::gio::Cancellable::NONE, |r| match r {
+                Ok(value) => tracing::debug!(
+                    target: "webview",
+                    "the page's hybrid bridge is native: {}",
+                    value.to_str()
+                ),
+                Err(e) => tracing::warn!(target: "webview", "could not ask the page whether its bridge is native: {e}"),
+            });
+        });
+    });
+}
+
+/// The dialog around `view`, not yet presented. The toolbar is returned for the
+/// pages that replace the view in it.
+fn build_dialog(view: &webkit6::WebView, request: &WindowRequest, host: &str) -> (adw::Dialog, adw::ToolbarView) {
+    let header = adw::HeaderBar::new();
+    // `showDomainAsTitle` exists because a user in a payment flow needs to be
+    // able to see who they are actually talking to. When the engine asks for it,
+    // the host wins over whatever title the page would like to call itself.
+    let title = cordial_webview_core::dialog_title(request.show_domain_as_title, request.title.as_deref(), host);
+    header.set_title_widget(Some(&adw::WindowTitle::new(&title, "")));
+    header.set_visible(!request.hide_header);
+    header.set_show_start_title_buttons(request.back_button_visible);
+
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(view));
+
+    let dialog = adw::Dialog::new();
+    dialog.set_child(Some(&toolbar));
+    dialog.set_content_width(900);
+    dialog.set_content_height(700);
+    dialog.set_title(&title);
+    (dialog, toolbar)
 }
 
 /// The languages a page is told, from glib's list of the desktop's: each language
