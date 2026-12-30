@@ -1,13 +1,13 @@
 //! The engine's swapchain: creating it, its surface's limits while the window is
 //! resized, and the copy the VR mirror draws into.
 
+use super::device::physical_device_command;
+use super::present_mode::with_present_mode;
+use super::types::{VkExtent2D, VkSurfaceCapabilitiesKHR, VkSwapchainCreateInfoKHR};
+use super::{report_create_failure, VK_ERROR_INITIALIZATION_FAILED, VK_SUCCESS};
 use crate::ffi_util::HostFn;
 use std::ffi::c_void;
 use std::sync::OnceLock;
-use super::{HOST_CREATE_SWAPCHAIN, HOST_GET_SURFACE_CAPS, VK_ERROR_INITIALIZATION_FAILED, VK_SUCCESS, host, report_create_failure};
-use super::types::{VkExtent2D, VkSurfaceCapabilitiesKHR, VkSwapchainCreateInfoKHR};
-use super::device::physical_device_command;
-use super::present_mode::with_present_mode;
 
 /// The sRGB format with the same layout as a UNORM one, for the two the
 /// engine has asked for a window swapchain in.
@@ -100,8 +100,8 @@ pub(super) extern "C" fn vk_create_swapchain_khr(
     // SAFETY: the driver has just reported success, so it is written.
     if let Some(&swapchain) = unsafe { swapchain_out.as_ref() } {
         let VkExtent2D { width, height } = info.image_extent;
-        super::capture::DEVICE.store(device as usize, std::sync::atomic::Ordering::Relaxed);
-        super::capture::note_swapchain(swapchain, width, height, info.image_format as u32);
+        crate::android::capture::DEVICE.store(device as usize, std::sync::atomic::Ordering::Relaxed);
+        crate::android::capture::note_swapchain(swapchain, width, height, info.image_format as u32);
         #[cfg(feature = "vr")]
         note_for_the_mirror(device, swapchain, info);
     }
@@ -114,9 +114,9 @@ pub(super) extern "C" fn vk_create_swapchain_khr(
 /// mirror's own swapchain, when this one replaces it.
 #[cfg(feature = "vr")]
 fn for_the_mirror(mut info: VkSwapchainCreateInfoKHR) -> (VkSwapchainCreateInfoKHR, Option<u64>) {
-    let want = super::xr_mirror::USAGE_TRANSFER_DST;
-    if super::xr_mirror::SESSION.load(std::sync::atomic::Ordering::Relaxed)
-        && super::xr_mirror::enabled()
+    let want = crate::android::xr_mirror::USAGE_TRANSFER_DST;
+    if crate::android::xr_mirror::SESSION.load(std::sync::atomic::Ordering::Relaxed)
+        && crate::android::xr_mirror::enabled()
         && info.image_usage & want == 0
     {
         match surface_capabilities(info.surface) {
@@ -164,7 +164,7 @@ fn for_the_mirror(mut info: VkSwapchainCreateInfoKHR) -> (VkSwapchainCreateInfoK
 /// [`recreate_mirror_swapchain`] needs to make another.
 #[cfg(feature = "vr")]
 fn note_for_the_mirror(device: *mut c_void, swapchain: u64, info: VkSwapchainCreateInfoKHR) {
-    if super::xr_mirror::SESSION.load(std::sync::atomic::Ordering::Relaxed) {
+    if crate::android::xr_mirror::SESSION.load(std::sync::atomic::Ordering::Relaxed) {
         let mut kept = info;
         kept.p_next = std::ptr::null();
         kept.old_swapchain = 0;
@@ -177,7 +177,7 @@ fn note_for_the_mirror(device: *mut c_void, swapchain: u64, info: VkSwapchainCre
         kept.p_queue_family_indices = std::ptr::null();
         *WINDOW_SHAPE.lock().unwrap_or_else(|e| e.into_inner()) = Some(SendShape(kept));
     }
-    super::xr_mirror::note_window_swapchain(
+    crate::android::xr_mirror::note_window_swapchain(
         device as u64,
         info.surface,
         swapchain,
@@ -213,7 +213,7 @@ pub(super) fn destroy_swapchain_entry(host: *mut c_void) -> *mut c_void {
 /// thread, and the engine may destroy it from another.
 #[cfg(feature = "vr")]
 extern "C" fn vk_destroy_swapchain_khr(device: *mut c_void, swapchain: u64, allocator: *const c_void) {
-    super::xr_mirror::forget_swapchain(swapchain);
+    crate::android::xr_mirror::forget_swapchain(swapchain);
     if let Some(f) = HOST_DESTROY_SWAPCHAIN.get() {
         f(device, swapchain, allocator);
     }
@@ -248,7 +248,12 @@ fn mirror_swapchain_for_retired(old: u64) -> Option<u64> {
 /// extent changed. Call without the mirror's lock held: the create reports back
 /// to the mirror through [`vk_create_swapchain_khr`].
 #[cfg(feature = "vr")]
-pub(super) fn recreate_mirror_swapchain(device: u64, old: u64, width: u32, height: u32) -> Result<u64, String> {
+pub(in crate::android) fn recreate_mirror_swapchain(
+    device: u64,
+    old: u64,
+    width: u32,
+    height: u32,
+) -> Result<u64, String> {
     let Some(SendShape(mut info)) =
         WINDOW_SHAPE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| SendShape(s.0))
     else {
@@ -292,8 +297,8 @@ const VK_WHOLE_SIZE_UNDEFINED_EXTENT: u32 = 0xFFFF_FFFF;
 /// to the engine. A fullscreen transition has logged steps 48 ms apart (issue
 /// #39), so 120 ms collapses the tail of a resize to one. `INFERRED`, not run
 /// live against it. This is about rebuild cost, not #39's crash (see
-/// [`vk_acquire_next_image_khr`]).
-const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
+/// [`super::vk_acquire_next_image_khr`]).
+pub(super) const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// The longest a changing extent is held back since the previous commit, or a
 /// drag, which sends a new size every frame, would never commit under
@@ -301,7 +306,7 @@ const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(120)
 /// animation steps; below about 50 ms it limits nothing. A judgement, not a
 /// measurement.
 /// `CORDIAL_RESIZE_MAX_LAG_MS` overrides it.
-const RESIZE_MAX_LAG: std::time::Duration = std::time::Duration::from_millis(100);
+pub(super) const RESIZE_MAX_LAG: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// [`RESIZE_MAX_LAG`], or `CORDIAL_RESIZE_MAX_LAG_MS` if set, read once.
 fn resize_max_lag() -> std::time::Duration {
@@ -319,11 +324,11 @@ fn resize_max_lag() -> std::time::Duration {
 /// and when, the most recent raw extent observed, and when that raw extent
 /// was first seen.
 #[derive(Clone, Copy)]
-struct ResizeSettleState {
-    committed: (u32, u32),
-    committed_at: std::time::Instant,
-    pending: (u32, u32),
-    pending_since: std::time::Instant,
+pub(super) struct ResizeSettleState {
+    pub(super) committed: (u32, u32),
+    pub(super) committed_at: std::time::Instant,
+    pub(super) pending: (u32, u32),
+    pub(super) pending_since: std::time::Instant,
 }
 
 /// The throttle state behind [`vk_get_physical_device_surface_capabilities_khr`].
@@ -339,7 +344,7 @@ static RESIZE_SETTLE_STATE: std::sync::Mutex<Option<ResizeSettleState>> = std::s
 /// [`RESIZE_SETTLE`] or `max_lag` has passed, so it always ends on the final size
 /// and never reports one the window did not have. It only advances when the
 /// engine asks for the surface capabilities.
-fn settle_resize_extent(
+pub(super) fn settle_resize_extent(
     state: Option<ResizeSettleState>,
     raw: (u32, u32),
     now: std::time::Instant,
@@ -429,3 +434,11 @@ pub(super) extern "C" fn vk_get_physical_device_surface_capabilities_khr(
     }
     rc
 }
+
+pub(super) static HOST_CREATE_SWAPCHAIN: HostFn<
+    extern "C" fn(*mut c_void, *const VkSwapchainCreateInfoKHR, *const c_void, *mut u64) -> i32,
+> = HostFn::new();
+
+pub(super) static HOST_GET_SURFACE_CAPS: HostFn<
+    extern "C" fn(*mut c_void, *mut c_void, *mut VkSurfaceCapabilitiesKHR) -> i32,
+> = HostFn::new();

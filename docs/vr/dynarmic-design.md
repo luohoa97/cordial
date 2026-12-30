@@ -967,7 +967,7 @@ PNG the engine loads through `AAssetManager` beside the ETC1 files. Decoding
 the ETC1 files to RGBA8 at the asset layer changed nothing; the white void
 was `Mobile.rbxl` as authored, and `isVrDevice` (below) is what loads the
 Quest's own `Maquettes.rbxl`. That asset-layer decoder was removed again once
-upstream's Vulkan ETC2/EAC emulation (`android/vulkan_etc.rs`) arrived: under
+upstream's Vulkan ETC2/EAC emulation (`android/etc_emulation.rs`) arrived: under
 it the guest engine reports `ETC1 1 ETC2 1` on an RTX 4070 Ti whose driver
 says `textureCompressionETC2 = false`, and a run without the decoder showed
 the Maquettes night sky, ridge and floor as before. Whether every ETC texture

@@ -11,28 +11,38 @@
 //! Wayland surface from Cordial's own window
 //! ([`vk_create_android_surface_khr`]). `VK_KHR_android_surface` is advertised
 //! so the engine asks for it, and rewritten back before the host sees it. The
-//! swapchain's present mode is overridden ([`with_present_mode`]), a
+//! swapchain's present mode is overridden ([`present_mode::with_present_mode`]), a
 //! `VK_SUBOPTIMAL_KHR` acquire is reported as success
 //! ([`vk_acquire_next_image_khr`]), and on Wayland the surface's
 //! `currentExtent` is filled in.
 
 use crate::ffi_util::{fn_from_address, HostFn};
-use std::ffi::{c_char, c_ulong, c_void, CStr};
+use std::ffi::{c_char, c_void, CStr};
 use std::sync::OnceLock;
 
-mod types;
+mod device;
 mod present_mode;
 mod swapchain;
-mod device;
-use types::{VkInstanceCreateInfo, VkExtensionProperties, VkAndroidSurfaceCreateInfoKHR, VkXlibSurfaceCreateInfoKHR, VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR, VkWaylandSurfaceCreateInfoKHR, VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR, VkSurfaceCapabilitiesKHR, VkSwapchainCreateInfoKHR};
-use present_mode::vk_get_physical_device_surface_present_modes_khr;
-use swapchain::{vk_create_swapchain_khr, destroy_swapchain_entry, destroy_swapchain_entry, vk_get_physical_device_surface_capabilities_khr};
-use device::{vk_create_device, HOST_GET_PRESENT_MODES, vk_get_physical_device_format_properties, HOST_CREATE_SHADER_MODULE, vk_create_shader_module};
+mod types;
 
-// ------------------------------------------------------------------ layout
-//
-// Laid out as the Vulkan specification defines them. Vulkan's ABI is the same on
-// Android and desktop Linux, which is why interposing it works.
+pub(super) use device::card_id;
+use device::{
+    vk_create_device, vk_create_shader_module, vk_get_physical_device_format_properties, HOST_CREATE_DEVICE,
+    HOST_CREATE_SHADER_MODULE, HOST_GET_FORMAT_PROPS,
+};
+use present_mode::{vk_get_physical_device_surface_present_modes_khr, HOST_GET_PRESENT_MODES};
+pub use present_mode::{PRESENT_MODE_ENV, PRESENT_MODE_KEY};
+#[cfg(feature = "vr")]
+pub(super) use swapchain::recreate_mirror_swapchain;
+use swapchain::{
+    destroy_swapchain_entry, vk_create_swapchain_khr, vk_get_physical_device_surface_capabilities_khr,
+    HOST_CREATE_SWAPCHAIN, HOST_GET_SURFACE_CAPS,
+};
+use types::{
+    VkAndroidSurfaceCreateInfoKHR, VkExtensionProperties, VkInstanceCreateInfo, VkWaylandSurfaceCreateInfoKHR,
+    VkXlibSurfaceCreateInfoKHR, VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
+    VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR,
+};
 
 /// `VK_KHR_android_surface`'s spec version, per the Khronos extension registry.
 /// Fixed at 6 since it was introduced; there is nothing to detect it against.
@@ -276,7 +286,7 @@ fn device_command(name: &[u8], host: *mut c_void, device: *mut c_void) -> *mut c
             b"vkAcquireNextImageKHR" => HOST_ACQUIRE_NEXT_IMAGE.hook(host, vk_acquire_next_image_khr as *const ()),
             // Counted, not altered.
             b"vkCreateShaderModule" => HOST_CREATE_SHADER_MODULE.hook(host, vk_create_shader_module as *const ()),
-            _ => super::vulkan_etc::hook(name, host, device).unwrap_or(host),
+            _ => super::etc_emulation::hook(name, host, device).unwrap_or(host),
         }
     }
 }
@@ -544,13 +554,6 @@ fn is_first_or_power_of_ten(n: u64) -> bool {
     p == n
 }
 
-// ------------------------------------------------------------- present mode
-//
-// The engine's own present mode is not a constant: older builds asked for FIFO,
-// current ones have asked for IMMEDIATE, so `CORDIAL_PRESENT_MODE=off` is not a
-// FIFO control on them (ADR-044). Read AGENTS.md on present counts before
-// measuring any of this.
-
 /// The `VkInstance` this shim created: [`supported_present_modes`] needs a
 /// command that a null instance cannot resolve.
 static HOST_INSTANCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -560,16 +563,9 @@ static HOST_INSTANCE: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomic
 /// the wrong GPU and `vkCreateSwapchainKHR` would fail loudly.
 static PHYSICAL_DEVICE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-static HOST_CREATE_DEVICE: HostFn<extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut *mut c_void) -> i32> =
-    HostFn::new();
-
 /// The last device `vkCreateDevice` returned through this layer.
 #[cfg(all(feature = "vr", target_arch = "x86_64"))]
 static CREATED_DEVICE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-static HOST_CREATE_SWAPCHAIN: HostFn<
-    extern "C" fn(*mut c_void, *const VkSwapchainCreateInfoKHR, *const c_void, *mut u64) -> i32,
-> = HostFn::new();
 
 /// The host's `vkGetDeviceProcAddr`, once anything has asked for it.
 #[cfg(feature = "vr")]
@@ -590,19 +586,6 @@ pub(crate) fn instance_fn(name: &CStr) -> Option<*mut c_void> {
     let p = unsafe { (h.get_instance_proc_addr)(inst as *mut c_void, name.as_ptr()) };
     (!p.is_null()).then_some(p)
 }
-
-// ------------------------------------------------------------------- NVIDIA
-//
-// Everything below runs only for NVIDIA's `vendorID` (or under
-// `CORDIAL_FORCE_GPU_VENDOR`). **None of it has run against a real NVIDIA
-// driver.** See `cordial_host_core::nvidia`, `docs/analysis/nvidia-support.md`
-// and ADR-046.
-
-static HOST_GET_SURFACE_CAPS: HostFn<extern "C" fn(*mut c_void, *mut c_void, *mut VkSurfaceCapabilitiesKHR) -> i32> =
-    HostFn::new();
-
-/// The host's real `vkGetPhysicalDeviceFormatProperties`, resolved once.
-static HOST_GET_FORMAT_PROPS: HostFn<extern "C" fn(*mut c_void, u32, *mut c_void)> = HostFn::new();
 
 extern "C" fn vk_create_instance(
     create_info: *const VkInstanceCreateInfo,

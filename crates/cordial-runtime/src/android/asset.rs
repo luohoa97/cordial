@@ -8,21 +8,28 @@
 //! and the user may provide files that resolve in place of the APK's, without
 //! Cordial writing into the APK or anything extracted from it.
 
-use crate::ffi_util::{borrow_request, drop_handle, handle_mut, handle_ref, into_handle, store_out, write_response};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use crate::ffi_util::{borrow_request, drop_handle, handle_mut, handle_ref, into_handle, store_out};
+use overlay::resolve_overlay;
+pub use overlay::{
+    cordial_overlay_resolve, explain, index, register_plugin_root, reload, resolve_asset_path, set_asset_root,
+    start_watcher, unregister_plugin_root, user_root, watch_enabled, Index, OverlaySource, Reload, Resolved,
+};
+use report::record;
+pub use report::{
+    apk_asset_names, client_version, requested, shadow_report, stale, stale_report, trace_path, unrequested,
+    write_trace, Served, Stale,
+};
+use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 mod overlay;
 mod report;
-use overlay::resolve_overlay;
-use report::{Served, record};
 
 /// One opened asset. The pointer handed back to Roblox is a `Box::into_raw` of
 /// this, which is what an `AAsset*` is as far as the engine is concerned.
@@ -252,42 +259,6 @@ impl Manager {
         Some(bytes)
     }
 }
-
-// ---------------------------------------------------------------- the overlay
-//
-// A plugin or the user may provide a file that resolves in place of the APK's
-// for the same name (ADR-010, and
-// [ADR-021](../../../../docs/adr/ADR-021-everything-is-a-plugin.md) for why this
-// is an interception rather than a mount). Nothing is copied, so removing a root
-// is just no longer consulting it. An asset already served stays cached for the
-// process, because Roblox holds a pointer into it.
-
-// ------------------------------------------------------- the filesystem route
-//
-// The engine also reads assets through libc, from `setAssetFolder`
-// <cache>/assets/content (ADR-021). Both routes share this resolver and index, or
-// an overlay applies to a texture reached one way and not the other.
-//
-// `libroblox.so` imports no `openat`, `fstatat`, `statx` or `open64`, so there is
-// no dirfd-relative bypass; re-check when the build moves
-// (`docs/analysis/undefined-symbols.tsv`). `fstat` takes the fd our `open`
-// returned, so it needs no resolver, but every path-taking function in
-// `native/system_paths.cpp`'s table (`open`, `stat`, `lstat`, `access`) must
-// consult it or none may, or sizes and bytes disagree.
-
-// -------------------------------------------------------------- the recorder
-//
-// Every distinct name the engine asks for, with what answered it: the
-// ground-truth list both orphan signals are computed against. Always on, and a
-// set rather than a log, so a name already seen costs one hash lookup.
-
-// ---------------------------------------------------------------- the orphans
-//
-// Two signals that must never be merged into one count. *Stale* is an overlay
-// file with no counterpart in the APK, so it can never apply: a defect (a mod
-// shipping `ouch.ogg` where this build reads `oof.ogg`). *Unrequested* exists in
-// the APK but was not asked for this session, perhaps because the feature was
-// never opened: only an observation.
 
 /// Extract `assets/` to a real directory and return its path. Needed because
 /// some of the engine wants a filesystem path: curl's `CURLOPT_CAINFO` for

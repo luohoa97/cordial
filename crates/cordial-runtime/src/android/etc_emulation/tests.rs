@@ -1,4 +1,11 @@
+use super::copy::copy_source_bytes;
+use super::decode_pool::{hash, run_job};
+use super::features::{
+    bc_wanted, image_request_ok, ran_out_before, should_emulate, strip_with, wr, FEATURE_COUNT, FEATURE_ETC2,
+    IMAGE_CREATE_CUBE_COMPATIBLE, IMAGE_TILING_OPTIMAL, ST_PHYSICAL_DEVICE_FEATURES_2,
+};
 use super::*;
+use crate::android::etc_decode::{self, Surface};
 
 #[test]
 fn substitutes_keep_srgb_and_signedness() {

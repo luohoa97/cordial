@@ -1,10 +1,21 @@
 //! What was read and from where, and which overlay files no longer do anything.
+//!
+//! Every distinct name the engine asks for, with what answered it: the
+//! ground-truth list both orphan signals are computed against. Always on, and a
+//! set rather than a log, so a name already seen costs one hash lookup.
+//!
+//! Two signals that must never be merged into one count. *Stale* is an overlay
+//! file with no counterpart in the APK, so it can never apply: a defect (a mod
+//! shipping `ouch.ogg` where this build reads `oof.ogg`). *Unrequested* exists in
+//! the APK but was not asked for this session, perhaps because the feature was
+//! never opened: only an observation.
 
+use super::overlay::{index, OverlaySource};
+use super::MANAGER;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use super::MANAGER;
-use super::overlay::{OverlaySource, index};
 
 /// What answered a request. Kept apart because a miss is a different fact from
 /// a hit and reporting them as one is how a broken overlay looks healthy.
@@ -25,7 +36,7 @@ impl Served {
     }
 }
 
-static REQUESTED: Mutex<Option<BTreeMap<String, Served>>> = Mutex::new(None);
+pub(super) static REQUESTED: Mutex<Option<BTreeMap<String, Served>>> = Mutex::new(None);
 
 pub(super) fn record(name: &str, served: Served) {
     if let Ok(mut held) = REQUESTED.lock() {
@@ -116,7 +127,7 @@ pub fn client_version() -> Option<String> {
 /// Whether a token looks like a Roblox client version, three dotted numbers with
 /// a three-digit middle. Narrow so a library version in the same string pool does
 /// not match.
-fn is_client_version(token: &str) -> bool {
+pub(super) fn is_client_version(token: &str) -> bool {
     let parts: Vec<&str> = token.split('.').collect();
     parts.len() == 3
         && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))

@@ -1,15 +1,24 @@
 //! Which present mode the engine's swapchain gets.
+//!
+//! The engine's own present mode is not a constant: older builds asked for FIFO,
+//! current ones have asked for IMMEDIATE, so `CORDIAL_PRESENT_MODE=off` is not a
+//! FIFO control on them (ADR-044). Read AGENTS.md on present counts before
+//! measuring any of this.
 
+use super::device::{is_nvidia_device, physical_device_command};
+use super::swapchain::surface_capabilities;
+use super::types::{
+    present_mode_name, VkSwapchainCreateInfoKHR, VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_FIFO_RELAXED_KHR,
+    VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR,
+};
+use super::{VK_ERROR_INITIALIZATION_FAILED, VK_SUCCESS};
+use crate::ffi_util::HostFn;
 use std::ffi::c_void;
 use std::sync::OnceLock;
-use super::{VK_ERROR_INITIALIZATION_FAILED, VK_SUCCESS};
-use super::device::{HOST_GET_PRESENT_MODES, injected_failures_left, is_nvidia_device, physical_device_command};
-use super::types::{VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_FIFO_RELAXED_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR, VkSwapchainCreateInfoKHR, present_mode_name};
-use super::swapchain::surface_capabilities;
 
 /// What the present-mode setting asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PresentModeChoice {
+pub(super) enum PresentModeChoice {
     /// Forward the engine's own mode (`CORDIAL_PRESENT_MODE=off`), the control
     /// for a measurement.
     Untouched,
@@ -53,7 +62,10 @@ const PRESENT_MODE_NAMES: &str = "off, auto, mailbox, immediate, uncapped, fifo,
 /// Which present mode is in force, and who asked: environment, then flag layers,
 /// then `auto`, so a measurement run or the shell can overrule a plugin. Pure,
 /// so it is testable without a driver.
-fn resolve_present_mode(from_env: Option<String>, from_flags: Option<(String, String)>) -> (PresentModeChoice, String) {
+pub(super) fn resolve_present_mode(
+    from_env: Option<String>,
+    from_flags: Option<(String, String)>,
+) -> (PresentModeChoice, String) {
     let auto = PresentModeChoice::Prefer(&[VK_PRESENT_MODE_MAILBOX_KHR]);
 
     if let Some(text) = from_env.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
@@ -119,7 +131,7 @@ fn supported_present_modes(surface: u64) -> Option<Vec<i32>> {
     let (f, physical_device) = unsafe { physical_device_command::<Fn_>(c"vkGetPhysicalDeviceSurfacePresentModesKHR") }?;
 
     // The two-call idiom, the same one
-    // `vk_enumerate_instance_extension_properties` runs against the host above.
+    // `vk_enumerate_instance_extension_properties` runs against the host.
     let mut count: u32 = 0;
     if f(physical_device, surface, &mut count, std::ptr::null_mut()) != VK_SUCCESS {
         return None;
@@ -286,4 +298,19 @@ pub(super) extern "C" fn vk_get_physical_device_surface_present_modes_khr(
         );
     }
     result.rc
+}
+
+pub(super) static HOST_GET_PRESENT_MODES: HostFn<extern "C" fn(*mut c_void, u64, *mut u32, *mut i32) -> i32> =
+    HostFn::new();
+
+/// How many more calls `CORDIAL_TEST_FAIL_PRESENT_MODES` will fail.
+pub(super) fn injected_failures_left() -> &'static std::sync::atomic::AtomicU32 {
+    static LEFT: OnceLock<std::sync::atomic::AtomicU32> = OnceLock::new();
+    LEFT.get_or_init(|| {
+        let n = std::env::var(cordial_host_core::nvidia::FAIL_PRESENT_MODES_ENV)
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0);
+        std::sync::atomic::AtomicU32::new(n)
+    })
 }

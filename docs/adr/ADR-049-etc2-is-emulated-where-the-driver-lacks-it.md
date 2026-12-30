@@ -51,7 +51,7 @@ as though it were true and serves the engine's ETC2 and EAC images itself:
   buffer and copies that instead, re-checking at submit that the source did not
   change after recording.
 
-The decoder is `etc_decode.rs` and the shim is `vulkan_etc.rs`.
+The decoder is `etc_decode.rs` and the shim is `etc_emulation.rs`.
 
 **The source is read with streaming loads (#534).** The engine uploads from
 `HOST_VISIBLE | HOST_COHERENT` memory without `HOST_CACHED`, so an ordinary

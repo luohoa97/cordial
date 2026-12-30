@@ -1,9 +1,11 @@
 //! The graphics card: what Cordial says about it and the fixes a driver needs.
 
+#[cfg(all(feature = "vr", target_arch = "x86_64"))]
+use super::CREATED_DEVICE;
+use super::{host, report_create_failure, HOST_INSTANCE, PHYSICAL_DEVICE, VK_ERROR_INITIALIZATION_FAILED, VK_SUCCESS};
 use crate::ffi_util::{fn_from_address, HostFn};
 use std::ffi::{c_void, CStr};
 use std::sync::OnceLock;
-use super::{CREATED_DEVICE, HOST_CREATE_DEVICE, HOST_GET_FORMAT_PROPS, HOST_INSTANCE, PHYSICAL_DEVICE, VK_ERROR_INITIALIZATION_FAILED, VK_SUCCESS, host, report_create_failure};
 
 /// `vkCreateDevice`, forwarded unchanged after noting which physical device it
 /// was called against.
@@ -34,9 +36,9 @@ pub(super) extern "C" fn vk_create_device(
     announce_physical_device(physical_device);
     // For a capture, whose command pool is per family.
     if let Some(family) = first_queue_family(create_info) {
-        super::capture::QUEUE_FAMILY.store(u64::from(family), std::sync::atomic::Ordering::Relaxed);
+        crate::android::capture::QUEUE_FAMILY.store(u64::from(family), std::sync::atomic::Ordering::Relaxed);
     }
-    let stripped = super::vulkan_etc::strip_device_features(physical_device, create_info);
+    let stripped = crate::android::etc_emulation::strip_device_features(physical_device, create_info);
     let info = stripped.as_ref().map_or(create_info, |s| s.as_ptr(create_info));
     let rc = f(physical_device, info, allocator, device_out);
     // Puts back anything cleared in the caller's own structures for the call.
@@ -47,7 +49,7 @@ pub(super) extern "C" fn vk_create_device(
         let device = unsafe { *device_out };
         #[cfg(all(feature = "vr", target_arch = "x86_64"))]
         CREATED_DEVICE.store(device as usize, std::sync::atomic::Ordering::Relaxed);
-        super::vulkan_etc::device_created(physical_device, device);
+        crate::android::etc_emulation::device_created(physical_device, device);
         STRIP_RELAXED_PRECISION.store(
             device_identity(physical_device)
                 .is_some_and(|id| cordial_host_core::nvidia::relaxed_precision_crashes(&id.gate))
@@ -75,6 +77,13 @@ pub(super) unsafe fn physical_device_command<F: Copy>(name: &CStr) -> Option<(F,
     let f = unsafe { fn_from_address((h.get_instance_proc_addr)(instance as *mut c_void, name.as_ptr())) }?;
     Some((f, physical_device as *mut c_void))
 }
+
+// ------------------------------------------------------------------- NVIDIA
+//
+// The NVIDIA workarounds run only for NVIDIA's `vendorID` (or under
+// `CORDIAL_FORCE_GPU_VENDOR`). **None of it has run against a real NVIDIA
+// driver.** See `cordial_host_core::nvidia`, `docs/analysis/nvidia-support.md`
+// and ADR-046.
 
 /// The host's `vkGetPhysicalDeviceProperties` result buffer. The struct is 824
 /// bytes on 64-bit Linux; 1024 is headroom so the host can never write past it.
@@ -146,7 +155,7 @@ fn device_identity(physical_device: *mut c_void) -> Option<DeviceIdentity> {
 }
 
 /// `vendorID:deviceID`, for what is remembered about one card (ADR-049).
-pub(super) fn card_id(physical_device: *mut c_void) -> Option<String> {
+pub(in crate::android) fn card_id(physical_device: *mut c_void) -> Option<String> {
     device_identity(physical_device).map(|id| format!("{:04x}:{:04x}", id.vendor_id, id.device_id))
 }
 
@@ -175,20 +184,6 @@ fn announce_physical_device(physical_device: *mut c_void) {
     }
 }
 
-pub(super) static HOST_GET_PRESENT_MODES: HostFn<extern "C" fn(*mut c_void, u64, *mut u32, *mut i32) -> i32> = HostFn::new();
-
-/// How many more calls `CORDIAL_TEST_FAIL_PRESENT_MODES` will fail.
-pub(super) fn injected_failures_left() -> &'static std::sync::atomic::AtomicU32 {
-    static LEFT: OnceLock<std::sync::atomic::AtomicU32> = OnceLock::new();
-    LEFT.get_or_init(|| {
-        let n = std::env::var(cordial_host_core::nvidia::FAIL_PRESENT_MODES_ENV)
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(0);
-        std::sync::atomic::AtomicU32::new(n)
-    })
-}
-
 /// `CORDIAL_MASK_MOBILE_TEXTURE_FORMATS=1`, read once and cached. See
 /// [`vk_get_physical_device_format_properties`] for what this is for and why
 /// it defaults off.
@@ -197,11 +192,11 @@ fn mask_mobile_texture_formats() -> bool {
     *MASK.get_or_init(|| std::env::var_os("CORDIAL_MASK_MOBILE_TEXTURE_FORMATS").is_some())
 }
 
-/// Laid out exactly as the Vulkan specification defines it — see the module
-/// doc's note on why interposing rather than reimplementing is right for a
+/// Laid out exactly as the Vulkan specification defines it — see the `vulkan`
+/// module doc's note on why interposing rather than reimplementing is right for a
 /// struct whose ABI does not differ between Android and desktop Linux.
 #[repr(C)]
-struct VkFormatProperties {
+pub(super) struct VkFormatProperties {
     linear_tiling_features: u32,
     optimal_tiling_features: u32,
     buffer_features: u32,
@@ -209,7 +204,7 @@ struct VkFormatProperties {
 
 /// Which compressed family a `VkFormat` belongs to, for the report
 /// (docs/analysis/mocktail-backlog.md).
-fn format_family(format: u32) -> &'static str {
+pub(super) fn format_family(format: u32) -> &'static str {
     // Core 1.0 enumerants from `vulkan_core.h`: BC1 to BC7 are 131..=146, ETC2
     // and EAC 147..=156, ASTC 157..=184. ASTC HDR (extension numbers) is "other".
     match format {
@@ -232,7 +227,7 @@ pub(super) extern "C" fn vk_get_physical_device_format_properties(
 ) {
     let Some(f) = HOST_GET_FORMAT_PROPS.get() else { return };
     f(physical_device, format, out as *mut c_void);
-    super::vulkan_etc::patch_format_properties(physical_device, format, out as *mut c_void, f);
+    crate::android::etc_emulation::patch_format_properties(physical_device, format, out as *mut c_void, f);
 
     let family = format_family(format);
     if (family == "etc2" || family == "astc") && mask_mobile_texture_formats() {
@@ -249,17 +244,17 @@ pub(super) extern "C" fn vk_get_physical_device_format_properties(
         ));
     }
     match family {
-        "etc2" => super::glcount::FORMAT_QUERY_ETC2.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        "astc" => super::glcount::FORMAT_QUERY_ASTC.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        "bc" => super::glcount::FORMAT_QUERY_BC.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        _ => super::glcount::FORMAT_QUERY_OTHER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        "etc2" => crate::android::glcount::FORMAT_QUERY_ETC2.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        "astc" => crate::android::glcount::FORMAT_QUERY_ASTC.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        "bc" => crate::android::glcount::FORMAT_QUERY_BC.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        _ => crate::android::glcount::FORMAT_QUERY_OTHER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
     };
     // SAFETY: the host call above returns `void`, so it has always written a
     // complete `VkFormatProperties` to `out`.
     let props = unsafe { &*out };
     let unsupported = props.optimal_tiling_features == 0 && props.linear_tiling_features == 0;
     if unsupported {
-        super::glcount::FORMAT_QUERY_UNSUPPORTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::android::glcount::FORMAT_QUERY_UNSUPPORTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if family != "other" || unsupported {
         crate::android::trace(format_args!(
@@ -275,9 +270,10 @@ pub(super) extern "C" fn vk_get_physical_device_format_properties(
 
 /// The host's real `vkCreateShaderModule`, resolved once. Fetched through
 /// either `vkGetInstanceProcAddr` or `vkGetDeviceProcAddr`, whichever the
-/// engine asks first — see the two call sites above.
-pub(super) static HOST_CREATE_SHADER_MODULE: HostFn<extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32> =
-    HostFn::new();
+/// engine asks first — see `device_command`.
+pub(super) static HOST_CREATE_SHADER_MODULE: HostFn<
+    extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32,
+> = HostFn::new();
 
 /// Whether the engine's device needs [`without_relaxed_precision`]. One slot, as
 /// for [`PHYSICAL_DEVICE`].
@@ -337,7 +333,14 @@ pub(super) extern "C" fn vk_create_shader_module(
     let info = stripped.as_ref().map_or(create_info, |(info, _code)| info as *const _ as *const c_void);
     let rc = f(device, info, allocator, out);
     if rc == VK_SUCCESS {
-        super::glcount::CREATE_SHADER_MODULE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::android::glcount::CREATE_SHADER_MODULE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     rc
 }
+
+/// The host's real `vkGetPhysicalDeviceFormatProperties`, resolved once.
+pub(super) static HOST_GET_FORMAT_PROPS: HostFn<extern "C" fn(*mut c_void, u32, *mut c_void)> = HostFn::new();
+
+pub(super) static HOST_CREATE_DEVICE: HostFn<
+    extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut *mut c_void) -> i32,
+> = HostFn::new();

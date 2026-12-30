@@ -1,9 +1,9 @@
 //! Which Android button or axis each of a controller's own is: its reported
 //! capabilities, the quirks table and the user's overrides.
 
+use super::{vendor_family, BTN_JOYSTICK};
+use crate::android::input;
 use std::sync::OnceLock;
-use super::super::input;
-use super::{BTN_JOYSTICK, vendor_family};
 
 /// What each joydev button and axis index on one pad stands for.
 ///
@@ -17,17 +17,17 @@ use super::{BTN_JOYSTICK, vendor_family};
 /// `INFERRED`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Layout {
-    buttons: Vec<Option<i32>>,
-    axes: Vec<Option<i32>>,
+    pub(super) buttons: Vec<Option<i32>>,
+    pub(super) axes: Vec<Option<i32>>,
     /// The `ABS_*` code behind each axis index, which is what a per-device
     /// quirk or `CORDIAL_GAMEPAD_AXES` names an axis by.
-    abs: Vec<usize>,
+    pub(super) abs: Vec<usize>,
 }
 
 impl Layout {
     /// The standard pad: every button from `BTN_SOUTH` to `BTN_THUMBR` and axes
     /// X, Y, Z, RX, RY, RZ and one hat. Also the answer when sysfs says nothing.
-    fn standard() -> Self {
+    pub(super) fn standard() -> Self {
         Layout {
             buttons: (0..15).map(button_keycode).collect(),
             axes: (0..8).map(axis_code).collect(),
@@ -36,7 +36,7 @@ impl Layout {
     }
 
     /// From the two sysfs capability masks, in joydev's numbering.
-    fn from_capabilities(key_mask: &str, abs_mask: &str) -> Self {
+    pub(super) fn from_capabilities(key_mask: &str, abs_mask: &str) -> Self {
         let keys = set_bits(key_mask);
         let low: Vec<usize> = keys.iter().copied().filter(|&c| c < BTN_JOYSTICK).collect();
         let high: Vec<usize> = keys.iter().copied().filter(|&c| c >= BTN_JOYSTICK).collect();
@@ -63,11 +63,11 @@ impl Layout {
         Layout { buttons, axes, abs }
     }
 
-    fn button(&self, index: u8) -> Option<i32> {
+    pub(super) fn button(&self, index: u8) -> Option<i32> {
         self.buttons.get(index as usize).copied().flatten()
     }
 
-    fn axis(&self, index: u8) -> Option<i32> {
+    pub(super) fn axis(&self, index: u8) -> Option<i32> {
         self.axes.get(index as usize).copied().flatten()
     }
 
@@ -77,7 +77,7 @@ impl Layout {
     /// letter, and `BTN_X` is the same number as `BTN_NORTH`. Without this
     /// Square and Triangle are swapped (#276), as are X and Y on a Switch pad.
     /// Android makes the same exception for these vendors.
-    fn apply_ids(&mut self, ids: &DeviceId) {
+    pub(super) fn apply_ids(&mut self, ids: &DeviceId) {
         if vendor_family(ids.vendor).is_some() {
             for key in self.buttons.iter_mut().flatten() {
                 *key = match *key {
@@ -94,7 +94,7 @@ impl Layout {
 
     /// Give the axes the pad declares as `ABS_*` code `abs` the Android axis
     /// `to` (`None` to drop them). A code the pad does not declare is ignored.
-    fn remap_axis(&mut self, abs: usize, to: Option<i32>) {
+    pub(super) fn remap_axis(&mut self, abs: usize, to: Option<i32>) {
         for (i, code) in self.abs.iter().enumerate() {
             if *code == abs {
                 self.axes[i] = to;
@@ -222,9 +222,9 @@ fn abs_to_android(code: usize) -> Option<i32> {
 /// The ids a pad reports, from `/sys/class/input/jsN/device/id`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DeviceId {
-    vendor: u16,
-    product: u16,
-    version: u16,
+    pub(super) vendor: u16,
+    pub(super) product: u16,
+    pub(super) version: u16,
 }
 
 pub(super) fn read_device_id(node: i32) -> Option<DeviceId> {
@@ -239,17 +239,17 @@ pub(super) fn read_device_id(node: i32) -> Option<DeviceId> {
 /// say which axes exist, not which is the stick. Each entry names where its
 /// mapping was read. Ideas from SDL's `gamecontrollerdb.txt` (zlib licence), not
 /// its lines.
-struct Quirk {
+pub(super) struct Quirk {
     /// Shown in the launch log when the quirk applies.
-    name: &'static str,
-    vendor: u16,
-    products: &'static [u16],
+    pub(super) name: &'static str,
+    pub(super) vendor: u16,
+    pub(super) products: &'static [u16],
     /// Whether the entry applies only to the old driver, which reports an input
     /// version with bit 15 clear (`hid-sony`), as against the one that replaced
     /// it for the same device (`hid-playstation`, bit 15 set).
-    legacy_driver_only: bool,
+    pub(super) legacy_driver_only: bool,
     /// `(ABS_* code, Android axis)`.
-    axes: &'static [(usize, i32)],
+    pub(super) axes: &'static [(usize, i32)],
 }
 
 const QUIRKS: &[Quirk] = &[Quirk {
@@ -263,7 +263,7 @@ const QUIRKS: &[Quirk] = &[Quirk {
     axes: &[(ABS_Z, AXIS_Z), (ABS_RZ, AXIS_RZ), (ABS_RX, AXIS_LTRIGGER), (ABS_RY, AXIS_RTRIGGER)],
 }];
 
-fn quirk_for(id: &DeviceId) -> Option<&'static Quirk> {
+pub(super) fn quirk_for(id: &DeviceId) -> Option<&'static Quirk> {
     QUIRKS.iter().find(|q| {
         q.vendor == id.vendor && q.products.contains(&id.product) && (!q.legacy_driver_only || id.version & 0x8000 == 0)
     })
@@ -277,7 +277,7 @@ fn quirk_for(id: &DeviceId) -> Option<&'static Quirk> {
 /// engine is told about (`x y z rx ry rz hat_x hat_y ltrigger rtrigger`), or
 /// `none` to drop it. `CORDIAL_GAMEPAD_AXES=z=rz,rz=z` swaps two. It is for
 /// pads with no [`Quirk`] yet.
-fn parse_axis_overrides(spec: &str) -> Result<Vec<(usize, Option<i32>)>, String> {
+pub(super) fn parse_axis_overrides(spec: &str) -> Result<Vec<(usize, Option<i32>)>, String> {
     let named = |name: &str, table: &[(&str, i64)]| -> Option<i64> {
         let n = name.trim().to_ascii_lowercase();
         table.iter().find(|(k, _)| *k == n).map(|(_, v)| *v).or_else(|| match n.strip_prefix("0x") {

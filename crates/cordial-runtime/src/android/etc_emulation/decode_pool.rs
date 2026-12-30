@@ -1,12 +1,12 @@
 //! The threads that decode ETC2 blocks, and the jobs they share.
 
+use super::{slice, slice_mut, Job};
+use crate::android::etc_decode::{self, EtcFormat, Surface};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use super::super::etc_decode::{self, EtcFormat, Surface};
-use super::{Job, slice, slice_mut};
 
 pub(super) fn hash(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ data.len() as u64;
@@ -127,7 +127,7 @@ fn ensure_decode_workers() -> &'static DecodePool {
 impl Job {
     /// Bytes of output for one layer, and for one row of 4x4 blocks: tightly
     /// packed blocks when re-encoding as BC, scanlines when decoding.
-    fn out_layout(&self) -> (usize, usize) {
+    pub(super) fn out_layout(&self) -> (usize, usize) {
         if self.bc {
             let row = self.width.div_ceil(4) * self.format.block_bytes();
             (row * self.height.div_ceil(4), row)

@@ -28,6 +28,9 @@ area:graphics:
   - changed-files:
       - any-glob-to-any-file:
           - 'crates/cordial-runtime/src/android/vulkan*.rs'
+          - 'crates/cordial-runtime/src/android/vulkan/**'
+          - 'crates/cordial-runtime/src/android/etc_emulation.rs'
+          - 'crates/cordial-runtime/src/android/etc_emulation/**'
           - 'crates/cordial-runtime/src/android/gl*.rs'
           - 'crates/cordial-runtime/src/android/bc_encode.rs'
           - 'crates/cordial-runtime/src/android/etc_decode.rs'
@@ -47,6 +50,7 @@ area:input:
           - 'crates/cordial-runtime/src/android/input.rs'
           - 'crates/cordial-runtime/src/android/input/**'
           - 'crates/cordial-runtime/src/android/gamepad.rs'
+          - 'crates/cordial-runtime/src/android/gamepad/**'
           - 'crates/cordial-runtime/src/android/wayland/pointer*.rs'
           - 'crates/cordial-runtime/src/android/wayland/keyboard.rs'
           - 'crates/cordial-runtime/src/android/wayland/touch.rs'

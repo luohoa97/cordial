@@ -1,21 +1,28 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{
     AtomicI64, AtomicPtr, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release,
 };
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 
-use super::etc_decode::{self, EtcFormat, Surface};
+use super::etc_decode::EtcFormat;
 use super::glcount;
 use crate::ffi_util::{fn_from_address, HostFn};
-
-mod features;
-mod decode_pool;
-mod copy;
-use features::{host_features, emulate_for, bc_for, get_features, get_features2, get_format_props2, image_request_ok, ImageFormatPropsFn, get_image_format_props, get_image_format_props2};
+use copy::{
+    cmd_blit_image, cmd_blit_image2, cmd_copy_buffer_to_image, cmd_copy_buffer_to_image2, cmd_copy_image,
+    cmd_copy_image2, cmd_copy_image_to_buffer, cmd_copy_image_to_buffer2, copy_source_bytes, CopyBufferToImageFn,
+};
 use decode_pool::{hash, run_job};
-use copy::{copy_source_bytes, CopyBufferToImageFn, cmd_copy_buffer_to_image, cmd_copy_buffer_to_image2, cmd_copy_image, cmd_copy_image2, cmd_blit_image, cmd_blit_image2, cmd_copy_image_to_buffer, cmd_copy_image_to_buffer2};
+use features::{
+    bc_for, get_features, get_features2, get_format_props2, get_image_format_props, get_image_format_props2,
+    host_features, image_request_ok, ImageFormatPropsFn,
+};
+pub use features::{emulate_for, patch_format_properties, strip_device_features, Stripped};
+
+mod copy;
+mod decode_pool;
+mod features;
 
 const VK_SUCCESS: i32 = 0;
 const VK_ERROR_OUT_OF_DEVICE_MEMORY: i32 = -2;

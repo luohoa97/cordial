@@ -1,13 +1,31 @@
 //! The files plugins and the user put over the APK's own.
+//!
+//! A plugin or the user may provide a file that resolves in place of the APK's
+//! for the same name (ADR-010, and
+//! [ADR-021](../../../../../docs/adr/ADR-021-everything-is-a-plugin.md) for why this
+//! is an interception rather than a mount). Nothing is copied, so removing a root
+//! is just no longer consulting it. An asset already served stays cached for the
+//! process, because Roblox holds a pointer into it.
+//!
+//! The engine also reads assets through libc, from `setAssetFolder`
+//! <cache>/assets/content (ADR-021). Both routes share this resolver and index, or
+//! an overlay applies to a texture reached one way and not the other.
+//!
+//! `libroblox.so` imports no `openat`, `fstatat`, `statx` or `open64`, so there is
+//! no dirfd-relative bypass; re-check when the build moves
+//! (`docs/analysis/undefined-symbols.tsv`). `fstat` takes the fd our `open`
+//! returned, so it needs no resolver, but every path-taking function in
+//! `native/system_paths.cpp`'s table (`open`, `stat`, `lstat`, `access`) must
+//! consult it or none may, or sizes and bytes disagree.
 
+use super::report::{record, Served};
+use super::MANAGER;
 use crate::ffi_util::{borrow_request, write_response};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use super::MANAGER;
-use super::report::{Served, record};
 
 /// Where an overlaid file came from, mirroring [`crate::flags::Source`], so "why
 /// did this asset change" has an answer.
@@ -33,15 +51,15 @@ impl OverlaySource {
 /// One overlay root and who owns it: a directory that mirrors the APK's
 /// `assets/` layout.
 #[derive(Debug, Clone)]
-struct OverlayLayer {
-    source: OverlaySource,
-    root: PathBuf,
+pub(super) struct OverlayLayer {
+    pub(super) source: OverlaySource,
+    pub(super) root: PathBuf,
 }
 
 /// Every plugin-registered overlay root, in registration order. The user's
 /// root is not kept here — it has nowhere to be "registered" from, it is
 /// always whatever `user_root` resolves to — so this only ever holds plugins.
-static PLUGIN_OVERLAYS: Mutex<Vec<OverlayLayer>> = Mutex::new(Vec::new());
+pub(super) static PLUGIN_OVERLAYS: Mutex<Vec<OverlayLayer>> = Mutex::new(Vec::new());
 
 /// What one name resolves to, and what it beat to get there.
 #[derive(Debug, Clone)]
@@ -58,7 +76,7 @@ pub struct Resolved {
 /// miss costs one hash probe, so there is no negative cache to keep coherent.
 #[derive(Debug, Default)]
 pub struct Index {
-    files: HashMap<String, Resolved>,
+    pub(super) files: HashMap<String, Resolved>,
     /// The roots this index was built from, so a report can say which layers
     /// were consulted even when they contributed nothing.
     layers: Vec<(OverlaySource, PathBuf)>,
@@ -130,7 +148,7 @@ pub fn unregister_plugin_root(id: &str) {
 }
 
 /// Drop the built index so the next lookup rebuilds it.
-fn invalidate() {
+pub(super) fn invalidate() {
     if let Ok(mut held) = INDEX.lock() {
         *held = None;
         NO_OVERLAY.store(false, Ordering::Relaxed);
@@ -154,7 +172,7 @@ fn layers() -> Vec<OverlayLayer> {
 /// symlink counts only if it stays inside the root; one that escapes is left out
 /// of the index, so nothing later has to check again. A root that does not exist
 /// contributes nothing.
-fn walk_root(root: &Path) -> Vec<(String, PathBuf)> {
+pub(super) fn walk_root(root: &Path) -> Vec<(String, PathBuf)> {
     let Ok(root) = root.canonicalize() else {
         return Vec::new();
     };
@@ -201,7 +219,7 @@ fn walk_root(root: &Path) -> Vec<(String, PathBuf)> {
 
 /// Merge every layer into one map, later layers winning and earlier ones
 /// recorded as shadowed.
-fn build_index(layers: &[OverlayLayer]) -> Index {
+pub(super) fn build_index(layers: &[OverlayLayer]) -> Index {
     let mut files: HashMap<String, Resolved> = HashMap::new();
     for layer in layers {
         for (name, path) in walk_root(&layer.root) {
@@ -274,7 +292,7 @@ pub fn reload() -> Reload {
 /// Polled rather than inotify'd, because watches must be re-armed per new
 /// subdirectory and getting that wrong stops reloads silently. It misses a change
 /// that keeps both numbers; the explicit reload covers that.
-fn roots_signature() -> (usize, std::time::SystemTime) {
+pub(super) fn roots_signature() -> (usize, std::time::SystemTime) {
     let mut count = 0usize;
     let mut newest = std::time::SystemTime::UNIX_EPOCH;
     for layer in layers() {
@@ -319,7 +337,7 @@ pub fn start_watcher() -> bool {
 
 /// One poll: reload if the roots changed since `last`. Apart from the thread so
 /// it can be tested.
-fn watch_tick(last: &mut (usize, std::time::SystemTime)) -> Option<Reload> {
+pub(super) fn watch_tick(last: &mut (usize, std::time::SystemTime)) -> Option<Reload> {
     let now = roots_signature();
     if now == *last {
         return None;

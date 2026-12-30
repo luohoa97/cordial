@@ -1,18 +1,22 @@
 //! What the engine is told: ETC2 is supported, where the driver says it is not.
 
+use super::{
+    chain_find, disabled, etc_format_on, forced, largest_device_local_heap, memory_properties, ran_out_marker, rd,
+    trace, FEATURE_BC, H_FEATURES, H_FEATURES2, H_FORMAT_PROPS2, H_IMAGE_FORMAT_PROPS, H_IMAGE_FORMAT_PROPS2,
+    VK_ERROR_FORMAT_NOT_SUPPORTED, VK_ERROR_INITIALIZATION_FAILED, VK_SUCCESS,
+};
+use crate::ffi_util::fn_from_address;
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::Mutex;
-use crate::ffi_util::fn_from_address;
-use super::{FEATURE_BC, VK_ERROR_FORMAT_NOT_SUPPORTED, VK_ERROR_INITIALIZATION_FAILED, VK_SUCCESS, chain_find, disabled, etc_format_on, forced, largest_device_local_heap, memory_properties, ran_out_marker, rd, trace};
 
-const ST_PHYSICAL_DEVICE_FEATURES_2: u32 = 1_000_059_000;
+pub(super) const ST_PHYSICAL_DEVICE_FEATURES_2: u32 = 1_000_059_000;
 
 const ST_FORMAT_PROPERTIES_3: u32 = 1_000_360_000;
 
-const FEATURE_COUNT: usize = 55;
+pub(super) const FEATURE_COUNT: usize = 55;
 
-const FEATURE_ETC2: usize = 20;
+pub(super) const FEATURE_ETC2: usize = 20;
 
 const FEATURE_ASTC_LDR: usize = 21;
 
@@ -35,18 +39,18 @@ const EMULATED_USAGE: u32 = IMAGE_USAGE_TRANSFER_SRC | IMAGE_USAGE_TRANSFER_DST 
 
 const IMAGE_CREATE_MUTABLE_FORMAT: u32 = 0x8;
 
-const IMAGE_CREATE_CUBE_COMPATIBLE: u32 = 0x10;
+pub(super) const IMAGE_CREATE_CUBE_COMPATIBLE: u32 = 0x10;
 
 const EMULATED_CREATE_FLAGS: u32 = IMAGE_CREATE_MUTABLE_FORMAT | IMAGE_CREATE_CUBE_COMPATIBLE;
 
-const IMAGE_TILING_OPTIMAL: u32 = 0;
+pub(super) const IMAGE_TILING_OPTIMAL: u32 = 0;
 
 const SAMPLE_COUNT_1: u32 = 0x1;
 
 /// Whether to emulate on a device whose `textureCompressionETC2` is `native`.
 /// Gated on that bit, which the engine reads, not on the vendor id as ADR-046's
 /// NVIDIA workarounds are (ADR-049).
-fn should_emulate(native: bool, forced: bool) -> bool {
+pub(super) fn should_emulate(native: bool, forced: bool) -> bool {
     !native || forced
 }
 
@@ -64,22 +68,22 @@ const BC_BELOW_VRAM: u64 = 7 << 30;
 /// `CORDIAL_NO_ETC_BC` wins; otherwise `CORDIAL_FORCE_ETC_BC`, a card that has
 /// run out of video memory before, or a small one turns it on. An unknown size
 /// counts as small, because running out is the worse failure.
-fn bc_wanted(vram: Option<u64>, force: bool, off: bool, ran_out: bool) -> bool {
+pub(super) fn bc_wanted(vram: Option<u64>, force: bool, off: bool, ran_out: bool) -> bool {
     !off && (force || ran_out || vram.is_none_or(|v| v < BC_BELOW_VRAM))
 }
 
-fn ran_out_before(marker: &Path, card: &str) -> bool {
+pub(super) fn ran_out_before(marker: &Path, card: &str) -> bool {
     std::fs::read_to_string(marker).is_ok_and(|s| s.trim() == card)
 }
 
-fn wr<T: Copy>(base: *mut c_void, offset: usize, value: T) {
+pub(super) fn wr<T: Copy>(base: *mut c_void, offset: usize, value: T) {
     unsafe { std::ptr::write_unaligned((base as *mut u8).add(offset) as *mut T, value) }
 }
 
 pub(super) fn host_features(pd: *mut c_void) -> Option<[u32; FEATURE_COUNT]> {
     let f: extern "C" fn(*mut c_void, *mut u32) =
         // SAFETY: the specification's signature for this name.
-        unsafe { fn_from_address(super::vulkan::host_instance_proc(c"vkGetPhysicalDeviceFeatures")) }?;
+        unsafe { fn_from_address(crate::android::vulkan::host_instance_proc(c"vkGetPhysicalDeviceFeatures")) }?;
     let mut feats = [0u32; FEATURE_COUNT];
     f(pd, feats.as_mut_ptr());
     Some(feats)
@@ -111,7 +115,7 @@ fn decide(pd: *mut c_void) -> (bool, bool) {
             let vram = vram.map(|(_, size)| size);
             let (force_bc, no_bc) = (env_on("CORDIAL_FORCE_ETC_BC"), env_on("CORDIAL_NO_ETC_BC"));
             let marker = ran_out_marker();
-            let ran_out = e && super::vulkan::card_id(pd).is_some_and(|card| ran_out_before(&marker, &card));
+            let ran_out = e && crate::android::vulkan::card_id(pd).is_some_and(|card| ran_out_before(&marker, &card));
             let bc = e && f[FEATURE_BC] != 0 && bc_wanted(vram, force_bc, no_bc, ran_out);
             trace(format_args!(
                 "physical device {pd:p}: host textureCompressionETC2={} ASTC_LDR={} BC={}; {}",
@@ -381,7 +385,7 @@ pub fn strip_device_features(pd: *mut c_void, info: *const c_void) -> Option<Str
 /// The decision and the rewrite without the physical-device query, so tests can
 /// reach the chain handling. `bc` also enables `textureCompressionBC`, since the
 /// images will be BC.
-fn strip_with(emulate: bool, bc: bool, info: *const c_void) -> Option<Stripped> {
+pub(super) fn strip_with(emulate: bool, bc: bool, info: *const c_void) -> Option<Stripped> {
     let enabled: *const c_void = rd(info, 64);
     let head: *const c_void = rd(info, 8);
     let f2 = chain_find(head, ST_PHYSICAL_DEVICE_FEATURES_2);

@@ -20,9 +20,13 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 use super::input;
+pub use layout::{axis_code, button_keycode};
+use layout::{
+    read_device_id, read_layout, DeviceId, Layout, AXIS_HAT_X, AXIS_HAT_Y, AXIS_LTRIGGER, AXIS_RTRIGGER, AXIS_RZ,
+    AXIS_X, AXIS_Y, AXIS_Z,
+};
 
 mod layout;
-use layout::{Layout, AXIS_X, AXIS_Y, AXIS_Z, AXIS_RZ, AXIS_HAT_X, AXIS_HAT_Y, AXIS_LTRIGGER, AXIS_RTRIGGER, DeviceId, read_device_id, read_layout};
 
 /// On by default; `CORDIAL_GAMEPAD=0` turns it off. A wrong `gamepadType` only
 /// draws the wrong glyphs, and `CORDIAL_GAMEPAD_TYPE` overrides it (the launch
