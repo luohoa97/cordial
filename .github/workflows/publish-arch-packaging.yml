@@ -1,31 +1,13 @@
 # Keep the standalone Arch packaging repository in step with a release.
 #
-# **Why a second repository exists at all.** Both the AUR and Chaotic-AUR want a
-# git repository whose *root* is the package directory -- `PKGBUILD` and
-# `.SRCINFO` at the top level. Cordial keeps its packaging under
-# `packaging/aur/cordial/`, so neither can consume this repository directly.
-# `luohoa97/cordial-pkgbuild` is that root-level mirror, and it is generated:
-# its README says so and says not to send pull requests there.
+# The AUR and Chaotic-AUR want a git repository whose root is the package
+# directory, so `luohoa97/cordial-pkgbuild` is a generated copy of
+# packaging/aur/cordial/.
 #
-# **Why this must be automated rather than left to a maintainer.**
-# `packaging/aur/PUBLISHING.md` documents bumping `pkgver` and regenerating
-# `.SRCINFO` by hand at each release. That ritual was not performed for five
-# consecutive releases: on 2026-08-30 the committed PKGBUILD still said
-# `pkgver=0.7.0` against a tree at 0.12.1, and because `source=` pins
-# `#tag=v$pkgver`, anything building it would have fetched v0.7.0 and reported
-# success. `.SRCINFO` had drifted in both directions -- the release package's
-# said 0.7.0 against a 0.12.1 PKGBUILD, and cordial-git's said
-# `0.7.0.r0.gbdad524` against a PKGBUILD saying `0.6.0.r108.g9d9c980`.
-#
-# It went unnoticed because the only consumer was `release.yml`, which sets
-# `pkgver` from the tag rather than trusting the file.
-# The override kept CI green while the file rotted. **Chaotic-AUR has no such
-# override**: it shallow-clones the repository it is given and builds what is
-# there, so a stale `pkgver` ships a stale client to everyone who installs from
-# it.
-#
-# Hence the gate below. A tag whose PKGBUILD disagrees with it now fails loudly
-# at release time, which is the one moment somebody is present to fix it.
+# The gates below are the other half. `source=` pins `#tag=v$pkgver`, so a stale
+# `pkgver` builds the old release and reports success. CI would not notice:
+# release.yml sets `pkgver` from the tag itself. Chaotic-AUR has no such override
+# and builds what is there.
 name: Publish Arch packaging
 
 on:
@@ -42,9 +24,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Keyed by ref, not global: two tags are two different packages to publish and
-  # have no shared resource. Deliberately unlike flatpak.yml's group, which was
-  # workflow-wide until 2026-08-30 and starved release builds by doing so.
+  # Keyed by ref: two tags share nothing, so one never waits on or displaces the
+  # other.
   group: publish-arch-${{ github.ref }}
   cancel-in-progress: false
 
@@ -74,9 +55,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
-      # **The gate this workflow exists for.** Loud at release time beats silent
-      # for five releases. Mirrors release.yml's "Refuse a tag that disagrees
-      # with Cargo.toml" step, for the same reason and in the same spirit.
+      # Fail at release time, when somebody is there to fix it.
       - name: Refuse a tag whose PKGBUILD disagrees with it
         env:
           VERSION: ${{ steps.tag.outputs.version }}
@@ -112,10 +91,7 @@ jobs:
             echo "$p: .SRCINFO is in step"
           done
 
-      # Absent until a maintainer adds it, at which point this starts working
-      # with no change here -- the same shape apt.yml uses for its signing key,
-      # and for the same reason: a workflow that half-publishes is worse than one
-      # that says plainly it cannot.
+      # Without the token this says so and succeeds: the gates above still count.
       - name: Push to the packaging repository
         env:
           TOKEN: ${{ secrets.PACKAGING_REPO_TOKEN }}
