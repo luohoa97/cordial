@@ -28,6 +28,9 @@ const ENDPOINT: &str = "https://eu.aptabase.com/api/v0/error";
 /// 10,000 in the second, which holds the log compressed.
 const SUMMARY: usize = 4_900;
 const LOG: usize = 9_900;
+/// Reports one PC may send in a day: on sessions that went well or only warned,
+/// and on crashes and freezes. Aptabase allows the project 10,000 a month.
+const A_DAY: [u32; 2] = [1, 10];
 /// Lines kept from the beginning, with the versions and graphics card, when a
 /// log is too long even compressed.
 const LOG_START: usize = 60;
@@ -135,10 +138,15 @@ fn mark_of(log: &Path) -> PathBuf {
 fn send_due(selected: &str) -> Result<usize, String> {
     let logs = session_log::logs_dir().ok_or("no log folder")?;
     // Several launchers started at once must not send the same one.
-    let claim = usage::claim(&logs.with_file_name("log-reports")).map_err(|e| e.to_string())?;
-    let Some(_claim) = claim else { return Ok(0) };
+    let count = logs.with_file_name("log-reports");
+    let Some(_claim) = usage::claim(&count).map_err(|e| e.to_string())? else { return Ok(0) };
+    let day = glib::DateTime::now_utc().and_then(|now| now.format("%Y-%m-%d")).map_err(|e| e.to_string())?;
+    let mut today = Today::read(count, day.into());
     send_marked(&logs, |log, profiles| {
         let Some(report) = Report::read(&log, Identity::here()) else { return Ok(false) };
+        if today.full(report.problem()) {
+            return Ok(false);
+        }
         // As for the usage count: a profile that must not be seen without its
         // VPN is not to be given away by the launcher (ADR-016).
         for name in profiles.lines().chain([selected]) {
@@ -149,8 +157,43 @@ fn send_due(selected: &str) -> Result<usize, String> {
         }
         let body = report.body(&Machine::here(), &glib::uuid_string_random());
         write_copy(&logs.with_file_name("last-log-report.txt"), &body, &report.log)?;
-        usage::post(ENDPOINT, &body).map(|()| true)
+        // Before sending, so that a count that cannot be written means no report
+        // rather than one too many at every start.
+        today.add(report.problem(), 1)?;
+        if let Err(why) = usage::post(ENDPOINT, &body) {
+            today.add(report.problem(), -1)?;
+            return Err(why);
+        }
+        Ok(true)
     })
+}
+
+/// How many reports went today, of each kind in [`A_DAY`].
+struct Today {
+    path: PathBuf,
+    day: String,
+    sent: [u32; 2],
+}
+
+impl Today {
+    fn read(path: PathBuf, day: String) -> Today {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut words = text.split_whitespace();
+        let same = words.next() == Some(&day);
+        let sent = [(); 2].map(|()| words.next().filter(|_| same).and_then(|n| n.parse().ok()).unwrap_or(0));
+        Today { path, day, sent }
+    }
+
+    fn full(&self, problem: bool) -> bool {
+        self.sent[usize::from(problem)] >= A_DAY[usize::from(problem)]
+    }
+
+    fn add(&mut self, problem: bool, change: i32) -> Result<(), String> {
+        let sent = &mut self.sent[usize::from(problem)];
+        *sent = sent.saturating_add_signed(change);
+        std::fs::write(&self.path, format!("{} {} {}", self.day, self.sent[0], self.sent[1]))
+            .map_err(|e| format!("could not write {}: {e}", self.path.display()))
+    }
 }
 
 /// Give `send` the log and the profiles of every marked session in `logs` that
@@ -289,6 +332,11 @@ impl Report {
             log,
             packed,
         })
+    }
+
+    /// Whether the game or Cordial crashed or froze.
+    fn problem(&self) -> bool {
+        !["no problems", "warnings"].contains(&self.kind.as_str())
     }
 
     /// Everything that is sent. Adding to it means changing
@@ -631,6 +679,25 @@ mod tests {
         });
         assert_eq!((sent, seen), (Ok(2), vec!["day 3".to_string(), "day 2".to_string()]));
         assert_eq!(send_marked(dir.path(), |_, _| panic!("nothing is due")), Ok(0));
+    }
+
+    #[test]
+    fn a_day_has_room_for_one_quiet_session_and_ten_problems() {
+        let problem = |lines: &[&str]| Report::read(&session(lines), Identity::default()).unwrap().problem();
+        assert!(!problem(&["[game 1]  INFO audio: host backend: pipewire"]) && !problem(&["[game 1]  WARN audio: x"]));
+        assert!(problem(&[" WARN launch: the client signal: 9 (SIGKILL); quitting"]));
+
+        let dir = tempfile::tempdir().unwrap();
+        let on = |day: &str| Today::read(dir.path().join("log-reports"), day.into());
+        let mut today = on("2026-12-30");
+        assert!(!today.full(false) && !today.full(true));
+        today.add(false, 1).unwrap();
+        (0..10).for_each(|_| today.add(true, 1).unwrap());
+        let mut today = on("2026-12-30");
+        assert!(today.full(false) && today.full(true), "remembered by the next start");
+        today.add(true, -1).unwrap();
+        assert!(today.full(false) && !on("2026-12-30").full(true), "one that failed does not count");
+        assert!(!on("2026-12-31").full(false));
     }
 
     #[test]

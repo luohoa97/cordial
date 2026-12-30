@@ -46,6 +46,8 @@ To [Aptabase](https://aptabase.com/legal/privacy), the service the
 ## When nothing is sent
 
 - You opened Cordial, played nothing and it did not crash
+- This PC has already sent one report today on a session that went well, or ten on crashes
+  and freezes
 - You run Cordial from a build checkout, or with `DO_NOT_TRACK=1`
 - The check of a `vpn-required` profile does not pass, for the profile in use or one you
   played on in that session. The report waits until it does

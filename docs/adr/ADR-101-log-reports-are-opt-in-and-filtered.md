@@ -37,6 +37,11 @@ has to pass, and not only that of the profile in use at the next start.
 send a report each time the launcher is opened. What it costs: a launcher that only warns,
 about a missing secret service for example, is not heard of until a game runs.
 
+**At most one a day on sessions that went well or only warned, and ten on crashes and
+freezes,** for each PC. The rest are dropped. Aptabase refuses whatever comes after 10,000 in
+a month, crashes too, and the usage count saw 347 PCs on its first day (2026-12-29). What it
+costs: the frame rates of a day's other sessions.
+
 **The error endpoint, not events.** Aptabase cuts an event's text values to 180 characters.
 An error takes 5,000 and 10,000, does not use up the usage count's events, and is stored
 without the country and region an event gets. The 5,000 are for reading: the kind, the
@@ -58,7 +63,8 @@ with lines left out of the middle only if it still does not fit. Of 18 real logs
 - Aptabase allows an account 10,000 a month and refuses the rest.
 - The app key is public, so anybody can send false ones or use up the allowance. Treat what
   a report says as text from a stranger.
-- They come from people who opted in, so they do not say how common a problem is.
+- They come from people who opted in, and each PC's are limited by the day, so they do not
+  say how common a problem is.
 
 ## Alternatives
 
