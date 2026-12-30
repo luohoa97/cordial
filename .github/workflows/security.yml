@@ -35,8 +35,11 @@ permissions:
 
 jobs:
   # A pull request scans the languages it changes, and main all five. `files` is
-  # what a language's scan reads, a submodule bump among the C and C++. Asked in
-  # each job and not in one before them, which every scan would first queue behind.
+  # what a language's scan reads, a submodule bump among the C and C++. For the
+  # others main's last result is handed in again: with one language missing,
+  # GitHub's check says it "cannot determine the alerts introduced by this pull
+  # request" and no longer fails on a new one. Asked in each job and not in one
+  # before them, which every scan would first queue behind.
   codeql:
     name: codeql (${{ matrix.language }})
     runs-on: ubuntu-latest
@@ -66,6 +69,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          LANGUAGE: ${{ matrix.language }}
           FILES: ${{ matrix.files }}
         run: |
           set -euo pipefail
@@ -73,10 +77,23 @@ jobs:
           if [ -n "$PR" ]; then
             files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
               --jq '.[] | .filename, (.previous_filename // empty)')
-            grep -E "$FILES|^\.github/workflows/security\.yml$" <<<"$files" || scan=false
+            if ! grep -E "$FILES|^\.github/workflows/security\.yml$" <<<"$files"; then
+              analyses=repos/$GITHUB_REPOSITORY/code-scanning/analyses
+              id=$(gh api "$analyses?ref=refs/heads/main&tool_name=CodeQL&per_page=100" \
+                --jq "map(select(.category == \"/language:$LANGUAGE\" and .error == \"\"))[0].id // empty") || id=
+              if [ -n "$id" ] && gh api -H 'Accept: application/sarif+json' "$analyses/$id" >main.sarif; then
+                scan=false
+              fi
+            fi
           fi
           echo "scan: $scan"
           echo "scan=$scan" >> "$GITHUB_OUTPUT"
+      - name: Hand in main's result
+        if: steps.changed.outputs.scan != 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: main.sarif
+          category: /language:${{ matrix.language }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.changed.outputs.scan == 'true'
         with:
