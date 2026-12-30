@@ -248,6 +248,11 @@ impl WaylandWindow {
         self.host.0.window()
     }
 
+    /// What a dialog is presented on, to open inside the window (ADR-103).
+    pub fn dialog_parent(&self) -> &libadwaita::ToolbarView {
+        self.host.0.toolbar()
+    }
+
     pub fn connection_fd(&self) -> c_int {
         self.conn_fd
     }
