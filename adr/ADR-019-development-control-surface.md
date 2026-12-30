@@ -123,7 +123,7 @@ can come from one launch, one server and one map. Only the switches listed in
 runs in or reads Roblox, so ADR-001 is untouched.
 
 There is one: `framespacing` (ADR-086), and in a client started with
-`CORDIAL_FRAME_SPACING=0` the verb answers `err`.
+`CORDIAL_FRAME_SPACING=0`, which the Settings switch also sends, the verb answers `err`.
 
 A choice made once at startup cannot be a switch. Among them are the
 `CORDIAL_RENDER_SCALE`, `CORDIAL_POLL_COALESCE_US` and

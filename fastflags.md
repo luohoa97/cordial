@@ -202,7 +202,7 @@ On a 60 Hz display, do not set a target above 60. On a 60 Hz output a cap of 90 
 
 When a game reaches its frame rate limit with time to spare, Cordial (android) holds frames that are ready early, for up to 4 ms, so they leave evenly spaced. It adds about 2 ms of delay at 60 fps. When your processor or graphics card is the limit, no frame is held. It does not remove freezes.
 
-Start Cordial with `CORDIAL_FRAME_SPACING=0` to turn it off. A number from `1` to `8` holds frames for up to that many milliseconds all the time, which lowers the frame rate by up to 17% in games that do not reach the limit. It works with Vulkan only. Nobody has said yet whether they can see the difference. Why: [ADR-086](/adr/ADR-086-early-frames-can-be-held-for-an-even-beat).
+To turn it off, switch off **Settings → Graphics → Smooth Frames (frame spacing)**; it applies at the next launch. `CORDIAL_FRAME_SPACING`, if set, wins over the switch: `0` is off and a number from `1` to `8` holds frames for up to that many milliseconds all the time, which lowers the frame rate by up to 17% in games that do not reach the limit. It works with Vulkan only. Nobody has said yet whether they can see the difference. Why: [ADR-086](/adr/ADR-086-early-frames-can-be-held-for-an-even-beat).
 
 ## Import a list from another launcher
 

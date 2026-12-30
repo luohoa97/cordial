@@ -61,7 +61,7 @@ launch environment was assumed to have given it. And the client **declares** how
 each key reaches it. The table below is now that declaration for the built-in
 runtime, `cordial_runtime::control::declared_settings`: the six wire keys `live`,
 and `graphics`, `graphics_optimization_mode`, `present_mode`, `mangohud`,
-`vkbasalt`, `unpacked_plugins`, `touchscreen`, `sound_delay` and `render_scale` `next-launch`. The launcher reports a changed
+`vkbasalt`, `unpacked_plugins`, `touchscreen`, `sound_delay`, `render_scale` and `frame_spacing` `next-launch`. The launcher reports a changed
 next-launch key as applying at the next launch and does not send it; the
 launcher's own copy, `settings_table::SETTINGS`, is the fallback for a runtime that
 did not answer and the check that no `shell.json` key was left undecided.
@@ -79,6 +79,7 @@ did not answer and the check that no `shell.json` key was left undecided.
 | `present_mode` | next launch | a swapchain field; only the engine rebuilds swapchains, see below |
 | `render_scale` | next launch | the engine reads its density once, and the canvas and the density have to move together |
 | `sound_delay` | next launch | Roblox sizes its own sound buffer from the block it is given when it opens its stream |
+| `frame_spacing` | next launch | the client reads it at its first present |
 | `mangohud`, `vkbasalt` | next launch | Vulkan layers load at instance creation |
 | `audio_output` | live | the playing streams are re-linked to the new sink in place; see below |
 | `audio_input` | live | an open capture stream is re-linked to the new source in place; with none open nothing is opened and the choice is used the next time Roblox records; see below |
