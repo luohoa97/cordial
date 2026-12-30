@@ -24,32 +24,67 @@ on:
     - cron: '23 5 * * 1'
   workflow_dispatch:
 
-# As in test.yml. Why: ADR-069.
+# A newer push replaces the run before it, on main too: the newest commit holds
+# everything the older one did. Nothing here is published. Why: ADR-069.
 concurrency:
-  group: security-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: security-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  # A pull request scans the languages it changes, and main all five. `files` is
+  # what a language's scan reads, a submodule bump among the C and C++. Asked in
+  # each job and not in one before them, which every scan would first queue behind.
   codeql:
+    name: codeql (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+      pull-requests: read
       security-events: write
     strategy:
       fail-fast: false
       matrix:
         language: [rust, c-cpp, javascript-typescript, python, actions]
+        include:
+          - language: rust
+            files: '\.rs$|(^|/)Cargo\.(toml|lock)$'
+          - language: c-cpp
+            files: '\.(c|cc|cpp|cxx|h|hh|hpp|hxx|inc|inl|S)$|(^|/)CMakeLists\.txt$|^(cmake|third_party)/'
+          - language: javascript-typescript
+            files: '\.([cm]?[jt]sx?|html)$|(^|/)(package|package-lock|tsconfig|deno)\.jsonc?$'
+          - language: python
+            files: '\.py$'
+          - language: actions
+            files: '^\.github/workflows/|(^|/)action\.ya?ml$'
     steps:
+      - name: Does this pull request change any?
+        id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          FILES: ${{ matrix.files }}
+        run: |
+          set -euo pipefail
+          scan=true
+          if [ -n "$PR" ]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+            grep -E "$FILES|^\.github/workflows/security\.yml$" <<<"$files" || scan=false
+          fi
+          echo "scan: $scan"
+          echo "scan=$scan" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.changed.outputs.scan == 'true'
         with:
           persist-credentials: false
           # `native/` includes the submodules' headers.
           submodules: recursive
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: steps.changed.outputs.scan == 'true'
         with:
           languages: ${{ matrix.language }}
           # Reads the source without compiling it, so no GTK and no Clang here.
@@ -62,6 +97,7 @@ jobs:
             paths-ignore:
               - third_party
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: steps.changed.outputs.scan == 'true'
         with:
           category: /language:${{ matrix.language }}
 

@@ -40,6 +40,11 @@ and the .rpm and Arch ones compiled and ran the test suite again.
   Rust jobs of `test.yml` are skipped when every changed file is in a folder that
   no build and no Rust test reads: `.github/`, the Discord bridge, the package
   recipes. The folders are listed by name in the `scope` job. main tests always.
+- **CodeQL reads the languages a pull request changes** (2026-12-30), and main
+  all five. Of 139 pull requests with code in five days, 105 changed Rust, 18 C or
+  C++, 20 a workflow, 13 Python and 4 TypeScript, and each was scanned for all
+  five. A newer push to main also replaces an unfinished security run there: it
+  scans everything the older commit had, and publishes nothing.
 - **The test suite runs in `test.yml`.** The .rpm and Arch jobs repeat it only
   on main and tags. Their other checks run everywhere, which is why the .rpm
   uses a `%bcond` around the one line and not `rpmbuild --nocheck`.
