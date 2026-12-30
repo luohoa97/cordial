@@ -77,5 +77,6 @@ with lines left out of the middle only if it still does not fit. Of 18 real logs
 
 - That Aptabase's hosted service keeps to its public code: the limits, the 180 days, and
   storing no address or country with an error. Error reporting is marked beta there.
-  It accepted a made-up report on 2026-12-29.
+  On 2026-12-29 it took the report on a real crash, sent from a Flatpak, and the log pasted
+  back from its dashboard was the one sent.
 - Whether 10,000 a month is enough. It depends on how many people opt in.
