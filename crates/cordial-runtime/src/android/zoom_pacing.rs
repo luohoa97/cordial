@@ -103,7 +103,9 @@ pub fn wait() {
 extern "C" fn swap_buffers(display: *mut c_void, surface: *mut c_void) -> u32 {
     type Swap = extern "C" fn(*mut c_void, *mut c_void) -> u32;
     static HOST: OnceLock<Option<Swap>> = OnceLock::new();
+    super::glcount::SWAP_BUFFERS.fetch_add(1, Ordering::Relaxed);
     wait();
+    super::frame_pacing::record_present();
     // SAFETY: EGL's signature for this name.
     match HOST.get_or_init(|| unsafe { crate::bionic::host_fn(c"eglSwapBuffers") }) {
         Some(f) => super::wayland::present_canvas(|| f(display, surface)),
