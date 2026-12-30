@@ -88,7 +88,7 @@ pub(crate) fn build_build_row(window: &gtk::Window, on_changed: Rc<dyn Fn()>) ->
             // installed.
             sober_row.set_visible(false);
             let sober_row = sober_row.clone();
-            crate::updater::on_worker(
+            crate::worker::on_worker(
                 || cordial_update::provider::import::sober_offer(&cordial_update::store::list()).is_some(),
                 move |offered| sober_row.set_visible(offered),
             );
@@ -146,7 +146,7 @@ fn wire_download(
         let (button, meter_done, refresh, running, busy) =
             (button.clone(), meter.clone(), refresh.clone(), running.clone(), busy.clone());
         let meter_step = meter.clone();
-        crate::updater::on_worker_reporting(
+        crate::worker::on_worker_reporting(
             move |report: &dyn Fn(cordial_update::provider::Progress)| {
                 // `Newest`, the same as the update window. The mirror is the
                 // only source (ADR-054): pressing this downloads the newest
@@ -196,7 +196,7 @@ fn importer(buttons: [gtk::Button; 3], meter: &Rc<Meter>, refresh: &Rc<dyn Fn()>
         }
         let (meter_done, refresh, busy, buttons) = (meter.clone(), refresh.clone(), busy.clone(), buttons.clone());
         let meter_step = meter.clone();
-        crate::updater::on_worker_reporting(
+        crate::worker::on_worker_reporting(
             move |_: &dyn Fn(cordial_update::provider::Progress)| work(),
             move |step| meter_step.step(&step),
             move |outcome| {

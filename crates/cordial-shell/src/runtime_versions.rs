@@ -364,7 +364,7 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
             button.set_label("Checking…");
             let title = state.runtime.title();
             let weak = Rc::downgrade(&state);
-            crate::updater::on_worker(check, move |found| {
+            crate::worker::on_worker(check, move |found| {
                 let Some(state) = weak.upgrade() else { return };
                 match found {
                     Ok(version) => {
@@ -472,7 +472,7 @@ fn start_job(state: &Rc<Section>, job: DownloadJob, runtime_update: bool) {
 
     let title = state.runtime.title();
     let (meter, finished, weak) = (state.meter.clone(), state.meter.clone(), Rc::downgrade(state));
-    crate::updater::on_worker_reporting(
+    crate::worker::on_worker_reporting(
         move |report: &dyn Fn(Progress)| job(report, &cancel),
         move |step| meter.step(&step),
         move |outcome: Result<String, String>| {

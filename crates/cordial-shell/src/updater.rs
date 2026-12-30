@@ -29,11 +29,11 @@ use cordial_update::Unreachable;
 
 use crate::install;
 use crate::shell_config::ShellConfig;
+use crate::worker::{on_worker, on_worker_reporting};
 
 mod settings_group;
 mod window;
 mod wording;
-pub(crate) use crate::worker::{on_worker, on_worker_reporting};
 pub(crate) use settings_group::build_update_group;
 pub use window::present;
 

@@ -18,7 +18,8 @@ use cordial_update::metered;
 use cordial_update::settings::{Automatic, Plan};
 
 use crate::shell_config::ShellConfig;
-use crate::updater::{on_worker, on_worker_reporting, update_settings};
+use crate::updater::update_settings;
+use crate::worker::{on_worker, on_worker_reporting};
 
 /// What the update check does off the main thread. `Ok(None)` is "current, or
 /// nothing managed to update".
