@@ -364,17 +364,23 @@ fn the_worker_applies_after_a_refresh_and_stays_quiet_otherwise() {
         document: Box::new(|_| Ok(Some(doc(1)))),
     };
     std::thread::spawn(move || worker(s, hooks));
+    // Waits for the count, then a little longer for one call too many.
+    let settles_at = |want: usize, why: &str| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while calls.load(Ordering::SeqCst) < want && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(calls.load(Ordering::SeqCst), want, "{why}");
+    };
 
-    std::thread::sleep(Duration::from_millis(150));
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "no refresh, no call");
+    settles_at(0, "no refresh, no call");
 
     s.trigger.lock().unwrap().refresh_seen(Instant::now());
     s.wake.notify_all();
-    std::thread::sleep(Duration::from_millis(250));
-    assert_eq!(calls.load(Ordering::SeqCst), 2, "one refresh: the apply and its one confirmation");
+    settles_at(2, "one refresh: the apply and its one confirmation");
 
     s.trigger.lock().unwrap().request();
     s.wake.notify_all();
-    std::thread::sleep(Duration::from_millis(250));
-    assert_eq!(calls.load(Ordering::SeqCst), 3, "a live request is another");
+    settles_at(3, "a live request is another");
 }

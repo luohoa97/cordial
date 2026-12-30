@@ -161,14 +161,17 @@ fn a_live_change_after_startup_reaches_the_daemon_and_the_opposite_flips_it_back
 fn a_slow_daemon_is_reported_as_still_pending_not_as_a_result() {
     let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
     *state() = State { enabled: Some(false), registered: false, started: true };
+    // The daemon answers only once the caller has given up waiting.
+    let (answer, answered) = std::sync::mpsc::channel::<()>();
     let note = set_enabled_with(
         true,
-        |_| {
-            std::thread::sleep(Duration::from_millis(400));
+        move |_| {
+            let _ = answered.recv_timeout(Duration::from_secs(10));
             Ok(0)
         },
         Duration::from_millis(50),
     );
+    answer.send(()).unwrap();
     assert!(note.expect("a note").contains("not answered yet"));
     // The request still lands afterwards; wait for it so the next test sees a
     // settled state.

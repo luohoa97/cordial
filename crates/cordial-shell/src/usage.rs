@@ -344,7 +344,12 @@ mod tests {
 
     #[test]
     fn a_checkout_is_never_counted() {
-        // This test runs from one.
-        assert!(!counted_here());
+        use crate::diagnostics::{from_checkout, in_build_tree};
+        let built = |path: &str| in_build_tree(std::path::Path::new(path));
+        assert!(built("/src/cordial/target/debug/deps/cordial_shell"));
+        assert!(built("/src/target-worktree/release/cordial"));
+        assert!(!built("/usr/bin/cordial"));
+        // This test binary is in one only if the target directory is so named.
+        assert!(!from_checkout() || !counted_here());
     }
 }

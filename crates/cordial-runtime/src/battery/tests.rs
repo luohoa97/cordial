@@ -1,4 +1,6 @@
 use super::*;
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 
 fn scratch(tag: &str) -> std::path::PathBuf {
     let p = std::env::temp_dir().join(format!("cordial-battery-test-{tag}"));
@@ -201,13 +203,21 @@ fn two_online_power_sources_are_reported_together() {
 #[test]
 fn a_slow_battery_read_does_not_hold_the_thread_that_reports_it() {
     // A FIFO stands in for a firmware that is slow to answer: opening it
-    // blocks until somebody writes.
+    // blocks until somebody writes, and only the thread turning the loop does.
+    // No turn is timed, since a loaded machine can delay any of them.
     let root = scratch("slow-read");
     let slow = battery_dir(&root, "BAT0").join("capacity");
     assert!(std::process::Command::new("mkfifo").arg(&slow).status().unwrap().success());
-    let answer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(600));
-        fs::write(slow, "80").unwrap();
+
+    // Releases a loop that did block, so that is a failure and not a hang.
+    let (answered, waiting) = std::sync::mpsc::channel::<()>();
+    let held = slow.clone();
+    let watchdog = std::thread::spawn(move || {
+        let stuck = waiting.recv_timeout(Duration::from_secs(30)).is_err();
+        if stuck {
+            fs::write(held, "80").unwrap();
+        }
+        stuck
     });
 
     let context = glib::MainContext::new();
@@ -217,16 +227,21 @@ fn a_slow_battery_read_does_not_hold_the_thread_that_reports_it() {
             let seen = got.clone();
             watch(root, Duration::from_millis(1), move |r| seen.set(r.battery.and_then(|b| b.percentage)));
             let started = std::time::Instant::now();
-            let mut longest = Duration::ZERO;
-            while got.get().is_none() && started.elapsed() < Duration::from_secs(5) {
-                let turn = std::time::Instant::now();
+            let mut unanswered = Some(answered);
+            while got.get().is_none() && started.elapsed() < Duration::from_secs(60) {
                 context.iteration(false);
-                longest = longest.max(turn.elapsed());
+                // Opens only while a read is waiting at the other end, so this
+                // is the loop's thread running with that read unanswered.
+                if unanswered.is_some()
+                    && let Ok(mut fifo) = fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&slow)
+                {
+                    fifo.write_all(b"80").unwrap();
+                    unanswered.take().unwrap().send(()).unwrap();
+                }
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert_eq!(got.get(), Some(80));
-            assert!(longest < Duration::from_millis(300), "one turn of the loop took {longest:?}");
         })
         .unwrap();
-    answer.join().unwrap();
+    assert!(!watchdog.join().unwrap(), "the read held the thread that reports it");
 }

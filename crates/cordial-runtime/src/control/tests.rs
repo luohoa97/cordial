@@ -275,7 +275,8 @@ fn a_launcher_that_stops_reading_never_stalls_the_publisher() {
     }
     // 20,000 publishes of 400 bytes is 8 MB, far past a socket buffer, with
     // nobody reading. The producer is the engine's side, and it did not wait.
-    assert!(started.elapsed() < Duration::from_millis(1500), "publishing blocked for {:?}", started.elapsed());
+    // A write that blocks does so for the server's five-second timeout.
+    assert!(started.elapsed() < Duration::from_secs(4), "publishing blocked for {:?}", started.elapsed());
     // The queue is bounded and says how much it lost.
     wait_for("the queue to hit its bound", || server.queued() >= 256);
 }

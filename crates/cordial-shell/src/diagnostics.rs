@@ -19,10 +19,12 @@ use std::path::Path;
 /// Whether this runs from a build tree. `/target/` or `/target-` anywhere, since
 /// `CARGO_TARGET_DIR` and custom profiles move the tree.
 pub fn from_checkout() -> bool {
-    std::env::current_exe().is_ok_and(|exe| {
-        let shown = exe.display().to_string();
-        shown.contains("/target/") || shown.contains("/target-")
-    })
+    std::env::current_exe().is_ok_and(|exe| in_build_tree(&exe))
+}
+
+pub(crate) fn in_build_tree(exe: &Path) -> bool {
+    let shown = exe.display().to_string();
+    shown.contains("/target/") || shown.contains("/target-")
 }
 
 /// How this copy was installed, detected at run time because a constant baked
