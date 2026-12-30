@@ -149,10 +149,6 @@ impl Report {
     pub fn passed(&self) -> usize {
         self.cases.iter().filter(|c| c.outcome == Outcome::Pass).count()
     }
-
-    fn extend(&mut self, other: Report) {
-        self.cases.extend(other.cases);
-    }
 }
 
 impl fmt::Display for Report {
