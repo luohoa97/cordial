@@ -270,7 +270,7 @@ jobs:
           # it for its relative paths: editing the tracked file would stamp the
           # build `-dirty`, and a local build should keep its symbols.
           sed 's/^build-options:$/&\n  strip: true/' "$MANIFEST" > packaging/ci-manifest.yml
-          grep -A1 '^build-options:$' packaging/ci-manifest.yml | grep -qx '  strip: true'
+          grep -qx '  strip: true' < <(grep -A1 '^build-options:$' packaging/ci-manifest.yml)
           flatpak-builder "${args[@]}" build packaging/ci-manifest.yml
           # Nothing deletes the runner's own SDKs to make room for this; if it
           # ever runs out, this is the number to look at.
