@@ -50,29 +50,24 @@ permissions:
 
 # Cancels the run that a new push to a pull request replaces. Every other run,
 # main and tags included, is alone in a group named after its run ID. Never give
-# them a shared one: GitHub drops a *pending* run when a newer one joins, even with
-# cancelling off, and a dropped tag run attaches no Flatpak while every job stays
-# green. v0.12.0 shipped without one that way (ADR-069, ADR-104).
+# them a shared one: GitHub drops a *pending* run when a newer one joins, even
+# with cancelling off, and a dropped tag run attaches no Flatpak while every job
+# stays green. v0.12.0 shipped without one that way (ADR-069, ADR-104).
 concurrency:
   group: flatpak-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
-# The published URL is deliberately not derived from github.repository: the URL a
-# user's flatpak remembers must not change when the repository is renamed or
-# forked.
 env:
   APP_ID: io.github.luohoa97.Cordial
   MANIFEST: packaging/io.github.luohoa97.Cordial.yml
-  # Must name the same tree as Url in packaging/cordial.flatpakrepo -- see
-  # that file's own comment for why it is not derived from github.repository.
-  # packaging/flatpak-stable.sh reads this exact repository back during the
-  # `merge` job, so a rename here with no matching rename there would make
-  # that step silently pull from the wrong tree, or from nothing, rather than
-  # fail loudly.
+  # Must name the same tree as Url in packaging/cordial.flatpakrepo;
+  # packaging/flatpak-stable.sh reads the live `stable` back from it. Not
+  # derived from github.repository: the URL a user's flatpak remembers must not
+  # change when the repository is renamed or forked.
   PAGES_REPO_URL: https://luohoa97.github.io/cordial/repo/
-  # See release.yml. The Flatpak build cannot see this variable (flatpak-builder
-  # gives its build a clean environment; INFERRED, not run), so "Stamp the
-  # build" below also writes it to a file build.rs reads.
+  # See release.yml. flatpak-builder gives its build a clean environment
+  # (INFERRED, not run), so "Stamp the build" also writes this to a file that
+  # build.rs reads.
   CORDIAL_OFFICIAL_BUILD: ${{ github.repository }}
 
 jobs:
@@ -85,59 +80,31 @@ jobs:
           - runner: ubuntu-latest
           - runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    # A ceiling, because there is a queue behind this.
-    #
-    # GitHub's default is six hours, and a build that never finishes keeps
-    # its own `merge`, and the deploy, waiting. That is not hypothetical: a run
-    # hung in `apt-get` on `Install flatpak` for twenty-eight minutes and had to
-    # be cancelled by hand, by which time two queued runs had been superseded and
-    # dropped. Six hours of that would have looked exactly like CI being broken.
-    #
-    # Green runs here take seven to eleven minutes, so this is generous rather
-    # than tight; anything past it is stuck rather than slow, and a failed run
-    # publishes nothing while a hung one blocks everything.
+    # A hung step (apt-get has done it) would hold `merge` and the deploy for
+    # GitHub's default six hours. Green runs take 7 to 11 minutes.
     timeout-minutes: 45
     steps:
-      # No submodules. The manifest pins third_party/libjnivm,
-      # third_party/mcpelauncher-linker and third_party/dynarmic as `git`
-      # sources by commit and skips them out of the `dir` source, so a recursive checkout would only be
-      # copied in and then thrown away.
+      # No submodules: the manifest fetches them itself, as `git` sources pinned
+      # by commit, and skips them in the `dir` source.
       #
-      # fetch-tags is kept as it was, but it no longer serves the release
-      # decision: this job used to ask `git tag --points-at HEAD` whether the
-      # commit was tagged, and that was the first half of the 2026-10-15 stable
-      # race (see the header), because the tag did not exist yet when a
-      # branch-push run reached it. `merge` asks the remote instead, late.
-      # What may still read the tags is crates/cordial-host-core/build.rs, whose
-      # `git describe --tags --exact-match` decides whether a release build
-      # shows its commit; whether that runs inside the sandboxed build at all
-      # is INFERRED, so the setting stays.
-      #
-      # **Except on a tag push, where fetch-tags breaks the checkout itself**:
-      # v0.18.0's tag run failed both builds with "Cannot fetch both <sha> and
-      # refs/tags/v0.18.0 to refs/tags/v0.18.0", because checkout already
-      # fetches the triggering tag and fetch-tags asks for it a second time.
+      # fetch-tags is for crates/cordial-host-core/build.rs, whose `git describe
+      # --tags --exact-match` hides the commit on a release build (INFERRED that
+      # it runs inside the sandboxed build). Not on a tag push: checkout already
+      # fetches that tag, and asking twice fails with "Cannot fetch both".
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: false
           fetch-tags: ${{ github.ref_type != 'tag' }}
 
-      # The one value every arch-specific literal in this file now reads
-      # instead of spelling `x86_64` out -- see the header comment for why
-      # `uname -m` is the whole of what is needed rather than a second matrix
-      # axis. Set once, early, into GITHUB_ENV so every later step in this
-      # job -- not just `run:` steps, `with:`/`if:` expressions too -- sees
-      # `$ARCH` / `${{ env.ARCH }}` without re-deriving it.
+      # As OSTree spells it in a ref (x86_64, aarch64), for later steps and
+      # `with:`.
       - name: Read this runner's architecture the way OSTree spells it
         run: echo "ARCH=$(uname -m)" >> "$GITHUB_ENV"
 
-      # From the Flatpak project's own PPA, not Ubuntu's archive. The manifest
-      # grants `--device=input`, which `flatpak build-finish` only accepts from
-      # 1.15.6, and Ubuntu 24.04 ships 1.14.6: with the archive's package the
-      # build would stop at "Unknown device type input" (INFERRED from
-      # flatpak-context.c at 1.14.10; the PPA publishes 1.18.4 for noble, which
-      # was read from Launchpad, not run here). The guard turns a silent
-      # fallback to an old package into a legible failure.
+      # From the Flatpak project's PPA: the manifest grants --device=input,
+      # which `flatpak build-finish` accepts only from 1.15.6 (INFERRED from
+      # flatpak's source), and Ubuntu 24.04 ships 1.14.6. The guard turns a
+      # silent fallback to an old package into a legible failure.
       - name: Install flatpak
         run: |
           sudo add-apt-repository -y --no-update ppa:flatpak/stable
@@ -151,15 +118,9 @@ jobs:
             exit 1
           fi
 
-      # Read from the manifest rather than repeated here, so bumping the
-      # runtime is a one-line change in one file.
-      #
-      # Two versions, not one. The GNOME runtime carries GTK4 and libadwaita and
-      # is numbered 50; the freedesktop SDK extensions it inherits are numbered
-      # by the base runtime, 25.08. This step used to derive all four from
-      # `runtime-version`, which asked Flathub for a rust-stable//50 that does
-      # not exist — though it never got that far, because the build itself was
-      # failing earlier on a runtime with no gtk4 in it.
+      # Read from the manifest, so a runtime bump is one change. Two versions: the
+      # GNOME runtime is numbered 50, the freedesktop SDK extensions under it are
+      # numbered by their base, 25.08.
       - name: Install the runtimes the manifest names
         run: |
           set -euo pipefail
@@ -178,14 +139,9 @@ jobs:
               "org.freedesktop.Sdk.Extension.llvm20//$e" \
               "org.freedesktop.Sdk.Extension.rust-stable//$e"
 
-      # The build step has no network (issue #3), so every crate arrives through
-      # packaging/cargo-sources.json and is fetched in flatpak-builder's download
-      # phase. That list is generated from Cargo.lock and is the only thing
-      # standing between a dependency bump and a build failure nobody can read,
-      # so check it here rather than fifteen minutes later inside the sandbox.
-      #
-      # The generator is stdlib-only and deterministic: same lock file, same
-      # bytes out. A diff means somebody changed Cargo.lock without rerunning it.
+      # The build has no network (issue #3): every crate is listed in
+      # packaging/cargo-sources.json, generated from Cargo.lock. Checked here
+      # rather than fifteen minutes later inside the sandbox.
       - name: The vendored crate list matches Cargo.lock
         run: |
           set -euo pipefail
@@ -197,10 +153,8 @@ jobs:
             exit 1
           }
 
-      # Crate downloads and the two pinned git clones, which are the same on
-      # every run until Cargo.lock or the manifest changes. Not the built
-      # objects — restoring a stale build cache is how a package ends up
-      # shipping a binary nobody can account for.
+      # Downloads only. Restoring built objects is how a package ships a binary
+      # nobody can account for.
       - name: Cache downloaded sources
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -208,8 +162,8 @@ jobs:
           key: flatpak-downloads-${{ hashFiles('Cargo.lock', 'packaging/io.github.luohoa97.Cordial.yml', 'packaging/cargo-sources.json') }}
           restore-keys: flatpak-downloads-
 
-      # Absent secret means an unsigned repository, and the README says so in
-      # those words. It does not mean a quietly unsigned one.
+      # No secret means an unsigned repository, said in the log. A key without
+      # its ID fails the job.
       - name: Import the signing key
         id: gpg
         env:
@@ -244,40 +198,29 @@ jobs:
             args+=(--gpg-homedir="${{ steps.gpg.outputs.gpghome }}"
                    --gpg-sign="${{ secrets.FLATPAK_GPG_KEY_ID }}")
           fi
-          # Stripped here rather than by flatpak-builder's default, which first
-          # spends a minute and a half compressing the symbols into the debug
-          # extension that is dropped below. In a copy of the manifest, beside
-          # it for its relative paths: editing the tracked file would stamp the
-          # build `-dirty`, and a local build should keep its symbols.
+          # Stripped here: flatpak-builder's default first spends a minute and a
+          # half compressing symbols into the debug extension dropped below. In
+          # a copy of the manifest, beside it for its relative paths: editing
+          # the tracked file would stamp the build `-dirty`, and a local build
+          # should keep its symbols.
           sed 's/^build-options:$/&\n  strip: true/' "$MANIFEST" > packaging/ci-manifest.yml
           grep -qx '  strip: true' < <(grep -A1 '^build-options:$' packaging/ci-manifest.yml)
           flatpak-builder "${args[@]}" build packaging/ci-manifest.yml
-          # Nothing deletes the runner's own SDKs to make room for this; if it
-          # ever runs out, this is the number to look at.
+          # The runner's own SDKs are left in place; if the disk runs out, look
+          # here.
           df -h /
 
-      # `[profile.release] debug = true`, deliberately — the runtime is useless
-      # to debug without symbols. Measured on a local build: cordial-run is
-      # 178 MB unstripped against 9.5 MB stripped, cordial-shell 161 MB against
-      # 5.2 MB. flatpak-builder splits that into a .Debug extension, and
-      # publishing it would put roughly 325 MB of symbols into a Pages site with
-      # a 1 GB limit and a 100 MB per-file limit, to be downloaded by every user
-      # who never asked for them. The symbols stay in
-      # a local `packaging/build-flatpak.sh`; they do not go on the remote.
+      # Never published: with `debug = true` the symbols are about 325 MB, on a
+      # Pages site limited to 1 GB and 100 MB a file. packaging/build-flatpak.sh
+      # keeps them.
       - name: Drop the debug extension from the published repository
         run: |
           set -euo pipefail
           ostree --repo=repo refs
           ostree --repo=repo refs --delete "runtime/$APP_ID.Debug/$ARCH/master" || true
 
-      # Run here, per architecture, on this leg's own single-arch `repo` --
-      # not only in `merge` below -- because the single-file bundle two steps
-      # from now is built from this local repo before the merge job ever
-      # sees it, and a summary is what lets that repo's own appstream branch
-      # exist for the bundle to carry. `merge` regenerates the summary again
-      # afterwards, over the combined tree, which is the one that actually
-      # gets published; this run is for the bundle's benefit and is not
-      # wasted even though its output here is never itself served.
+      # For the bundle below, cut from this one-architecture repository; `merge`
+      # regenerates the summary over what is published.
       - name: Update the repository summary and appstream branch
         run: |
           set -euo pipefail
@@ -286,31 +229,15 @@ jobs:
             args+=(--gpg-homedir="${{ steps.gpg.outputs.gpghome }}"
                    --gpg-sign="${{ secrets.FLATPAK_GPG_KEY_ID }}")
           fi
-          # Without --prune and the summary rewrite the repository has objects
-          # and no summary, and `flatpak install` answers "No remote refs
-          # found" — which reads like a bad URL and is not one. Static deltas
-          # are deliberately not generated: they make installs much faster and
-          # the repository much bigger, and size is the binding constraint on
-          # Pages.
+          # Without a summary `flatpak install` answers "No remote refs found",
+          # which reads like a bad URL. No static deltas: they make the
+          # repository much bigger, and size is the limit on Pages.
           flatpak build-update-repo "${args[@]}" repo
           ostree --repo=repo refs
 
-      # **A release with nothing to download sends everybody through the
-      # unsigned remote**, which is the one step in the install this repository
-      # spends four paragraphs warning people about. A single-file bundle is the
-      # install with no trust decision in it:
-      #
-      #     flatpak install --user ./Cordial-<tag>.flatpak
-      #
-      # Built from the same `repo` the remote is published from, after the debug
-      # extension has been dropped, so its files are the ones this run built and
-      # not a second build that might differ.
-      #
-      # **A release's bundle follows the remote's `stable`.** It used to be
-      # exported as `master` with no repository named, so `flatpak update` never
-      # touched it; naming the repository on a `master` bundle would have moved
-      # release users onto every commit to main. Builds off a tag stay as they
-      # were, so a tester keeps the build they were asked to try.
+      # A file to install without adding the remote first. Built from the same
+      # `repo` the remote is published from, not a second build that might
+      # differ.
       - name: Build a single-file bundle
         env:
           SIGNING: ${{ steps.gpg.outputs.signing }}
@@ -318,10 +245,7 @@ jobs:
           GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
         run: .github/scripts/flatpak_bundle.sh
 
-      # Kept for every build, tag or not: a pull request that changes packaging
-      # is exactly when somebody wants to install the result and try it, and
-      # asking them to build it themselves is how packaging regressions reach a
-      # release.
+      # Every run, so that a pull request's packaging can be installed and tried.
       - name: Upload the bundle as a workflow artefact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -329,85 +253,48 @@ jobs:
           path: ${{ env.BUNDLE }}
           if-no-files-found: error
 
-      # This leg's own local repo, handed to the `merge` job below so both
-      # architectures' refs end up in the one tree that actually gets
-      # published -- see the header comment for why a single shared repo can
-      # hold both without collision, and what about the merge itself is not
-      # yet verified. Not the same thing as the bundle just uploaded: the
-      # bundle is one ref packaged standalone, this is the whole local OSTree
-      # repository this leg built, objects and refs together.
+      # The whole repository, not the one ref in the bundle: `merge` combines
+      # the two.
       - name: Upload this leg's OSTree repo, for the merge job to combine
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak-repo-${{ env.ARCH }}
           path: repo
           if-no-files-found: error
-          # A build tree, not a release artefact -- nobody downloads this by
-          # hand, and it is only ever consumed by the very next job in this
-          # same run. The default 90 days would just be spending storage on
-          # every push for no reader.
+          # Only `merge` reads it, in this same run.
           retention-days: 1
-
-      # Attaching this to the release, on a tag, and signing it, is the
-      # `publish` job below -- not a step here. It used to be a bare
-      # `gh release upload` in this job with no create-if-missing and no
-      # signing, which is the drift release.yml's own header now warns about:
-      # a tag where this build finished first failed release.yml's way of
-      # doing it before that job grew a create-if-missing check, and this was
-      # the one artefact that never got signed. Splitting it into a separate
-      # job also means it is not gated on the disk-heavy Pages assembly,
-      # which now lives in the `merge` job below and which this bundle has
-      # nothing to do with.
 
   merge:
     name: Merge both architectures' repos and assemble the Pages tree
-    # Runs once, not matrixed -- combining two already-built repos is
-    # architecture-agnostic work (ostree deals in content-addressed objects,
-    # not in code it executes), so there is no reason to pay for an arm64
-    # runner here, or to do this twice.
+    # Not matrixed: combining two repositories runs none of their code.
     needs: build
     runs-on: ubuntu-latest
-    # Includes the wait for the Pages deployment now, which is a few minutes.
+    # Includes the wait for the Pages deployment.
     timeout-minutes: 40
-    # **This job both decides `stable` and deploys, and holds this group for
-    # both.** They were two jobs (`merge`, then `deploy`, with the group on
-    # `deploy` alone), and that is what let run B's `merge` read the live
-    # channel while run A's `deploy` was still pending: a group serialises
-    # jobs, not the gap between two of them. A job holds a group only while
-    # it runs, so the read of the live site and the publish that replaces it
-    # have to be steps of the same job. Pull requests and manual runs off
-    # main get a group of their own and never queue behind a deploy; they do
-    # not deploy.
-    #
-    # Queued, not cancelled in progress: cancelling a half-finished deploy is
-    # worse than waiting. A *pending* run displaced by a newer push is
-    # cancelled by GitHub regardless, which is fine for a tree (the newer one
-    # is the one anyone wants) and is the one hole for a release; the header
-    # comment says what the script does about it.
+    # Reading the live `stable` and deploying over it are steps of one job
+    # holding this group: a group serialises jobs, not the gap between two of
+    # them, and Pages keeps whatever was deployed last (ADR-104). Never
+    # cancelled mid-deploy. GitHub still drops a *pending* run when a newer one
+    # joins; flatpak-stable.sh warns if that lost a release. Everything off main
+    # gets a group of its own.
     concurrency:
       group: ${{ github.ref == 'refs/heads/main' && 'flatpak-pages' || format('flatpak-merge-{0}', github.run_id) }}
       cancel-in-progress: false
-    # Only a deploying run enters the environment: its deployment branch
-    # policy names `main` and nothing else, so a pull request or a branch run
-    # that named it would be refused. An empty name is no environment.
-    # INFERRED: that an empty expression is accepted here, and `url:` with
-    # it, was not documented anywhere that was read; the dispatch run from a
-    # branch is what shows it (see the commit).
+    # Only a deploying run enters the environment, whose branch policy names
+    # `main` alone: any other ref naming it would be refused. An empty name is
+    # none.
     environment:
       name: ${{ (github.ref == 'refs/heads/main' && vars.PUBLISH_PAGES == 'true') && 'github-pages' || '' }}
       url: ${{ steps.deployment.outputs.page_url }}
-    # A job-level block replaces the workflow's, so the two it needs from
-    # there are repeated: contents for checkout, actions for the apt, dnf and
-    # pacman artefacts of other workflows' runs.
+    # Replaces the workflow's block, so `contents` is repeated. `actions: read` is
+    # for the repository artifacts of other workflows' runs.
     permissions:
       contents: read
       actions: read
       pages: write
       id-token: write
     steps:
-      # Only for the files "Assemble the Pages tree" below reads: the site,
-      # the icons, and the two static repo-definition files. Same reasoning
-      # as attach-to-release.yml's own sparse checkout.
+      # Only what this job reads.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
@@ -423,21 +310,13 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Install ostree and flatpak
-        # Not flatpak-builder: nothing here builds anything, it only combines
-        # two already-exported repos and re-runs the summary generation
-        # `flatpak build-update-repo` (the `flatpak` package's own command,
-        # not flatpak-builder's) already ran once per leg in `build` above.
+        # No flatpak-builder, nothing is built here. From Ubuntu's archive, not
+        # the PPA as in `build`: changing that can change what is published.
         run: |
           sudo apt-get update
           sudo apt-get install -y flatpak ostree
 
-      # Same step as in `build`, duplicated rather than shared, because a
-      # reusable-workflow extraction for one nine-line step would be more
-      # machinery than the step itself -- apt.yml, yum.yml and pacman.yml
-      # already each carry their own copy of this same shape for the same
-      # reason. Needed again here because the summary this job regenerates
-      # over the merged tree has to be signed the same way each leg's own
-      # per-arch summary already was.
+      # As in `build`: the merged tree's summary has to be signed too.
       - name: Import the signing key
         id: gpg
         env:
@@ -461,75 +340,41 @@ jobs:
           echo "signing=true" >> "$GITHUB_OUTPUT"
           echo "gpghome=$home" >> "$GITHUB_OUTPUT"
 
-      # One subdirectory per architecture (download-artifact's default
-      # behaviour for a multi-artifact `pattern` fetch with no
-      # merge-multiple) rather than flattened into one directory: unlike
-      # apt's or dnf's per-arch *files*, these are two whole OSTree
-      # repositories and have to stay two separate `--repo=` arguments for
-      # `ostree pull-local` below, not one merged directory tree.
+      # One directory per architecture: two whole repositories, not one tree.
       - name: Download both architectures' repos
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: flatpak-repo-*
           path: legs
 
-      # **The step this whole job exists for, and the one part of this
-      # change that is INFERRED rather than verified -- see the header
-      # comment.** `ostree pull-local` copies refs and their objects from one
-      # local repository into another; run once per leg, it leaves `merged`
-      # holding both architectures' `master` and `stable` refs side by side,
-      # each under its own `app/$APP_ID/<arch>/<branch>` name, which is
-      # exactly the namespacing Flatpak's own ref scheme is for. `init` first
-      # because `pull-local` pulls *into* an existing repository rather than
-      # creating one; `--mode=archive-z2` to match what flatpak-builder's own
-      # `--repo=repo` export already produced in each leg (a bare or
-      # mismatched-mode destination is a real way for a local OSTree pull to
-      # refuse, so this is not a formality).
+      # Both architectures' refs side by side; the architecture is part of the
+      # ref.
       - name: Combine both architectures' repos into one
-        # **Failed here on the first real run, and this is the fix, not a
-        # guess: reproduced locally first.** `ostree pull-local SRC` with no
-        # explicit refs enumerates `SRC/refs/remotes` to decide what to pull,
-        # and `actions/upload-artifact`/`download-artifact` do not preserve
-        # empty directories -- `refs/remotes` and `refs/mirrors` are always
-        # empty in a repo `flatpak-builder` exports (nothing here ever adds a
-        # remote to it), so the round trip through the artifact silently drops
-        # them, and pull-local dies with "opendir(refs/remotes): No such file
-        # or directory". Verified against a real ostree repo on this host:
-        # removing those two directories reproduces the exact error, and
-        # recreating them before pull-local (`mkdir -p`, a no-op if they do
-        # exist) resolves it cleanly.
+        # upload-artifact drops empty directories, and pull-local fails without
+        # refs/remotes ("opendir(refs/remotes)"), so recreate them.
         run: |
           set -euo pipefail
           ostree --repo=merged init --mode=archive-z2
           for arch_dir in legs/flatpak-repo-*; do
             mkdir -p "$arch_dir/refs/remotes" "$arch_dir/refs/mirrors"
             echo "==> pulling $arch_dir into the merged repo"
-            # Named refs only. Enumerating also finds the remote-tracking
-            # `pages-live:app/.../stable` the stable carry-forward leaves
-            # behind, which pull-local rejects as "Invalid ref name": every
-            # untagged run failed that way once a stable ref existed on the
-            # live site. Reproduced locally with a throwaway repository.
+            # Named refs only, and none with a `:`: pull-local rejects
+            # remote-tracking refs such as `pages-live:app/...` as "Invalid ref
+            # name".
             mapfile -t leg_refs < <(ostree --repo="$arch_dir" refs | grep -v ':')
             ostree --repo=merged pull-local "$arch_dir" "${leg_refs[@]}"
           done
           echo "==> refs in the merged repo:"
           ostree --repo=merged refs
 
-      # Asked here, against the remote, because the answer has to be read
-      # after the tag exists and the release choreography pushes `main` and
-      # the tag together (`git push origin main <tag>`): a run started by the
-      # branch push can be minutes ahead of the tag ref, and the build job
-      # used to ask in its first minute. By now every build has finished.
-      # Only `main` can publish, so only `main` asks; elsewhere the answer is
-      # empty and the script below is a read-only rehearsal.
+      # Asked of the remote, after every build: the tag can be pushed after
+      # `main`, so a run started by the branch push can be ahead of it. Only
+      # `main` can publish, so only `main` asks.
       #
-      # `ls-remote` rather than a fetch: a tag object is annotated or not
-      # depending on how it was made, and `^{}` lines carry the commit either
-      # way. Two tags on one commit are possible; the highest wins.
-      #
-      # `newest` is only for the warning: the newest tag that is an ancestor of
-      # this commit, by the compare API (`ahead` or `identical` means the tag
-      # is behind or at this commit), looking at the five highest tags.
+      # `ls-remote` lists the commit for both kinds of tag, an annotated one on
+      # its `^{}` line. Of two tags on one commit the highest wins. `newest` is
+      # only for the script's warning: the newest of the five highest tags at or
+      # behind this commit.
       - name: Work out which release tag this commit carries
         id: release
         env:
@@ -554,12 +399,9 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "newest=$newest" >> "$GITHUB_OUTPUT"
 
-      # The whole decision, and why it lives here, is in the header comment and
-      # in the script's own. --no-gpg-verify on its pull is about the pull,
-      # not the republish: the objects it fetches were built and signed by
-      # this workflow on an earlier run, re-verifying them buys nothing, and a
-      # signing-key rotation would otherwise fail this step on old objects it
-      # has no reason to distrust. What is published is signed in the next step.
+      # The rules are in the script's header. Its pull is --no-gpg-verify: an
+      # earlier run of this workflow signed those objects, and a key rotation
+      # must not fail on them. The next step signs what is published.
       - name: Decide the stable channel
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
@@ -568,22 +410,10 @@ jobs:
           FLATPAK_GPG_KEY_ID: ${{ steps.gpg.outputs.signing == 'true' && secrets.FLATPAK_GPG_KEY_ID || '' }}
         run: bash packaging/flatpak-stable.sh merged
 
-      # Regenerates the summary and appstream branch over the *merged* tree,
-      # so the one that actually gets published describes both
-      # architectures -- each leg's own run of this same command in `build`
-      # only ever saw its own single-arch repo and was for that leg's bundle,
-      # not for what ends up on Pages. `--default-branch=stable` is guarded
-      # on any `stable` ref existing at all, for either architecture, rather
-      # than naming one arch the way `build`'s own per-leg guard does: a
-      # bare `flatpak install` resolves the branch name from this summary and
-      # then resolves the architecture itself from the installing host, so
-      # this guard only has to answer "does a stable channel exist yet",
-      # not "for which architecture". Guarded on the ref existing at all
-      # because a default branch that does not exist breaks every install,
-      # not just new ones. Verified locally against flatpak 1.18.0 / libostree
-      # 2026.2: `build-update-repo --default-branch=X` writes
-      # xa.default-branch into the summary, and `flatpak remote-info` and
-      # `flatpak install` with no branch named both resolved to X.
+      # The summary that gets published, over both architectures.
+      # --default-branch only once some `stable` ref exists: a default that does
+      # not exist breaks every install. A bare `flatpak install` takes the
+      # branch from here and the architecture from the host.
       - name: Update the merged repository's summary and appstream branch
         run: |
           set -euo pipefail
@@ -592,8 +422,8 @@ jobs:
             args+=(--gpg-homedir="${{ steps.gpg.outputs.gpghome }}"
                    --gpg-sign="${{ secrets.FLATPAK_GPG_KEY_ID }}")
           fi
-          # Not `refs | grep -q`: grep -q exits at the first match and can leave
-          # ostree writing into a closed pipe, which pipefail reports as failure.
+          # Not `refs | grep -q`: grep -q exits early, ostree writes into a
+          # closed pipe and pipefail fails the step.
           refs=$(ostree --repo=merged refs)
           if grep -q '/stable$' <<<"$refs"; then
             args+=(--default-branch=stable)
@@ -601,24 +431,16 @@ jobs:
           flatpak build-update-repo "${args[@]}" merged
           ostree --repo=merged refs
 
-      # apt.yml owns building this tree -- see the long comment at the top of
-      # that file for why it is a separate workflow and why it stops at a
-      # plain workflow artifact rather than deploying anywhere itself:
-      # GitHub Pages has one deployment for the whole site, this job already
-      # owns it, and a second workflow calling actions/deploy-pages would
-      # replace this run's output rather than add to it.
+      # The apt, dnf and pacman trees are built by apt.yml, yum.yml and
+      # pacman.yml, which stop at an artifact: Pages has one deployment for the
+      # whole site, and this job owns it. Each pair of steps below takes that
+      # workflow's latest successful run, not one for this commit, so a tree can
+      # be a push behind.
       #
-      # Consequence worth knowing rather than being surprised by: this reads
-      # apt.yml's *latest successful run*, not one from this same commit, so
-      # a Pages deploy can carry an apt tree that is up to one push behind
-      # the flatpak repo beside it. The two workflows are independent and
-      # this step does not wait for a fresh one -- waiting would mean this
-      # job blocking on a second workflow_run round trip, which is a much
-      # bigger change to a file this repository has already spent real
-      # debugging time getting right. If that lag ever matters enough to
-      # remove, the fix is apt.yml uploading straight into this job's own
-      # artifact instead of a separate one, which needs the two workflows
-      # merged into one.
+      # continue-on-error: such a run is green with nothing uploaded when its
+      # signing secret is absent (skipped steps do not fail a job), and the
+      # missing artifact must not take the whole publish down. The tree is then
+      # published without it.
       - name: Find the latest apt repository build
         id: aptrepo
         env:
@@ -636,21 +458,6 @@ jobs:
             echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           fi
 
-      # continue-on-error rather than trusting `found` alone: apt.yml's job
-      # can conclude success while building nothing at all -- its own
-      # "Import the signing key" step exits 0 on a missing secret and every
-      # step after it, including "Upload the repository tree", is simply
-      # skipped rather than failed. A skipped step does not fail a job, so
-      # `gh run list --status=success` above will happily return that run
-      # long before a maintainer ever adds APT_GPG_PRIVATE_KEY, and
-      # download-artifact then has no "cordial-apt-repo" to fetch from it.
-      # That is a hard failure of this step (verified against the action's
-      # documented behaviour for a missing artifact name, not run here since
-      # it needs a real workflow run), and without continue-on-error it
-      # would take the whole Pages publish down -- Flatpak repo included --
-      # over an apt tree that was never expected to exist yet. The `-d
-      # apt-repo` check in "Assemble the Pages tree" below already handles
-      # the resulting empty directory the same way it handles `found=false`.
       - name: Download the apt repository
         if: steps.aptrepo.outputs.found == 'true'
         continue-on-error: true
@@ -661,12 +468,6 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ steps.aptrepo.outputs.run_id }}
 
-      # yum.yml and pacman.yml own building these trees, mirroring apt.yml's
-      # own two steps above exactly -- same "latest successful run" lookup,
-      # same continue-on-error for the same reason: both workflows' jobs can
-      # conclude success while building nothing, because every step past
-      # "Import the signing key" is skipped rather than failed when the
-      # matching secret is absent, and a skipped step does not fail a job.
       - name: Find the latest dnf repository build
         id: rpmrepo
         env:
@@ -733,9 +534,8 @@ jobs:
           set -euo pipefail
           du -sh pages pages/repo
           echo "largest objects:"
-          # sed rather than head: head exits after five lines, sort is then
-          # killed by SIGPIPE ("sort: fflush failed: Broken pipe"), and under
-          # pipefail that failed run 36518320870's merge job over a diagnostic.
+          # sed, not head: head exits early, sort dies of SIGPIPE and pipefail
+          # fails the step.
           find pages/repo -type f -printf '%s\t%p\n' | sort -rn | sed -n 1,5p
           bytes=$(du -sb pages | cut -f1)
           big=$(find pages -type f -size +99M | sed -n 1,5p)
@@ -744,8 +544,8 @@ jobs:
             echo "$big"
             exit 1
           fi
-          # GitHub publishes 1 GB as the Pages site limit. Fail here rather than
-          # at deploy, where the message is much less obvious.
+          # The Pages limit is 1 GB. Failing here names the cause; the deploy
+          # does not.
           if [ "$bytes" -gt 966367641 ]; then
             echo "::error::pages tree is $(du -sh pages | cut -f1), over the 1 GB Pages limit"
             exit 1
@@ -757,57 +557,30 @@ jobs:
           # Dropped by default since v4, and the site ships a .nojekyll.
           include-hidden-files: true
 
-      # Two gates on purpose. The ref gate keeps pull requests from publishing;
-      # the variable gate keeps *anything* from publishing until someone sets it,
-      # which is the point at which they have also turned Pages on.
-      # Tags are deliberately NOT listed, and that is a correction rather than a
-      # restriction. This condition used to invite them, and every tagged release
-      # then failed here after `build` had already succeeded: the `github-pages`
-      # environment carries a deployment branch policy naming `main` and nothing
-      # else, so a `v*` ref is refused by the environment no matter what this
-      # file says. v0.6.0 is the run that showed it -- build green, deploy red,
-      # for a reason invisible in the workflow.
-      #
-      # Publishing from `main` is not a workaround: a release commit is on main
-      # too, so tagging still publishes, one run earlier. If tagged deploys are
-      # ever wanted, the fix is a `v*` tag policy on the environment in repository
-      # settings, and this condition should only start naming tags once that
-      # exists -- a workflow that promises what the environment forbids is how
-      # this stayed hidden.
-      #
-      # This was the separate `deploy` job; see `concurrency:` at the top of
-      # this one for why it is a step now.
+      # The variable keeps anything from publishing until Pages is switched on;
+      # the ref keeps it to main. Not tags: the `github-pages` environment
+      # refuses them, so naming them here failed every release (ADR-104). A late
+      # tag moves `stable` through flatpak-tag-redeploy.yml.
       - id: deployment
         if: vars.PUBLISH_PAGES == 'true' && github.ref == 'refs/heads/main'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   publish:
     name: Attach to the release
-    # Only needs the bundle, which "Upload the bundle as a workflow artefact"
-    # above produces on every run, tag or not -- this job's own `if:` below is
-    # what keeps it from running (and failing on a release that should not
-    # exist yet) off a tag. It deliberately does not need `deploy`: the Pages
-    # publish and the release attachment share no resource, the way the long
-    # comment at the top of this file already argues for the two native and
-    # Flatpak workflows as a whole.
+    # Tags only. Needs `build` alone: attaching the bundles shares nothing with
+    # the Pages deployment.
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
-    # A reusable workflow does not inherit the permissions of the workflow
-    # that calls it -- see the `permissions:` block near the top of this file
-    # for why `contents: write` no longer lives there now that this is the
-    # only job that needs it.
+    # A reusable workflow gets only what its caller grants.
     permissions:
       contents: write
       id-token: write
-      # `attach-to-release.yml` dispatches the Discord announcement when it
-      # is the job that created the release, and a reusable workflow cannot
-      # hold a permission its caller did not grant.
+      # For the Discord announcement, dispatched by the job that creates the
+      # release.
       actions: write
     uses: ./.github/workflows/attach-to-release.yml
     with:
-      # cordial-flatpak-bundle-* rather than the exact name: `build` is now
-      # matrixed over x86_64 and aarch64 and uploads one bundle artifact per
-      # arch, the same reason release.yml's own artifact_pattern is a glob.
+      # A glob: one bundle artifact per architecture.
       artifact_pattern: cordial-flatpak-bundle-*
       file_globs: '*.flatpak'
       expected_count: 2
