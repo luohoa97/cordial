@@ -717,7 +717,7 @@ pub fn entries(inputs: &Inputs) -> Vec<Entry> {
     }
     for name in &launcher_listed {
         readme.push_str(&format!(
-            "  {name}  everything the launcher printed in one session, every client run included, newest first\n"
+            "  {name}  everything the launcher printed in one session, every client run included; the session it was saved from is first\n"
         ));
     }
     if engine_listed.is_empty() {
@@ -787,12 +787,21 @@ fn coredump_listing() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Which session files to send: the one this launcher writes, then the newest.
+/// Starting Cordial while it is open writes a file of two lines and hands over to
+/// the open one, and two of those pushed the session with the games out.
+fn chosen_sessions(current: Option<PathBuf>, newest_first: Vec<PathBuf>) -> Vec<PathBuf> {
+    let others = newest_first.into_iter().filter(|path| Some(path) != current.as_ref());
+    current.iter().cloned().chain(others).take(SESSION_LOGS).collect()
+}
+
 /// Read everything the archive holds from this session and the profile.
 pub fn gather(profile: &str, diagnostics: String) -> Inputs {
     let engine = crate::profile::dir(profile).map(|d| engine_logs(&d)).unwrap_or_default();
     let mut launcher = Vec::new();
     if let Some(dir) = crate::session_log::logs_dir() {
-        for path in crate::session_log::session_files(&dir).into_iter().take(SESSION_LOGS) {
+        let files = crate::session_log::session_files(&dir);
+        for path in chosen_sessions(crate::session_log::current_file(), files) {
             let Ok(text) = read_session(&path) else { continue };
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("cordial.log").to_string();
             launcher.push(LogFile { label: "launcher", name, text, cut: false });

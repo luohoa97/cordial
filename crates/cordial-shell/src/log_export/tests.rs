@@ -1,5 +1,15 @@
 use super::*;
 
+/// Two later starts that only handed over to the open launcher.
+#[test]
+fn the_session_being_reported_is_never_crowded_out() {
+    let file = |name: &str| PathBuf::from(name);
+    let files = vec![file("cordial-3.log"), file("cordial-2.log"), file("cordial-1.log")];
+    let chosen = chosen_sessions(Some(file("cordial-1.log")), files.clone());
+    assert_eq!(chosen, [file("cordial-1.log"), file("cordial-3.log")]);
+    assert_eq!(chosen_sessions(None, files), [file("cordial-3.log"), file("cordial-2.log")]);
+}
+
 fn identity() -> Identity {
     Identity {
         home: Some("/home/alice".into()),

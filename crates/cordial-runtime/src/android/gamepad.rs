@@ -451,13 +451,25 @@ fn declares_a_gamepad_button(mask: &str) -> bool {
     })
 }
 
+/// Devices that declare joystick buttons and are not controllers, by vendor and
+/// product. SDL and systemd's `60-input-id.hwdb` both list this one: the lighting
+/// chip on ASRock boards.
+const NOT_CONTROLLERS: [(u16, u16); 1] = [(0x26ce, 0x01a2)];
+
+fn is_known_not_a_controller(ids: &DeviceId) -> bool {
+    NOT_CONTROLLERS.contains(&(ids.vendor, ids.product))
+}
+
 /// Whether `/dev/input/jsN` is a controller: joydev binds to anything with
 /// `ABS_X`/`ABS_Y`, such as `keyd virtual pointer`, which became a phantom pad.
 ///
 /// The test is udev's `input_id` one, a button in `BTN_JOYSTICK..=BTN_THUMBR`,
-/// not a list of names. A device whose capabilities cannot be read is accepted,
+/// and then [`NOT_CONTROLLERS`]. A device whose capabilities cannot be read is accepted,
 /// so that "I could not check" does not become "you have no controller".
 fn is_a_controller(id: i32) -> bool {
+    if read_device_id(id).is_some_and(|ids| is_known_not_a_controller(&ids)) {
+        return false;
+    }
     let path = format!("/sys/class/input/js{id}/device/capabilities/key");
     match std::fs::read_to_string(&path) {
         Ok(mask) => {
