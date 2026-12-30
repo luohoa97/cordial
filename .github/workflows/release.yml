@@ -324,11 +324,13 @@ jobs:
       - name: Test the windows on this GTK
         # test.yml's Fedora has a newer GTK than the 4.14 here, which is also the one in
         # the AppImage. A web page freeze once showed on 4.14 only.
+        # With build-deb.sh's features and no `-p`: any other set compiles GTK's
+        # bindings a second time.
         if: matrix.arch == 'x86_64'
         env:
           CC: clang
           CXX: clang++
-        run: tools/display-tests.sh --release --locked -p cordial-window --features cordial-window/webview --test title_bar_window
+        run: tools/display-tests.sh --release --locked --features cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr --test title_bar_window
       - name: Upload the .deb
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
