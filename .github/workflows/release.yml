@@ -69,41 +69,30 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths:
+    paths: &paths
       - 'crates/**'
       - 'native/**'
       - 'third_party/**'
+      - 'cmake/**'
       - 'Cargo.lock'
       - 'Cargo.toml'
       - 'packaging/appimage/**'
       - 'tools/appimage-web-check.py'
+      - 'tools/display-tests.sh'
       - 'packaging/deb/**'
       - 'packaging/container/**'
       - 'packaging/rpm/**'
       - 'packaging/aur/cordial/**'
       - 'packaging/version.sh'
+      - 'packaging/check-glibc-floor.sh'
       - 'packaging/icons/**'
       - 'packaging/io.github.luohoa97.Cordial.desktop'
       - 'packaging/io.github.luohoa97.Cordial.metainfo.xml'
       - '.github/workflows/release.yml'
+      - '.github/scripts/attach_to_release.sh'
+      - '.github/scripts/sign_checksums.sh'
   pull_request:
-    paths:
-      - 'crates/**'
-      - 'native/**'
-      - 'third_party/**'
-      - 'Cargo.lock'
-      - 'Cargo.toml'
-      - 'packaging/appimage/**'
-      - 'tools/appimage-web-check.py'
-      - 'packaging/deb/**'
-      - 'packaging/container/**'
-      - 'packaging/rpm/**'
-      - 'packaging/aur/cordial/**'
-      - 'packaging/version.sh'
-      - 'packaging/icons/**'
-      - 'packaging/io.github.luohoa97.Cordial.desktop'
-      - 'packaging/io.github.luohoa97.Cordial.metainfo.xml'
-      - '.github/workflows/release.yml'
+    paths: *paths
   # **The way to start a release build by hand, and it is needed.** `paths`
   # above applies to tag pushes as well as branch pushes, and a tag pointing at
   # a commit already on main pushes no new commits -- so nothing matches the
