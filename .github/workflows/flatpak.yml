@@ -35,7 +35,14 @@ on:
   pull_request:
     paths:
       - 'packaging/**'
+      # The other packages' own folders, which the manifest does not read.
+      - '!packaging/appimage/**'
+      - '!packaging/apt/**'
       - '!packaging/aur/**'
+      - '!packaging/container/**'
+      - '!packaging/deb/**'
+      - '!packaging/pacman/**'
+      - '!packaging/rpm/**'
       - '.github/workflows/flatpak.yml'
       - 'Cargo.lock'
       - '.github/scripts/flatpak_bundle.sh'
@@ -49,10 +56,11 @@ permissions:
   contents: read
 
 # Cancels the run that a new push to a pull request replaces. Every other run,
-# main and tags included, is alone in a group named after its run ID. Never give
-# them a shared one: GitHub drops a *pending* run when a newer one joins, even
-# with cancelling off, and a dropped tag run attaches no Flatpak while every job
-# stays green. v0.12.0 shipped without one that way (ADR-069, ADR-104).
+# main and tags included, is alone in a group named after its run ID; for main,
+# `build` has a narrower group. Never give whole runs a shared one: GitHub drops a
+# *pending* run when a newer one joins, even with cancelling off, and a dropped
+# tag run attaches no Flatpak while every job stays green. v0.12.0 shipped
+# without one that way (ADR-069, ADR-104).
 concurrency:
   group: flatpak-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
@@ -80,6 +88,13 @@ jobs:
           - runner: ubuntu-latest
           - runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    # On main a newer push stops a build still going, whose result it would only
+    # deploy over. `merge` is a job of its own, so a deployment is never cut off.
+    # A re-run is left alone: flatpak-tag-redeploy.yml uses one to publish a
+    # release, and it can re-run a build stopped here like any other (ADR-104).
+    concurrency:
+      group: flatpak-build-${{ matrix.runner }}-${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 && 'main' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+      cancel-in-progress: true
     # A hung step (apt-get has done it) would hold `merge` and the deploy for
     # GitHub's default six hours. Green runs take 7 to 11 minutes.
     timeout-minutes: 45
