@@ -8,12 +8,12 @@ use std::rc::Rc;
 
 use cordial_update::settings::Automatic;
 
-use super::on_worker_reporting;
 use super::wording::{check_outcome, release_lines_full, status_lines, version_line, INSTALLED_DESCRIPTION, STORES};
 use super::{check, dress, installed_version, nothing_installed, Checked, OPEN};
 use crate::install;
 use crate::runtime_versions::DownloadJob;
 use crate::shell_config::ShellConfig;
+use crate::worker::on_worker_reporting;
 
 /// What the banner says, if anything; split out as `dressing` is. A waiting
 /// update outranks the standing setting.

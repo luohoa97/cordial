@@ -19,7 +19,6 @@ use libadwaita::prelude::*;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::mpsc;
 use std::time::Duration;
 
 use cordial_update::changelog::{self, DocsSource, Entry, Notes, Release};
@@ -34,6 +33,7 @@ use crate::shell_config::ShellConfig;
 mod settings_group;
 mod window;
 mod wording;
+pub(crate) use crate::worker::{on_worker, on_worker_reporting};
 pub(crate) use settings_group::build_update_group;
 pub use window::present;
 
@@ -47,10 +47,6 @@ const UPDATE_ICON: &str = "software-update-available-symbolic";
 /// How long after the window is up before the check starts, so a TLS handshake
 /// does not compete with the first paint.
 const AFTER_WINDOW: Duration = Duration::from_millis(250);
-
-/// How often the main loop polls the check's channel. A GTK widget is not
-/// `Send`, so the answer is collected on its thread.
-const POLL: Duration = Duration::from_millis(100);
 
 /// What one check found out.
 #[derive(Debug, Clone)]
@@ -330,65 +326,6 @@ fn check(then: impl Fn(Checked) + 'static) {
         },
         then,
     )
-}
-
-/// [`on_worker`] for work with progress to report. Progress and result are
-/// drained by one timer, so they cannot arrive out of order.
-pub(crate) fn on_worker_reporting<T: Send + 'static, P: Send + 'static>(
-    work: impl FnOnce(&dyn Fn(P)) -> T + Send + 'static,
-    progress: impl Fn(P) + 'static,
-    then: impl FnOnce(T) + 'static,
-) {
-    let (ptx, prx) = mpsc::channel::<P>();
-    let (tx, rx) = mpsc::channel::<T>();
-    std::thread::spawn(move || {
-        let value = work(&|update| {
-            // Nobody is owed this if the window has gone.
-            let _ = ptx.send(update);
-        });
-        let _ = tx.send(value);
-    });
-
-    let mut then = Some(then);
-    glib::timeout_add_local(POLL, move || {
-        // Progress first and all of it, so the last line before a result is
-        // the one shown rather than one the result raced past.
-        while let Ok(update) = prx.try_recv() {
-            progress(update);
-        }
-        match rx.try_recv() {
-            Ok(value) => {
-                if let Some(then) = then.take() {
-                    then(value);
-                }
-                glib::ControlFlow::Break
-            }
-            Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
-        }
-    });
-}
-
-/// The plumbing with the work as an argument, so the hand-back is testable
-/// without a network. `metered::query` is a blocking D-Bus call, so settings
-/// pages must not wait on it either.
-pub(crate) fn on_worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, then: impl Fn(T) + 'static) {
-    let (tx, rx) = mpsc::channel::<T>();
-    std::thread::spawn(move || {
-        // The window may already be closed; nobody is owed this answer.
-        let _ = tx.send(work());
-    });
-
-    glib::timeout_add_local(POLL, move || match rx.try_recv() {
-        Ok(checked) => {
-            then(checked);
-            glib::ControlFlow::Break
-        }
-        Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-        // Only reachable if the worker panicked. Left as a Break rather than
-        // spinning forever on a channel nothing will ever send to.
-        Err(mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
-    });
 }
 
 /// Both switches and the mode, as `cordial_update` wants them.

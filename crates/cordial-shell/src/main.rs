@@ -48,6 +48,7 @@ mod updater;
 mod usage;
 mod vr_settings;
 mod window;
+mod worker;
 mod x11_notice;
 use cordial_shell::window_state;
 

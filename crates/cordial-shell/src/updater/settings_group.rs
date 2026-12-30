@@ -11,10 +11,10 @@ use cordial_update::download::{Refusal, Source, URL_ENV};
 use cordial_update::metered::{self, Metered};
 use cordial_update::settings::{Automatic, DownloadOn};
 
-use super::on_worker;
 use crate::install;
 use crate::settings::persist;
 use crate::shell_config::ShellConfig;
+use crate::worker::on_worker;
 
 /// The Version page's "Updates" group: when Cordial looks for a build, and on
 /// which connections it fetches one unasked.
