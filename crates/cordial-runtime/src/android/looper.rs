@@ -17,6 +17,9 @@ use teardown::teardown;
 use api::looper_poll_once;
 use health::{xr_frames, health_line, memory_summary, ThrottleWatch};
 
+mod startup;
+use startup::{JOIN_REQUESTED, join_timeout, STARTUP_RECOVERY, startup_retry_enabled, RECOVERY_MAX_PRESENTS};
+
 /// Calls to `pollOnce`, counted only under `CORDIAL_INSTR`.
 pub static POLLS: AtomicU64 = AtomicU64::new(0);
 
@@ -24,27 +27,6 @@ pub static POLLS: AtomicU64 = AtomicU64::new(0);
 /// not be printed as one.
 pub fn polls_counted() -> Option<u64> {
     census::on().then(|| POLLS.load(Ordering::Relaxed))
-}
-
-/// Set when Cordial itself asked for a join (`--join-url`, the shell's Play
-/// button), so the join watchdog has something to wait for. A join started
-/// inside the app shell is invisible here.
-pub static JOIN_REQUESTED: AtomicBool = AtomicBool::new(false);
-
-/// Record that a join was asked for. Called once, before the pump starts.
-pub fn note_join_requested() {
-    JOIN_REQUESTED.store(true, Ordering::Relaxed);
-}
-
-/// How long a Cordial-initiated join may take before it is reported. A server
-/// has to be allocated and the place downloaded, so it is generous: a watchdog
-/// that cries early gets ignored. `CORDIAL_JOIN_TIMEOUT` overrides it, in
-/// seconds.
-fn join_timeout() -> std::time::Duration {
-    static SECS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    std::time::Duration::from_secs(*SECS.get_or_init(|| {
-        std::env::var("CORDIAL_JOIN_TIMEOUT").ok().and_then(|v| v.parse().ok()).filter(|v| *v > 0).unwrap_or(60)
-    }))
 }
 
 /// Infinite waits that hit `BLOCK_CEILING_MS`. Not a fault count: an idle looper
@@ -57,145 +39,7 @@ pub static BLOCK_EXPIRED: AtomicU64 = AtomicU64::new(0);
 ///
 /// Each slot has one writer, so counters are plain loads and stores: a locked
 /// increment at ten million calls a second would measure the instrument.
-mod census {
-    use super::{AtomicU64, Ordering};
-
-    /// Room for every thread seen polling; `OVERFLOW` counts calls that found
-    /// no slot.
-    const SLOTS: usize = 24;
-
-    #[repr(align(64))]
-    pub struct Slot {
-        /// 0 means free. Claimed once, by CAS, by the thread it belongs to.
-        pub tid: AtomicU64,
-        pub calls: AtomicU64,
-        /// Requested timeout, bucketed: negative (block), zero (do not wait),
-        /// 1..=9 ms, 10 ms and over.
-        pub t_block: AtomicU64,
-        pub t_zero: AtomicU64,
-        pub t_short: AtomicU64,
-        pub t_long: AtomicU64,
-        /// `epoll_wait` reported nothing ready.
-        pub r_empty: AtomicU64,
-        pub r_wake: AtomicU64,
-        pub r_callback: AtomicU64,
-        pub r_ident: AtomicU64,
-        /// A ready descriptor that no registration claims. It is level triggered and
-        /// nothing reads it, so this is what would prove a spin is ours.
-        pub r_unclaimed: AtomicU64,
-        pub last_unclaimed_fd: AtomicU64,
-        /// Nanoseconds inside `epoll_wait`, sampled every 1024th call so the clock
-        /// reads do not dominate.
-        pub ns: AtomicU64,
-        pub ns_samples: AtomicU64,
-        /// What the last report saw, so the pump can print a rate.
-        pub prev_calls: AtomicU64,
-    }
-
-    impl Slot {
-        const fn new() -> Slot {
-            const fn z() -> AtomicU64 {
-                AtomicU64::new(0)
-            }
-            Slot {
-                tid: z(),
-                calls: z(),
-                t_block: z(),
-                t_zero: z(),
-                t_short: z(),
-                t_long: z(),
-                r_empty: z(),
-                r_wake: z(),
-                r_callback: z(),
-                r_ident: z(),
-                r_unclaimed: z(),
-                last_unclaimed_fd: z(),
-                ns: z(),
-                ns_samples: z(),
-                prev_calls: z(),
-            }
-        }
-    }
-
-    pub static SLOTS_TABLE: [Slot; SLOTS] = [const { Slot::new() }; SLOTS];
-    pub static OVERFLOW: AtomicU64 = AtomicU64::new(0);
-
-    /// One writer per counter, so a separate load and store is enough.
-    #[inline(always)]
-    pub fn bump(c: &AtomicU64) {
-        c.store(c.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
-    }
-
-    thread_local! {
-        /// `usize::MAX` until this thread has looked for a slot.
-        static MINE: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
-    }
-
-    /// This thread's slot, claiming one on first use. `None` once the table is
-    /// full, which `OVERFLOW` then records.
-    pub fn slot() -> Option<&'static Slot> {
-        let idx = MINE.with(|m| {
-            let cached = m.get();
-            if cached != usize::MAX {
-                return cached;
-            }
-            let tid = crate::ffi_util::gettid() as u64;
-            for (i, s) in SLOTS_TABLE.iter().enumerate() {
-                if s.tid.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
-                    m.set(i);
-                    return i;
-                }
-            }
-            m.set(SLOTS);
-            SLOTS
-        });
-        SLOTS_TABLE.get(idx)
-    }
-
-    /// Whether to account at all. Read once; when off, `pollOnce` pays a
-    /// relaxed load and nothing else.
-    pub fn on() -> bool {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("CORDIAL_INSTR").is_some())
-    }
-
-    /// One line per polling thread, rates since the previous call.
-    pub fn report(dt: f64) -> String {
-        let mut out = String::new();
-        for s in SLOTS_TABLE.iter() {
-            let tid = s.tid.load(Ordering::Relaxed);
-            let calls = s.calls.load(Ordering::Relaxed);
-            if tid == 0 || calls == 0 {
-                continue;
-            }
-            let prev = s.prev_calls.swap(calls, Ordering::Relaxed);
-            let rate = (calls - prev) as f64 / dt;
-            let samples = s.ns_samples.load(Ordering::Relaxed).max(1);
-            let name = std::fs::read_to_string(format!("/proc/self/task/{tid}/comm")).unwrap_or_default();
-            out.push_str(&format!(
-                "poll tid={tid} ({}) {rate:.0}/s timeout[block={} zero={} 1-9={} 10+={}] \
-                 ret[empty={} wake={} cb={} ident={} unclaimed={} lastfd={}] epoll_wait~{}ns\n",
-                name.trim(),
-                s.t_block.load(Ordering::Relaxed),
-                s.t_zero.load(Ordering::Relaxed),
-                s.t_short.load(Ordering::Relaxed),
-                s.t_long.load(Ordering::Relaxed),
-                s.r_empty.load(Ordering::Relaxed),
-                s.r_wake.load(Ordering::Relaxed),
-                s.r_callback.load(Ordering::Relaxed),
-                s.r_ident.load(Ordering::Relaxed),
-                s.r_unclaimed.load(Ordering::Relaxed),
-                s.last_unclaimed_fd.load(Ordering::Relaxed) as i64,
-                s.ns.load(Ordering::Relaxed) / samples,
-            ));
-        }
-        let over = OVERFLOW.load(Ordering::Relaxed);
-        if over != 0 {
-            out.push_str(&format!("poll census table full; {over} calls unattributed\n"));
-        }
-        out
-    }
-}
+mod census;
 
 // Return values from android/looper.h.
 pub const POLL_WAKE: c_int = -1;
@@ -248,25 +92,6 @@ struct Registration {
     callback: Option<extern "C" fn(c_int, c_int, *mut c_void) -> c_int>,
     data: *mut c_void,
 }
-
-/// What to try when the engine stops presenting during startup, installed by
-/// whoever holds the library handle. See [`RECOVERY_MAX_PRESENTS`].
-pub static STARTUP_RECOVERY: OnceLock<Box<dyn Fn() -> Result<(), String> + Send + Sync>> = OnceLock::new();
-
-/// `CORDIAL_STARTUP_RETRY=1` re-drives the app bridge when the engine stops
-/// during startup. Off, and it must stay off: on a frozen client
-/// `nativeAppBridgeStartLuaAppDM` never returns, so the pump thread hangs too,
-/// which is worse than the freeze (`docs/analysis/log-startup.md`).
-fn startup_retry_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| matches!(std::env::var("CORDIAL_STARTUP_RETRY").as_deref(), Ok("1") | Ok("on")))
-}
-
-/// The most frames a client may have drawn and still count as stuck in startup.
-/// A frozen one presents 0 to 5 and a started one passes 300 within seconds. The
-/// margin matters because a minimised window also stops presenting, and
-/// re-driving the app bridge under a healthy client would be far worse.
-const RECOVERY_MAX_PRESENTS: u64 = 60;
 
 /// Per-looper counters, separate from the looper so the control socket's thread
 /// can read them: a backtrace shows `epoll_wait` both for a looper nobody will
