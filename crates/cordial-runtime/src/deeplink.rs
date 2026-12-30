@@ -758,7 +758,7 @@ fn publish_game_launch(lib: linker::Library, payload: &str) -> bool {
 /// but not `Sync`.
 static LIVE_LIB: std::sync::Mutex<Option<linker::Library>> = std::sync::Mutex::new(None);
 
-/// Called once from `bin/load/`, alongside `cordial_runtime::webview::arm`, so
+/// Called once from `bin/cordial-run/`, alongside `cordial_runtime::webview::arm`, so
 /// [`publish_hybrid_game_launch`] has an engine handle to publish through
 /// whenever a live join click arrives.
 pub fn arm_live(lib: linker::Library) {

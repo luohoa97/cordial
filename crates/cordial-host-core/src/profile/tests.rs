@@ -664,7 +664,7 @@ fn cpu_ticks_reads_a_real_processs_scheduled_time() {
 
 #[test]
 fn cpu_ticks_is_none_for_a_pid_that_does_not_exist() {
-    // `window.rs` compares two samples, so a process that is gone must be
+    // `window/profile_busy.rs` compares two samples, so a process that is gone must be
     // `None`, not one that used no CPU.
     let holder = Holder { pid: 0, command: String::new(), running_for: None, prefix: None };
     // pid 0 is never a real process from userspace's point of view, and

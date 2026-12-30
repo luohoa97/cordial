@@ -600,7 +600,7 @@ pub fn parse(text: &str) -> serde_json::Result<ShellConfig> {
 
 /// `--set KEY=VALUE` from the command line, and the mark that nothing this
 /// process does may reach `shell.json`. Applied inside [`load`], because
-/// `launch::spawn` and `live` read the file themselves; only changing `main`'s
+/// `launch::spawn` and `live_settings` read the file themselves; only changing `main`'s
 /// copy would show a setting the client never gets.
 static COMMAND_LINE: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
 

@@ -17,7 +17,7 @@
 //! [`forget_swapchain`], before a swapchain is destroyed.
 //!
 //! `CORDIAL_NO_XR_MIRROR=1` turns it off, along with the two usage bits it adds
-//! to the swapchains (`guest_xr` and `vulkan.rs`).
+//! to the swapchains (`guest::xr` and `vulkan.rs`).
 
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -69,7 +69,7 @@ const FEATURE_FILTER_LINEAR: u32 = 0x1000;
 /// `VK_IMAGE_USAGE_TRANSFER_DST_BIT`, which `vulkan.rs` adds to the window
 /// swapchain in an XR session so the blit may write it.
 pub const USAGE_TRANSFER_DST: u32 = 0x2;
-/// `XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT`, which `guest_xr` adds to the engine's
+/// `XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT`, which `guest::xr` adds to the engine's
 /// colour swapchains so the blit may read them. Monado creates images with
 /// exactly the usage asked for, and the engine asks for only
 /// `COLOR_ATTACHMENT | SAMPLED` (0x21).
@@ -296,7 +296,7 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
-/// Set by `guest_xr` once `xrCreateSession` succeeds: the window swapchain
+/// Set by `guest::xr` once `xrCreateSession` succeeds: the window swapchain
 /// created after it belongs to an engine that will never present to it.
 pub static SESSION: AtomicBool = AtomicBool::new(false);
 
@@ -364,7 +364,7 @@ pub fn forget_swapchain(swapchain: u64) {
     });
 }
 
-/// The left eye, as `guest_xr::release` found it.
+/// The left eye, as `guest::xr::release` found it.
 pub struct Eye {
     pub physical_device: u64,
     pub queue_family: u32,

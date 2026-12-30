@@ -175,7 +175,7 @@ fn unknown_flags_note(text: &str, profile: &str, runtime: Option<&str>) -> Optio
     if flags.is_empty() {
         return None;
     }
-    // Decided in the order `window.rs` decides what to launch.
+    // Decided in the order `window/start_game.rs` decides what to launch.
     let entry = if runtime == Some(crate::runtime_versions::ANDROID_VR_ID) {
         cordial_update::quest::current()?
     } else if crate::launch::effective_runtime(runtime) == Some("rosemary") || crate::install::override_apk().is_some()

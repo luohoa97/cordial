@@ -290,7 +290,7 @@ Trampolines come from signatures we already know:
   guest. This is the NativeBridge `getTrampoline(handle, name, shorty, len)` shape,
   and Berberis generates the same from `jni/api.json` (`gen_jni_trampolines.py`).
 - **Rust call sites** that call engine natives directly (80 `Java_` references in
-  `bin/load/`) go through a `guest_call!(ptr, sig, args)`.
+  `bin/cordial-run/`) go through a `guest_call!(ptr, sig, args)`.
 - **Everything else** gets fixed C signatures.
 
 Calls return through a stub `svc #RET` placed in LR, whose handler halts the Jit.
@@ -495,7 +495,7 @@ AAPCS64 and memory in SysV. `va_list` is 32 bytes against 24.
 
 ## 9.1 Measured at M2
 
-`cordial-run --guest-arm64` (`patches/0006`, `crates/cordial-runtime/src/guest_link.rs`),
+`cordial-run --guest-arm64` (`patches/0006`, `crates/cordial-runtime/src/guest/link.rs`),
 Quest build 2.740.927, which is not the build §2 and §3 were measured on:
 
 | | 2.739.687 (§2, §3) | 2.740.927 |
@@ -532,10 +532,10 @@ whose arguments mean the same on both sides dispatch; the rest stop.
 `cordial-run --guest-arm64 --host-libc --jni-onload`, Quest build 2.740.927,
 i9-13900KS. The constructors run in linker order on the main thread's Jit,
 with TLS slot 5 equal to `__stack_chk_guard`, then `JNI_OnLoad` with a guest
-`JavaVM` (`crates/cordial-runtime/src/guest_jni.rs`).
+`JavaVM` (`crates/cordial-runtime/src/guest/jni.rs`).
 
 **Stops met, in order**, each answered by a thunk in
-`crates/cordial-runtime/src/guest_libc.rs` unless named otherwise:
+`crates/cordial-runtime/src/guest/libc.rs` unless named otherwise:
 
 | # | Where | Stop | Answer |
 |---|---|---|---|
@@ -587,7 +587,7 @@ Jit stops on either, and none stopped.
 `bti c; adrp x16; ldrb w16, [x16, #0x968]; cbz w16; casalb; ret`. This was
 measured through an environment variable that has since been removed, because
 advertising a capability the translator lacks is a stub that lies; the control
-is now `guest_libc`'s `advertising_atomics_stops_the_guest_at_the_lse_instruction`,
+is now `guest::libc`'s `advertising_atomics_stops_the_guest_at_the_lse_instruction`,
 on a helper of the same shape, which only a test can switch.
 
 **Timing**, wall clock from the first constructor to `JNI_OnLoad` returning,
@@ -665,19 +665,19 @@ printed.
 ## 9.3 Measured at M4
 
 `cordial-run --guest-arm64 --host-libc --app-bridge`, Quest build 2.740.927,
-the same bring-up `bin/load/` drives the native and qemu builds through
+the same bring-up `bin/cordial-run/` drives the native and qemu builds through
 (`tools/vr/run-quest-dynarmic.sh`). The engine's `Java_*` exports reach the
 guest through host entries built from the `native` prototypes the APK's dex
-declares (`crates/cordial-runtime/src/guest_dex.rs`; 1,400 names), installed
+declares (`crates/cordial-runtime/src/guest/dex.rs`; 1,400 names), installed
 as `linker::set_symbol_filter`, so no bring-up call site changed.
 `JNI_OnLoad` goes through the same filter with the guest `JavaVM` swapped in.
 
-**Stops met, in order** (`guest_sys.rs` unless named):
+**Stops met, in order** (`guest/sys.rs` unless named):
 
 | # | Where | Stop | Answer |
 |---|---|---|---|
 | 1 | `JNI_OnLoad`, once `pthread_create` succeeded (the M3 path too) | dynarmic `code is too big` from inside translated code, or, as often, a SIGSEGV | not the code cache (256 MiB changed nothing): the main thread's 8 MiB guest stack had run out and was writing below it. Made visible with a 64 KiB guard page under every guest stack and a check in the SVC path that names the last 64 stub calls when SP nears the guard; the cause is 2 |
-| 2 | the same | one engine function calling itself about 4,000 deep | **one `JNIEnv` was shared by every thread.** The engine interposes on the env it is given (keeps `env->functions`, installs its own table), so the second thread's interposition kept the first one's table as "the original". Now each thread has its own env and its own copy of the table (`guest_jni.rs`). Found by calling the two thread-local getters the loop used, on the faulted thread: one held a `JNIEnv*` (INFERRED to be the guest's, from its address), the other a copy of a `JNINativeInterface` whose `FindClass` slot was the looping function. Checked: without guest threads (`CORDIAL_GUEST_THREADS=0`, EAGAIN) it did not happen |
+| 2 | the same | one engine function calling itself about 4,000 deep | **one `JNIEnv` was shared by every thread.** The engine interposes on the env it is given (keeps `env->functions`, installs its own table), so the second thread's interposition kept the first one's table as "the original". Now each thread has its own env and its own copy of the table (`guest/jni.rs`). Found by calling the two thread-local getters the loop used, on the faulted thread: one held a `JNIEnv*` (INFERRED to be the guest's, from its address), the other a copy of a `JNINativeInterface` whose `FindClass` slot was the looping function. Checked: without guest threads (`CORDIAL_GUEST_THREADS=0`, EAGAIN) it did not happen |
 | 3 | — | `pthread_create` wrote the handle after the thread started | glibc now writes it through the guest's pointer, before the thread runs, as bionic does. A real race; not the cause of 2, which it was first taken for |
 | 4 | worker thread | `ioctl` | the host's for `FIO*`, `TIOCGWINSZ` and `SIOCGIF*` (same numbers and layouts on both); anything else stops by number |
 | 5 | worker thread | `getnameinfo` | the host's with bionic's `NI_*` renumbered and glibc's negative `EAI_*` mapped to bionic's |
@@ -789,7 +789,7 @@ restores the exact monitor.
 `cordial-run --guest-arm64 --host-libc --app-bridge`, Quest build 2.740.927,
 host Vulkan headers and loader 1.4.341, NVIDIA 595.91.07.
 
-**The guest's `libvulkan.so`** (`crates/cordial-runtime/src/guest_vk.rs`)
+**The guest's `libvulkan.so`** (`crates/cordial-runtime/src/guest/vk.rs`)
 exports what the native virtual library does, `vkGetInstanceProcAddr` alone,
 registered as `libvulkan.so` and `libvulkan.so.1`. It calls Cordial's native
 `vkGetInstanceProcAddr` and hands back a stub per (command, host function),
@@ -812,8 +812,8 @@ x86-64 and records every sType-bearing struct's size (1,070); the unit test
 checks those against the headers, and that every such struct has `sType` at 0
 and `pNext` at 8.
 
-**The layout-diff gate** (`guest_vk::tests::layout_gate`, over the generated
-`guest_vk_probe.c`): every struct and union `vulkan_core.h`,
+**The layout-diff gate** (`guest::vk::tests::layout_gate`, over the generated
+`guest/vk/probe.c`): every struct and union `vulkan_core.h`,
 `vulkan_android.h` and `vulkan_wayland.h` declare -- 1,259 types, 10,257
 sizes, alignments, sType values and member offsets, and the 27 bitfield
 members as byte images -- compiled with clang for `aarch64-linux-android26`
@@ -822,7 +822,7 @@ and `x86_64-linux-gnu`: **0 differences**. The control, the same probe for
 are not probed.
 
 **On the GPU**, through the stubs and not the engine
-(`guest_vk::tests::guest_vulkan_reaches_the_host_gpu`, ignored by default as
+(`guest::vk::tests::guest_vulkan_reaches_the_host_gpu`, ignored by default as
 it needs a driver): `vkCreateInstance` with an arm64 debug-utils callback in
 its chain returned 0 and the loader's messages reached the guest callback 138
 times; `vkEnumeratePhysicalDevices` listed `NVIDIA GeForce RTX 4070 Ti`
@@ -889,7 +889,7 @@ Name=Monado: Simulated HMD VendorId=42`, the compositor on the RTX 4070 Ti,
 session states `IDLE` → `READY` → `SYNCHRONIZED` → `VISIBLE` → `FOCUSED`,
 568 `xrEndFrame`s at 60.00 Hz over 9.43 s.
 
-**The bridge** (`crates/cordial-runtime/src/guest_xr.rs`) replaces M2's 40
+**The bridge** (`crates/cordial-runtime/src/guest/xr.rs`) replaces M2's 40
 honest failures. Every command's signature is generated from `xr.xml`
 (`tools/vr/gen-guest-xr.py`: 336 commands, 2 left out for by-value structs,
 `xrSetInputDeviceLocationEXT` and `xrSetInputDeviceStateVector2fEXT`). The
@@ -901,11 +901,11 @@ Hand-written:
 |---|---|
 | `xrInitializeLoaderKHR` | answered here, `XR_SUCCESS`: the desktop loader needs no initialisation; the Android struct (`applicationVM`, `applicationContext`) is logged and never passed on |
 | `xrCreateInstance` | a host copy of the create info and its whole `next` chain, without `XR_KHR_android_create_instance` in the list or `XrInstanceCreateInfoAndroidKHR` in the chain; a debug-utils callback behind a host-to-guest entry |
-| `xrCreateVulkanInstanceKHR`, `xrCreateVulkanDeviceKHR` | `pfnGetInstanceProcAddr`, the guest's `vkGetInstanceProcAddr` stub, becomes Cordial's native one; anything else is refused by name. The nested Vulkan create info and allocator go through `guest_vk`'s chain translation |
+| `xrCreateVulkanInstanceKHR`, `xrCreateVulkanDeviceKHR` | `pfnGetInstanceProcAddr`, the guest's `vkGetInstanceProcAddr` stub, becomes Cordial's native one; anything else is refused by name. The nested Vulkan create info and allocator go through `guest::vk`'s chain translation |
 | `xrCreateSession`, `xrCreateSwapchain`, `xrEnumerateSwapchainImages`, `xrAcquire`/`ReleaseSwapchainImage`, `xrWaitFrame`, `xrEndFrame`, `xrPollEvent` | passed through unchanged; read to record the Vulkan binding, the images, `predictedDisplayPeriod`, frame times and session state |
 
-**The OpenXR layout gate** (`guest_xr::tests::layout_gate`, over the
-generated `guest_xr_probe.c` and the vendored `third_party/openxr/include`
+**The OpenXR layout gate** (`guest::xr::tests::layout_gate`, over the
+generated `guest/xr/probe.c` and the vendored `third_party/openxr/include`
 1.1.47 headers): every struct `openxr.h` and `openxr_platform.h` declare with
 `XR_USE_PLATFORM_ANDROID` and `XR_USE_GRAPHICS_API_VULKAN` -- 514 types, 3,653
 sizes, alignments, type values and offsets -- **0 differences** between
@@ -1034,7 +1034,7 @@ add to them.
 - ~~Meta platform (`ovr_*`) stubs still stop when called; nothing called them.~~
   Nothing called them because nothing called `initMaquettesSDK`, which the
   Quest app runs on its own executor right after `StartAppWithParams`.
-  `--app-bridge` now does, and `guest_ovr` answers all 24 names as a host
+  `--app-bridge` now does, and `guest::ovr` answers all 24 names as a host
   with no Meta platform: every request fails through the message queue.
   The engine logs `Quest Platform SDK initialization failed: Meta platform
   services are not available on this host (Cordial)` and the entitlement and
@@ -1052,7 +1052,7 @@ tried, one engine thread executes `svc #0` itself rather than calling the
 `exit=134`), at 67 s on Monado and at 193 s in a user's WiVRn run, 62 s after
 that run's join.
 
-`Runtime::set_syscall_handler` now answers `svc #0`, and `guest_sys.rs` has
+`Runtime::set_syscall_handler` now answers `svc #0`, and `guest/sys.rs` has
 one translator both routes share (`arm64_syscall`): arch-neutral numbers
 renumbered to x86-64 and made with the `syscall` instruction, so errno is
 untouched as it is by a real raw call; `openat` through the same path layer
@@ -1123,7 +1123,7 @@ shows correct colour, while Monado's composited preview of the same frames
 looked washed out -- lifted blacks, lower contrast and saturation, which is
 what encoding twice does.
 
-`guest_xr::create_swapchain` now asks the runtime for the sRGB twin (43, which
+`guest::xr::create_swapchain` now asks the runtime for the sRGB twin (43, which
 Monado lists third of 13) with `XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT`, so the
 engine's UNORM views stay valid and write the same bytes, and the runtime now
 decodes them as what they are. `CORDIAL_XR_SWAPCHAIN_AS_ASKED=1` is the
@@ -1436,7 +1436,7 @@ phone build. The guest's linker only knows guest libraries (§2), and the
 x86-64 `libaaudio.so` the phone build uses is a host one, so the guest never
 saw it.
 
-**What is built** (`crates/cordial-runtime/src/guest_audio.rs`). A guest
+**What is built** (`crates/cordial-runtime/src/guest/audio.rs`). A guest
 `libaaudio.so` whose names are whatever `aaudio.cpp` exports, each a stub
 into that same implementation through the generic call builder; the
 signatures are scalars, handles and out-pointers. The two callback setters
@@ -1489,7 +1489,7 @@ went on for about two seconds after the hover ended. WiVRn turns every
 vibration, so an engine re-applying one vibration every frame reads as a backlog:
 that cause is `INFERRED`, and the calls are logged (`CORDIAL_XR_INPUT_LOG=1`) so a
 headset run can confirm or refute it. Identical repeats within half the duration
-are answered by the bridge (`guest_xr.rs`, `apply_haptic`). The engine's UI tick
+are answered by the bridge (`guest/xr.rs`, `apply_haptic`). The engine's UI tick
 is 1000 ns long, so that rule never fires on it;
 `CORDIAL_XR_HAPTIC_HOLD_MS=<n>` is the diagnostic for that.
 

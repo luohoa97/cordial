@@ -3,15 +3,19 @@
 use crate::env::SessionEnv;
 use crate::events::{core_event_for, Tracker};
 use crate::relay::Relay;
+use cordial_host_core::profile::Handed;
 use cordial_plugin_host as host;
 use cordial_plugins::core_events as core;
+use cordial_runtime_core::Server;
 use cordial_runtime_link::{self as link, OpenOptions};
 use serde_json::json;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// How long a runtime has to stop before it is killed. `cordial-rosemary` can
@@ -120,7 +124,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "no runtime command given"));
     };
     // The launcher's locks are for the runtime, not for the plugins started here.
-    let handed = cordial_host_core::profile::Handed::keep();
+    let handed = Handed::keep();
     let tracker = Arc::new(Tracker::default());
     host::install(Box::new(SessionEnv::new(cfg.profile.clone(), cfg.plugin_root.clone(), tracker.clone())));
 
@@ -132,20 +136,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     // The runtime's own session directory, which the session makes so the
     // runtime need not know a launcher exists (`CORDIAL_SESSION_DIR`).
     let relay = Relay::new(cfg.expect_id.clone().unwrap_or_default());
-    // The launcher signals the process it spawned, which is this one, so turn
-    // the signal into a stop rather than leaving the runtime unsupervised.
-    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP] {
-        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        if signal_hook::flag::register(sig, flag.clone()).is_ok() {
-            let relay = relay.clone();
-            std::thread::spawn(move || {
-                while !flag.load(std::sync::atomic::Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                relay.stop_flag().store(true, std::sync::atomic::Ordering::SeqCst);
-            });
-        }
-    }
+    stop_on_signal(&relay);
     let server = match &cfg.outer_dir {
         Some(outer) => match cordial_runtime_core::serve_in(outer, relay.clone()) {
             Ok(s) => Some(Arc::new(s)),
@@ -159,6 +150,81 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     // **Not under `<profile>/runtime/`**, which is the launcher's: creating a
     // session there would sweep the launcher's own directory away.
     let dir = Inner::create(&cfg.profile)?;
+    let (mut child, tail, readers) = spawn_runtime(program, args, &dir, &handed)?;
+
+    host::publish_core(
+        core::CLIENT_LAUNCH,
+        json!({ "profile": cfg.profile.file_name().map(|n| n.to_string_lossy().into_owned()) }),
+    );
+
+    // Connect on a thread: the runtime may take a long while to load and the
+    // wait below must notice it exiting meanwhile.
+    let state = Arc::new(LinkState::default());
+    let linker = spawn_linker(
+        dir.clone(),
+        tracker.clone(),
+        relay.clone(),
+        server.clone(),
+        state.clone(),
+        cfg.expect_id.clone(),
+        cfg.connect_within,
+    );
+
+    let status = wait_for_runtime(&mut child, &relay)?;
+    state.ended.store(true, Ordering::SeqCst);
+    wait_for_output(&readers);
+    let _ = linker.join();
+
+    host::publish_core(core::CLIENT_SHUTDOWN, serde_json::Value::Null);
+    for id in host::flush_core_events(Duration::from_millis(500)) {
+        tracing::warn!(target: "session", "plugin {id} did not take client.shutdown in time");
+    }
+    dir.remove();
+    if let Some(server) = &server {
+        server.shut_down();
+    }
+
+    let exit_record = cfg.exit_record.clone().unwrap_or_else(|| cfg.profile.join("session").join("last-exit.json"));
+    write_exit_record(&exit_record, &status, &state, &tail);
+    tracing::info!(target: "session", "runtime exited: {status}");
+    Ok(Summary {
+        exit_code: status.code(),
+        signal: signal_of(&status),
+        linked: state.linked.load(Ordering::SeqCst),
+        forwarded: state.forwarded.load(Ordering::SeqCst),
+        plugins_started,
+        stopped: relay.stop_requested(),
+        exit_record,
+    })
+}
+
+/// The launcher signals the process it spawned, which is this one, so turn the
+/// signal into a stop rather than leaving the runtime unsupervised.
+fn stop_on_signal(relay: &Arc<Relay>) {
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP] {
+        let flag = Arc::new(AtomicBool::new(false));
+        if signal_hook::flag::register(sig, flag.clone()).is_ok() {
+            let relay = relay.clone();
+            std::thread::spawn(move || {
+                while !flag.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                relay.stop_flag().store(true, Ordering::SeqCst);
+            });
+        }
+    }
+}
+
+/// The last [`TAIL_LINES`] lines the runtime wrote.
+type Tail = Arc<Mutex<VecDeque<String>>>;
+
+/// Start the runtime, with a reader on each of its output streams.
+fn spawn_runtime(
+    program: &std::ffi::OsStr,
+    args: &[std::ffi::OsString],
+    dir: &Inner,
+    handed: &Handed,
+) -> std::io::Result<(Child, Tail, Vec<JoinHandle<()>>)> {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -171,7 +237,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         command.spawn().map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", Path::new(program).display())))?;
     tracing::info!(target: "session", "runtime started, pid {}", child.id());
 
-    let tail = Arc::new(Mutex::new(VecDeque::new()));
+    let tail = Tail::default();
     let mut readers = Vec::new();
     if let Some(o) = child.stdout.take() {
         readers.push(capture("runtime", o, tail.clone()));
@@ -179,77 +245,88 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     if let Some(e) = child.stderr.take() {
         readers.push(capture("runtime:err", e, tail.clone()));
     }
+    Ok((child, tail, readers))
+}
 
-    host::publish_core(
-        core::CLIENT_LAUNCH,
-        json!({ "profile": cfg.profile.file_name().map(|n| n.to_string_lossy().into_owned()) }),
-    );
+/// What the linking thread and the wait for the runtime tell each other.
+#[derive(Default)]
+struct LinkState {
+    /// Events that became a core event.
+    forwarded: AtomicU64,
+    /// Whether the protocol link ever opened.
+    linked: AtomicBool,
+    /// Set once the runtime has exited.
+    ended: AtomicBool,
+}
 
-    // Connect on a thread: the runtime may take a long while to load and the
-    // wait below must notice it exiting meanwhile.
-    let forwarded = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let linked = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let linker = {
-        let (dir, tracker, forwarded, linked) = (dir.clone(), tracker.clone(), forwarded.clone(), linked.clone());
-        let (relay, server, ended) = (relay.clone(), server.clone(), ended.clone());
-        let expect = cfg.expect_id.clone();
-        let within = cfg.connect_within;
-        std::thread::spawn(move || {
-            let forward = {
-                let (tracker, forwarded, relay, server) =
-                    (tracker.clone(), forwarded.clone(), relay.clone(), server.clone());
-                Arc::new(move |ev: &cordial_protocol::Event| {
-                    if let Some(server) = &server {
-                        relay.republish(server, ev);
-                    }
-                    if let Some((name, payload)) = core_event_for(&tracker, ev) {
-                        host::publish_core(name, payload);
-                        forwarded.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    }
-                })
-            };
-            let make = || {
-                let mut o = OpenOptions::new(dir.id.clone());
-                o.expect_id = expect.clone();
-                o.on_event = forward.clone();
-                o
-            };
-            // Stop retrying once the runtime has ended, or a runtime that died
-            // before listening holds the session and profile lock for the whole
-            // `connect_within`, delaying the crash page.
-            let opened = link::open_with_retry(&dir.dir, make, within, Duration::from_millis(200), || {
-                ended.load(std::sync::atomic::Ordering::SeqCst)
-            });
-            match opened {
-                Ok(l) => {
-                    let l = Arc::new(l);
-                    relay.attach(l.clone());
-                    linked.store(true, std::sync::atomic::Ordering::SeqCst);
-                    let est = l.established();
-                    tracing::info!(target: "session", "linked to {} {} over {}", est.runtime.id, est.runtime.version, est.protocol);
-                    if est.caps.is_empty() {
-                        tracing::info!(target: "session", "the runtime offers no capabilities");
-                    }
-                    // Hold the link until the runtime ends it.
-                    while l.alive() && !ended.load(std::sync::atomic::Ordering::SeqCst) {
-                        std::thread::sleep(Duration::from_millis(250));
-                    }
+/// Connect to the runtime on a thread and forward what it says to the plugins
+/// and the launcher, until it ends.
+fn spawn_linker(
+    dir: Inner,
+    tracker: Arc<Tracker>,
+    relay: Arc<Relay>,
+    server: Option<Arc<Server>>,
+    state: Arc<LinkState>,
+    expect: Option<String>,
+    within: Duration,
+) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        let forward = {
+            let (state, relay) = (state.clone(), relay.clone());
+            Arc::new(move |ev: &cordial_protocol::Event| {
+                if let Some(server) = &server {
+                    relay.republish(server, ev);
                 }
-                Err(e) => {
-                    tracing::warn!(target: "session", "no link to the runtime ({e}); plugins get client.launch and client.shutdown only")
+                if let Some((name, payload)) = core_event_for(&tracker, ev) {
+                    host::publish_core(name, payload);
+                    state.forwarded.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        };
+        let make = || {
+            let mut o = OpenOptions::new(dir.id.clone());
+            o.expect_id = expect.clone();
+            o.on_event = forward.clone();
+            o
+        };
+        // Stop retrying once the runtime has ended, or a runtime that died
+        // before listening holds the session and profile lock for the whole
+        // `connect_within`, delaying the crash page.
+        let opened = link::open_with_retry(&dir.dir, make, within, Duration::from_millis(200), || {
+            state.ended.load(Ordering::SeqCst)
+        });
+        match opened {
+            Ok(l) => {
+                let l = Arc::new(l);
+                relay.attach(l.clone());
+                state.linked.store(true, Ordering::SeqCst);
+                let est = l.established();
+                tracing::info!(target: "session", "linked to {} {} over {}", est.runtime.id, est.runtime.version, est.protocol);
+                if est.caps.is_empty() {
+                    tracing::info!(target: "session", "the runtime offers no capabilities");
+                }
+                // Hold the link until the runtime ends it.
+                while l.alive() && !state.ended.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(250));
                 }
             }
-        })
-    };
+            Err(e) => {
+                tracing::warn!(target: "session", "no link to the runtime ({e}); plugins get client.launch and client.shutdown only")
+            }
+        }
+    })
+}
 
-    // Polled so a stop is noticed. The runtime is asked through the protocol, or
-    // with SIGTERM with no link, and killed after [`STOP_GRACE`]. The system
-    // `kill` because this crate has no unsafe code (ADR-036).
+/// Wait for the runtime to exit, stopping it if a stop is asked for.
+///
+/// Polled so a stop is noticed. The runtime is asked through the protocol, or
+/// with SIGTERM with no link, and killed after [`STOP_GRACE`]. The system
+/// `kill` because this crate has no unsafe code (ADR-036).
+fn wait_for_runtime(child: &mut Child, relay: &Relay) -> std::io::Result<ExitStatus> {
     let mut asked_at: Option<std::time::Instant> = None;
-    let status = loop {
+    loop {
         if let Some(status) = child.try_wait()? {
-            break status;
+            return Ok(status);
         }
         if relay.stop_requested() {
             let started = *asked_at.get_or_insert_with(|| {
@@ -266,10 +343,12 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
             }
         }
         std::thread::sleep(Duration::from_millis(100));
-    };
-    ended.store(true, std::sync::atomic::Ordering::SeqCst);
-    // Waited for, but not without limit: a helper the runtime started can outlive
-    // it with the pipes open, and the launcher would show a game that never ends.
+    }
+}
+
+/// Waited for, but not without limit: a helper the runtime started can outlive
+/// it with the pipes open, and the launcher would show a game that never ends.
+fn wait_for_output(readers: &[JoinHandle<()>]) {
     let deadline = std::time::Instant::now() + READERS_LINGER;
     while readers.iter().any(|r| !r.is_finished()) {
         if std::time::Instant::now() > deadline {
@@ -278,42 +357,24 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let _ = linker.join();
+}
 
-    host::publish_core(core::CLIENT_SHUTDOWN, serde_json::Value::Null);
-    for id in host::flush_core_events(Duration::from_millis(500)) {
-        tracing::warn!(target: "session", "plugin {id} did not take client.shutdown in time");
-    }
-    dir.remove();
-    if let Some(server) = &server {
-        server.shut_down();
-    }
-
-    let exit_record = cfg.exit_record.clone().unwrap_or_else(|| cfg.profile.join("session").join("last-exit.json"));
+/// Write how the runtime ended, for the launcher. A failure is only logged.
+fn write_exit_record(path: &Path, status: &ExitStatus, state: &LinkState, tail: &Tail) {
     let record = json!({
         "code": status.code(),
-        "signal": signal_of(&status),
-        "linked": linked.load(std::sync::atomic::Ordering::SeqCst),
+        "signal": signal_of(status),
+        "linked": state.linked.load(Ordering::SeqCst),
         "tail": tail.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect::<Vec<_>>(),
     });
-    if let Some(parent) = exit_record.parent() {
+    if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let write = std::fs::File::create(&exit_record)
-        .and_then(|mut f| f.write_all(serde_json::to_string_pretty(&record)?.as_bytes()));
+    let write =
+        std::fs::File::create(path).and_then(|mut f| f.write_all(serde_json::to_string_pretty(&record)?.as_bytes()));
     if let Err(e) = write {
-        tracing::warn!(target: "session", "could not write {}: {e}", exit_record.display());
+        tracing::warn!(target: "session", "could not write {}: {e}", path.display());
     }
-    tracing::info!(target: "session", "runtime exited: {status}");
-    Ok(Summary {
-        exit_code: status.code(),
-        signal: signal_of(&status),
-        linked: linked.load(std::sync::atomic::Ordering::SeqCst),
-        forwarded: forwarded.load(std::sync::atomic::Ordering::SeqCst),
-        plugins_started,
-        stopped: relay.stop_requested(),
-        exit_record,
-    })
 }
 
 /// The variable a runtime reads its session directory from. Named in

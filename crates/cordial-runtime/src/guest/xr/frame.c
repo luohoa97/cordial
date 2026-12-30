@@ -1,4 +1,4 @@
-/* The guest's half of guest_xr::tests::each_eye_reaches_the_runtime_unchanged:
+/* The guest's half of guest::xr::tests::each_eye_reaches_the_runtime_unchanged:
  * what an engine does with its views each frame, compiled for aarch64. The
  * caller zeroes *f, so there is no memset to link. */
 #include <openxr/openxr.h>

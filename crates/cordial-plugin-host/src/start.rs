@@ -55,7 +55,7 @@ pub fn start_all() -> usize {
     let approved = grants::load(&grants_path);
     let store = Store::new(&profile);
     // The process-global one rather than a local, because the client's own
-    // `publish_core` calls arrive from `bin/load/` after this function has long
+    // `publish_core` calls arrive from `bin/cordial-run/` after this function has long
     // returned and can reach nothing this scope owns.
     let shared = shared().clone();
     let mut started = 0usize;

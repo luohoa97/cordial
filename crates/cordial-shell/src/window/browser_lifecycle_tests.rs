@@ -1,4 +1,8 @@
+use super::start_game::{
+    activate_roblox, exit_presentation, start_attempt, Attempt, ExitPresentation, LaunchLifecycle, Outcome,
+};
 use super::*;
+use crate::install;
 use std::cell::Cell;
 use std::os::unix::fs::PermissionsExt;
 

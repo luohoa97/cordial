@@ -3,7 +3,7 @@
 //!
 //! **Absence is the ordinary case and must not fail a launch.** On by default, as
 //! Sober does; `CORDIAL_GAMEMODE=0` turns it off. It lives here rather than in
-//! `bin/load/` so a live `settings.set` can reach it (ADR-044).
+//! `bin/cordial-run/` so a live `settings.set` can reach it (ADR-044).
 
 use std::sync::mpsc;
 use std::sync::Mutex;

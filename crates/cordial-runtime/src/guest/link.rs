@@ -7,9 +7,9 @@
 //! enforces it too (`patches/0006`). Behind a stub is the native path's
 //! implementation reached through the AAPCS64 call builder (only for signatures
 //! vetted in `FUNCS`, since arm64 lays out `stat`, `sigaction`, `epoll_event` and
-//! the `O_*` flags differently), a hand-written thunk (`guest_libc`,
-//! `cordial_guest::thunks`), the host's OpenXR loader (`guest_xr`), Cordial's
-//! AAudio (`guest_audio`), Meta's platform failing honestly (`guest_ovr`), or
+//! the `O_*` flags differently), a hand-written thunk (`guest::libc`,
+//! `cordial_guest::thunks`), the host's OpenXR loader (`guest::xr`), Cordial's
+//! AAudio (`guest::audio`), Meta's platform failing honestly (`guest::ovr`), or
 //! **a stop** that halts with a `Fault` naming the function, never a made-up
 //! value. Data imports get host storage, only where bionic's arm64 layout
 //! matches (`data_answer`).
@@ -23,7 +23,6 @@ use cordial_guest::{thunks, Fault, Handler, Ret, Runtime, Ty};
 use crate::elf::{Binding, Imports};
 use crate::symtab::{self, Source, SymbolTable};
 
-#[path = "guest_gl_table.rs"]
 mod gl_table;
 
 pub const OPENXR_LOADER: &str = "libopenxr_loader.so";
@@ -39,7 +38,7 @@ pub enum Answer {
     /// A stub running a hand-written thunk.
     Thunk,
     /// A stub in the virtual OpenXR loader, bridged to the host's loader
-    /// (`guest_xr`), or failing as a loader with no runtime would if the host
+    /// (`guest::xr`), or failing as a loader with no runtime would if the host
     /// has none.
     OpenXr,
     /// A stub that stops the guest with a named fault when called.
@@ -310,12 +309,12 @@ const FUNCS: &[(&str, &[Ty], Ret)] = &[
     ("ALooper_acquire", &[Ptr], Ret::Void), ("ALooper_release", &[Ptr], Ret::Void),
     ("ALooper_removeFd", &[Ptr, I32], Ret::Int(I32)), ("ALooper_wake", &[Ptr], Ret::Void),
     // Cordial's looper calls back only through host entries: the guest's
-    // callbacks are wrapped when registered (`guest_sys`, `ALooper_addFd`).
+    // callbacks are wrapped when registered (`guest::sys`, `ALooper_addFd`).
     ("ALooper_pollOnce", &[I32, Ptr, Ptr, Ptr], Ret::Int(I32)),
 
     // Cordial's semaphores wrap bionic's 16-byte sem_t, the same on arm64;
     // EPOLL_CLOEXEC is the same on both; the attr getters read a host-filled
-    // attr (`guest_sys`).
+    // attr (`guest::sys`).
     ("sem_init", &[Ptr, I32, U32], Ret::Int(I32)), ("sem_destroy", &[Ptr], Ret::Int(I32)),
     ("sem_post", &[Ptr], Ret::Int(I32)), ("sem_wait", &[Ptr], Ret::Int(I32)),
     ("sem_trywait", &[Ptr], Ret::Int(I32)),
@@ -339,7 +338,7 @@ fn stop_reason(name: &str) -> String {
         return "locale or multibyte state, which differs between bionic and glibc".into();
     }
     if name.starts_with("ovr_") {
-        return "Meta platform: not one of the names guest_ovr answers".into();
+        return "Meta platform: not one of the names guest::ovr answers".into();
     }
     if let Some((_, why)) = gl_table::REFUSED.iter().find(|(n, _)| *n == name) {
         return format!("GLES/EGL: {why}, which the call builder cannot move");
@@ -537,7 +536,7 @@ pub fn build(
                     None
                 }
             }
-        } else if crate::guest_libc::guest_keys()
+        } else if crate::guest::libc::guest_keys()
             && matches!(name.as_str(), "pthread_getspecific" | "pthread_setspecific")
         {
             // Guest code, not a stub: bionic's table lookup through
@@ -563,14 +562,14 @@ pub fn build(
             // Short copies, `strlen` and CLOCK_MONOTONIC run as guest code,
             // all but `strlen` falling back to the stub just registered
             // (cordial-guest string.rs, clock.rs).
-            if crate::guest_libc::guest_string() && cordial_guest::STRING_FUNCTIONS.contains(&name.as_str()) {
+            if crate::guest::libc::guest_string() && cordial_guest::STRING_FUNCTIONS.contains(&name.as_str()) {
                 row.note = if name == "strlen" {
                     "guest code in the stub page (cordial-guest string.rs)".into()
                 } else {
                     format!("guest code up to 128 bytes, then {}", row.note)
                 };
                 rt.string_function(name, stub).map(|a| a as *mut c_void)
-            } else if crate::guest_libc::guest_clock() && name == "clock_gettime" {
+            } else if crate::guest::libc::guest_clock() && name == "clock_gettime" {
                 row.note = format!("guest code for CLOCK_MONOTONIC, then {}", row.note);
                 Some(rt.clock_function(stub) as *mut c_void)
             } else {
@@ -593,7 +592,7 @@ pub fn build(
         .find(|e| e.symbol == "vkGetInstanceProcAddr" && e.source == Source::Cordial)
         .map(|e| e.address as usize);
     if let Some(gipa) = native_gipa {
-        let stub = rt.register("vkGetInstanceProcAddr", crate::guest_vk::get_instance_proc_addr(gipa));
+        let stub = rt.register("vkGetInstanceProcAddr", crate::guest::vk::get_instance_proc_addr(gipa));
         for lib in crate::android::vulkan::LIBRARY_NAMES {
             table
                 .libraries
@@ -604,8 +603,8 @@ pub fn build(
     }
     // AAudio is not imported either; FMOD `dlopen`s it once
     // `supportsAAudio()` has said yes, and finding nothing there it fails
-    // `System::init` with no fallback (guest_audio).
-    if let Some(syms) = crate::guest_audio::library(rt, native) {
+    // `System::init` with no fallback (guest::audio).
+    if let Some(syms) = crate::guest::audio::library(rt, native) {
         table.libraries.insert(symtab::AAUDIO_LIBRARY_NAME.to_string(), syms);
     }
     let data_addrs = table
@@ -615,7 +614,7 @@ pub fn build(
         .filter_map(|r| table.libraries.get(&r.library)?.iter().find(|(n, _)| n == &r.symbol))
         .map(|(_, a)| *a as u64)
         .collect();
-    let _ = crate::guest_libc::GUEST_DATA.set(data_addrs);
+    let _ = crate::guest::libc::GUEST_DATA.set(data_addrs);
     table
 }
 
@@ -629,21 +628,21 @@ fn function_handler(
 ) -> (Handler, Answer, String) {
     if name.starts_with("xr") {
         return (
-            crate::guest_xr::import(name),
+            crate::guest::xr::import(name),
             Answer::OpenXr,
-            "bridged to the host's OpenXR loader (guest_xr)".into(),
+            "bridged to the host's OpenXR loader (guest::xr)".into(),
         );
     }
     if name.starts_with("ovr_")
-        && let Some(h) = crate::guest_ovr::handler(name)
+        && let Some(h) = crate::guest::ovr::handler(name)
     {
-        return (h, Answer::Thunk, "fails honestly: no Meta platform services on this host (guest_ovr)".into());
+        return (h, Answer::Thunk, "fails honestly: no Meta platform services on this host (guest::ovr)".into());
     }
     let native_of = |n: &str| match answers.get(n) {
         Some((_, addr, Source::Cordial | Source::Host)) => Some(*addr as usize),
         _ => None,
     };
-    if let Some((h, note)) = crate::guest_libc::handler(name, rt, &native_of) {
+    if let Some((h, note)) = crate::guest::libc::handler(name, rt, &native_of) {
         return (h, Answer::Thunk, note.into());
     }
     // What the native path would call, if it is a real implementation rather
@@ -796,7 +795,7 @@ mod tests {
         assert!([-1, -51].contains(&(r.x0 as i32)), "xrCreateInstance(NULL) -> {}", r.x0 as i32);
 
         // The Meta platform loader answers, with nothing queued.
-        let _turn = crate::guest_ovr::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = crate::guest::ovr::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let r = cordial_guest::guest_call(&rt, address(&t, "ovr_PopMessage").unwrap(), &[], &[]).unwrap();
         assert_eq!(r.x0, 0, "ovr_PopMessage on an empty queue is null");
 
@@ -810,7 +809,7 @@ mod tests {
     /// stub, so the guest only reaches handlers through Cordial's stub page.
     #[test]
     fn every_function_import_resolves_to_a_registered_stub() {
-        let tsv = include_str!("../../../docs/analysis/undefined-symbols.tsv");
+        let tsv = include_str!("../../../../docs/analysis/undefined-symbols.tsv");
         let mut names: BTreeSet<&str> = tsv.lines().filter_map(|l| l.split('\t').nth(1)).collect();
         names.extend(FUNCS.iter().map(|(n, _, _)| *n));
         names.extend(gl_table::GL.iter().map(|(n, _, _)| *n));
@@ -904,7 +903,7 @@ mod tests {
             names.push(n);
         }
         for n in names {
-            assert!(crate::guest_libc::handler(n, &rt, &|_| None).is_some(), "{n} has no thunk");
+            assert!(crate::guest::libc::handler(n, &rt, &|_| None).is_some(), "{n} has no thunk");
             assert_eq!(named_gap(n), None, "{n} is both a thunk and a named gap");
         }
     }

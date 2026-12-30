@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates crates/cordial-runtime/src/guest_jni_table.rs from jni.h.
+"""Generates crates/cordial-runtime/src/guest/jni/table.rs from jni.h.
 
 The guest's JNIEnv and JavaVM function tables are guest stubs, one per entry
 (docs/vr/dynarmic-design.md §3.3), and each stub needs the entry's C
@@ -8,7 +8,7 @@ is 229 + 5 signatures, and writing them by hand is exactly where a wrong one
 goes unnoticed, so they are read from the jni.h libjnivm itself is compiled
 against. The script refuses any type it cannot classify rather than guessing.
 
-    tools/vr/gen-guest-jni.py > crates/cordial-runtime/src/guest_jni_table.rs
+    tools/vr/gen-guest-jni.py > crates/cordial-runtime/src/guest/jni/table.rs
 """
 import re
 import sys

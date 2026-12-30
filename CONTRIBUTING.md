@@ -434,7 +434,7 @@ above), and never with your own client open on the same account.
 5. **`cordial-runtime`**: read the variable, and for a next-launch setting add
    the key to `NEXT_LAUNCH_KEYS` in `control.rs`.
 6. **Only if a running game takes it**: `KEYS`, `Update` and its `from_pair` in
-   `cordial-protocol`'s `settings.rs`, `live_updates` in `live.rs`, and `apply`
+   `cordial-protocol`'s `settings.rs`, `live_updates` in `live_settings.rs`, and `apply`
    and `current` in the runtime's `live_settings.rs`.
 
 Nothing stops you if you forget `pass`, the runtime's read of the variable,

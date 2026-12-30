@@ -1,4 +1,5 @@
 use super::*;
+use crate::{multi_instance_warning, root_warning};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ending {

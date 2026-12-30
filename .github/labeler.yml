@@ -7,7 +7,7 @@ area:audio:
           - 'native/*audio*'
           - 'native/*_backend*'
           - 'native/opensles.cpp'
-          - 'crates/cordial-runtime/src/guest_audio.rs'
+          - 'crates/cordial-runtime/src/guest/audio.rs'
           - 'crates/cordial-linker-sys/src/pulse_tests.rs'
           - 'tools/audio-*'
 
@@ -38,8 +38,9 @@ area:graphics:
           - 'crates/cordial-runtime/src/android/wl_dmabuf.rs'
           - 'crates/cordial-runtime/src/graphics.rs'
           - 'crates/cordial-runtime/src/frame_cap.rs'
-          - 'crates/cordial-runtime/src/guest_vk*'
-          - 'crates/cordial-runtime/src/guest_gl_table.rs'
+          - 'crates/cordial-runtime/src/guest/vk/**'
+          - 'crates/cordial-runtime/src/guest/vk.rs'
+          - 'crates/cordial-runtime/src/guest/link/gl_table.rs'
           - 'crates/cordial-host-core/src/gpu.rs'
           - 'crates/cordial-host-core/src/vulkan_probe.rs'
           - 'crates/cordial-host-core/src/gamescope.rs'
@@ -103,8 +104,8 @@ area:rosemary:
 area:startup:
   - changed-files:
       - any-glob-to-any-file:
-          - 'crates/cordial-runtime/src/bin/load/bootstrap.rs'
-          - 'crates/cordial-runtime/src/bin/load/early.rs'
+          - 'crates/cordial-runtime/src/bin/cordial-run/bootstrap.rs'
+          - 'crates/cordial-runtime/src/bin/cordial-run/early.rs'
           - 'crates/cordial-host-core/src/startup_watch.rs'
           - 'tools/startup-*'
 
@@ -119,8 +120,9 @@ area:updater:
 area:vr:
   - changed-files:
       - any-glob-to-any-file:
-          - 'crates/cordial-runtime/src/guest_xr*'
-          - 'crates/cordial-runtime/src/guest_ovr.rs'
+          - 'crates/cordial-runtime/src/guest/xr/**'
+          - 'crates/cordial-runtime/src/guest/xr.rs'
+          - 'crates/cordial-runtime/src/guest/ovr.rs'
           - 'crates/cordial-runtime/src/android/xr_mirror.rs'
           - 'crates/cordial-runtime/tests/launcher_vr.rs'
           - 'crates/cordial-shell/src/vr*.rs'
@@ -138,7 +140,7 @@ area:webview:
           - 'crates/cordial-window/src/web_session.rs'
           - 'crates/cordial-runtime/src/webview.rs'
           - 'crates/cordial-runtime/src/web_cookies.rs'
-          - 'crates/cordial-runtime/src/bin/load/web_window.rs'
+          - 'crates/cordial-runtime/src/bin/cordial-run/web_window.rs'
 
 documentation:
   - changed-files:

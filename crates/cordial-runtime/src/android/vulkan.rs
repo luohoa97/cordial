@@ -431,7 +431,7 @@ fn take_capture(queue: *mut c_void, info: *const c_void) {
 }
 
 /// The capture for a frame that is never presented, as an OpenXR engine hands
-/// its images to the runtime (`guest_xr`). The caller names the image, layout
+/// its images to the runtime (`guest::xr`). The caller names the image, layout
 /// and queue. The copy is submitted on the engine's own queue from the thread
 /// releasing the image, which is when it is complete.
 #[cfg(all(feature = "vr", target_arch = "x86_64"))]

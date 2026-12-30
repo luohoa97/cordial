@@ -169,7 +169,7 @@ nativeIsLuaLoginEnabled() → boolean
 These are natives **the engine implements and Java calls** — the same
 direction as the `nativeSetFilesDirectory`/`nativeSetDeviceInfo` family
 Cordial already drives from `native/init_params.cpp` and
-`crates/cordial-runtime/src/bin/load/`. Nothing here is currently called by
+`crates/cordial-runtime/src/bin/cordial-run/`. Nothing here is currently called by
 Cordial; grep confirms zero references to any of these five names anywhere in
 `native/` or `crates/` before this document.
 
@@ -443,7 +443,7 @@ propose building any login UI.
 
 ### 5.1 The existing call order, and where the new calls slot in
 
-**[verified: cordial]** `crates/cordial-runtime/src/bin/load/` already
+**[verified: cordial]** `crates/cordial-runtime/src/bin/cordial-run/` already
 drives this exact sequence (line numbers as of this session):
 
 ```
@@ -630,7 +630,7 @@ reads could not be settled by inspection. It had to be settled by running it.
 zero-argument `boolean`-returning JNI call helper —
 `cordial_call_static_bare_bool` in `native/init_params.cpp`, wired through
 `crates/cordial-linker-sys/src/game_activity/natives.rs` as `call_static_bare_bool`, invoked
-once in `crates/cordial-runtime/src/bin/load/` right after flags and
+once in `crates/cordial-runtime/src/bin/cordial-run/` right after flags and
 client settings have both been delivered to the engine. It calls
 `NativeSettingsInterface.nativeIsLuaLoginEnabled()` directly and prints the
 result — `[sign-in probe] nativeIsLuaLoginEnabled() -> <bool>` — nothing
@@ -865,7 +865,7 @@ works, and was never the missing piece.
 `nativeAppBridgeSetInitParams`. `CORDIAL_COOKIE_PROBE=1` sets a marker cookie
 and reads it straight back at four points in the startup sequence:
 
-| Point in `bin/load/` | marker read back |
+| Point in `bin/cordial-run/` | marker read back |
 |---|---|
 | before `nativeAppBridgeSetInitParams` (§5.2's position) | **0 bytes** |
 | after `nativeAppBridgeSetInitParams` | **0 bytes** |

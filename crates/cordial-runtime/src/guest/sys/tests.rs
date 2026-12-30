@@ -227,6 +227,6 @@ fn raw_openat_and_fstatfs_answer_as_the_kernel_does() {
     assert_eq!(r, -20);
     // Asked of `openat_via` directly: `NATIVE_OPEN` is process-wide, and any
     // test that links a guest library sets it.
-    let cwd = crate::guest_libc::openat_via("open", None, -100, c"/x".as_ptr() as u64, 0, 0);
+    let cwd = crate::guest::libc::openat_via("open", None, -100, c"/x".as_ptr() as u64, 0, 0);
     assert!(cwd.is_err());
 }

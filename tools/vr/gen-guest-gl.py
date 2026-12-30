@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates crates/cordial-runtime/src/guest_gl_table.rs from Khronos's
+"""Generates crates/cordial-runtime/src/guest/link/gl_table.rs from Khronos's
 gl.xml and egl.xml.
 
 Under dynarmic the arm64 engine's EGL and GLES calls go to the host's real
@@ -14,7 +14,7 @@ below -- leave the command out, and the script says which on stderr: a
 command not in the table stops when imported and is not handed out by
 eglGetProcAddress.
 
-    tools/vr/gen-guest-gl.py gl.xml egl.xml > crates/cordial-runtime/src/guest_gl_table.rs
+    tools/vr/gen-guest-gl.py gl.xml egl.xml > crates/cordial-runtime/src/guest/link/gl_table.rs
 
 The XML is Khronos's (OpenGL-Registry and EGL-Registry on GitHub, Apache-2.0);
 pass the commits it came from as GL_REGISTRY_COMMIT and EGL_REGISTRY_COMMIT so

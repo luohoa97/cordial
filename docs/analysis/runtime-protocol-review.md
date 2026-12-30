@@ -25,7 +25,7 @@
 11. **EOF.** Nothing said the runtime keeps running when the socket closes. ADR-031 shows how easily "the client dies with the launcher" happens (the stdout pipe); the runtime must survive both.
 12. **Backpressure.** `live_wire` is connect-per-request with 1,024-byte lines, which suits four keys. Events come from engine threads, and a launcher that stops reading must not stall the engine: a bounded queue of 256 that drops and counts, with `events.dropped`.
 13. **Validation of runtime-to-launcher data.** The launcher is the trusted side and the runtime is a foreign process that may be hostile: per-field caps, integer ids, closed enumerations, out-of-range drops the message and is counted. Keyring identity comes from the manifest, never from the handshake.
-14. **Timeouts.** A request with no reply in two seconds (the `IO_TIMEOUT` `live.rs` uses) is `failed`, never success.
+14. **Timeouts.** A request with no reply in two seconds (the `IO_TIMEOUT` `live_settings.rs` uses) is `failed`, never success.
 15. **Who manages builds.** The draft's `updates` capability invented a second path. ADR-054 made the launcher's store the only place a build comes from, so a manifest field says which side manages them.
 16. **A runtime-reported "alive" is not engine liveness.** The control thread answers while the engine is wedged (the freeze of 2026-08-21 left everything else running). Documented as `health`, optional; the present-count test through devctl is still how a wedged client is found.
 17. **Socket path length.** `sun_path` is 108 bytes and a Flatpak profile directory is long. Session names are eight characters and a fallback binds through `/proc/self/fd`.
@@ -39,8 +39,8 @@
 
 | Today | Where | Becomes |
 |---|---|---|
-| Live settings: `{"set":{...}}` and `{"get":true}`, ten keys, 1,024-byte lines, connect per request, reply `{ok, applied, ignored, values, notes, error}` | `live_wire.rs`, `live.rs` to `live_settings.rs` | `settings.set` and `settings.get`; the reply keeps `notes`; the line cap becomes 64 KiB; the version-0 socket stays as an alias |
-| Retry once a second for about 30 s when the socket is not there yet | `live.rs` (`GIVE_UP_AFTER`) | the connect retry in section 2 |
+| Live settings: `{"set":{...}}` and `{"get":true}`, ten keys, 1,024-byte lines, connect per request, reply `{ok, applied, ignored, values, notes, error}` | `live_wire.rs`, `live_settings.rs` to `live_settings.rs` | `settings.set` and `settings.get`; the reply keeps `notes`; the line cap becomes 64 KiB; the version-0 socket stays as an alias |
+| Retry once a second for about 30 s when the socket is not there yet | `live_settings.rs` (`GIVE_UP_AFTER`) | the connect retry in section 2 |
 | Launch argv: `--lib-dir`, `--apk`, `--host-libc`, `--game-activity` (or `--guest-arm64 --app-bridge`), `--run`, `--profile`, `--join-url` | `launch.rs::spawn` | the built-in runtime keeps it in version 1; a third-party runtime gets manifest placeholders |
 | About sixteen environment variables: `CORDIAL_GRAPHICS`, `_PRESENT_MODE`, `_FRAME_RATE_LIMIT`, `_THROTTLE`, `_POINTER_ACCEL`, `_GAMEPAD`, `_CLOSE_ON_LEAVE`, `_DEEPLINK_CARRY_TICKET`, `_UNPACKED_PLUGINS`, `_DEVICE_PROFILE`, `_PERFORMANCE`, `_AUDIO_SINK`, `_AUDIO_SOURCE`, `_GAMEMODE`, `_TITLE_BAR`, `_SECRET_STORE`, plus `MANGOHUD*`, `ENABLE_VKBASALT`, `XR_RUNTIME_JSON` | `launch.rs` | the first group is `settings` (next-launch or live by declaration). `CORDIAL_UNPACKED_PLUGINS` moves with the plugin host. The Vulkan layer variables are an open question (ADR-055) |
 | Inherited `flock` descriptor | `Claim::hand_to` | unchanged; inherited at spawn, never sent |
@@ -58,7 +58,7 @@
 
 ## 3. Transport and Flatpak, with the reasoning
 
-**Path, runtime listens.** The launcher is restarted while a game runs (ADR-012, ADR-031). A descriptor handed at spawn dies with the launcher and cannot be handed again; a path can be found again. The cost is a connect retry, which `live.rs` already has. Directory `0700` under the profile is the shape ADR-044 chose and nothing here argues with it.
+**Path, runtime listens.** The launcher is restarted while a game runs (ADR-012, ADR-031). A descriptor handed at spawn dies with the launcher and cannot be handed again; a path can be found again. The cost is a connect retry, which `live_settings.rs` already has. Directory `0700` under the profile is the shape ADR-044 chose and nothing here argues with it.
 
 **Flatpak.** Three ways two programs reach each other were looked at:
 
