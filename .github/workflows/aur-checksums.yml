@@ -1,15 +1,12 @@
 # Open a pull request that fills in the AUR checksums once a release's
 # packages exist.
 #
-# packaging/aur/PUBLISHING.md asked for this to be done by hand in a second
-# commit, and cordial-bin sat on 0.35.3 after 0.35.4 shipped because nobody did
-# it. cordial-bin cannot be written before the release (its checksum is of a
-# file the release builds), so this runs after "Native packages" finishes on a
-# tag and proposes the bump. It does not push to the AUR: aur-push.yml does,
-# once the pull request is merged and if it has a key.
+# cordial-bin cannot be written before the release (its checksum is of a file
+# the release builds), so this runs after "Native packages" finishes on a tag and
+# proposes the bump. It does not push to the AUR: aur-push.yml does, once the
+# pull request is merged and if it has a key.
 #
-# First worked on v0.36.2 (#312), after fixes in #267, #285 and #311. The PR
-# step needs "Allow GitHub Actions to create pull requests".
+# The pull request step needs "Allow GitHub Actions to create pull requests".
 name: AUR checksums
 
 on:
@@ -88,7 +85,7 @@ jobs:
           docker run --rm -v "$WORKSPACE":/w archlinux:base-devel bash -ec '
             useradd -m builder
             # Read before the chown: afterwards it is builder, and the runner
-            # can no longer write .git. That failed the v0.36.1 run.
+            # can no longer write .git.
             owner=$(stat -c %u:%g /w)
             chown -R builder /w
             for p in cordial cordial-bin; do

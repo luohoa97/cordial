@@ -1,35 +1,31 @@
 #!/usr/bin/env python3
 """Post a published release to a Discord webhook.
 
-Usage: discord_release.py [--dry-run] RELEASE.json [RELEASES.json]
+Usage: discord_release.py wait
+       discord_release.py [--dry-run] RELEASE.json [RELEASES.json]
+
+`wait` writes release.json once the packages of release TAG in REPO have stopped
+arriving; the other form posts it.
 
 RELEASE.json is the GitHub API's release object, RELEASES.json the repository's
 release list (newest first), used only to find the tag this one follows for the
 compare link. The webhook comes from DISCORD_WEBHOOK and the optional mention
 from DISCORD_RELEASE_MENTION; neither is ever printed.
 
-This replaced a third-party action that was deleted upstream. What it taught is
-kept here because it is still true of Discord: an embed over its limits is
-answered with a 400 and nothing is posted, so every limit below is applied
-before sending, and any non-2xx answer fails the run with Discord's own error
-body. The action logged the status code and carried on, which is how a release
-could be too long to announce and still go green.
-
-Cordial's notes are long on purpose -- they carry a what-is-broken section, a
-rule in AGENTS.md -- and four of the five releases measured at the time
-exceeded the description cap on their own: v0.12.1 at 5,376 characters, v0.12.0
-at 6,593, v0.11.0 at 9,657, v0.9.0 at 5,064. The asset list overflows
-separately: the packages with a `.cosign.bundle` signature beside each came to
-about 1,600 characters against a 1,024 cap. Checksums and signatures are dropped
-(they are on the release page, where somebody verifying a download is already
-looking) and the rest is trimmed until it fits.
+An embed over Discord's limits is answered with a 400 and nothing is posted, so
+every limit below is applied before sending, and any non-2xx answer fails the run
+with Discord's own error body. Cordial's notes are long enough to exceed the
+description cap on their own, and the packages with their signatures exceed a
+field's, so checksums and signatures are left out and the rest is trimmed to fit.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -56,6 +52,62 @@ FOOTER = "Cordial loads Roblox natively on Linux"
 
 # Discord's edge answers the default Python-urllib agent with a 403.
 USER_AGENT = "cordial-release-announcer (https://github.com/luohoa97/cordial)"
+
+
+# Seconds. The job's timeout-minutes has to stay above WAIT_LIMIT.
+WAIT_LIMIT = 90 * 60
+WAIT_INTERVAL = 60
+
+
+def package_assets(assets: list[dict]) -> list[dict]:
+    """The assets somebody would download: no checksums, signatures or .zsync files."""
+    return [
+        a
+        for a in assets
+        if a["name"] != "SHA256SUMS" and not a["name"].endswith((".cosign.bundle", ".zsync"))
+    ]
+
+
+def fetch_release(out) -> bool:
+    """Write the release object to `out`; False if the API call failed."""
+    url = f"repos/{os.environ['REPO']}/releases/tags/{os.environ['TAG']}"
+    return subprocess.run(["gh", "api", url], stdout=out, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def wait_for_assets(fetch=fetch_release, clock=time.monotonic, sleep=time.sleep) -> int:
+    """Read the release into release.json until its package count holds still.
+
+    A release is published before anything is attached to it, so this wants the
+    same non-zero count three reads in a row, a minute apart. At the deadline it
+    goes ahead with the last good read, and fails only if there never was one.
+    """
+    deadline = clock() + WAIT_LIMIT
+    prev, stable = -1, 0
+    while True:
+        # Written aside: a failed read must not clobber an earlier good one.
+        with open("release.next", "wb") as out:
+            ok = fetch(out)
+        if ok and os.path.getsize("release.next"):
+            os.replace("release.next", "release.json")
+            with open("release.json", encoding="utf-8") as fh:
+                n = len(package_assets(json.load(fh).get("assets") or []))
+        else:
+            print("could not read the release yet; retrying", flush=True)
+            n = -1
+        stable = stable + 1 if n > 0 and n == prev else 0
+        prev = n
+        if stable >= 2:
+            print(f"settled: {n} package assets attached", flush=True)
+            break
+        if clock() >= deadline:
+            print(
+                f"::warning::gave up waiting after {WAIT_LIMIT // 60} minutes; "
+                f"announcing with {n} package assets attached",
+                flush=True,
+            )
+            break
+        sleep(WAIT_INTERVAL)
+    return 0 if os.path.exists("release.json") and os.path.getsize("release.json") else 1
 
 
 def clip(text: str, limit: int) -> str:
@@ -108,11 +160,7 @@ def source_field(assets: list[dict], repo: str, tag: str) -> str:
     Checksums, signatures and .zsync files are dropped first, then packages from the end until it fits.
     The ZIP and TAR links always stay; they are the last thing in the field.
     """
-    keep = [
-        a
-        for a in assets
-        if a["name"] != "SHA256SUMS" and not a["name"].endswith((".cosign.bundle", ".zsync"))
-    ]
+    keep = package_assets(assets)
     fixed = (
         f"[ZIP](https://github.com/{repo}/zipball/{tag})"
         f" | [TAR](https://github.com/{repo}/tarball/{tag})"
@@ -263,6 +311,8 @@ def post(webhook: str, payload: dict) -> int:
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["wait"]:
+        return wait_for_assets()
     dry_run = "--dry-run" in argv
     args = [a for a in argv if a != "--dry-run"]
     if not args:

@@ -3,7 +3,10 @@
 
 import io
 import json
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
@@ -241,10 +244,115 @@ class Post(unittest.TestCase):
         self.assertIn("HTTP 302", err)
 
 
+class Wait(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(tmp.name)
+        self.now = 0.0
+        self.reads = 0
+
+    def sleep(self, seconds):
+        self.assertEqual(seconds, 60)
+        self.now += seconds
+
+    def run_wait(self, answer):
+        """`answer(i)` is the package count read `i` sees, or None for a failed call."""
+
+        def fetch(out):
+            n = answer(self.reads)
+            self.reads += 1
+            if n is None:
+                out.write(b'{"message": "Server Error"}')
+                return False
+            out.write(json.dumps({"assets": [asset(f"p{i}.deb") for i in range(n)]}).encode())
+            return True
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = dr.wait_for_assets(fetch, clock=lambda: self.now, sleep=self.sleep)
+        return code, out.getvalue().splitlines()
+
+    def attached(self):
+        return len(json.loads(Path("release.json").read_text())["assets"])
+
+    def test_settles_on_the_third_equal_read(self):
+        code, lines = self.run_wait(lambda i: 2)
+        self.assertEqual((code, self.reads, self.now), (0, 3, 120))
+        self.assertEqual(lines, ["settled: 2 package assets attached"])
+        self.assertEqual(self.attached(), 2)
+        self.assertFalse(Path("release.next").exists())
+
+    def test_a_change_starts_the_count_again(self):
+        code, lines = self.run_wait(lambda i: [1, 1, 2, 2, 2][i])
+        self.assertEqual((code, self.reads), (0, 5))
+        self.assertEqual(lines, ["settled: 2 package assets attached"])
+
+    def test_a_count_that_never_settles_is_announced_at_the_deadline(self):
+        code, lines = self.run_wait(lambda i: i + 1)
+        self.assertEqual((code, self.reads, self.now), (0, 91, 5400))
+        self.assertEqual(
+            lines, ["::warning::gave up waiting after 90 minutes; announcing with 91 package assets attached"]
+        )
+        self.assertEqual(self.attached(), 91)
+
+    def test_a_failed_call_is_retried_and_restarts_the_count(self):
+        code, lines = self.run_wait(lambda i: [None, 2, 2, None, 2, 2, 2][i])
+        self.assertEqual((code, self.reads), (0, 7))
+        self.assertEqual(
+            lines,
+            ["could not read the release yet; retrying"] * 2 + ["settled: 2 package assets attached"],
+        )
+
+    def test_failures_to_the_end_keep_the_last_good_read(self):
+        code, lines = self.run_wait(lambda i: 3 if i == 0 else None)
+        self.assertEqual((code, self.reads), (0, 91))
+        self.assertEqual(
+            lines[-1], "::warning::gave up waiting after 90 minutes; announcing with -1 package assets attached"
+        )
+        self.assertEqual(self.attached(), 3)
+
+    def test_an_empty_answer_counts_as_a_failed_read(self):
+        def fetch(out):
+            self.reads += 1
+            if self.reads > 1:
+                return True
+            out.write(json.dumps({"assets": [asset("p.deb")]}).encode())
+            return True
+
+        with redirect_stdout(io.StringIO()):
+            code = dr.wait_for_assets(fetch, clock=lambda: self.now, sleep=self.sleep)
+        self.assertEqual((code, self.reads, self.attached()), (0, 91, 1))
+
+    def test_fails_when_the_release_was_never_read(self):
+        code, _ = self.run_wait(lambda i: None)
+        self.assertEqual((code, self.reads), (1, 91))
+        self.assertFalse(Path("release.json").exists())
+
+    def test_no_assets_never_settles_but_still_announces(self):
+        code, lines = self.run_wait(lambda i: 0)
+        self.assertEqual((code, self.reads), (0, 91))
+        self.assertIn("announcing with 0 package assets", lines[-1])
+
+    def test_checksums_signatures_and_zsync_are_not_packages(self):
+        names = [a["name"] for a in dr.package_assets(release()["assets"])]
+        self.assertEqual(names, ["cordial-1.2.0.deb", "cordial-1.2.0.rpm"])
+
+    def test_the_wait_argument_asks_gh_for_the_tag(self):
+        done = subprocess.CompletedProcess([], 0)
+        with mock.patch("subprocess.run", return_value=done) as run:
+            with mock.patch.dict("os.environ", {"REPO": REPO, "TAG": "v1.2.0"}, clear=True):
+                with open("out", "wb") as out:
+                    self.assertTrue(dr.fetch_release(out))
+        self.assertEqual(run.call_args.args[0], ["gh", "api", f"repos/{REPO}/releases/tags/v1.2.0"])
+        self.assertEqual(run.call_args.kwargs, {"stdout": out, "stderr": subprocess.DEVNULL})
+        with mock.patch.object(dr, "wait_for_assets", return_value=7):
+            self.assertEqual(dr.main(["wait"]), 7)
+
+
 class Main(unittest.TestCase):
     def setUp(self):
-        import tempfile
-
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.rel = Path(self.tmp.name, "release.json")
