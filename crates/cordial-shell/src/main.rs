@@ -149,6 +149,11 @@ fn answer_and_exit(flags: &[String]) -> Option<libadwaita::glib::ExitCode> {
         print!("{}", diagnostics::report());
         return Some(libadwaita::glib::ExitCode::SUCCESS);
     }
+    // For a maintainer holding a `.zip` from an issue: does it still match its
+    // manifest? Exit 0 only when every file does.
+    if let Some(at) = flags.iter().position(|a| a == "--verify-logs") {
+        return Some(libadwaita::glib::ExitCode::from(verify_logs(flags.get(at + 1))));
+    }
     // `--doctor` for the same reasons, and it must not go through the
     // single-instance forwarding either: it is a question about this machine,
     // asked of this process.
@@ -185,6 +190,30 @@ fn answer_and_exit(flags: &[String]) -> Option<libadwaita::glib::ExitCode> {
         return Some(libadwaita::glib::ExitCode::SUCCESS);
     }
     None
+}
+
+fn verify_logs(path: Option<&String>) -> u8 {
+    let Some(path) = path else {
+        eprintln!("usage: cordial --verify-logs FILE.zip");
+        return 2;
+    };
+    let read = std::fs::read(path).map_err(|e| e.to_string());
+    match read.and_then(|zip| cordial_shell::log_export::verify(&zip)) {
+        Ok(Some(files)) => {
+            for (name, state) in &files {
+                println!("{state:<8} {}", name.escape_debug());
+            }
+            u8::from(files.iter().any(|(_, state)| *state != "OK"))
+        }
+        Ok(None) => {
+            println!("no manifest (saved by an older Cordial, or the manifest was removed)");
+            1
+        }
+        Err(why) => {
+            eprintln!("cordial: could not read {path}: {why}");
+            2
+        }
+    }
 }
 
 fn print_help() {

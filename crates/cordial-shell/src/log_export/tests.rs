@@ -413,7 +413,7 @@ fn the_zip_reads_back_with_the_same_files() {
     let entries = entries(&sample());
     let bytes = zip_bytes(&entries).unwrap();
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-    assert_eq!(archive.len(), entries.len());
+    assert_eq!(archive.len(), entries.len() + 1); // and the manifest
     let mut health = String::new();
     archive.by_name("health.log").unwrap().read_to_string(&mut health).unwrap();
     assert!(health.contains("[cordial] health: 1061 presents"));
@@ -469,4 +469,56 @@ fn an_unanswered_java_call_reaches_the_report_whole() {
         );
         assert_eq!(redactor.redact_line(&line), line);
     }
+}
+
+/// Rewrite a saved archive the way somebody editing it by hand would.
+fn rezip(zip: &[u8], change: impl Fn(&str, String) -> Option<String>, add: Option<&str>) -> Vec<u8> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i).unwrap();
+        let name = file.name().unwrap().into_owned();
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut file, &mut text).unwrap();
+        if let Some(text) = change(&name, text) {
+            writer.start_file(name.as_str(), options).unwrap();
+            std::io::Write::write_all(&mut writer, text.as_bytes()).unwrap();
+        }
+    }
+    if let Some(name) = add {
+        writer.start_file(name, options).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+#[test]
+fn the_manifest_tells_an_edit_an_addition_and_a_removal_apart() {
+    let entry = |name: &str, data: &str| Entry { name: name.into(), data: data.into() };
+    let zip = zip_bytes(&[entry("a.txt", "one\n"), entry("engine/b.log", "two\n")]).unwrap();
+    let states = |zip: &[u8]| {
+        let found = verify(zip).unwrap().unwrap();
+        found.iter().map(|(n, s)| format!("{n} {s}")).collect::<Vec<_>>()
+    };
+    let keep = |_: &str, text: String| Some(text);
+
+    assert_eq!(states(&zip), ["a.txt OK", "engine/b.log OK"]);
+    assert_eq!(states(&rezip(&zip, keep, None)), ["a.txt OK", "engine/b.log OK"]);
+    let edited = rezip(&zip, |n, t| Some(if n == "a.txt" { "1ne\n".into() } else { t }), None);
+    assert_eq!(states(&edited), ["a.txt changed", "engine/b.log OK"]);
+    assert_eq!(states(&rezip(&zip, keep, Some("c.txt"))), ["a.txt OK", "engine/b.log OK", "c.txt added"]);
+    let removed = rezip(&zip, |n, t| (n != "a.txt").then_some(t), None);
+    assert_eq!(states(&removed), ["engine/b.log OK", "a.txt missing"]);
+    // A file taken out of the archive and out of the list still shows.
+    let trimmed = rezip(
+        &zip,
+        |n, t| match n {
+            "a.txt" => None,
+            "manifest.txt" => Some(t.lines().filter(|l| !l.ends_with("a.txt")).map(|l| format!("{l}\n")).collect()),
+            _ => Some(t),
+        },
+        None,
+    );
+    assert_eq!(states(&trimmed), ["manifest.txt changed", "engine/b.log OK"]);
+    assert_eq!(verify(&rezip(&zip, |n, t| (n != "manifest.txt").then_some(t), None)).unwrap(), None);
 }
