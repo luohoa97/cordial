@@ -62,6 +62,12 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         return Ok(w);
     }
     let xlib = Xlib::load()?;
+    // Mesa and the engine's threads get this display too. libX11 1.8 can do this
+    // by itself when it loads, but older ones do not.
+    // SAFETY: takes nothing, and may be called again.
+    if unsafe { (xlib.init_threads)() } == 0 {
+        tracing::warn!(target: "window", "this libX11 has no locking, so two threads using the window may crash");
+    }
 
     // SAFETY: a null display name means $DISPLAY, per Xlib's contract.
     let display = unsafe { (xlib.open_display)(std::ptr::null()) };
