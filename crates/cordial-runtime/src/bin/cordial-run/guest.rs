@@ -12,7 +12,7 @@ use crate::args::Options;
 /// constructors (the linker leaves them, `patches/0006`) and optionally
 /// `JNI_OnLoad` (docs/vr/dynarmic-design.md §2).
 pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCode> {
-    use cordial_runtime::guest_link::{self, Answer};
+    use cordial_runtime::guest::link::{self, Answer};
     use std::collections::BTreeSet;
 
     let path = std::path::Path::new(&opt.lib_dir).join(&opt.library);
@@ -80,8 +80,8 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
         ..cordial_guest::Options::default()
     });
     // The engine executes `svc #0` itself as well as calling `syscall()`;
-    // both get the same translation (guest_sys.rs).
-    rt.set_syscall_handler(cordial_runtime::guest_sys::raw_syscall());
+    // both get the same translation (guest/sys.rs).
+    rt.set_syscall_handler(cordial_runtime::guest::sys::raw_syscall());
     println!("guest monitor: {monitor:?}");
     let omit: BTreeSet<String> = std::env::var("CORDIAL_GUEST_OMIT")
         .unwrap_or_default()
@@ -89,7 +89,7 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect();
-    let table = guest_link::build(&rt, &native, &imports, &data, &needed, &omit);
+    let table = link::build(&rt, &native, &imports, &data, &needed, &omit);
 
     let (page, page_end) = rt.stub_page();
     println!("guest stub page: {page:#x}..{page_end:#x}");
@@ -169,7 +169,7 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
     let code = guest_arm64_run(opt, &rt, lib, &ctors);
     if code.is_none() && opt.app_bridge {
         let apk = std::path::PathBuf::from(opt.apk.clone().unwrap_or_default());
-        match cordial_runtime::guest_jni::install_symbol_filter(&rt, lib, &apk) {
+        match cordial_runtime::guest::jni::install_symbol_filter(&rt, lib, &apk) {
             Ok(n) => println!("guest: {n} native method names declared in the APK's dex; host entries made on lookup"),
             Err(e) => {
                 eprintln!("guest: cannot read the natives' descriptors: {e}");
@@ -261,7 +261,7 @@ fn guest_stats_reporter(rt: std::sync::Arc<cordial_guest::Runtime>) {
             first.sort();
             println!("[guest] first called in this window ({}): {}", first.len(), first.join(" "));
             if (t0.elapsed().as_secs() / 10).is_multiple_of(6) {
-                cordial_runtime::guest_libc::report();
+                cordial_runtime::guest::libc::report();
             }
             per.sort_by(|a, b| b.1.total_cmp(&a.1));
             let top: Vec<String> = per.iter().take(8).map(|(n, r)| format!("{n}={r:.0}/s")).collect();
@@ -287,7 +287,7 @@ fn guest_arm64_run(
     lib: linker::Library,
     ctors: &linker::GuestCtors,
 ) -> Option<ExitCode> {
-    use cordial_runtime::guest_jni;
+    use cordial_runtime::guest::jni;
 
     let base = lib.base() as u64;
     let report = |what: &str, f: &cordial_guest::Fault| {
@@ -307,7 +307,7 @@ fn guest_arm64_run(
                 eprintln!("    #{i} {}", off(*r));
             }
         }
-        cordial_runtime::guest_libc::report();
+        cordial_runtime::guest::libc::report();
     };
 
     // bionic's call_array order, skipping 0 and -1, as f(argc, argv, envp), which
@@ -349,7 +349,7 @@ fn guest_arm64_run(
             eprintln!("could not create a JavaVM");
             return Some(ExitCode::FAILURE);
         };
-        let vm = match guest_jni::guest_vm(rt, host_vm as u64) {
+        let vm = match jni::guest_vm(rt, host_vm as u64) {
             Ok(vm) => vm,
             Err(e) => {
                 eprintln!("guest JNI: {e}");
@@ -374,7 +374,7 @@ fn guest_arm64_run(
                 return Some(ExitCode::FAILURE);
             }
         }
-        println!("guest natives registered: {}", guest_jni::registered_natives());
+        println!("guest natives registered: {}", jni::registered_natives());
         println!(
             "TIMING first constructor to JNI_OnLoad returning: {:.3?} (constructors {:.3?}, JNI_OnLoad {:.3?})",
             t0.elapsed(),
@@ -421,7 +421,7 @@ fn guest_arm64_run(
         println!("guest stubs called, all: {}", all.join(" "));
     }
     println!("guest JNI calls: {}", if jni.is_empty() { "none".into() } else { jni.join(" ") });
-    cordial_runtime::guest_libc::report();
+    cordial_runtime::guest::libc::report();
     None
 }
 

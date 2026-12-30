@@ -66,7 +66,7 @@ fn compile_probe(target: &str, dir: &Path) -> HashMap<String, Vec<u8>> {
         std::os::unix::fs::symlink(include_dir().join(sub), &link).unwrap();
     }
     let src = dir.join("probe.c");
-    std::fs::write(&src, include_str!("../guest_vk_probe.c")).unwrap();
+    std::fs::write(&src, include_str!("probe.c")).unwrap();
     let obj = dir.join(format!("probe-{target}.o"));
     let out = Command::new("clang")
         .args([&format!("--target={target}"), "-ffreestanding", "-nostdlibinc", "-std=c11", "-w", "-c"])
@@ -89,7 +89,7 @@ fn compile_probe(target: &str, dir: &Path) -> HashMap<String, Vec<u8>> {
 /// Labels for the probe's words and bitfield images, from its source.
 fn labels() -> (Vec<String>, Vec<String>) {
     let (mut words, mut bfs) = (Vec::new(), Vec::new());
-    for line in include_str!("../guest_vk_probe.c").lines().map(str::trim) {
+    for line in include_str!("probe.c").lines().map(str::trim) {
         if let Some(r) = line.strip_prefix("S(") {
             let t = r.split(',').next().unwrap();
             words.extend([format!("sizeof({t})"), format!("alignof({t})"), format!("sType of {t}")]);
@@ -331,7 +331,7 @@ fn a_callback_deep_in_a_chain_is_translated() {
 }
 
 /// The whole path on the real host, every call through a generated stub:
-/// `cargo test -p cordial-runtime --lib guest_vk -- --ignored --nocapture`.
+/// `cargo test -p cordial-runtime --lib guest::vk -- --ignored --nocapture`.
 #[test]
 #[ignore = "needs a Vulkan driver on the host"]
 fn guest_vulkan_reaches_the_host_gpu() {

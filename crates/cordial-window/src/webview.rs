@@ -82,7 +82,7 @@ fn hybrid_launch_enabled() -> bool {
 
 /// Where a bridge message goes once it passes
 /// [`webview_policy::bridge_message_acceptable`] for the page's *current* address.
-/// A callback because `cordial-runtime` depends on this crate; `bin/load/`'s
+/// A callback because `cordial-runtime` depends on this crate; `bin/cordial-run/`'s
 /// `install_webview_presenter` installs it.
 type BridgeSink = dyn Fn(&str) + Send + Sync;
 static BRIDGE_SINK: std::sync::OnceLock<std::sync::Arc<BridgeSink>> = std::sync::OnceLock::new();
@@ -96,7 +96,7 @@ thread_local! {
 }
 
 /// Close the open web window as a user would, so `closed` still runs
-/// `bin/load/`'s canvas raise and `report_window_closed`. GTK main thread only
+/// `bin/cordial-run/`'s canvas raise and `report_window_closed`. GTK main thread only
 /// (re-enter via `glib::MainContext::default().invoke`). Returns `false`, and logs
 /// why, when nothing was open or the dialog declined.
 pub fn close_current() -> bool {

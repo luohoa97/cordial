@@ -530,7 +530,7 @@ fn a_core_event_reaches_the_plugin_holding_its_capability_and_no_other() {
     register_for_test("core-listener", &listener, hearing);
     register_for_test("core-deaf", &deaf, deafened);
 
-    // The client's own call, by name, exactly as `bin/load/` makes it.
+    // The client's own call, by name, exactly as `bin/cordial-run/` makes it.
     let delivered =
         publish_core(cordial_plugins::core_events::CLIENT_LAUNCH, serde_json::json!({"profile": "default"}));
     assert_eq!(

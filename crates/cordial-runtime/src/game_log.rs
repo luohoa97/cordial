@@ -143,7 +143,7 @@ fn newest_log(dir: &Path) -> Option<PathBuf> {
 // thread, so nothing here needs a lock against the engine.
 
 /// Where the engine writes its logs, for this profile: under the same root
-/// `bin/load/` builds, from the same function (ADR-053).
+/// `bin/cordial-run/` builds, from the same function (ADR-053).
 fn logs_dir() -> PathBuf {
     crate::profile::engine_data().join("files/appData/logs")
 }

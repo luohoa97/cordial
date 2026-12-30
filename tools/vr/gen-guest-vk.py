@@ -13,17 +13,17 @@ Vulkan's own and are generated alongside:
   struct, or a struct that may extend it through pNext, holds a PFN member
   (VkDebugUtilsMessengerCreateInfoEXT in a VkInstanceCreateInfo chain);
 * the callback signatures (funcpointer types), for host-to-guest entries;
-* `crates/cordial-runtime/src/guest_vk_probe.c`: sizeof, alignof, the sType
+* `crates/cordial-runtime/src/guest/vk/probe.c`: sizeof, alignof, the sType
   value and every member's offsetof for every struct and union the engine
   could hand the host, plus a byte image per bitfield member. Compiled for
   aarch64-linux-android and x86_64-linux-gnu by the unit test
-  `guest_vk::tests::layout_gate`, which diffs the two; and compiled here,
+  `guest::vk::tests::layout_gate`, which diffs the two; and compiled here,
   for x86-64, to fill in the sizes and PFN member offsets the runtime needs
   to copy a pNext chain. The test checks those numbers against the headers
   too, so the table cannot drift from what it was generated from.
 
     tools/vr/gen-guest-vk.py vk.xml /usr/include \\
-        crates/cordial-runtime/src/guest_vk_table.rs crates/cordial-runtime/src/guest_vk_probe.c
+        crates/cordial-runtime/src/guest/vk/table.rs crates/cordial-runtime/src/guest/vk/probe.c
 
 vk.xml is Khronos's (Vulkan-Headers, registry/vk.xml, Apache-2.0), at the tag
 matching the host's installed headers (VK_HEADER_VERSION); pass the tag and

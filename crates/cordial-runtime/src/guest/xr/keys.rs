@@ -1,4 +1,4 @@
-//! The VR keyboard's parts that need no headset (`guest_xr_keyboard` is the
+//! The VR keyboard's parts that need no headset (`guest::xr::keyboard` is the
 //! rest): the layout, where a controller's ray lands, what a trigger pull means,
 //! when the keyboard is up, and the picture of it.
 

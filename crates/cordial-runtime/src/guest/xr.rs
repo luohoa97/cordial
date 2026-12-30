@@ -9,10 +9,10 @@
 //! needing nothing. `xrCreateInstance` drops
 //! `XR_KHR_android_create_instance` from a copy and wraps a debug callback.
 //! `pfnGetInstanceProcAddr` becomes Cordial's native one, with the nested Vulkan
-//! chains translated by `guest_vk`, so the handles work with the guest's stubs.
+//! chains translated by `guest::vk`, so the handles work with the guest's stubs.
 //! Frames are counted at `xrEndFrame`, since an XR engine never presents.
 //!
-//! `guest_xr_keyboard` adds a keyboard for text boxes to host copies of some
+//! `guest::xr::keyboard` adds a keyboard for text boxes to host copies of some
 //! calls' arguments, and hides a trigger pull it owns from the engine.
 //!
 //! No guest memory is written except where a command's contract writes it.
@@ -25,20 +25,12 @@ use std::time::Instant;
 
 use cordial_guest::{Fault, Handler, Ret, Runtime, Ty};
 
-#[path = "guest_xr_table.rs"]
 #[allow(dead_code)]
 mod table;
 
-#[path = "guest_xr_input.rs"]
 mod input;
-
-#[path = "guest_xr_keyboard.rs"]
 mod keyboard;
-
-#[path = "guest_xr_keys.rs"]
 mod keys;
-
-#[path = "guest_xr_views.rs"]
 mod views;
 
 const XR_SUCCESS: i32 = 0;
@@ -1115,7 +1107,7 @@ fn create_messenger(host: usize) -> Handler {
 }
 
 /// `xrCreateVulkanInstanceKHR`/`DeviceKHR`: the guest's getter becomes Cordial's
-/// native one and the nested chain and allocator are translated as `guest_vk`
+/// native one and the nested chain and allocator are translated as `guest::vk`
 /// does.
 fn create_vulkan(cmd: &'static str, host: usize, sname: &'static str) -> Handler {
     Box::new(move |c| {
@@ -1132,7 +1124,7 @@ fn create_vulkan(cmd: &'static str, host: usize, sname: &'static str) -> Handler
         let pfn_off = off(sname, "pfnGetInstanceProcAddr");
         // SAFETY: the host copy.
         let guest_gipa = unsafe { *(hc.add(pfn_off) as *const u64) };
-        let host_gipa = crate::guest_vk::host_gipa_for(rt, guest_gipa).ok_or_else(|| {
+        let host_gipa = crate::guest::vk::host_gipa_for(rt, guest_gipa).ok_or_else(|| {
             unsupported(
                 cmd,
                 format!(
@@ -1147,8 +1139,8 @@ fn create_vulkan(cmd: &'static str, host: usize, sname: &'static str) -> Handler
         // SAFETY: the host copy's fields, which still hold the guest's pointers.
         let (ci, al) = unsafe { (*(hc.add(ci_off) as *const u64), *(hc.add(al_off) as *const u64)) };
         // SAFETY: the guest's VkInstanceCreateInfo or VkDeviceCreateInfo.
-        let host_ci = unsafe { crate::guest_vk::translate_chain(rt, cmd, ci, &mut vk_keep) }?;
-        let host_al = crate::guest_vk::allocator(rt, al)?;
+        let host_ci = unsafe { crate::guest::vk::translate_chain(rt, cmd, ci, &mut vk_keep) }?;
+        let host_al = crate::guest::vk::allocator(rt, al)?;
         // SAFETY: the host copy.
         unsafe {
             *(hc.add(pfn_off) as *mut u64) = host_gipa as u64;

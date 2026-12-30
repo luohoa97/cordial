@@ -69,7 +69,7 @@ fn compile_probe(target: &str, dir: &Path) -> Vec<u64> {
         std::os::unix::fs::symlink(vk.join(sub), &link).unwrap();
     }
     let src = dir.join("probe.c");
-    std::fs::write(&src, include_str!("../guest_xr_probe.c")).unwrap();
+    std::fs::write(&src, include_str!("probe.c")).unwrap();
     let obj = dir.join(format!("probe-{target}.o"));
     let out = Command::new("clang")
         .args([&format!("--target={target}"), "-ffreestanding", "-nostdlibinc", "-std=c11", "-w", "-c"])
@@ -88,7 +88,7 @@ fn compile_probe(target: &str, dir: &Path) -> Vec<u64> {
 
 fn labels() -> Vec<String> {
     let mut words = Vec::new();
-    for line in include_str!("../guest_xr_probe.c").lines().map(str::trim) {
+    for line in include_str!("probe.c").lines().map(str::trim) {
         if let Some(r) = line.strip_prefix("S(") {
             let t = r.split(',').next().unwrap();
             words.extend([format!("sizeof({t})"), format!("alignof({t})"), format!("type of {t}")]);
@@ -128,8 +128,8 @@ fn a_failure_that_repeats_is_said_once() {
 #[test]
 fn layout_gate() {
     // Skipped, not failed, without a clang that can target all three
-    // (`guest_vk::layout_gate_cannot_compile` says why).
-    if let Some(why) = crate::guest_vk::layout_gate_cannot_compile() {
+    // (`guest::vk::layout_gate_cannot_compile` says why).
+    if let Some(why) = crate::guest::vk::layout_gate_cannot_compile() {
         println!("xr layout gate skipped: {why}");
         return;
     }
@@ -592,14 +592,14 @@ fn each_eye_reaches_the_runtime_as_given() {
         XR_SUCCESS
     }
 
-    if let Some(why) = crate::guest_vk::layout_gate_cannot_compile() {
+    if let Some(why) = crate::guest::vk::layout_gate_cannot_compile() {
         println!("skipped: {why}");
         return;
     }
     let dir = std::env::temp_dir().join(format!("cordial-xr-frame-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (src, obj) = (dir.join("frame.c"), dir.join("frame.o"));
-    std::fs::write(&src, include_str!("../guest_xr_frame.c")).unwrap();
+    std::fs::write(&src, include_str!("frame.c")).unwrap();
     // No vectoriser and no stack guard: the function is taken out of the
     // object on its own, so it may not need a relocation.
     let out = Command::new("clang")

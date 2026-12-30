@@ -160,7 +160,7 @@ session.
 
 1. `vkDestroyImageView` arrives twice for every view of the eye swapchain's
    images, from two call sites, with nothing in between. NVIDIA faults on
-   the second. `guest_vk::live` tracks the image views and swapchains the
+   the second. `guest::vk::live` tracks the image views and swapchains the
    engine creates, and does not forward a destroy of one it has already
    destroyed. It logs `already destroyed; not passed to the driver`. A
    destroy returns nothing, so the engine cannot see the difference.
@@ -172,7 +172,7 @@ session.
    `0x3e080`, which is `oxr_xrRequestDisplayRefreshRateFB` in
    `libopenxr_monado.so`. The stub the engine holds now looks its host
    function up again after each successful `xrCreateInstance`
-   (`guest_xr::refetch`), and between `xrDestroyInstance` and the next
+   (`guest::xr::refetch`), and between `xrDestroyInstance` and the next
    create it answers `XR_ERROR_HANDLE_INVALID` without calling the runtime.
 
    The first fix kept the runtime library loaded instead (`RTLD_NODELETE`),

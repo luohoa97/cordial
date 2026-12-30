@@ -579,7 +579,7 @@ of this comparison needs a **signed-in** waydroid capture, which does not
 exist yet.
 
 **Cordial issues `nativeAppBridgeStartLuaAppDM` exactly once per default
-launch, confirmed from `crates/cordial-runtime/src/bin/load.rs` and from a
+launch, confirmed from `crates/cordial-runtime/src/bin/cordial-run/` and from a
 live log** (`$S/rootcause4/F1/stdout.log`, a healthy run,
 `CORDIAL_STARTUP_RETRY` unset): the string `Lua app DataModel started`
 appears once. The engine's own log for that same run nonetheless shows the
@@ -615,7 +615,7 @@ particular Cordial ordering is the lever. No ordering guidance was found to
 adapt from mocktail's cookie/identity restore path either — it stores cookies
 in a plain file (`auth_runtime_composition.cc`) rather than facing the
 keyring-timing questions Cordial's own cookie restore comments already
-resolved (see `crates/cordial-runtime/src/bin/load.rs`'s `CORDIAL_COOKIE_PROBE`
+resolved (see `crates/cordial-runtime/src/bin/cordial-run/`'s `CORDIAL_COOKIE_PROBE`
 comment).
 
 **A stale comment was found and fixed.** The `CORDIAL_BRIDGE_DELAY_MS` comment

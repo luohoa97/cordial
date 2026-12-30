@@ -19,7 +19,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use cordial_guest::{Fault, Handler, Ret, Runtime, Ty};
 
-#[path = "guest_vk_table.rs"]
 #[allow(dead_code)]
 mod table;
 
@@ -47,7 +46,7 @@ static NATIVE_GIPA: OnceLock<usize> = OnceLock::new();
 
 /// The host function behind a guest `vkGetInstanceProcAddr` stub: Cordial's
 /// native getter. This is how `XR_KHR_vulkan_enable2`'s
-/// `pfnGetInstanceProcAddr` reaches the runtime (`guest_xr`). Anything else is
+/// `pfnGetInstanceProcAddr` reaches the runtime (`guest::xr`). Anything else is
 /// arm64 code, and `None`.
 pub(crate) fn host_gipa_for(rt: &Runtime, guest: u64) -> Option<usize> {
     match rt.stub_name(guest).as_deref() {
@@ -198,7 +197,7 @@ fn xr_image_arg(name: &str) -> Option<usize> {
 
 /// Says when the engine views or writes an OpenXR swapchain image and in what
 /// format: views and copies leave bytes as written, but a blit, resolve or clear
-/// into an sRGB image would encode them (`guest_xr::create_swapchain`).
+/// into an sRGB image would encode them (`guest::xr::create_swapchain`).
 fn note_xr_image_use(name: &'static str, c: &cordial_guest::Call, at: usize) {
     type Said = std::collections::HashSet<(&'static str, i64, i64)>;
     static SAID: Mutex<Option<Said>> = Mutex::new(None);
@@ -212,7 +211,7 @@ fn note_xr_image_use(name: &'static str, c: &cordial_guest::Call, at: usize) {
     } else {
         (c.x(at as u32), -1)
     };
-    let Some(made) = crate::guest_xr::swapchain_image_format(image) else {
+    let Some(made) = crate::guest::xr::swapchain_image_format(image) else {
         return;
     };
     if SAID.lock().unwrap().get_or_insert_with(Default::default).insert((name, made, viewed)) {

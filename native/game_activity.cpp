@@ -1054,7 +1054,7 @@ int cordial_game_activity_text_input(long handle, const char* text, int sel_star
 /// `GameActivity.setInputConnectionNative(J, InputConnection)`.
 ///
 /// Java calls this once on Android; here it is called once, early (see
-/// `bin/load/`), with `cordial::shared_input_connection`.
+/// `bin/cordial-run/`), with `cordial::shared_input_connection`.
 ///
 /// Returns 0 on success, -1 on error (`err` set), or -2 if the native is not
 /// registered yet.

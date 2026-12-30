@@ -1653,7 +1653,7 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
 /// Frames given to an OpenXR runtime, which are not presents.
 fn xr_frames() -> u64 {
     #[cfg(all(feature = "vr", target_arch = "x86_64"))]
-    return crate::guest_xr::END_FRAMES.load(Ordering::Relaxed);
+    return crate::guest::xr::END_FRAMES.load(Ordering::Relaxed);
     #[cfg(not(all(feature = "vr", target_arch = "x86_64")))]
     0
 }
