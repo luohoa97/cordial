@@ -234,22 +234,23 @@ More: [docs/agents/writing.md](docs/agents/writing.md).
 
 ```bash
 cargo build --release      # Clang required; AOSP bionic does not build with GCC
-cargo test --workspace
-cargo fmt --all -- --check
-just clippy                # any warning fails; CI pins the Rust version it uses
+just check                 # formatting, Clippy, build and tests, as CI runs them
 ```
 
-All must pass. Run them; do not assume.
+`just check` must pass before a pull request. Run it; do not assume. It tests with
+the web view and VR on, so it needs WebKitGTK and Boost's headers. Without `lld`
+and `llvm` some VR tests are ignored, and without Deno the plugin tests skip
+themselves and still pass. Any Clippy warning fails it; CI pins the Rust version,
+so a newer one here can report more. While working, `cargo test -p CRATE` is
+quicker.
 
 **A plain `cargo build` or `cargo test` has no web view and no VR**, though every
-package ships both. Its web windows open in the browser, which is not a bug. CI
-tests with `--features cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr`,
-which needs WebKitGTK and Boost's headers. Without `lld` and `llvm`, some VR tests
-are ignored.
+package ships both. Its web windows open in the browser, which is not a bug. To
+get them, add
+`--features cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr`.
 
 A change to the launcher or to a window also needs
-`tools/display-tests.sh --workspace`, with the same features and `weston`
-installed. Without Deno the plugin tests skip themselves and still pass.
+`tools/display-tests.sh --workspace`, with those features and `weston` installed.
 
 **Two builds must never share one `target/`.** It produces code that looks
 compiled and has no effect. Give a worktree its own `CARGO_TARGET_DIR` on disk

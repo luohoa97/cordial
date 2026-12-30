@@ -374,10 +374,13 @@ it from the repository without a checkout is in
 
 ## Before opening a pull request
 
-- `cargo fmt --all -- --check` passes; CI fails if it does not
-- `cargo test --release` passes, with [Deno](https://deno.com) installed: without it the
-  plugin tests skip themselves and still count as passed
-- if you touched the launcher, `tools/display-tests.sh --workspace` passes (needs `weston`)
+- `just check` passes: formatting, Clippy, the build, and the tests with the web view and VR
+  on, as CI runs them. It needs the WebKitGTK and Boost headers above, and
+  [Deno](https://deno.com): without Deno the plugin tests skip themselves and still count as
+  passed. If you cannot install the headers, run `cargo fmt --all -- --check` and
+  `cargo test --workspace`, and say so in the pull request
+- if you touched the launcher or a window, `tools/display-tests.sh --workspace` passes (needs
+  `weston`)
 - `cargo build --release` is warning-clean for code you touched
 - the client still launches — repeatedly, not once
   (`tools/signed-out-client.py` checks the signed-out start without a window; CI runs it once)
