@@ -52,8 +52,6 @@ on:
       - 'packaging/io.github.luohoa97.Cordial.desktop'
       - 'packaging/io.github.luohoa97.Cordial.metainfo.xml'
       - '.github/workflows/release.yml'
-      - '.github/scripts/attach_to_release.sh'
-      - '.github/scripts/sign_checksums.sh'
   pull_request:
     paths: *paths
   # To start a build by hand. On a branch it builds every package and publishes
