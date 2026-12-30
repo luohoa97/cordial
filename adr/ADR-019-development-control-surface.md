@@ -15,7 +15,8 @@ only when `CORDIAL_DEV_CONTROL` is set, which can
   `input::pass_*` entry points, and
 - fill a focused Roblox TextBox in one edit rather than one synthetic
   keystroke per character (`paste`/`settext`), for a harness payload too large
-  to type.
+  to type, and
+- turn a named switch in Cordial's own code off or on (see below).
 
 `tools/cordial-mcp.py` speaks MCP over stdio against that socket and adds
 debugger tools on top of it.
@@ -112,6 +113,21 @@ No plugin can reach it. [ADR-007](/adr/ADR-007-host-resources-are-brokered) give
 plugins effects rather than channels, and a socket that drives input is exactly
 the channel [ADR-003](/adr/ADR-003-plugin-isolation) exists to prevent. This is a
 development aid for whoever is running the client, not a capability.
+
+## Named switches
+
+`switch <name> <on|off>` changes one of Cordial's own behaviours in a running
+client, and `switch <name>` reads it back, so that both halves of a comparison
+can come from one launch, one server and one map. Only the switches listed in
+`devctl.rs` can be set. It takes no environment variable names and nothing that
+runs in or reads Roblox, so ADR-001 is untouched.
+
+There is one: `framespacing` (ADR-086), in a client started with
+`CORDIAL_FRAME_SPACING`; without it the verb answers `err`.
+
+A choice made once at startup cannot be a switch. Among them are the
+`CORDIAL_RENDER_SCALE`, `CORDIAL_POLL_COALESCE_US` and
+`CORDIAL_NO_ETC_EMULATION` overrides. Comparing those takes two launches.
 
 ## Consequences
 
