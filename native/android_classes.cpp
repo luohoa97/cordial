@@ -800,7 +800,7 @@ public:
     static void onAppShellReloadNeeded(ENV*, Class*) {}
 
     // The engine notifies Java when the focused Lua text box's text or
-    // properties change, and Cordial's editor (`host_window.rs`'s text overlay)
+    // properties change, and Cordial's editor (`host_window/text_overlay.rs`)
     // stands in for Android's `EditText` (docs/analysis/log-text-entry.md).
     //
     // Without the text callback a chat box keeps what Enter already sent and the

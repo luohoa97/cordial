@@ -128,7 +128,7 @@ case for writing the three down together.
 - **Treating the opaque region and the input region as the same shape.** They
   are not and must not be: the editor is drawn over the canvas with a
   transparent background, so it stays part of the *opaque* cut-out while being
-  unioned back into the *input* region. `host_window.rs` says so at the
+  unioned back into the *input* region. `host_window/regions.rs` says so at the
   function that would otherwise conflate them.
 - **Deciding any of the three from CSS.** Two of them are compositor state that
   GTK does not model.
