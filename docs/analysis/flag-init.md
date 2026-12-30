@@ -102,7 +102,7 @@ generic `find`; the JNI calls are all standard, guarded ones).
 
 ## 2. The live bug: Cordial is passing the entire ClientSettings document as a single flag *name*
 
-`native/init_params.cpp`'s `cordial_init_flags` (the C++ side of `cordial_init_flags`,
+`native/settings_calls.cpp`'s `cordial_init_flags` (the C++ side of `cordial_init_flags`,
 called from `crates/cordial-runtime/src/bin/load.rs`) contains this, **as of this
 session, unedited by this investigation**:
 
@@ -298,7 +298,7 @@ registration itself.** This rules it out as the missing piece.
   builds `NativeFlagsInitResult` exactly as Cordial's Java-side stub expects
   (§1), takes a `String[]` of flag *names* (not a document), and cannot itself
   call `onFlagsFailed` or crash on the input it's given.
-- `native/init_params.cpp`'s `cordial_init_flags` currently packs the entire
+- `native/settings_calls.cpp`'s `cordial_init_flags` currently packs the entire
   settings document as element 0 of that array when `--client-settings` is
   supplied, contradicting its own comment (§2) — reproduced live.
 - The sole reference to `"gameActivity_onFlagsFailed"` in the binary, its sole
@@ -330,7 +330,7 @@ registration itself.** This rules it out as the missing piece.
 
 ## 6. Recommendation
 
-1. **Fix the discrepancy in `native/init_params.cpp`'s `cordial_init_flags`
+1. **Fix the discrepancy in `native/settings_calls.cpp`'s `cordial_init_flags`
    (§2) to match its own comment** — always construct a zero-length array,
    regardless of whether `settings_json` is non-empty. This is confirmed-wrong
    today and reproducibly wastes a multi-KB log line and a hash lookup on a
