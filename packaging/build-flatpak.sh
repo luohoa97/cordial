@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# Build Cordial as a Flatpak.
-#
-# Flatpak is the primary distribution target (spec §11). Building one on every
-# change is worth the minute it costs: it is the only check that the runtime's
-# dependencies are actually declared rather than merely present on the machine
-# that happens to be building it. A Cordial that runs from `cargo build` but not
-# from a Flatpak is a Cordial nobody else can install.
+# Build Cordial as a Flatpak, the primary distribution target (spec §11). It is also the check that
+# the runtime's dependencies are declared rather than merely present on the building machine.
 #
 # Usage:
 #     packaging/build-flatpak.sh [--install]
@@ -27,12 +22,9 @@ need() {
 need flatpak
 need flatpak-builder
 
-# The manifest names these explicitly; installing them here rather than letting
-# flatpak-builder fail halfway keeps the error legible.
-# Two versions, not one. The GNOME runtime carries GTK4 and libadwaita and is
-# numbered 50; the freedesktop SDK extensions it inherits are numbered by the
-# base runtime, 25.08. Deriving all four from `runtime-version` asked for a
-# rust-stable//50 that does not exist.
+# Installed here rather than letting flatpak-builder fail halfway, which keeps the error legible.
+# Two versions: the GNOME runtime is numbered 50, the freedesktop SDK extensions by the base
+# runtime, 25.08.
 runtime_version=$(sed -n "s/^runtime-version: *'\\(.*\\)'/\\1/p" "$manifest")
 ext_version=$(sed -n "s/^# sdk-extension-version: *'\\(.*\\)'/\\1/p" "$manifest")
 if [[ -z "$runtime_version" || -z "$ext_version" ]]; then
@@ -55,13 +47,10 @@ if (( ${#missing[@]} )); then
     flatpak install --user --noninteractive --or-update flathub "${missing[@]}"
 fi
 
-# There used to be a check here that the submodules were checked out. It is
-# gone because it no longer describes what happens: the manifest pins
-# third_party/mcpelauncher-linker, third_party/libjnivm and third_party/dynarmic as `git` sources by
-# commit and skips them out of the `dir` source, so this build clones them at
-# those commits and ignores whatever is in the tree. A local edit to either
-# submodule will not appear in the Flatpak, which is the point — issue #3 — and
-# is worth knowing before spending an afternoon wondering why.
+#
+# The manifest pins third_party/mcpelauncher-linker, libjnivm and dynarmic as `git` sources and
+# skips them out of the `dir` source, so a local edit to a submodule does not appear in the Flatpak
+# (#3).
 
 echo "building $(basename "$manifest") ..."
 flatpak-builder \

@@ -1,22 +1,9 @@
 #!/usr/bin/env bash
 # Refuse to ship a binary that needs a glibc newer than the floor.
 #
-# **This exists because one line cost a whole release.** `native/opensles.cpp`
-# computed a millibel volume with `std::log10` on a `float`. glibc 2.43 added a
-# correctly-rounded `log10f` and made it the *default* binding, so building on a
-# 2.43 host emitted `log10f@GLIBC_2.43` -- the only symbol in either binary
-# above 2.39 -- and the `.rpm` then refused to install anywhere older with
-#
-#     nothing provides libm.so.6(GLIBC_2.43)(64bit) needed by cordial-0.10.0
-#
-# The AppImage had it too, and that one bundles no libc at all, so the format
-# whose whole purpose is running anywhere would have run on Fedora 44 and
-# nothing else. Nobody noticed because every builder and every developer
-# machine was newer than every user.
-#
-# A version bump in a build container is invisible in a diff, arrives without
-# anybody changing a line, and breaks only for people who are not in the room.
-# That is exactly the class of thing worth a check rather than a habit.
+# Building on a newer host silently binds new symbol versions (`std::log10` on a float becomes
+# `log10f@GLIBC_2.43`), and the package or AppImage then refuses to run on every older system. A
+# build container's version bump is invisible in a diff, hence a check.
 set -euo pipefail
 
 # The oldest glibc Cordial claims to run on. Raise this deliberately, in a

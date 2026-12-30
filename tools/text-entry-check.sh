@@ -1,44 +1,27 @@
 #!/usr/bin/env bash
-# Does a focused Roblox TextBox get an editor, in the right place, with the
-# characters in it?
+# Does a focused Roblox TextBox get an editor, in the right place, with the characters in it?
 #
-# This exists because the answer changed three times in one session and each
-# time the evidence was a hand-driven run that was hard to repeat. Typing into a
-# box is a five-step dance -- launch, wait for the app shell, click the box,
-# type, photograph the composited result -- and four of those five steps have
-# their own way of silently not happening:
+# Each step of doing this by hand can silently not happen, so note:
 #
-#   * fixed `sleep`s race the app shell. Four runs were read as "the click
-#     missed the button" when the page simply had not rendered yet. This polls
-#     the log for readiness instead.
-#   * `CORDIAL_SCRIPT` parses and never fires unless `CORDIAL_INSTR=1` is also
-#     set. That cost four more runs.
-#   * `cordial_screenshot` reads the engine's own swapchain and cannot see a GTK
-#     editor at all, so it reports success whatever happens. A composited
-#     screenshot (grim under sway, ScreenShot2 under KWin) against the
-#     nested compositor is the only capture that proves anything here.
-#   * a client left over from a previous run holds the profile lock, and the
-#     refusal reads as a launch failure.
+#   * fixed `sleep`s race the app shell, so this polls the log for readiness.
+#   * `CORDIAL_SCRIPT` parses and never fires unless `CORDIAL_INSTR=1` is also set.
+#   * `cordial_screenshot` reads the engine's swapchain and cannot see a GTK editor, so only a
+#     composited screenshot (grim under sway, ScreenShot2 under KWin) proves anything.
+#   * a client left over from a previous run holds the profile lock, which reads as a launch
+#     failure.
 #
 # What it asserts, in order, so a failure says which step broke:
 #
 #   1. the app shell reaches a screen that has a search box
 #   2. clicking it focuses a TextBox
-#   3. `showKeyboard` delivers a NativeTextBoxInfo, and the editor ends up
-#      somewhere with a real size -- on the box where the engine says where it
-#      is, in the fallback bar where it does not
+#   3. `showKeyboard` delivers a NativeTextBoxInfo, and the editor ends up somewhere with a real
+#      size: on the box where the engine says where it is, in the fallback bar where it does not
 #   4. the characters reach the engine
 #   5. a composited screenshot exists to look at
 #
-# Step 3 is the one worth having. It was null for the entire life of this
-# project because the `<init>` hook was one argument short of the dex signature,
-# and nothing noticed because a null spec and a spec nobody asked for look
-# identical from outside.
-#
 # Usage:  tools/text-entry-check.sh [profile] [text]
-# Needs:  a signed-in profile, a headless compositor this runner can start,
-#         and a build. sway is used where it is installed and KWin where it
-#         is not; CORDIAL_HEADLESS_COMPOSITOR=kwin asks for KWin.
+# Needs:  a signed-in profile, a headless compositor this runner can start, and a build. sway is
+#         used where installed and KWin where not; CORDIAL_HEADLESS_COMPOSITOR=kwin asks for KWin.
 
 set -uo pipefail
 
@@ -104,9 +87,8 @@ mcp() {
     | timeout 30 python3 "$ROOT/tools/cordial-mcp.py" --socket "$SOCK" 2>/dev/null | tail -1
 }
 
-# 2. click the search box, and keep trying. "Ready" is not "laid out", and a
-#    single click at a fixed coordinate is the step that flaked most often --
-#    every failure of it was misread as a broken fix at least once today.
+# 2. click the search box, and keep trying: "ready" is not "laid out", and one click at a fixed
+#    coordinate is flaky.
 shoot() {
   timeout 25 python3 "$ROOT/tools/headless_compositor.py" screenshot \
     --state "$STATE" --path "$1" >/dev/null 2>&1
@@ -127,17 +109,12 @@ if ! grep -q 'textbox focused' "$LOG"; then
 fi
 note "step 2 ok: a TextBox took focus"
 
-# 3. the geometry. Null was the year-long bug; all-zero is a real answer the
-#    engine gives for some boxes and is not a pass.
+# 3. the geometry. All-zero is a real answer the engine gives for some boxes and is not a pass.
 #
-#    Two readings, because they are two different facts and conflating them
-#    cost a run. `textbox spec from showKeyboard` is what the engine
-#    volunteered at focus time, and for the search modal it is legitimately
-#    zeroed -- the modal has not laid out yet. `text editor placed from` is
-#    where the editor actually went, after `sync_text_overlay` has consulted
-#    `nativeGetTextBoxInfo` and, failing that, its own fallback bar. The second
-#    is the one that decides whether typing is usable, so it is the one the
-#    warning hangs on.
+#    Two facts, not one: `textbox spec from showKeyboard` is what the engine volunteered at focus
+#    time, legitimately zeroed for the search modal before it lays out. `text editor placed from`
+#    is where the editor went after `nativeGetTextBoxInfo` or the fallback bar, which decides
+#    whether typing is usable, so the warning hangs on it.
 spec=$(grep -oE 'textbox spec from showKeyboard x=[-0-9.]+ y=[-0-9.]+ w=[-0-9.]+ h=[-0-9.]+' "$LOG" | tail -1)
 [ -n "$spec" ] || { reap; fail "no NativeTextBoxInfo arrived -- showKeyboard got null (step 3)"; }
 note "step 3 ok: $spec"

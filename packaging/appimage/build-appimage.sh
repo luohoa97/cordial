@@ -1,34 +1,20 @@
 #!/usr/bin/env bash
 # Build a distro-agnostic AppImage for Cordial.
 #
-# This is the packaging format with the most work still to prove out, and
-# that is worth saying before the recipe: an AppImage's whole job is to carry
-# its own copies of libraries a host might not have at the right version, and
-# Cordial links four things a bare `ldd`-following bundler does not fully
-# reach -- GTK4, libadwaita and WebKitGTK are ordinary DT_NEEDED dependencies
-# that linuxdeploy's ELF walk does find, but WebKitGTK's own helper
-# processes (WebKitWebProcess, WebKitNetworkProcess, WebKitGPUProcess), its
-# injected bundle, and the bwrap and xdg-dbus-proxy it shells out to for its
-# own sandbox are reached through absolute paths baked into
-# libwebkitgtk-6.0.so, and GSettings schemas are found by path rather than by
-# symbol. All of those are bundled below by hand rather than by the bundler.
-# Making the baked-in paths *resolve* on a host that has never installed
-# WebKitGTK is AppRun's job, and it is a mount namespace rather than an
-# environment variable, because WebKitGTK offers none for the helpers.
+# linuxdeploy's ELF walk finds GTK4, libadwaita and WebKitGTK, but not WebKitGTK's helper
+# processes, injected bundle, bwrap and xdg-dbus-proxy (reached by absolute paths compiled into
+# libwebkitgtk-6.0.so), nor GSettings schemas (found by path). Those are bundled by hand below, and
+# AppRun makes the compiled-in paths resolve with a mount namespace, since WebKitGTK offers no
+# environment variable for the helpers.
 #
-# Built inside ubuntu:24.04 so that the bundled libraries stay at or below the
-# glibc 2.39 floor; ADR-032 records why, and what has been measured.
+# Built inside ubuntu:24.04 so bundled libraries stay at or below the glibc 2.39 floor (ADR-032).
 #
 # Usage:
 #     packaging/appimage/build-appimage.sh [--outdir DIR]
 #
-# Needs: cargo, clang/clang++, cmake, pkg-config, the GTK4/libadwaita/
-# WebKitGTK development headers, rsvg-convert (for the AppDir's PNG icon --
-# AppImage integration tooling looks for one at the AppDir root even though
-# Cordial's own icon is scalable SVG everywhere else), patchelf (the host's,
-# not linuxdeploy's -- see the NO_STRIP/PATCHELF block below for what its
-# bundled 0.15 does to a library with a .relr.dyn section), and network access
-# to fetch linuxdeploy and appimagetool on first use.
+# Needs: cargo, clang/clang++, cmake, pkg-config, the GTK4/libadwaita/WebKitGTK development headers,
+# rsvg-convert (for the AppDir's PNG icon), patchelf (the host's, see NO_STRIP below), and network
+# access to fetch linuxdeploy and appimagetool on first use.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -55,26 +41,15 @@ for tool in cargo clang rsvg-convert readelf glib-compile-schemas patchelf; do
     need "$tool"
 done
 
-# Where cargo will actually put the binaries. This used to be spelled `target/`
-# at every use, which is right only when nothing exported CARGO_TARGET_DIR --
-# and CLAUDE.md tells every agent working in a worktree to export one, because
-# two builds sharing a target/ once produced two rlibs neither of which held a
-# symbol plainly in the source. With one exported, cargo wrote into it and the
-# very next line here read `target/release/cordial-run`, which did not exist.
+# Where cargo actually puts the binaries. Do not spell `target/` below: an exported
+# CARGO_TARGET_DIR moves them.
 target_dir="${CARGO_TARGET_DIR:-$repo/target}"
 
 tools_dir="${CORDIAL_APPIMAGE_TOOLS_DIR:-$target_dir/appimage-tools}"
 mkdir -p "$tools_dir"
 
-# The architecture this container is actually running on, not the one Cordial
-# is being cross-packaged for -- there is no cross-packaging here, linuxdeploy
-# and appimagetool both run as ordinary binaries on the build host, and each
-# ships a separate AppImage per architecture with no universal build. Fixed to
-# the two names both projects' own release pages spell this way -- `uname -m`
-# already returns exactly `x86_64` or `aarch64`, which is also how linuxdeploy
-# and appimagetool name their own release assets, so no translation table is
-# needed the way Debian's amd64/arm64 spelling needs one elsewhere in
-# packaging/.
+# The build container's architecture; nothing is cross-packaged. `uname -m` already gives the names
+# (`x86_64`, `aarch64`) that linuxdeploy and appimagetool use for their release assets.
 appimage_arch=$(uname -m)
 case "$appimage_arch" in
     x86_64)
@@ -83,12 +58,8 @@ case "$appimage_arch" in
         runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
         ;;
     aarch64)
-        # Computed by hand against the actual release assets the same way the
-        # x86_64 pair above was, not copied from anywhere that publishes them:
-        # linuxdeploy/linuxdeploy releases/download/1-alpha-20251107-1/linuxdeploy-aarch64.AppImage
-        # and AppImage/appimagetool releases/download/1.9.0/appimagetool-aarch64.AppImage,
-        # fetched and hashed on 2026-09-23. Bump alongside the x86_64 sums if
-        # either tool's pinned version ever changes.
+        # Hashed by hand from the release assets named by the versions above. Bump with the x86_64
+        # sums.
         linuxdeploy_sha256=620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff
         appimagetool_sha256=04f45ea45b5aa07bb2b071aed9dbf7a5185d3953b11b47358c1311f11ea94a96
         runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
@@ -100,12 +71,8 @@ case "$appimage_arch" in
 esac
 
 fetch_pinned() {
-    # A fixed release and its own sha256, computed by hand against the file
-    # this pins and checked in here rather than trusted from a remote
-    # checksums file, because neither AppImage/appimagetool nor
-    # linuxdeploy/linuxdeploy publishes one on their release pages -- GitHub's
-    # own asset listing carries a size and a download count, nothing more.
-    # Bump the version and the sum together if either tool is ever updated.
+    # A fixed release and a sha256 computed by hand, since neither project publishes checksums. Bump
+    # the version and the sum together.
     local url=$1 sha256=$2 dest=$3
     if [ -f "$dest" ] && echo "${sha256}  ${dest}" | sha256sum --check --status; then
         return 0
@@ -126,9 +93,8 @@ fetch_pinned \
     "https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-${appimage_arch}.AppImage" \
     "$appimagetool_sha256" \
     "$tools_dir/appimagetool-${appimage_arch}.AppImage"
-# The runtime is the code that starts every AppImage. Left alone, appimagetool
-# downloads it from a release tagged `continuous` with no checksum of ours, and
-# one failed download cost an aarch64 build on 2026-12-18.
+# The runtime is the code that starts every AppImage. Left alone, appimagetool downloads it from a
+# `continuous` release with no checksum of ours, and a failed download fails the build.
 fetch_pinned \
     "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-${appimage_arch}" \
     "$runtime_sha256" \
@@ -142,54 +108,25 @@ fetch_pinned \
     0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d \
     "$tools_dir/bubblewrap-${bwrap_version}.tar.xz"
 
-# Both tools are themselves AppImages, and this normally needs FUSE to mount.
-# A container has none, so this extracts and runs instead -- the same
-# variable mocktail's own packages.yml sets around the equivalent step.
+# Both tools are AppImages, which need FUSE to mount. A container has none, so extract and run.
 export APPIMAGE_EXTRACT_AND_RUN=1
 
-# linuxdeploy carries its own binutils from 2020 and its own patchelf from
-# 2022, and Fedora 44 emits a `.relr.dyn` (SHT_RELR, type 0x13) section in
-# every system library. Neither bundled tool knows that section type, and both
-# fail in a way that reads as something else entirely:
-#
-#   strip 2.35    -- "unknown type [0x13] section `.relr.dyn'" on 167 of the
-#                    bundled libraries, and linuxdeploy exits 1 on the first.
-#   patchelf 0.15 -- succeeds, and relocates .init to the end of the file
-#                    without updating DT_INIT. 161 of 165 bundled .so files
-#                    came out with DT_INIT still naming the old address; the
-#                    loader called libcbor's at base+0x2cc, which is now the
-#                    ELF header, and the AppImage took SIGSEGV in call_init
-#                    before main. Nothing printed. It looked like a crash in
-#                    Cordial.
-#
-# NO_STRIP costs nothing for the bundled libraries -- Fedora's are already
-# stripped and their debug info lives in separate debuginfo packages. **It cost
-# a great deal for ours, and this comment used to say otherwise.** Cordial's own
-# two binaries carry full DWARF by `[profile.release]`, so leaving linuxdeploy's
-# stripping off left roughly 350 MB of symbol tables inside the AppImage --
-# which is why it was 176 MB against the rpm's 6. They are stripped above,
-# before linuxdeploy runs, which is the right place: the reason to disable its
-# stripping is what its 2020 binutils does to a `.relr.dyn` section, and that
-# reason has nothing to do with our output. $PATCHELF is
-# linuxdeploy's own override; the host's patchelf 0.18 leaves .init at 0x2cc
-# and DT_INIT agreeing with it, checked on the same libcbor both ways.
+# linuxdeploy's bundled strip (2.35) and patchelf (0.15) predate the `.relr.dyn` section newer
+# distributions put in system libraries. strip then fails the build, and patchelf succeeds but moves
+# .init without updating DT_INIT, so the AppImage segfaults in the loader before main with nothing
+# printed. Hence NO_STRIP and the host's patchelf. NO_STRIP also leaves Cordial's binaries with full
+# DWARF, so they are stripped above, before linuxdeploy runs.
 export NO_STRIP=1
 export PATCHELF="${PATCHELF:-$(command -v patchelf)}"
 
 export CC=clang CXX=clang++
-# `CORDIAL_GIT_SHA`, not a version. `Cargo.toml` is the version now and a
-# packager may not override it -- a release job that stamped its own would
-# be the second, disagreeing number this scheme exists to remove. The build
-# happens outside a git checkout here, so the commit has to be passed in.
+# `Cargo.toml` is the version and a packager may not override it. The build may run outside a git
+# checkout, so the commit is passed in.
 export CORDIAL_GIT_SHA
 
-# Both crates' `webview` features, never one alone -- see the identical
-# comment in packaging/rpm/cordial.spec's %build and packaging/deb/build-deb.sh
-# for the shape of the bug that taught this project to say so at every
-# callsite: with only one crate's feature on, the linker collects
-# webview::open silently and the binary carries no WebKitGTK, with no error
-# anywhere in the build. `cordial-runtime/vr` is Play in VR (ADR-053), and
-# why the build needs Boost's headers.
+# Both crates' `webview` features: with only one, the linker drops webview::open and the build
+# succeeds with no WebKitGTK. `cordial-runtime/vr` is Play in VR (ADR-053), and why the build needs
+# Boost's headers.
 bwrap_src="$tools_dir/bubblewrap-${bwrap_version}"
 rm -rf "$bwrap_src"
 tar -xf "$bwrap_src.tar.xz" -C "$tools_dir"
@@ -216,16 +153,10 @@ rm -rf "$appdir"
 mkdir -p "$appdir"
 
 install -Dm755 "$target_dir/release/cordial-shell" "$appdir/usr/bin/cordial-shell"
-# **`cordial` is the command; `cordial-shell` is the file.** Asked for on
-# 2026-08-28: nobody wants to type the second word, and every other launcher on
-# a desktop answers to its own name. A symlink rather than a rename so that
-# anything already invoking `cordial-shell` -- a .desktop file somebody edited,
-# a script, a bug report -- keeps working, and so the two binaries stay
-# obviously related in `ls /usr/bin`. `cordial-run` deliberately gets no alias:
-# it is the loader the shell launches and is not what anyone should run by hand.
+# **`cordial` is the command; `cordial-shell` is the file.** A symlink, so anything that already
+# invokes `cordial-shell` keeps working. `cordial-run` gets no alias: it is not run by hand.
 ln -sf cordial-shell "$appdir/usr/bin/cordial"
-# First-party plugins, read-only beside the binary.
-# Until the native packages existed nothing installed these anywhere, so the settings window listed no built-in plugins for anybody -- including Flatpak users, whose /app/share/cordial/plugins the code has looked in from the start and which has never existed.
+# First-party plugins, read-only beside the binary; without them Settings lists no built-in plugins.
 for plugin in plugins/*/; do
     id=$(basename "$plugin")
     [ -f "$plugin/plugin.json" ] || continue
@@ -236,23 +167,10 @@ install -Dm755 "$target_dir/release/cordial-run"   "$appdir/usr/bin/cordial-run"
 install -Dm755 "$target_dir/release/cordial-rosemary" "$appdir/usr/bin/cordial-rosemary"
 install -Dm755 "$target_dir/release/cordial-session" "$appdir/usr/bin/cordial-session"
 
-# **Strip our own two binaries, which are almost entirely debug info.**
-# `[profile.release]` in Cargo.toml sets `debug = true`, deliberately -- AGENTS.md
-# leans on lldb and gdb against a running client and says so at length, and a
-# runtime you cannot get a backtrace out of is not worth the disk it saves. But
-# that is an argument about the build on a developer's machine, not about what a
-# user downloads: `cordial-run` is 207.4 MB unstripped and 15.7 MB with
-# `--strip-debug`, measured here, and `cordial-shell` is another 175.7 MB.
-#
-# Stripping at packaging time keeps both: full DWARF where somebody is debugging,
-# and a package that is not thirteen times larger than it needs to be. rpmbuild
-# and makepkg already do this by themselves, which is the whole reason the rpm
-# and the Arch package were a tenth the size of the others.
-#
-# Done here, with the host's strip, before linuxdeploy sees the AppDir. NO_STRIP
-# below turns off linuxdeploy's own stripping because its bundled binutils is
-# from 2020 and mangles a `.relr.dyn` section -- but that is a reason to keep it
-# away from Fedora's libraries, not a reason to ship ours unstripped.
+# **Strip our own binaries, which are almost entirely debug info** (`cordial-run` is 207 MB
+# unstripped, 16 MB stripped). `[profile.release]` sets `debug = true` for debugging on a
+# developer's machine. Done here with the host's strip, because linuxdeploy's own is turned off
+# below.
 strip --strip-debug "$appdir/usr/bin/cordial-shell" "$appdir/usr/bin/cordial-run" "$appdir/usr/bin/cordial-rosemary" "$appdir/usr/bin/cordial-session"
 
 install -Dm644 packaging/io.github.luohoa97.Cordial.desktop \
@@ -281,9 +199,8 @@ install -Dm644 third_party/dynarmic/externals/robin-map/LICENSE "$licdir/robin-m
 install -Dm644 third_party/dynarmic/externals/xbyak/COPYRIGHT "$licdir/xbyak-BSD-3-Clause.txt"
 install -Dm644 third_party/dynarmic/externals/zydis/LICENSE "$licdir/zydis-MIT.txt"
 install -Dm644 third_party/dynarmic/externals/zycore/LICENSE "$licdir/zycore-MIT.txt"
-# bwrap and xdg-dbus-proxy are whole programs this AppImage now redistributes,
-# not libraries swept up by a dependency walk, so their licences travel with
-# them. Both are LGPL and both ship a COPYING under /usr/share/licenses.
+# bwrap and xdg-dbus-proxy are whole LGPL programs this AppImage redistributes, so their licences
+# travel with them.
 for pkg in bubblewrap:bwrap-LGPL.txt xdg-dbus-proxy:xdg-dbus-proxy-LGPL.txt; do
     src=/usr/share/licenses/${pkg%%:*}/COPYING
     [ -f "$src" ] && install -Dm644 "$src" "$licdir/${pkg##*:}" || true
@@ -291,40 +208,23 @@ done
 
 install -Dm755 packaging/appimage/AppRun "$appdir/AppRun"
 
-# AppImage integration tooling (and appimagetool's own validation) wants a
-# desktop file and an icon at the AppDir root, not only under usr/share/. A
-# copy rather than a symlink, because appimagetool refuses to package a
-# symlink pointing outside the tree it is squashing.
+# appimagetool wants a desktop file and an icon at the AppDir root. A copy, not a symlink, because
+# it refuses to package a symlink pointing outside the tree.
 cp "$appdir/usr/share/applications/io.github.luohoa97.Cordial.desktop" \
     "$appdir/io.github.luohoa97.Cordial.desktop"
-# Rasterised because AppImage's own integration (and thumbnailers that read
-# AppImages without extracting them) commonly assume a PNG at the root even
-# where the desktop's Icon= key resolves an SVG everywhere else -- 256x256
-# matches the largest size Cordial's own icon theme directory would carry had
-# one been rendered, and is large enough not to look soft in a file manager.
+# AppImage integration tools and thumbnailers commonly assume a PNG at the root even where the
+# desktop's Icon= resolves to an SVG.
 rsvg-convert --width 256 --height 256 \
     packaging/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.svg \
     -o "$appdir/io.github.luohoa97.Cordial.png"
 
 echo "==> bundling shared libraries with linuxdeploy"
-# Plain linuxdeploy, deliberately with no GTK plugin. linuxdeploy-plugin-gtk
-# targets GTK3's module and schema layout; this workspace is GTK4 and
-# libadwaita, which the plugin does not know how to bundle, and using it
-# for the wrong toolkit version risks bundling GTK3 pieces alongside GTK4
-# ones rather than helping. The library discovery linuxdeploy does on its
-# own -- walking each --executable's ELF dependencies and copying what it
-# finds into usr/lib, then rewriting rpaths -- is toolkit-agnostic and is
-# the part actually needed here; GSettings schemas and the WebKitGTK helper
-# binaries, which that walk cannot see because neither is a DT_NEEDED entry,
-# are handled by hand below instead.
-# `rpm -ql` was the only lookup this needed while the base was Fedora 44. It
-# is not the base any more (ADR-032), and there is no rpm command in an
-# Ubuntu container to fall back to -- so this asks whichever package manager
-# is actually present. On Ubuntu 24.04 `libwebkitgtk-6.0-4` owns one
-# directory for both purposes, `/usr/lib/x86_64-linux-gnu/webkitgtk-6.0`, with
-# `injected-bundle` nested inside it; the two greps below still separate them
-# because the `find -maxdepth 1` calls further down rely on that separation
-# to avoid installing the bundle's .so as if it were a helper executable.
+# No GTK plugin: linuxdeploy-plugin-gtk targets GTK3's layout and risks bundling GTK3 pieces beside
+# GTK4. linuxdeploy's own ELF walk is toolkit-agnostic, and what it cannot see (schemas, WebKitGTK
+# helpers) is handled by hand below.
+# Asks whichever package manager is present, since the base has no rpm (ADR-032). On Ubuntu
+# `libwebkitgtk-6.0-4` keeps the injected bundle nested inside the helpers' directory; the greps
+# below separate them so the `find -maxdepth 1` calls do not install the bundle as a helper.
 webkit_pkg_files() {
     if command -v rpm >/dev/null 2>&1 && rpm -q webkitgtk6.0 >/dev/null 2>&1; then
         rpm -ql webkitgtk6.0
@@ -332,27 +232,17 @@ webkit_pkg_files() {
         dpkg-query -L libwebkitgtk-6.0-4
     fi
 }
-# `[a-z0-9_]+-linux-gnu` rather than the literal `x86_64-linux-gnu`: this is
-# Debian's multiarch triplet, which names the *build host's* architecture
-# (aarch64-linux-gnu on the arm64 runner), not Cordial's own -- the pattern
-# generalises to whichever container this actually runs in rather than
-# assuming the one it was first measured against.
+# `[a-z0-9_]+-linux-gnu` is Debian's multiarch triplet, which names the build host's architecture.
 webkit_libexec=$(webkit_pkg_files | grep -E '/(libexec|lib64|lib/[a-z0-9_]+-linux-gnu)/webkitgtk-6.0$' | head -1)
 webkit_bundle=$(webkit_pkg_files | grep -m1 '/webkitgtk-6.0/injected-bundle$' || true)
 deploy_args=(--executable "$appdir/usr/bin/cordial-shell" --executable "$appdir/usr/bin/cordial-run")
 if [ -n "$webkit_libexec" ] && [ -d "$webkit_libexec" ]; then
-    # Every helper binary passed as its own --executable, not just copied,
-    # so linuxdeploy's dependency walk covers *their* DT_NEEDED entries too
-    # -- a WebProcess is a separate executable with its own library needs,
-    # not merely a data file sitting next to cordial-run.
+    # Each helper is its own --executable so linuxdeploy bundles its DT_NEEDED libraries too.
     while IFS= read -r -d '' helper; do
         deploy_args+=(--executable "$helper")
     done < <(find "$webkit_libexec" -maxdepth 1 -type f -executable -print0)
 else
-    # Never make a stub lie: better a loud build failure than an AppImage
-    # that silently ships a web view with no process to run it in, which is
-    # exactly the "webview doesnt work" shape this project has already hit
-    # once from the Flatpak missing a Cargo feature rather than a binary.
+    # Fail loudly rather than ship an AppImage whose web view has no process to run in.
     echo "error: could not find webkitgtk-6.0's libexec directory (WebKitWebProcess, WebKitNetworkProcess)" >&2
     echo "  the AppImage's web view would have no process to run in" >&2
     exit 1
@@ -373,16 +263,9 @@ else
     exit 1
 fi
 
-# bwrap and xdg-dbus-proxy. WebKitGTK 6.0 has no API to turn its sandbox off
-# -- the 4.x webkit_web_context_set_sandbox_enabled is gone -- and the sandbox
-# is not in-process: the library execs /usr/bin/bwrap, and /usr/bin/xdg-dbus-proxy
-# to filter the session bus, both by absolute path, both baked in beside the
-# helper path above. The webkitgtk6.0 rpm Requires both by name, so a container
-# with the WebKitGTK devel headers has them by construction; a *user's* machine
-# that never installed WebKitGTK has neither, which is the whole case this
-# AppImage is for. Passed as --executable so their own DT_NEEDED entries
-# (libcap, libselinux) are bundled -- a planted binary that cannot start is
-# the same gap one level down.
+# bwrap and xdg-dbus-proxy. WebKitGTK 6.0 cannot turn its sandbox off and execs both by absolute
+# path, and a user's machine that never installed WebKitGTK may have neither. Passed as
+# --executable so their own libraries (libcap, libselinux) are bundled.
 # bwrap is the one built above, because AppRun runs it too.
 proxy_bin=$(command -v xdg-dbus-proxy 2>/dev/null || true)
 if [ -z "$proxy_bin" ]; then
@@ -400,31 +283,24 @@ deploy_args+=(--executable "$bwrap_bin" --executable "$proxy_bin")
     --icon-file "$appdir/io.github.luohoa97.Cordial.png"
 
 echo "==> laying out what WebKitGTK reaches by absolute path"
-# linuxdeploy was just given each helper as an --executable so their own
-# library dependencies land in usr/lib, but it places them next to usr/bin, not
-# where WebKitGTK's ProcessLauncher looks. AppRun binds usr/libexec/webkitgtk-6.0
-# over the path baked into libwebkitgtk-6.0.so, so the injected bundle goes
-# inside it, as in Ubuntu's own package. It has to be inside already: a mounted
-# AppImage is read-only, so bwrap cannot create a mount point for it there.
+# linuxdeploy puts the helpers next to usr/bin, not where WebKitGTK looks. AppRun binds
+# usr/libexec/webkitgtk-6.0 over the compiled-in path, so the injected bundle goes inside it: a
+# mounted AppImage is read-only and bwrap cannot create a mount point for it there.
 install -d "$appdir/usr/libexec/webkitgtk-6.0"
 find "$webkit_libexec" -maxdepth 1 -type f -executable -exec \
     install -m755 {} "$appdir/usr/libexec/webkitgtk-6.0/" \;
 install -d "$appdir/usr/libexec/webkitgtk-6.0/injected-bundle"
 find "$webkit_bundle" -maxdepth 1 -name '*.so' -exec \
     install -m755 {} "$appdir/usr/libexec/webkitgtk-6.0/injected-bundle/" \;
-# linuxdeploy puts --executable binaries in usr/bin already, but say so
-# explicitly rather than depending on that: AppRun tests for these two paths
-# by name and silently skips planting them if they are absent, which is
-# exactly the kind of quiet gap this file exists to avoid.
+# AppRun tests for these two paths by name and silently skips planting them if they are absent, so
+# do not rely on linuxdeploy having put them in usr/bin.
 for tool in "$bwrap_bin" "$proxy_bin"; do
     [ -x "$appdir/usr/bin/${tool##*/}" ] || install -m755 "$tool" "$appdir/usr/bin/"
 done
 # linuxdeploy copies licences for distribution packages only.
 install -Dm644 "$bwrap_src/COPYING" "$appdir/usr/share/doc/bubblewrap/copyright"
-# WebKitGTK also reads its own injected bundle and sandbox profile from
-# beside the libexec directory in some layouts; copied best-effort rather
-# than gated on, since an absent one is a narrower loss (likely the GPU
-# process sandbox) than an absent helper binary is.
+# Some layouts keep WebKitGTK's sandbox profile beside libexec. Best-effort: losing it is a narrower
+# loss than a missing helper.
 webkit_share=$(webkit_pkg_files | grep -m1 '/share/webkitgtk-6.0$' || true)
 if [ -n "$webkit_share" ] && [ -d "$webkit_share" ]; then
     install -d "$appdir/usr/share/webkitgtk-6.0"
@@ -446,63 +322,17 @@ install -Dm755 "$tls_module" "$appdir/usr/lib/gio/modules/libgiognutls.so"
 patchelf --set-rpath '$ORIGIN/../..' "$appdir/usr/lib/gio/modules/libgiognutls.so"
 
 echo "==> completing the dependency closure linuxdeploy's excludelist dropped"
-# linuxdeploy carries its own fixed list of libraries it assumes every host
-# already has, and does not copy them regardless of what --executable or
-# --library named -- see its own `excludelist`. That assumption is a
-# reasonable one for a stock desktop and a wrong one for a minimal container,
-# which is exactly what an AppImage's own premise ("runs on a host that
-# installed nothing else for it") should not lean on. Measured here on
-# 2026-09-13: linuxdeploy printed "Skipping deployment of blacklisted library
-# .../libharfbuzz.so.0" while bundling this AppDir, and the resulting image
-# then failed outright on a bare `ubuntu:24.04` container with
-# `cordial-shell: error while loading shared libraries: libharfbuzz.so.0:
-# cannot open shared object file` -- the exact host this AppImage claims to
-# support, refusing it for a library the bundler decided was not its job.
+# linuxdeploy skips libraries on its `excludelist`, assuming every host has them, and a minimal
+# host without one (libharfbuzz) then cannot start the AppImage. So the closure is computed here:
+# each bundled ELF's `DT_NEEDED` entries, copied from the container, repeated to a fixed point.
 #
-# The fix computes the closure itself rather than trusting linuxdeploy's list
-# or hardcoding names: read each bundled ELF's own `DT_NEEDED` entries with
-# `patchelf --print-needed` (works on a stripped binary; that is section-
-# header debug info, not this), skip anything already sitting in the AppDir
-# and anything on the never-bundle list below, and copy the rest in from the
-# build container by way of `ldconfig -p`. Copying can introduce a library
-# that itself needs a further one linuxdeploy also skipped, so this runs to a
-# fixed point rather than once.
+# Two families stay with the host. glibc's libraries, `ld-linux`, libstdc++ and libgcc_s must not
+# be bundled: the binaries' `RUNPATH $ORIGIN/../lib` would load a foreign libc against the host's
+# ld.so, which `PT_INTERP` fixes. The graphics stack must not be either, as that ties the image to
+# the build container's GPU stack. libwayland-client belongs to it because Mesa's drivers link it,
+# and an older copy leaves the game window blank (#153); the other libwayland-* stay bundled.
 #
-# Two families are left to the host on purpose, and the first pass of this
-# fix copied one of them in before that was noticed -- worth recording so it
-# is not tried again. `cordial-shell`/`cordial-run` carry `RUNPATH
-# $ORIGIN/../lib` (`readelf -d`, this pass), and copying `libc.so.6` and
-# `ld-linux-x86-64.so.2` into that directory put them ahead of the host's own
-# in the dynamic linker's search order for `DT_NEEDED` resolution -- while the
-# *interpreter* stays the host's regardless, fixed at link time in
-# `PT_INTERP`, which the kernel loads by absolute path before RUNPATH exists
-# to consult. Loading a foreign libc against the host's ld.so is the same
-# mismatched-pair failure the bundled-loader prototype was rejected for
-# elsewhere in this file, reached by RUNPATH instead of by rewriting
-# `PT_INTERP` on purpose. `libstdc++.so.6`, `libgcc_s.so.1` and the rest of
-# glibc's own component libraries carry the same ABI coupling to whichever
-# libc actually loads and are excluded for the same reason. None of them
-# needs bundling regardless: unlike `libharfbuzz`, they are present on any
-# glibc host by construction, which is the entire justification the
-# `objdump`-based glibc-symbol floor above relies on already.
-#
-# The second is the graphics stack: nothing renders without a matching driver
-# underneath, and bundling a driver-adjacent library ties the AppImage to
-# whatever GPU stack happened to be in the build container.
-#
-# libwayland-client is part of that second family, because Mesa's Vulkan and
-# EGL drivers link it. This pass used to copy Ubuntu 24.04's 1.22 in, Mesa 26
-# could not load against it, and the game window stayed blank (#153). The other
-# libwayland-* libraries stay bundled: a host may lack one, and Mesa's drivers
-# do not link them.
-#
-# The dynamic linker's own soname is not spelled the same way on every
-# architecture -- glibc's aarch64 loader is `ld-linux-aarch64.so.1`, not the
-# x86_64 `ld-linux-x86-64.so.2` -- so this is read off the interpreter this
-# container's own compiler actually produced rather than assumed. `readelf -p
-# .interp` on either of the two binaries just linked answers that directly,
-# with no case statement mapping `uname -m` onto a loader name that could
-# itself go stale on a third architecture.
+# The loader's soname differs by architecture, so it is read from a binary just built.
 ld_linux=$(readelf -p .interp "$appdir/usr/bin/cordial-shell" 2>/dev/null \
     | grep -oE 'ld-linux[a-zA-Z0-9._-]*\.so\.[0-9]+' | head -1)
 if [ -z "$ld_linux" ]; then
@@ -554,12 +384,8 @@ for lib in $never_bundle_libs; do
 done
 
 echo "==> compiling GSettings schemas into the AppDir"
-# Looked up by GIO through GSETTINGS_SCHEMA_DIR at runtime (see AppRun), not
-# discoverable from any binary's DT_NEEDED entries, so linuxdeploy's walk
-# above never touches this. Best-effort: GTK4/libadwaita read a handful of
-# schemas for things like colour-scheme preference, and their absence is a
-# fallback-to-default rather than a crash, which is a materially smaller risk
-# than the WebKitGTK helper binaries above -- hence no hard failure here.
+# GIO looks schemas up through GSETTINGS_SCHEMA_DIR (see AppRun), so linuxdeploy never sees them.
+# Best-effort: GTK falls back to defaults without them.
 schemas_src=/usr/share/glib-2.0/schemas
 if [ -d "$schemas_src" ]; then
     install -d "$appdir/usr/share/glib-2.0/schemas"
@@ -570,32 +396,10 @@ else
 fi
 
 echo "==> checking every bundled ELF against the glibc floor"
-# **This is the check that already existed and was pointed at the wrong
-# files, and v0.13.2 shipped broken because of it.**
-#
-# `check-glibc-floor.sh` was written after one `log10f@GLIBC_2.43` made
-# v0.10.0's rpm uninstallable, and its own header predicted this exact
-# outcome: "The AppImage had it too, and that one bundles no libc at all, so
-# the format whose whole purpose is running anywhere would have run on Fedora
-# 44 and nothing else." The release workflow then ran it over
-# `target/release/cordial-run` and `target/release/cordial-shell` and nothing
-# else -- so Cordial's own two binaries were held at GLIBC_2.39, and the
-# hundred-odd libraries linuxdeploy copies out of this Fedora 44 container
-# were never looked at.
-#
-# Measured on the shipped v0.13.2 AppImage on 2026-09-13: both Cordial
-# binaries at GLIBC_2.39, and eighteen bundled libraries at GLIBC_2.43 --
-# among them libgtk-4.so.1, libglib-2.0.so.0 and libwebkitgtk-6.0.so.4, which
-# is to say the ones nothing can start without. On any host older than Fedora
-# 44 the loader refuses them all before `main` and the user sees a wall of
-# "version `GLIBC_2.43' not found", one line per library. It reads like
-# missing dependencies. Every dependency is present; they are simply built
-# against a libc the host has not got, and an AppImage cannot bundle the libc
-# that would satisfy them.
-#
-# So the gate runs over the whole AppDir, here rather than only in CI, because
-# this script is also run by hand and a check that only fires in a workflow is
-# a check somebody can ship around.
+# **Check the glibc floor over every ELF file in the AppDir, not just Cordial's two binaries.** A
+# bundled library built against a newer glibc than the host's stops the AppImage before `main` with
+# "version `GLIBC_2.43' not found", and the AppImage carries no libc to satisfy it. Here as well as
+# in CI, because this script is also run by hand.
 mapfile -t appdir_elves < <(
     find "$appdir" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \) -print0 \
         | xargs -0 -r file --mime-type -- \

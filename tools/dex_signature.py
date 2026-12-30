@@ -68,8 +68,7 @@ def go(path, want_cls, want_meth):
         cd=struct.unpack_from('<8I',b,cls_off+32*i)
         cls=types[cd[0]]; ann_off=cd[5]   # class_def field 5; cd[3] is interfaces_off
         if want_cls not in cls or not ann_off: continue
-        # class_annotations_off, then three COUNTS. Reading the first as a
-        # count is what sent the earlier version off into garbage offsets.
+        # class_annotations_off, then three counts: the first word is an offset, not a count.
         _cls_ann_off,fields_n,methods_n,_params_n=struct.unpack_from('<4I',b,ann_off)
         o=ann_off+16
         o+=8*fields_n                             # skip field annotations

@@ -1,32 +1,16 @@
-# Compiler caches for the native subtree: ccache if it is installed, else
-# sccache, else nothing.
+# Compiler caches for the native subtree: ccache if installed, else sccache, else nothing.
 #
-# Both tools take the same `cache compiler args...` shape, and CMake carries
-# CMAKE_<LANG>_COMPILER_LAUNCHER into every target below the directory that
-# sets it -- the bionic linker and dynarmic included -- so this is one file
-# rather than a flag repeated on each add_subdirectory.
+# CMAKE_<LANG>_COMPILER_LAUNCHER carries into every target below this directory, the bionic linker
+# and dynarmic included.
 #
-# Neither tool is a build requirement. When neither is on PATH the launchers
-# are set to the empty string and the compile lines are exactly what they were
-# before this file existed. That matters for the Flatpak, the Nix build and
-# every distro package, none of which install a cache; and it is why the
-# launcher is set unconditionally instead of only when found: a CMakeCache.txt
-# left by a configure that had a cache must not keep naming a tool that has
-# since been removed.
+# Neither tool is a build requirement, and the launcher is set even when neither is found, so a
+# CMakeCache.txt cannot keep naming a tool that has been removed. ccache comes first: it is faster
+# for C and C++ on a local disk, and sccache is what RUSTC_WRAPPER usually points at.
 #
-# ccache first where both exist. On a local disk it is the faster of the two
-# for C and C++, and sccache is the one people point RUSTC_WRAPPER at, so the
-# two caches divide by language rather than race for the same translation
-# units.
-#
-# A launcher you name yourself in CMAKE_C_COMPILER_LAUNCHER or
-# CMAKE_CXX_COMPILER_LAUNCHER, CMake's own environment variables for this,
-# wins over discovery; an earlier version overwrote them and only honoured a
-# Cordial-specific variable. They are read from the environment on every
-# configure because that is the only way to reach CMake through cargo, and
-# CMake itself reads them only on the first configure of a build directory.
-# CORDIAL_COMPILER_CACHE=off turns discovery off without changing the
-# compiler, which is the control arm of the measurement in docs/adr/ADR-067.
+# A launcher you name in CMAKE_C_COMPILER_LAUNCHER or CMAKE_CXX_COMPILER_LAUNCHER wins over
+# discovery. Both are read from the environment on every configure, because that is the only way to
+# reach CMake through cargo and CMake reads them only on a build directory's first one.
+# CORDIAL_COMPILER_CACHE=off turns discovery off (docs/adr/ADR-067).
 
 if(DEFINED ENV{CMAKE_C_COMPILER_LAUNCHER} AND DEFINED ENV{CMAKE_CXX_COMPILER_LAUNCHER})
   set(CMAKE_C_COMPILER_LAUNCHER "$ENV{CMAKE_C_COMPILER_LAUNCHER}")
