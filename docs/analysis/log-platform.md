@@ -759,7 +759,7 @@ answered by a comment the same change had added. What changed as a result:
   that.
 - **`forget_pending_unlocked_delta` is now called at every site that also
   calls `reset_mouse_delta`, which its own doc already claimed.** It was not:
-  `window.rs`'s X11 pointer-grab release called only the latter. Harmless
+  `x11.rs`'s X11 pointer-grab release called only the latter. Harmless
   today, because only `wayland.rs`'s `relative_pointer_motion` ever writes
   `PENDING_UNLOCKED_DELTA` -- X11 has no relative-pointer source, so there was
   never anything there to forget -- but the claim was wrong regardless, and is

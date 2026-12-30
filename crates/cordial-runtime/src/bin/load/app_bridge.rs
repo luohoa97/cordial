@@ -158,7 +158,7 @@ fn start_lua_app(lib: linker::Library) {
             Err(e) => tracing::error!(target: "startup", "StartLuaAppDM failed: {e}"),
         }
         // Kept for the pump's startup watchdog, which makes the call again on a client
-        // that never draws; see `looper::RECOVERY_MAX_PRESENTS`. Carried as a `usize`
+        // that never draws; see `looper::startup::RECOVERY_MAX_PRESENTS`. Carried as a `usize`
         // because a raw pointer is not `Send`.
         let addr = f as usize;
         tracing::debug!(target: "startup", "startup recovery armed");

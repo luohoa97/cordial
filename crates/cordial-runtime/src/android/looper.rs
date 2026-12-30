@@ -21,7 +21,7 @@ use api::looper_poll_once;
 pub use api::overrides;
 use health::Heartbeat;
 use script::Script;
-pub use startup::{note_join_requested, STARTUP_RECOVERY};
+pub use startup::{note_join_requested, JOIN_REQUESTED, STARTUP_RECOVERY};
 use startup::{JoinWatch, StallWatch};
 pub use teardown::arm_leave_on_close;
 use teardown::teardown;
@@ -44,16 +44,6 @@ pub const POLL_WAKE: c_int = -1;
 pub const POLL_CALLBACK: c_int = -2;
 pub const POLL_TIMEOUT: c_int = -3;
 pub const POLL_ERROR: c_int = -4;
-
-#[repr(C)]
-struct Timespec {
-    tv_sec: i64,
-    tv_nsec: i64,
-}
-
-unsafe extern "C" {
-    fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> c_int;
-}
 
 /// Zero-timeout polls that slept first.
 pub static POLLS_COALESCED: AtomicU64 = AtomicU64::new(0);
@@ -135,7 +125,7 @@ pub struct Looper {
     registrations: RefCell<Vec<Registration>>,
     refs: AtomicUsize,
     /// Empty zero-timeout polls in a row, which drives the idle backoff (see
-    /// [`ZERO_TIMEOUT_COALESCE_US_DEFAULT`]). Atomic because `ALooper_wake`
+    /// [`api::ZERO_TIMEOUT_COALESCE_US_DEFAULT`]). Atomic because `ALooper_wake`
     /// resets it from other threads.
     empty_zero_streak: AtomicU64,
 }
@@ -551,7 +541,6 @@ fn pump_poll_timeout_ms(
 /// How long after the last mouse move or key the pump keeps its 8 ms ceiling.
 const PUMP_ACTIVE_WINDOW: std::time::Duration = std::time::Duration::from_millis(250);
 
-
 /// Copy the registrations into the stats another thread may read, after every
 /// change to them.
 fn publish_registrations(l: &Looper, regs: &[Registration]) {
@@ -631,8 +620,6 @@ fn watch_glib_wakeups(context: &gtk4::glib::MainContext) -> bool {
 /// The ident for the display connection. Nothing reads it: the pump ignores the
 /// return, and Roblox's threads have their own loopers.
 const IDENT_DISPLAY_CONNECTION: c_int = 0x436f_7264;
-
-// ------------------------------------------------------------------- the API
 
 #[cfg(test)]
 mod tests;

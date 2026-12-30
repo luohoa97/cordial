@@ -1,4 +1,13 @@
+use super::events::{
+    is_autorepeat_pair, is_final_expose, is_key_repeat, keysym_text_fallback, track_held_key, x11_button_to_android,
+    x11_button_to_wheel, x11_pump_wakes, CLIENT_MESSAGE, FOCUS_OUT, KEY_PRESS, KEY_RELEASE, MOTION_NOTIFY, SHIFT_MASK,
+};
+use super::placement::INPUT_EVENT_MASK;
+use super::pointer_lock::{pointer_lock_decision, LockStep};
+use super::xlib::WM_RES_CLASS;
 use super::*;
+use crate::android::input::{BUTTON_BACK, BUTTON_FORWARD, BUTTON_PRIMARY, BUTTON_SECONDARY};
+use std::ffi::c_uint;
 
 #[test]
 fn xft_dpi_is_a_scale_and_never_shrinks_the_interface() {

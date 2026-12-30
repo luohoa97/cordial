@@ -195,12 +195,10 @@ impl Script {
                     }
                 }
             }
-            _ if action.starts_with("copy:") => {
-                match android::clipboard::publish_probe(&action["copy:".len()..]) {
-                    Ok(()) => tracing::info!(target: "instr", "published a setClipboardText on the bus"),
-                    Err(e) => tracing::info!(target: "instr", "publishing setClipboardText failed: {e}"),
-                }
-            }
+            _ if action.starts_with("copy:") => match android::clipboard::publish_probe(&action["copy:".len()..]) {
+                Ok(()) => tracing::info!(target: "instr", "published a setClipboardText on the bus"),
+                Err(e) => tracing::info!(target: "instr", "publishing setClipboardText failed: {e}"),
+            },
             other => tracing::info!(target: "instr", "unknown script action {other}"),
         }
     }
@@ -218,7 +216,9 @@ impl Script {
                 android::input::pass_mouse_move(x, y);
             }
         }
-        if self.motion_touch && let Some(handle) = handle {
+        if self.motion_touch
+            && let Some(handle) = handle
+        {
             let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
             let ms = (t * 1000.0) as i64;
             android::input::deliver_mouse(handle, android::input::ACTION_HOVER_MOVE, x, y, 0, 0, ms, 0);

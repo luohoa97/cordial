@@ -1366,7 +1366,7 @@ longer "not yet confirmed".
 investigations.** `CORDIAL_SCRIPT` now takes `click:640x308` and `type:abc`
 alongside `fullscreen`/`motion-on` — a click and a keystroke through Cordial's
 own input path (`input::script_click`/`script_type`), calling the same natives
-with the same arguments `window.rs`'s and `wayland.rs`'s own
+with the same arguments `x11.rs`'s and `wayland.rs`'s own
 `dispatch_button`/`dispatch_key` call. Nothing goes near a compositor, so the
 rule that forbids `XTestFake*`/`ydotool`/`wlr-virtual-keyboard` is untouched:
 Cordial *is* the client and there was never anything to inject into. Every

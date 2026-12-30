@@ -525,7 +525,7 @@ impl WaylandWindow {
         // Ctrl+V, **below the guard above**: GDK delivers it to the `gtk::Text`
         // too, so pasting here as well pastes twice, interleaved because
         // `paste_into_engine` pumps the main context. This is for when no widget
-        // owns the field; `window.rs` has the X11 copy (ADR-062).
+        // owns the field; `x11/events.rs` has the X11 copy (ADR-062).
         if super::input::is_paste_shortcut(keysym, meta) {
             if let Err(e) = super::clipboard::paste_into_engine(handle) {
                 super::trace(format_args!("wayland: clipboard paste failed: {e}"));
@@ -541,7 +541,7 @@ impl WaylandWindow {
         };
 
         let typed = std::str::from_utf8(&text_buf[..text_len]).unwrap_or("");
-        // The same keysym set as `window.rs`'s X11 path; see its comment.
+        // The same keysym set as `x11/events.rs`'s X11 path; see its comment.
         let edit = match keysym {
             0xff08 => super::input::Edit::Backspace, // XK_BackSpace
             0xffff => super::input::Edit::Delete,    // XK_Delete

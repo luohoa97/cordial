@@ -79,7 +79,7 @@ pub(crate) fn present_canvas<R>(present: impl FnOnce() -> R) -> R {
 
 impl WaylandWindow {
     /// A resize GTK has already settled with the compositor: resize the EGL
-    /// window and tell the engine. Mirrors `window.rs::dispatch_configure`.
+    /// window and tell the engine. Mirrors `x11/events.rs::dispatch_configure`.
     fn apply_resize(&self, width: i32, height: i32) {
         // Instrumentation for issue #7 (`CORDIAL_INSTR=1`): tells "never called
         // at this size" from "returned early".

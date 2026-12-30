@@ -1959,7 +1959,7 @@ extern "C" fn vk_create_android_surface_khr(
             unsafe { f(instance, &wayland_info, allocator, surface_out) }
         }
         crate::android::Backend::X11 => {
-            let Some(win) = crate::android::window::current() else {
+            let Some(win) = crate::android::x11::current() else {
                 return VK_ERROR_INITIALIZATION_FAILED;
             };
             // SAFETY: as above.

@@ -147,7 +147,7 @@ pub(super) static TOUCHSCREEN_REPORTED: std::sync::atomic::AtomicBool = std::syn
 //
 // The one place a contact becomes an Android action, independent of the display
 // server so it can be unit-tested with no touchscreen or engine. Only
-// `wayland.rs` produces contacts today; `window.rs` has no touch.
+// `wayland.rs` produces contacts today; `x11.rs` has no touch.
 
 /// `MotionEvent.ACTION_CANCEL` -- the gesture is over and did not mean
 /// anything. Android's own answer to a contact that vanished rather than

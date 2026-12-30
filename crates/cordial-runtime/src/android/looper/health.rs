@@ -85,7 +85,7 @@ pub(super) fn memory_summary() -> Option<String> {
 
 /// One `Key:  123 kB` field, the shape `/proc/self/status` and `/proc/meminfo`
 /// share. Both are already in kB, so the page size does not come into it.
-fn proc_mib(text: &str, key: &str) -> Option<u64> {
+pub(super) fn proc_mib(text: &str, key: &str) -> Option<u64> {
     let value = text.lines().find_map(|l| l.strip_prefix(key))?;
     Some(value.trim().strip_suffix(" kB")?.parse::<u64>().ok()? / 1024)
 }
@@ -93,7 +93,7 @@ fn proc_mib(text: &str, key: &str) -> Option<u64> {
 /// Says when the engine's idle throttle engages and releases (#240). Scored on
 /// the present rate, not a timer since the last mouse move: the collapse takes
 /// about 13 s in an idle launch but about 1 s after steady moves stop
-/// ([`super::input::idle_keepalive`]). That the throttle caused the drop is
+/// ([`crate::android::input::idle_keepalive`]). That the throttle caused the drop is
 /// `INFERRED`, so the line carries the rate and the gap.
 #[derive(Default)]
 pub(super) struct ThrottleWatch {
@@ -112,7 +112,7 @@ impl ThrottleWatch {
     const SAMPLES: u32 = 3;
 
     /// Feed one sample; a line comes back only when the state changed.
-    fn observe(
+    pub(super) fn observe(
         &mut self,
         rate: f64,
         since_move: Option<std::time::Duration>,

@@ -1575,7 +1575,7 @@ int cordial_game_activity_scroll(long handle, float x, float y, float hscroll, f
 /// Deliver a synthesised mouse pointer event through `onTouchEventNative`.
 ///
 /// `action` is an Android `MotionEvent.ACTION_*`; the X11 policy is in
-/// `android::window`. Returns 0 with `*consumed` set, -1 on error (`err` set),
+/// `android::x11`. Returns 0 with `*consumed` set, -1 on error (`err` set),
 /// or -2 if the native is not registered yet. Each event runs in a local frame,
 /// see `deliver_motion`.
 int cordial_game_activity_touch(long handle, int action, float x, float y, int button_state,

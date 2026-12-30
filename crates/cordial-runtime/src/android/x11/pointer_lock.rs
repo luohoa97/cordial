@@ -2,9 +2,10 @@
 
 use std::ffi::{c_char, c_long};
 use std::sync::OnceLock;
-use super::super::input::{BUTTON_SECONDARY, BUTTON_TERTIARY};
-use super::{Display, Window};
-use super::xlib::{XColor, XEventBuf, Xlib, _};
+
+use super::xlib::{XColor, XEventBuf, Xlib};
+use super::{Display, HostWindow, Window};
+use crate::android::input::{self, BUTTON_SECONDARY, BUTTON_TERTIARY};
 
 /// `PointerMotionMask`, from X.h.
 const POINTER_MOTION_MASK: c_long = 0x40;
@@ -15,13 +16,13 @@ const POINTER_MOTION_MASK: c_long = 0x40;
 /// implementation uses XGrabPointer + XWarpPointer and derives dx/dy from
 /// MotionNotify events around a fixed centre.
 pub(super) struct PointerLockState {
-    locked: bool,
-    ignore_next_warp: bool,
+    pub(super) locked: bool,
+    pub(super) ignore_next_warp: bool,
     /// Where the last locked `MotionNotify` put the pointer. Deltas are taken
     /// from this and not from the centre: see
     /// [`PointerLockState::locked_motion`].
-    last: (i32, i32),
-    centre: (i32, i32),
+    pub(super) last: (i32, i32),
+    pub(super) centre: (i32, i32),
     saved_root: Option<(i32, i32)>,
 }
 
@@ -44,7 +45,7 @@ impl PointerLockState {
     /// each one (the camera snap in #41). The warp's echo, landing on the
     /// centre, is the one event that is not motion. Motion from before the lock
     /// is purged from the queue by `lock_pointer`.
-    fn locked_motion(&mut self, pos: (i32, i32)) -> LockStep {
+    pub(super) fn locked_motion(&mut self, pos: (i32, i32)) -> LockStep {
         if pos == self.centre && self.ignore_next_warp {
             self.ignore_next_warp = false;
             self.last = self.centre;
@@ -54,7 +55,7 @@ impl PointerLockState {
         LockStep::Real(pos.0 - last.0, pos.1 - last.1)
     }
 
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self { locked: false, ignore_next_warp: false, last: (0, 0), centre: (0, 0), saved_root: None }
     }
 }
@@ -96,8 +97,8 @@ pub(super) unsafe fn hide_host_cursor(xlib: &Xlib, display: Display, w: Window) 
 ///
 /// Escape is not an input: it reaches the engine as any key does, Roblox opens
 /// its menu, drops its request, and the lock follows.
-fn pointer_lock_decision(engine_wants: bool, buttons: i32, no_drag_lock: bool, force: bool) -> bool {
-    const CAMERA_BUTTONS: i32 = super::input::BUTTON_SECONDARY | super::input::BUTTON_TERTIARY;
+pub(super) fn pointer_lock_decision(engine_wants: bool, buttons: i32, no_drag_lock: bool, force: bool) -> bool {
+    const CAMERA_BUTTONS: i32 = BUTTON_SECONDARY | BUTTON_TERTIARY;
     let dragging = !no_drag_lock && (buttons & CAMERA_BUTTONS) != 0;
     engine_wants || dragging || force
 }
@@ -113,14 +114,14 @@ impl HostWindow {
     /// that refuse `XIQueryVersion`, so `pointer_lock_decision` and
     /// `PointerLockState::locked_motion` are not where that work goes.
     pub(super) fn sync_pointer_lock(&self) {
-        let engine_wants = super::input::engine_wants_pointer_lock() == Some(true);
+        let engine_wants = input::engine_wants_pointer_lock() == Some(true);
 
         let buttons = self.input.lock().unwrap_or_else(|e| e.into_inner()).buttons;
 
         // Read once: this runs twice per input pump, and `var_os` scans the
         // whole environment under its lock each time. `wayland/pointer_lock.rs`
         // caches the same three.
-        static SWITCHES: std::sync::OnceLock<(bool, bool, bool)> = std::sync::OnceLock::new();
+        static SWITCHES: OnceLock<(bool, bool, bool)> = std::sync::OnceLock::new();
         let &(no_drag_lock, force, no_pointer_lock) = SWITCHES.get_or_init(|| {
             let on = |name| std::env::var_os(name).is_some();
             (on("CORDIAL_NO_DRAG_LOCK"), on("CORDIAL_FORCE_POINTER_LOCK"), on("CORDIAL_NO_POINTER_LOCK"))
@@ -215,14 +216,14 @@ impl HostWindow {
             // The echo, if there was one, went with them.
             let mut state = self.pointer_lock.lock().unwrap_or_else(|e| e.into_inner());
             state.ignore_next_warp = false;
-            if super::input::trace_mouse() {
+            if input::trace_mouse() {
                 tracing::trace!(target: "input::mouse", "X11 pointer lock: discarded {purged} motion event(s) queued before the grab");
             }
         }
 
-        super::input::MOUSE_MOTION.reset();
+        input::MOUSE_MOTION.reset();
 
-        if super::input::trace_mouse() {
+        if input::trace_mouse() {
             tracing::trace!(target: "input::mouse",
                 "X11 pointer lock acquired at ({}, {})",
                 centre.0,
@@ -262,10 +263,10 @@ impl HostWindow {
             (self.xlib.flush)(self.display);
         }
 
-        super::input::MOUSE_MOTION.reset();
+        input::MOUSE_MOTION.reset();
         // See the matching call in `lock_pointer` for why this is here too.
 
-        if super::input::trace_mouse() {
+        if input::trace_mouse() {
             tracing::trace!(target: "input::mouse", "X11 pointer lock released");
         }
     }

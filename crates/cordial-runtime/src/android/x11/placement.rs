@@ -3,9 +3,10 @@
 use std::ffi::{c_char, c_int, c_long, c_ulong, CString};
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
+
+use super::xlib::{XClassHint, XEventBuf, XSizeHints, XWMHints, Xlib, WM_RES_CLASS, WM_RES_NAME};
+use super::{Display, Window, CURRENT_DISPLAY};
 use crate::ffi_util::HostLibrary;
-use super::{CURRENT_DISPLAY, Display, Window, open};
-use super::xlib::{WM_RES_CLASS, WM_RES_NAME, XClassHint, XEventBuf, XSizeHints, XWMHints, Xlib, _};
 
 /// KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask |
 /// PointerMotionMask | ExposureMask | StructureNotifyMask | FocusChangeMask,
@@ -13,21 +14,21 @@ use super::xlib::{WM_RES_CLASS, WM_RES_NAME, XClassHint, XEventBuf, XSizeHints, 
 /// `onSurfaceRedrawNeededNative`, and StructureNotifyMask (0x20000) the
 /// `ConfigureNotify` on resize, without which every resize flashes black.
 /// Module-level so a test can check it without a live X server.
-const INPUT_EVENT_MASK: c_long = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x8000 | 0x20000 | 0x200000;
+pub(super) const INPUT_EVENT_MASK: c_long = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x8000 | 0x20000 | 0x200000;
 
 /// Where to put the window, in root coordinates. `CORDIAL_MONITOR=<n>` centres
 /// it on the nth Xinerama monitor (0 is the first) and
 /// `CORDIAL_WINDOW_POS=<x>,<y>` gives the top left, winning if both are set.
 /// (0, 0) when neither is set or the query fails.
-struct Placement {
-    x: c_int,
-    y: c_int,
-    width: c_int,
-    height: c_int,
-    fullscreen: bool,
+pub(super) struct Placement {
+    pub(super) x: c_int,
+    pub(super) y: c_int,
+    pub(super) width: c_int,
+    pub(super) height: c_int,
+    pub(super) fullscreen: bool,
     /// Which monitor was asked for, for `_NET_WM_FULLSCREEN_MONITORS`, since a
     /// window manager need not agree about where the window is.
-    monitor: Option<c_long>,
+    pub(super) monitor: Option<c_long>,
 }
 
 pub(super) fn placement(win_w: c_int, win_h: c_int) -> Placement {
@@ -90,17 +91,17 @@ pub(super) fn placement(win_w: c_int, win_h: c_int) -> Placement {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct XineramaScreenInfo {
-    screen_number: c_int,
-    x_org: i16,
-    y_org: i16,
-    width: i16,
-    height: i16,
+pub(super) struct XineramaScreenInfo {
+    pub(super) screen_number: c_int,
+    pub(super) x_org: i16,
+    pub(super) y_org: i16,
+    pub(super) width: i16,
+    pub(super) height: i16,
 }
 
 /// Every monitor, on the display `open` holds. Empty when Xinerama is off.
 pub(super) fn monitors() -> Result<Vec<XineramaScreenInfo>, String> {
-    let d = CURRENT_DISPLAY.load(std::sync::atomic::Ordering::Relaxed);
+    let d = CURRENT_DISPLAY.load(Ordering::Relaxed);
     if d == 0 {
         return Ok(Vec::new());
     }

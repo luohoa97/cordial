@@ -3,12 +3,27 @@
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
-use super::{BLOCK_EXPIRED, EPOLLIN, EPOLL_CTL_ADD, EpollEvent, Looper, POLLS, POLLS_COALESCED, POLL_CALLBACK, POLL_ERROR, POLL_TIMEOUT, POLL_WAKE, Registration, Timespec, census, clock_ms, publish_registrations};
+
+use super::{
+    census, clock_ms, epoll_ctl, epoll_wait, publish_registrations, read, write, EpollEvent, Looper, Registration,
+    BLOCK_EXPIRED, EPOLLIN, EPOLL_CTL_ADD, POLLS, POLLS_COALESCED, POLL_CALLBACK, POLL_ERROR, POLL_TIMEOUT, POLL_WAKE,
+};
+use crate::android::{glcount, trace};
+
+#[repr(C)]
+struct Timespec {
+    tv_sec: i64,
+    tv_nsec: i64,
+}
+
+unsafe extern "C" {
+    fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> c_int;
+}
 
 /// The longest an "infinite" `pollOnce` actually sleeps. Honouring -1 literally
 /// let a lost wakeup freeze a client for good in `epoll_wait(-1)`; the ceiling
 /// turns that into one late frame. 50 ms matches `pump`'s own cadence.
-const BLOCK_CEILING_MS: c_int = 50;
+pub(super) const BLOCK_CEILING_MS: c_int = 50;
 
 /// Microseconds an idle zero-timeout poll sleeps before looking again. The
 /// engine calls `ALooper_pollOnce(0)` in a tight loop that otherwise costs a
@@ -16,7 +31,7 @@ const BLOCK_CEILING_MS: c_int = 50;
 /// because this looper carries the Wayland connection and input descriptors.
 /// 250 is a thirtieth of a 120 fps frame and caps the syscalls at 4000 a
 /// second. `CORDIAL_POLL_COALESCE_US=0` turns it off, which is the control.
-const ZERO_TIMEOUT_COALESCE_US_DEFAULT: u64 = 250;
+pub(super) const ZERO_TIMEOUT_COALESCE_US_DEFAULT: u64 = 250;
 
 /// Empty zero-timeout polls in a row before the loop counts as idle: high enough
 /// never to slow a burst during a frame, low enough to catch a spin within a
@@ -30,7 +45,7 @@ const IDLE_SPIN_THRESHOLD: u64 = 64;
 const BACKOFF_AFTER_PRESENTS: u64 = 120;
 
 fn zero_timeout_coalesce_ns() -> u64 {
-    static NS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    static NS: OnceLock<u64> = std::sync::OnceLock::new();
     *NS.get_or_init(|| {
         std::env::var("CORDIAL_POLL_COALESCE_US")
             .ok()
@@ -43,7 +58,7 @@ fn zero_timeout_coalesce_ns() -> u64 {
 }
 
 // Event bits.
-const EVENT_INPUT: c_int = 1 << 0;
+pub(super) const EVENT_INPUT: c_int = 1 << 0;
 
 const EVENT_OUTPUT: c_int = 1 << 1;
 
@@ -78,17 +93,17 @@ fn epoll_to_looper_events(events: u32) -> c_int {
     out
 }
 
-extern "C" fn looper_prepare(_opts: c_int) -> *mut c_void {
-    super::trace(format_args!("ALooper_prepare"));
+pub(super) extern "C" fn looper_prepare(_opts: c_int) -> *mut c_void {
+    trace(format_args!("ALooper_prepare"));
     Looper::prepare().map_or(std::ptr::null_mut(), |l| l as *const Looper as *mut c_void)
 }
 
 extern "C" fn looper_for_thread() -> *mut c_void {
-    super::trace(format_args!("ALooper_forThread"));
+    trace(format_args!("ALooper_forThread"));
     Looper::for_thread().map_or(std::ptr::null_mut(), |l| l as *const Looper as *mut c_void)
 }
 
-fn as_looper(p: *mut c_void) -> Option<&'static Looper> {
+pub(super) fn as_looper(p: *mut c_void) -> Option<&'static Looper> {
     // SAFETY: every pointer handed out came from a leaked Box that is never
     // freed, so a non-null one is always live.
     (!p.is_null()).then(|| unsafe { &*(p as *const Looper) })
@@ -108,7 +123,7 @@ extern "C" fn looper_release(looper: *mut c_void) {
     }
 }
 
-extern "C" fn looper_add_fd(
+pub(super) extern "C" fn looper_add_fd(
     looper: *mut c_void,
     fd: c_int,
     ident: c_int,
@@ -162,7 +177,7 @@ extern "C" fn looper_add_fd(
     1
 }
 
-extern "C" fn looper_remove_fd(looper: *mut c_void, fd: c_int) -> c_int {
+pub(super) extern "C" fn looper_remove_fd(looper: *mut c_void, fd: c_int) -> c_int {
     let Some(l) = as_looper(looper) else {
         return -1;
     };
@@ -179,7 +194,7 @@ extern "C" fn looper_remove_fd(looper: *mut c_void, fd: c_int) -> c_int {
     }
 }
 
-extern "C" fn looper_wake(looper: *mut c_void) {
+pub(super) extern "C" fn looper_wake(looper: *mut c_void) {
     let Some(l) = as_looper(looper) else {
         return;
     };
@@ -196,7 +211,7 @@ extern "C" fn looper_wake(looper: *mut c_void) {
 /// `CORDIAL_LOOPER_BLOCK=1` restores the literal Android contract, a negative
 /// timeout blocking for ever. It is the control for [`BLOCK_CEILING_MS`].
 fn block_forever() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static ON: OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let on = matches!(std::env::var("CORDIAL_LOOPER_BLOCK").as_deref(), Ok("1") | Ok("on"));
         if on {
@@ -218,7 +233,7 @@ pub(super) extern "C" fn looper_poll_once(
     out_data: *mut *mut c_void,
 ) -> c_int {
     let Some(l) = Looper::for_thread() else {
-        super::trace(format_args!("ALooper_pollOnce on a thread with no looper"));
+        trace(format_args!("ALooper_pollOnce on a thread with no looper"));
         return POLL_ERROR;
     };
     l.stats.polls.fetch_add(1, Ordering::Relaxed);
@@ -251,7 +266,7 @@ pub(super) extern "C" fn looper_poll_once(
     let backoff_ns = zero_timeout_coalesce_ns();
     if timeout_millis == 0
         && backoff_ns > 0
-        && super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed) >= BACKOFF_AFTER_PRESENTS
+        && glcount::QUEUE_PRESENT.load(Ordering::Relaxed) >= BACKOFF_AFTER_PRESENTS
         && l.empty_zero_streak.load(Ordering::Relaxed) >= IDLE_SPIN_THRESHOLD
     {
         POLLS_COALESCED.fetch_add(1, Ordering::Relaxed);

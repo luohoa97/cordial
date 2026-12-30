@@ -1,26 +1,44 @@
-//! X11 events, translated and handed to the engine.
+//! X11 events, translated and handed to the engine: mouse and keyboard through
+//! the AGDK `GameActivity` natives (`native/game_activity.cpp`). This must never
+//! block: it runs inside `looper::pump`, so the drain calls `XNextEvent` only
+//! after `XPending` has counted an event. See [`x11_pump_wakes`].
 
 use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
-use super::super::input::{META_ALT_ON, META_CAPS_LOCK_ON, META_CTRL_ON, META_SHIFT_ON, deliver_key, deliver_mouse, deliver_mouse_button, deliver_surface_redraw, edit_text_buffer, keysym_to_android, pass_key_event, pass_mouse_button, pass_mouse_move, pass_text, report_keyboard_state, Caret, Edit, ACTION_HOVER_MOVE, ACTION_MOVE, BUTTON_BACK, BUTTON_FORWARD, BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_TERTIARY};
-use super::{CLIENT_MESSAGE, Display, handle, pump_input_events};
+
 use super::pointer_lock::LockStep;
-use super::xlib::{PollFd, WINDOW_CLOSED, XEventBuf, XInputEvent, Xlib, _};
+use super::xlib::{XEventBuf, XInputEvent, Xlib, WINDOW_CLOSED};
+use super::{Display, HostWindow};
+// Shared with the Wayland backend, keysym table included, since X11 and XKB
+// keysyms use the same numbering.
+use crate::android::input::{
+    self, deliver_key, deliver_mouse, deliver_mouse_button, deliver_surface_redraw, edit_text_buffer,
+    keysym_to_android, pass_key_event, pass_mouse_button, pass_mouse_move, pass_text, report_keyboard_state, Caret,
+    Edit, ACTION_HOVER_MOVE, ACTION_MOVE, BUTTON_BACK, BUTTON_FORWARD, BUTTON_PRIMARY, BUTTON_SECONDARY,
+    BUTTON_TERTIARY, META_ALT_ON, META_CAPS_LOCK_ON, META_CTRL_ON, META_SHIFT_ON,
+};
+use crate::android::{clipboard, density_scale, set_screen_px, trace, x11_text};
+
+// `*mut c_void` to match the `poll` declaration in `bionic`, or rustc warns
+// `clashing_extern_declarations`.
+unsafe extern "C" {
+    fn poll(fds: *mut c_void, nfds: c_ulong, timeout_ms: c_int) -> c_int;
+}
 
 /// Buttons and timing carried across calls to `pump_input_events`, the way a
 /// real `InputDevice` accumulates gesture state between individual X11 events.
 pub(super) struct InputState {
     /// Android `MotionEvent.BUTTON_*` bits currently held down.
-    buttons: i32,
+    pub(super) buttons: i32,
     /// `uptimeMillis()` of the button that started the current gesture, like
     /// Android's `downTime`: constant until all buttons are up.
-    down_time_ms: i64,
-    clock: std::time::Instant,
+    pub(super) down_time_ms: i64,
+    pub(super) clock: std::time::Instant,
     /// Keys the engine has been told are down and not yet told are up, as
     /// (X keycode, Android keycode it was pressed as, if it has one). See the
     /// `FOCUS_OUT` arm.
-    held_keys: Vec<(i32, Option<i32>)>,
+    pub(super) held_keys: Vec<(i32, Option<i32>)>,
 }
 
 /// Record that the key at `x_keycode` went down or up, so a focus loss can
@@ -28,7 +46,12 @@ pub(super) struct InputState {
 /// identified by the physical keycode, because its keysym changes under a
 /// modifier or layout switch. Returns the Android keycode it was pressed as,
 /// which its release must name, or `android` for a key not already held.
-fn track_held_key(held: &mut Vec<(i32, Option<i32>)>, down: bool, x_keycode: i32, android: Option<i32>) -> Option<i32> {
+pub(super) fn track_held_key(
+    held: &mut Vec<(i32, Option<i32>)>,
+    down: bool,
+    x_keycode: i32,
+    android: Option<i32>,
+) -> Option<i32> {
     match held.iter().position(|k| k.0 == x_keycode) {
         Some(i) if !down => held.remove(i).1,
         Some(i) => held[i].1,
@@ -48,14 +71,14 @@ fn track_held_key(held: &mut Vec<(i32, Option<i32>)>, down: bool, x_keycode: i32
 /// `next` is the event after the release, `(type, time, keycode)`, or `None`
 /// when the queue is empty, in which case the release is real, because a
 /// repeat's press is written to the connection with it.
-fn is_autorepeat_pair(release: (c_ulong, c_uint), next: Option<(c_int, c_ulong, c_uint)>) -> bool {
+pub(super) fn is_autorepeat_pair(release: (c_ulong, c_uint), next: Option<(c_int, c_ulong, c_uint)>) -> bool {
     matches!(next, Some((KEY_PRESS, time, key)) if time == release.0 && key == release.1)
 }
 
 /// Whether this press is a repeat of a key the engine already holds, which is
 /// not forwarded as a second press (Wayland only ever sends one). The text path
 /// still sees every repeat, so holding a letter types it again.
-fn is_key_repeat(held: &[(i32, Option<i32>)], down: bool, x_keycode: i32) -> bool {
+pub(super) fn is_key_repeat(held: &[(i32, Option<i32>)], down: bool, x_keycode: i32) -> bool {
     down && held.iter().any(|k| k.0 == x_keycode)
 }
 
@@ -88,14 +111,21 @@ pub(super) unsafe fn use_detectable_autorepeat(xlib: &Xlib, display: Display) ->
     in_use
 }
 
+#[repr(C)]
+struct PollFd {
+    fd: c_int,
+    events: i16,
+    revents: i16,
+}
+
 // X11 event `type` values, from X.h.
-const KEY_PRESS: c_int = 2;
+pub(super) const KEY_PRESS: c_int = 2;
 
-const KEY_RELEASE: c_int = 3;
+pub(super) const KEY_RELEASE: c_int = 3;
 
-const MOTION_NOTIFY: c_int = 6;
+pub(super) const MOTION_NOTIFY: c_int = 6;
 
-const FOCUS_OUT: c_int = 10;
+pub(super) const FOCUS_OUT: c_int = 10;
 
 const BUTTON_PRESS: c_int = 4;
 
@@ -105,11 +135,13 @@ const EXPOSE: c_int = 12;
 
 const CONFIGURE_NOTIFY: c_int = 22;
 
+pub(super) const CLIENT_MESSAGE: c_int = 33;
+
 /// Whether the X11 pump should drain the queue this tick. An idle socket does
 /// not mean an empty queue (#167, ADR-028): libX11 batch-reads it, and Mesa's
 /// Vulkan WSI reads it through xcb, so events sit client-side. `XPending` counts
 /// them, `XQLength` does not. `CORDIAL_X11_DRAIN=0` restores the socket check.
-fn x11_pump_wakes(ready: c_int, queued: c_int, queue_drain: bool) -> bool {
+pub(super) fn x11_pump_wakes(ready: c_int, queued: c_int, queue_drain: bool) -> bool {
     ready > 0 || (queue_drain && queued > 0)
 }
 
@@ -122,12 +154,12 @@ fn x11_queue_drain_enabled() -> bool {
 }
 
 // X11 modifier bits (X.h) actually consulted below.
-const SHIFT_MASK: c_uint = 1 << 0;
+pub(super) const SHIFT_MASK: c_uint = 1 << 0;
 
-const LOCK_MASK: c_uint = 1 << 1; 
+const LOCK_MASK: c_uint = 1 << 1;
 const CONTROL_MASK: c_uint = 1 << 2;
 
-const MOD1_MASK: c_uint = 1 << 3; 
+const MOD1_MASK: c_uint = 1 << 3;
 fn android_meta_state(x11_state: c_uint) -> i32 {
     let mut m = 0;
     if x11_state & SHIFT_MASK != 0 {
@@ -148,7 +180,7 @@ fn android_meta_state(x11_state: c_uint) -> i32 {
 /// X11 numbers buttons 1/2/3 left/middle/right, but Android puts secondary
 /// (right) before tertiary. 8/9 are back/forward. 4-7 are the wheel, handled by
 /// [`x11_button_to_wheel`], and must not fall through to here.
-fn x11_button_to_android(button: c_uint) -> Option<i32> {
+pub(super) fn x11_button_to_android(button: c_uint) -> Option<i32> {
     match button {
         1 => Some(BUTTON_PRIMARY),
         2 => Some(BUTTON_TERTIARY),
@@ -161,8 +193,8 @@ fn x11_button_to_android(button: c_uint) -> Option<i32> {
 
 /// X11's wheel: pseudo-buttons 4-7 (up, down, left, right), a press and release
 /// per detent. Returns `(hscroll, vscroll)` in detents with Android's signs, the
-/// unit [`super::input::wheel`] takes.
-fn x11_button_to_wheel(button: c_uint) -> Option<(f32, f32)> {
+/// unit [`input::wheel`] takes.
+pub(super) fn x11_button_to_wheel(button: c_uint) -> Option<(f32, f32)> {
     match button {
         4 => Some((0.0, 1.0)),
         5 => Some((0.0, -1.0)),
@@ -175,7 +207,7 @@ fn x11_button_to_wheel(button: c_uint) -> Option<(f32, f32)> {
 const POLLIN: i16 = 0x001;
 
 /// Whether an `Expose` is the last of its batch (`count` is how many follow).
-fn is_final_expose(count: c_int) -> bool {
+pub(super) fn is_final_expose(count: c_int) -> bool {
     count == 0
 }
 
@@ -191,7 +223,7 @@ impl HostWindow {
         if let Some((hscroll, vscroll)) = x11_button_to_wheel(ev.detail) {
             if press {
                 let now = self.now_ms();
-                super::input::wheel(handle, ev.x as f32, ev.y as f32, hscroll, vscroll, now);
+                input::wheel(handle, ev.x as f32, ev.y as f32, hscroll, vscroll, now);
             }
             return;
         }
@@ -255,7 +287,7 @@ impl HostWindow {
                 if dx != 0 || dy != 0 {
                     drop(state);
 
-                    if super::input::trace_mouse() {
+                    if input::trace_mouse() {
                         tracing::trace!(target: "input::mouse",
                             "X11 pointer lock: motion at ({}, {}) -> delta ({dx}, {dy}), re-warping to ({cx}, {cy})",
                             ev.x, ev.y
@@ -266,8 +298,8 @@ impl HostWindow {
                     // desktop's scale, unlike Wayland's motion, which grows with
                     // it. Undo the division by density on the way out, or the
                     // camera turns half as fast at 200%.
-                    let [dx, dy] = [dx, dy].map(|v| v as f32 * super::density_scale());
-                    super::input::pass_mouse_move_delta(cx as f32, cy as f32, dx, dy);
+                    let [dx, dy] = [dx, dy].map(|v| v as f32 * density_scale());
+                    input::pass_mouse_move_delta(cx as f32, cy as f32, dx, dy);
 
                     let mut state = self.pointer_lock.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -338,7 +370,7 @@ impl HostWindow {
         }
         if keyval == 0xff1b {
             let now = self.now_ms();
-            let handle = super::x11_text::active_handle();
+            let handle = x11_text::active_handle();
             if let Some(android) = keysym_to_android(keyval as c_ulong)
                 && handle != 0
             {
@@ -388,13 +420,13 @@ impl HostWindow {
             return;
         }
 
-        if super::input::trace_text() {
+        if input::trace_text() {
             // `text=` is a length unless `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS=1`:
             // one character at a time is still a password, printed slowly.
             tracing::trace!(target: "input::text",
                 "key {} keysym={keysym:#x} text={} keycode={:?} focus={:?}",
                 if down { "down" } else { "up" },
-                super::input::redacted(typed_text),
+                input::redacted(typed_text),
                 keysym_to_android(keysym),
                 cordial_linker_sys::game_activity::focused_textbox(),
             );
@@ -408,7 +440,7 @@ impl HostWindow {
         let x_keycode = ev.detail as i32;
         let mapped = keysym_to_android(keysym);
         if mapped.is_none() {
-            super::trace(format_args!("unmapped X11 keysym {keysym:#x}"));
+            trace(format_args!("unmapped X11 keysym {keysym:#x}"));
         }
         let (repeat, keycode) = {
             let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
@@ -438,15 +470,15 @@ impl HostWindow {
             // The editor window owns the text while it holds the keyboard. A key
             // that arrives anyway must not also be inserted here, or every
             // character goes in twice.
-            if super::x11_text::owns_keyboard() {
+            if x11_text::owns_keyboard() {
                 return;
             }
             // Ctrl+V, before anything reads the character. No engine call is
             // involved: on Android the `EditText` handles paste and the engine
             // only sees text arrive, so this is an insert on the same path.
-            if super::input::is_paste_shortcut(keysym, meta) {
-                if let Err(e) = super::clipboard::paste_into_engine(handle) {
-                    super::trace(format_args!("clipboard paste failed: {e}"));
+            if input::is_paste_shortcut(keysym, meta) {
+                if let Err(e) = clipboard::paste_into_engine(handle) {
+                    trace(format_args!("clipboard paste failed: {e}"));
                 }
                 return;
             }
@@ -475,18 +507,18 @@ impl HostWindow {
     }
 
     /// Drain and deliver whatever X11 input is already queued, then return.
-    /// See the module-level comment above for why this never blocks.
+    /// See the module comment for why this never blocks.
     pub(super) fn pump_input_events(&self, handle: i64) {
         self.sync_pointer_lock();
 
         // GTK first: a keystroke in the editor arrives on GTK's connection and
         // becomes an edit here. Ahead of the early return so an idle pump runs it.
-        super::x11_text::pump(handle);
+        x11_text::pump(handle);
 
         // Before draining input: if the engine has opened or closed an editor
         // since last time, acknowledge it. Cheap — an atomic load and a
         // comparison unless something actually changed.
-        if super::input::keyboard_report_enabled() {
+        if input::keyboard_report_enabled() {
             let (gw, gh, _) = self.geometry();
             report_keyboard_state((gw, gh));
         }
@@ -567,7 +599,7 @@ impl HostWindow {
                             }
                             pass_key_event(false, x_keycode - 8, 0);
                         }
-                        if super::input::trace_mouse() || super::input::trace_text() {
+                        if input::trace_mouse() || input::trace_text() {
                             tracing::trace!(target: "input::text", "X11 focus out: released keys still held");
                         }
                     }
@@ -624,9 +656,9 @@ impl HostWindow {
             g.height = height;
             g.format
         };
-        super::set_screen_px(width, height);
+        set_screen_px(width, height);
         if let Err(e) = cordial_linker_sys::game_activity::surface_resized(handle, format, width, height) {
-            super::trace(format_args!("surface resize failed: {e}"));
+            trace(format_args!("surface resize failed: {e}"));
         }
     }
 }
@@ -634,11 +666,11 @@ impl HostWindow {
 /// The character a key typed when `XLookupString`, which only produces Latin-1,
 /// returned nothing (a Cyrillic layout, say). Never over bytes Xlib produced,
 /// and never under Control or Alt, or Ctrl+A inserts an `a`.
-fn keysym_text_fallback(lookup_len: c_int, x11_state: c_uint, keysym: c_ulong) -> Option<char> {
+pub(super) fn keysym_text_fallback(lookup_len: c_int, x11_state: c_uint, keysym: c_ulong) -> Option<char> {
     const CONTROL_MASK: c_uint = 1 << 2;
     const MOD1_MASK: c_uint = 1 << 3;
     if lookup_len > 0 || x11_state & (CONTROL_MASK | MOD1_MASK) != 0 {
         return None;
     }
-    super::input::keysym_to_char(keysym).filter(|c| !c.is_control())
+    input::keysym_to_char(keysym).filter(|c| !c.is_control())
 }

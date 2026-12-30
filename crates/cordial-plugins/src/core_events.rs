@@ -57,7 +57,7 @@ pub const CLIENT_SHUTDOWN: &str = "client.shutdown";
 pub const ENGINE_VERSION: &str = "engine.version";
 /// The window Roblox draws into changed size.
 ///
-/// **Declared, and published by nothing.** Only `android::window::dispatch_configure` knows, and
+/// **Declared, and published by nothing.** Only `android::x11::events::dispatch_configure` knows, and
 /// it fires in a stream during an interactive drag; what a plugin receiving that does is
 /// unmeasured, so it is left unwired.
 pub const WINDOW_RESIZED: &str = "window.resized";

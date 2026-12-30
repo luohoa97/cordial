@@ -2,10 +2,11 @@
 //! limit on how long they may take.
 
 use std::ffi::{c_int, c_void};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
-use cordial_host_core::{TEARDOWN_TIMEOUT_EXIT, TEARDOWN_TIMEOUT_MARKER};
+
 use super::api::looper_poll_once;
+use crate::android::trace;
+use cordial_host_core::{TEARDOWN_TIMEOUT_EXIT, TEARDOWN_TIMEOUT_MARKER};
 
 /// `nativeAppBridgeV2LeaveGame`, once [`arm_leave_on_close`] has found it.
 static LEAVE_ON_CLOSE: OnceLock<usize> = OnceLock::new();
@@ -49,7 +50,7 @@ fn leave_before_closing() {
 }
 
 /// Call `leave` only in a game, and say whether it was.
-fn leave_if_in_game(in_game: bool, leave: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
+pub(super) fn leave_if_in_game(in_game: bool, leave: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
     if in_game {
         leave()?;
     }
@@ -58,7 +59,7 @@ fn leave_if_in_game(in_game: bool, leave: impl FnOnce() -> Result<(), String>) -
 
 /// `teardown`'s by-name lifecycle calls, a constant so a test can check the
 /// order. `onWindowFocusChangedNative` takes a `bool`, so it is called apart.
-const TEARDOWN_LIFECYCLE_SEQUENCE: [&str; 4] =
+pub(super) const TEARDOWN_LIFECYCLE_SEQUENCE: [&str; 4] =
     ["onPauseNative", "onSurfaceDestroyedNative", "onStopNative", "terminateNativeCode"];
 
 /// Leave a game, then Android's shutdown order: focus lost, pause, surface
@@ -71,7 +72,7 @@ pub(super) fn teardown(handle: i64) {
 
     fn step(name: &str, result: Result<Option<()>, String>) {
         match result {
-            Ok(Some(())) => super::trace(format_args!("{name}")),
+            Ok(Some(())) => trace(format_args!("{name}")),
             // A native that never resolved is logged even with tracing off: "the
             // engine did not flush" and "Cordial never asked" differ.
             Ok(None) => tracing::warn!(target: "looper", "{name}: not registered"),
@@ -150,7 +151,11 @@ fn teardown_limit() -> std::time::Duration {
 /// Call `on_expiry` if `finished` has not been set within `limit`, and return
 /// without calling it if it is set first. Split out of [`teardown`] so the
 /// stand-down and the expiry can both be tested without a stuck engine.
-fn watch_teardown(finished: &std::sync::atomic::AtomicBool, limit: std::time::Duration, on_expiry: impl FnOnce()) {
+pub(super) fn watch_teardown(
+    finished: &std::sync::atomic::AtomicBool,
+    limit: std::time::Duration,
+    on_expiry: impl FnOnce(),
+) {
     let deadline = std::time::Instant::now() + limit;
     while std::time::Instant::now() < deadline {
         if finished.load(std::sync::atomic::Ordering::Acquire) {
