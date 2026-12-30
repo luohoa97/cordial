@@ -10,7 +10,7 @@ use super::{off, result_name, say, say_once, type_size, views, XR_SUCCESS};
 
 const XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: u32 = 18;
 
-const XR_TYPE_COMPOSITION_LAYER_PROJECTION: u32 = 35;
+pub(super) const XR_TYPE_COMPOSITION_LAYER_PROJECTION: u32 = 35;
 
 const XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR: u32 = 1_000_025_000;
 

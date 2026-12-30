@@ -1,6 +1,8 @@
+use super::frames::XR_TYPE_COMPOSITION_LAYER_PROJECTION;
 use super::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::AtomicU64;
 
 fn elf_words(path: &Path, sym: &str) -> Vec<u64> {
     let d = std::fs::read(path).unwrap();
