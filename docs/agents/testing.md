@@ -119,6 +119,8 @@ for, and keeps its sockets and bus out of the developer's session. A harness
 that needs the virtual keyboard and pointer needs sway; one that only needs a
 window and a screenshot runs under either. See
 [ADR-077](../adr/ADR-077-headless-harnesses-ask-for-capabilities-not-a-compositor.md).
+GTK's Broadway backend is no substitute: with GTK 4.20 and 4.22 the server and
+client could not connect, and `broadwayd` aborted once they were bridged.
 
 **To see what a client sends to Roblox, use `tools/traffic_recorder.py`.** It
 records a signed-out Cordial or browser without the secrets, and compares two

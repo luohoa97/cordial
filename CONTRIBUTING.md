@@ -8,7 +8,7 @@ mostly about that method rather than about code style.
 
 [@LimesKey](https://github.com/LimesKey) is the active maintainer; see
 [MAINTAINERS.md](MAINTAINERS.md). The original author no longer reviews or
-merges. [HANDOFF.md](HANDOFF.md) has the handover notes. Keep a pull request small and say what you ran to check it: a
+merges. [docs/HANDOVER.md](docs/HANDOVER.md) has the handover notes. Keep a pull request small and say what you ran to check it: a
 claim you did not observe is the one thing this project will not merge.
 
 Read [`docs/NEXT.md`](docs/NEXT.md) first. It lists what is open and links to the
