@@ -1,0 +1,55 @@
+---
+title: "Crash and performance reports"
+description: "Optional reports that show Cordial's developers crashes and slowdowns, and what is in them."
+icon: "file-waveform"
+---
+Cordial can send its developers short reports on your sessions, so that they see crashes
+and slowdowns nobody has told them about. It is off unless you turn it on.
+
+**To turn it on**, use **Send crash and performance reports** at the bottom of **Settings →
+General**, or on the page Cordial shows after a crash. The session you turn it on in is the
+first one reported, that crash included.
+
+A report is sent the next time Cordial starts, and tried again at later starts if that
+fails. Turning the switch off also drops the ones not sent yet.
+
+If you want an answer, or have something to explain,
+[open an issue](https://github.com/luohoa97/cordial/issues/new/choose) instead: nobody can
+reply to a report.
+
+## What is sent
+
+- Whether the game crashed or froze, and where in the code
+- Cordial's and Roblox's versions, and how Cordial was installed
+- Your distribution, desktop, graphics card, driver and monitors' refresh rates
+- Warnings, and what Cordial logged about graphics, sound, input and windows, with the
+  time of day. If a plugin changed one of those settings, its name can be in there
+- Frame rate and memory use, every 30 seconds
+
+## What is left out
+
+- Your Roblox account, and the games and servers you join
+- What you type, and chat
+- Everything Roblox itself, web pages and plugins print
+- Your user name, home folder and profile names
+
+This is done by rules, and a rule can miss something. What the last report said is kept in
+`~/.local/state/cordial/last-log-report.txt`. For the Flatpak it is
+under `~/.var/app/io.github.luohoa97.Cordial/.local/state/cordial/`.
+
+## Where it goes
+
+To [Aptabase](https://aptabase.com/legal/privacy), the service the
+[usage count](/usage-count) uses, on its EU servers. Its public code keeps reports for
+180 days. Nobody can delete yours on request, because nothing in them says which are yours.
+
+## When nothing is sent
+
+- You opened Cordial, played nothing and it did not crash
+- This PC has already sent one report today on a session that went well, or ten on crashes
+  and freezes
+- You run Cordial from a build checkout, or with `DO_NOT_TRACK=1`
+- The check of a `vpn-required` profile does not pass, for the profile in use or one you
+  played on in that session. The report waits until it does
+
+Why it works this way: [ADR-101](/adr/ADR-101-log-reports-are-opt-in-and-filtered).

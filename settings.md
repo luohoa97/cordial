@@ -9,7 +9,7 @@ under **Marketplace**.
 
 | Tab | What is on it |
 |---|---|
-| General | Appearance, input and sound, the session, and **Advanced**: a launch wrapper, environment variables and the reported device. Last is the [usage count](/usage-count) |
+| General | Appearance, input and sound, the session, and **Advanced**: a launch wrapper, environment variables and the reported device. Last are the [usage count](/usage-count) and [crash and performance reports](/log-reports) |
 | Graphics | Frame rate, render scale, frame pacing, renderer, graphics card, overlays |
 | Roblox | Which server you join, the saved sign-in and stored data |
 | Version | The game runtime, the builds kept for each, and updates |
@@ -78,6 +78,10 @@ described above. Seen in Cordial (android).
 Roblox aims for: a usual limit, or **Custom…** for any number from 10 to 1000. Unlike the settings above it is saved per profile, as a
 [FastFlag](/fastflags#raise-the-frame-rate). **Automatic** follows your display
 up to 240, or the limit set in Roblox's own settings. A higher limit applies at the next launch.
+At very high rates your avatar could stay see-through after zooming out of first
+person, so for about half a second after you scroll or press I or O, Cordial
+(android) holds frames to 480 a second. It cannot do that when the game moves the
+camera itself, or a wall pushes it into you.
 It works in Cordial (android) only: Roblox's macOS client ignores the flag, so the
 row is greyed out with Cordial (rosemary).
 

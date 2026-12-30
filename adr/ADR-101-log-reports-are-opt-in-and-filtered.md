@@ -1,0 +1,83 @@
+---
+title: "ADR-101: Log reports are opt-in, and hold only lines known to be safe"
+---
+**Status:** proposed, 2026-12-29.
+**Related:** [ADR-100](/adr/ADR-100-a-daily-usage-count) (the other thing sent to Aptabase), [ADR-075](/adr/ADR-075-one-log-filter) (log targets), [ADR-078](/adr/ADR-078-a-crash-describes-itself) (crash reports), [ADR-016](/adr/ADR-016-per-profile-network-egress)
+**User page:** [`docs/log-reports.md`](/log-reports)
+
+## Context
+
+Few people test a release, and most who hit a problem do not report it.
+
+## Decision
+
+With **Send crash and performance reports** on, the launcher sends one report on each
+session to Aptabase's error endpoint. It is off by default, and is offered in Settings and
+on the crash page, never in a dialog of its own. `Report` in
+`crates/cordial-shell/src/log_report.rs` decides all of it. A new field or log target means
+changing the user page and this ADR.
+
+**An allowlist, not the redactor alone.** The session file is redacted for somebody who
+chooses to attach it, and still names the place, the game, the server's address and its
+city. A report is sent unread, so only listed log targets go, then through the redactor,
+then every number of six digits or more is removed. The engine's lines are left out whole:
+they hold what games print, player names included. Lines with no level go only if they have
+the shape of a crash report's, without its registers and addresses, of a panic's location,
+or of a GDK or GSK warning. An address can hold six characters of whatever was in memory.
+
+**At the next start.** The launcher quits with the last game, so an upload then would be
+cut off, and a launcher that crashed could not send one. A session to send has a `.log.due`
+file beside its log, made when it starts or when the switch is turned on, so one that ran
+with the switch off is never sent. Turning the switch off deletes them all. The launcher
+holds a lock on its own, so another one started meanwhile (ADR-058) does not send half a
+session. The file goes once the report is accepted; until then each start tries again, as
+long as the log is kept. It lists the profiles that ran a game, because each one's VPN check
+has to pass, and not only that of the profile in use at the next start.
+
+**Only a session with a game or a crash.** A warning printed at every start would otherwise
+send a report each time the launcher is opened. What it costs: a launcher that only warns,
+about a missing secret service for example, is not heard of until a game runs.
+
+**At most one a day on sessions that went well or only warned, and ten on crashes and
+freezes,** for each PC. The rest are dropped. Aptabase refuses whatever comes after 10,000 in
+a month, crashes too, and the usage count saw 347 PCs on its first day (2026-12-29). What it
+costs: the frame rates of a day's other sessions.
+
+**The error endpoint, not events.** Aptabase cuts an event's text values to 180 characters.
+An error takes 5,000 and 10,000, does not use up the usage count's events, and is stored
+without the country and region an event gets. The 5,000 are for reading: the kind, the
+system, the problems and the end of the log. The 10,000 hold the filtered log compressed,
+with lines left out of the middle only if it still does not fit. Of 18 real logs, 5 to
+160 KB, 15 fitted once filtered, and 2 would have fitted whole.
+
+## Reading them
+
+- They are under Errors in Aptabase's dashboard, which groups by type:
+  `crash: SIGSEGV at libroblox.so+0x1234`, `panic at crates/...`,
+  `froze: the main loop stopped`, `froze: no new picture`, `stopped: signal: 9 (SIGKILL)`,
+  `froze while starting`, `froze for a while`, `warnings`, `no problems`. The first that fits
+  is used. The offset is for one Roblox build only.
+- A crash inside a system library is named by the nearest Roblox address on the stack,
+  `crash: SIGSEGV in libc.so.6, from libroblox.so+0x1234`, because the library's own offset
+  differs between distributions. That address can be a leftover (ADR-078).
+- The stack trace is the log: paste it into `base64 -d | gunzip`.
+- Aptabase allows an account 10,000 a month and refuses the rest.
+- The app key is public, so anybody can send false ones or use up the allowance. Treat what
+  a report says as text from a stranger.
+- They come from people who opted in, and each PC's are limited by the day, so they do not
+  say how common a problem is.
+
+## Alternatives
+
+- **The whole log** names games and servers, and seldom fits even compressed. The report screen still saves
+  it for an issue.
+- **Sending only crashes** would hide low frame rates, and whether a release works at all.
+- **Sentry** has symbolication and better grouping, but would be a second service to trust.
+
+## Unverified
+
+- That Aptabase's hosted service keeps to its public code: the limits, the 180 days, and
+  storing no address or country with an error. Error reporting is marked beta there.
+  On 2026-12-29 it took the report on a real crash, sent from a Flatpak, and the log pasted
+  back from its dashboard was the one sent.
+- Whether 10,000 a month is enough. It depends on how many people opt in.
