@@ -27,5 +27,7 @@ if grep -qx SHA256SUMS <<< "$assets"; then
 fi
 sort -k2 "$RUNNER_TEMP/ours" theirs > SHA256SUMS
 cat SHA256SUMS
+# Keyless: the job's own OIDC token becomes the certificate, so there is no key
+# to keep or rotate. --yes accepts the public transparency-log (Rekor) entry.
 cosign sign-blob --yes --bundle SHA256SUMS.cosign.bundle SHA256SUMS
 gh release upload "$GITHUB_REF_NAME" SHA256SUMS SHA256SUMS.cosign.bundle --clobber
