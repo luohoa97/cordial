@@ -717,7 +717,7 @@ pub fn entries(inputs: &Inputs) -> Vec<Entry> {
     }
     for name in &launcher_listed {
         readme.push_str(&format!(
-            "  {name}  everything the launcher printed in one session, every client run included; the session it was saved from is first\n"
+            "  {name}  everything the launcher printed in one session, every client run included\n"
         ));
     }
     if engine_listed.is_empty() {
