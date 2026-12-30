@@ -34,6 +34,22 @@ struct Xlib {
     map_window: unsafe extern "C" fn(Display, Window) -> c_int,
     set_wm_normal_hints: unsafe extern "C" fn(Display, Window, *mut XSizeHints),
     set_class_hint: unsafe extern "C" fn(Display, Window, *mut XClassHint) -> c_int,
+    #[allow(clippy::type_complexity)]
+    get_window_property: unsafe extern "C" fn(
+        Display,
+        Window,
+        c_ulong,
+        c_long,
+        c_long,
+        c_int,
+        c_ulong,
+        *mut c_ulong,
+        *mut c_int,
+        *mut c_ulong,
+        *mut c_ulong,
+        *mut *mut c_void,
+    ) -> c_int,
+    free: unsafe extern "C" fn(*mut c_void) -> c_int,
     set_wm_hints: unsafe extern "C" fn(Display, Window, *mut XWMHints) -> c_int,
     move_window: unsafe extern "C" fn(Display, Window, c_int, c_int) -> c_int,
     intern_atom: unsafe extern "C" fn(Display, *const c_char, c_int) -> c_ulong,
@@ -120,6 +136,8 @@ impl Xlib {
                 select_input: lib.function(c"XSelectInput")?,
                 set_wm_normal_hints: lib.function(c"XSetWMNormalHints")?,
                 set_class_hint: lib.function(c"XSetClassHint")?,
+                get_window_property: lib.function(c"XGetWindowProperty")?,
+                free: lib.function(c"XFree")?,
                 set_wm_hints: lib.function(c"XSetWMHints")?,
                 move_window: lib.function(c"XMoveWindow")?,
                 intern_atom: lib.function(c"XInternAtom")?,
@@ -164,7 +182,6 @@ pub struct HostWindow {
     buffers: Mutex<Geometry>,
     input: Mutex<InputState>,
     pointer_lock: Mutex<PointerLockState>,
-    fullscreen: AtomicBool,
     /// Pixels per logical unit, read once at `open`. See [`scale_from_xft_dpi`].
     scale: f32,
     /// Whether the server reports auto-repeat as presses alone. If not, a
@@ -739,7 +756,6 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
             held_keys: Vec::new(),
         }),
         pointer_lock: Mutex::new(PointerLockState::new()),
-        fullscreen: AtomicBool::new(place.fullscreen),
         scale,
         detectable_autorepeat,
     };
@@ -792,6 +808,42 @@ impl HostWindow {
         (g.width, g.height, g.format)
     }
 
+    /// Whether the window is fullscreen now. Read from the server and not
+    /// remembered: a window manager can end it by itself, as i3 does when another
+    /// window takes the focus, and F11 then did nothing the first time.
+    pub fn is_fullscreen(&self) -> bool {
+        const XA_ATOM: c_ulong = 4;
+        let xlib = &self.xlib;
+        // SAFETY: this struct's own live handles and valid out-pointers. Xlib
+        // returns 32-bit items as an array of `c_ulong`, `n` long, to be freed.
+        unsafe {
+            let name = |s: &std::ffi::CStr| (xlib.intern_atom)(self.display, s.as_ptr(), 0);
+            let (state, fs) = (name(c"_NET_WM_STATE"), name(c"_NET_WM_STATE_FULLSCREEN"));
+            let (mut kind, mut format, mut n, mut left) = (0, 0, 0, 0);
+            let mut data = std::ptr::null_mut();
+            let rc = (xlib.get_window_property)(
+                self.display,
+                self.window,
+                state,
+                0,
+                64,
+                0,
+                XA_ATOM,
+                &mut kind,
+                &mut format,
+                &mut n,
+                &mut left,
+                &mut data,
+            );
+            if rc != 0 || data.is_null() {
+                return false;
+            }
+            let found = format == 32 && std::slice::from_raw_parts(data as *const c_ulong, n as usize).contains(&fs);
+            (xlib.free)(data);
+            found
+        }
+    }
+
     /// Ask the window manager to add or remove `_NET_WM_STATE_FULLSCREEN`, the
     /// message `open` sends for `--fullscreen`. Not the same code path as
     /// Wayland's, so a result here says nothing about `sync_canvas_geometry`.
@@ -816,7 +868,6 @@ impl HostWindow {
             (xlib.flush)(self.display);
             set_compositor_bypass(xlib, self.display, self.window, on);
         }
-        self.fullscreen.store(on, Ordering::Relaxed);
     }
 
     /// Take or release the pointer to match what the engine and mouse ask for.
@@ -1454,7 +1505,7 @@ impl HostWindow {
         let meta = android_meta_state(state);
         if keyval == 0xffc8 {
             if down {
-                self.set_fullscreen(!self.fullscreen.load(Ordering::Relaxed));
+                self.set_fullscreen(!self.is_fullscreen());
             }
             return true;
         }
@@ -1505,7 +1556,7 @@ impl HostWindow {
         // launcher and therefore cannot inherit its `win.fullscreen` action.
         if keysym == 0xffc8 {
             if down {
-                self.set_fullscreen(!self.fullscreen.load(Ordering::Relaxed));
+                self.set_fullscreen(!self.is_fullscreen());
             }
             return;
         }

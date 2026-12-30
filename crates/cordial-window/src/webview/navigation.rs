@@ -3,6 +3,7 @@
 use super::report::report;
 use super::{
     empty_once_closed, install_console_log, offer_reload, present_with_size, register_bridge, wire_bridge_messages,
+    Host,
 };
 use crate::webview_policy;
 use adw::prelude::*;
@@ -214,8 +215,8 @@ fn install_scheme_probe() {
 /// otherwise builds and logs nothing. A popup needs the same bridge and policy.
 /// Modelled on mocktail's `OnCreatePopup`/`CreateSurface`
 /// (`third_party/mocktail-webview/mocktail_webview_helper.cc`, Apache-2.0).
-/// `chrome_parent` is what [`super::open`] presents against.
-pub(super) fn install_popup_handling(view: &webkit6::WebView, chrome_parent: gtk4::Widget, user_agent: Option<String>) {
+/// `chrome_parent` is what [`super::open_on`] presents against.
+pub(super) fn install_popup_handling(view: &webkit6::WebView, chrome_parent: Host, user_agent: Option<String>) {
     view.connect_create(move |parent_view, action| {
         let uri = action.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
         let verdict = webview_policy::evaluate(&uri);
@@ -241,7 +242,7 @@ pub(super) fn install_popup_handling(view: &webkit6::WebView, chrome_parent: gtk
 /// inheritance is unmeasured.
 fn create_popup_view(
     parent_view: &webkit6::WebView,
-    chrome_parent: gtk4::Widget,
+    chrome_parent: Host,
     user_agent: Option<String>,
 ) -> webkit6::WebView {
     let user_content = webkit6::UserContentManager::new();

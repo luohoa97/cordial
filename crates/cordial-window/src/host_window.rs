@@ -73,7 +73,7 @@ const WEBKIT_APP_ID: &str = "io.github.luohoa97.Cordial";
 /// Give WebKit an application id. `applicationID()` is computed once per process,
 /// so this must run before the first `WebKitWebView`. The application is leaked,
 /// because `g_application_set_default` holds no reference.
-fn claim_webkit_application_id() {
+pub(crate) fn claim_webkit_application_id() {
     use libadwaita::gio;
     if gio::Application::default().is_some() {
         return;
