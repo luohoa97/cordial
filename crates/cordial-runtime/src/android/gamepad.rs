@@ -9,7 +9,7 @@
 //! `std::fs`, and is meant to be replaced at [`poll`] (ADR-064 has why not
 //! gilrs). joydev reports indices rather than button codes, so [`Layout`]
 //! recovers the codes from the capability masks in sysfs, [`button_keycode`] and
-//! [`axis_code`] are the fallback when those cannot be read, and [`QUIRKS`] and
+//! [`axis_code`] are the fallback when those cannot be read, and `layout::QUIRKS` and
 //! `CORDIAL_GAMEPAD_AXES` cover what the masks cannot say.
 //!
 //! Input goes through `NativeInputInterface` because `native/game_activity.cpp`

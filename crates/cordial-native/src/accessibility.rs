@@ -133,6 +133,7 @@ pub fn snapshot() -> Vec<Node> {
         return Vec::new();
     }
     let mut buf = vec![RawNode::default(); count];
+    // SAFETY: `buf` holds `buf.len()` entries, and no more than that many are written.
     let written = unsafe { cordial_accessibility_snapshot(buf.as_mut_ptr(), buf.len()) };
     buf.truncate(written);
     buf.into_iter().map(Node::from).collect()

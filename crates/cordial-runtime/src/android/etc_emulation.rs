@@ -1,3 +1,6 @@
+//! ETC2 and EAC on drivers that cannot sample them: images are created in another
+//! format and uploads are decoded or re-encoded on the way (ADR-049).
+
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 use std::path::{Path, PathBuf};
@@ -155,14 +158,20 @@ fn video_memory_types(raw: &MemoryProperties) -> u32 {
 }
 
 fn rd<T: Copy>(base: *const c_void, offset: usize) -> T {
+    // SAFETY: not checked here. Every caller must pass a Vulkan structure the engine or
+    // the driver filled and an offset inside it, from the 64-bit layout in the Vulkan
+    // headers.
     unsafe { std::ptr::read_unaligned((base as *const u8).add(offset) as *const T) }
 }
 
 fn slice<'a>(base: *const c_void, len: usize) -> &'a [u8] {
+    // SAFETY: not checked here. Every caller must pass memory that stays mapped while it
+    // uses the slice, and a length inside the mapping.
     unsafe { std::slice::from_raw_parts(base as *const u8, len) }
 }
 
 fn slice_mut<'a>(base: *mut c_void, len: usize) -> &'a mut [u8] {
+    // SAFETY: as `slice`, and nothing else may touch the range meanwhile.
     unsafe { std::slice::from_raw_parts_mut(base as *mut u8, len) }
 }
 
@@ -393,6 +402,7 @@ pub fn device_created(pd: *mut c_void, device: *mut c_void) {
 
 fn active() -> Option<&'static Dev> {
     let p = DEV.load(Acquire);
+    // SAFETY: null, or a box `forget_device` unpublishes but never frees.
     unsafe { p.as_ref() }
 }
 

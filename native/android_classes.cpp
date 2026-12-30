@@ -45,7 +45,7 @@ using jnivm::Object;
 using String = jnivm::String;
 
 /// libjnivm's `String` derives both `Object` and `std::string`, so a Java string
-/// is simply constructed — there is no VM-side allocator to go through.
+/// is simply constructed, with no VM-side allocator to go through.
 inline std::shared_ptr<String> str(const char* v) {
     return std::make_shared<String>(std::string(v ? v : ""));
 }
@@ -163,7 +163,7 @@ public:
         jboolean manual_focus_release, jboolean text_wrapped, jboolean z14) {
         auto o = std::make_shared<NativeTextBoxInfo>();
         // Positional, because that is what the constructor is. Every slot but
-        // the fifteenth has a name now; see `CordialTextBoxInfo`.
+        // the fifteenth has a name; see `CordialTextBoxInfo`.
         o->spec = CordialTextBoxInfo{
             f0, f1, f2, f3, f4,
             multiline ? 1 : 0,
@@ -535,9 +535,8 @@ public:
         const bool logout = kind == "DID_LOG_OUT" || kind == "LUA_UNAUTHORIZED_LOG_OUT";
 
         if (login) {
-            // The payload is a username, a display name and a user id — a real
-            // person — so its size is reported and its content is not. This
-            // used to be printed whole, which is the leak this line replaces.
+            // The payload is a username, a display name and a user id (a real
+            // person), so report its size and never its content.
             cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "datamodel notification: %s <identity elided, %zu bytes>",
                     kind.c_str(), payload.size());
             if (auto* sink = g_identity_login_sink.load(std::memory_order_acquire)) {

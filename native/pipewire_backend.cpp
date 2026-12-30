@@ -729,7 +729,7 @@ std::vector<DeviceInfo> enumerate_devices() {
     pw_registry_add_listener(registry, &registry_listener, &registry_events, &scan);
 
     // The registry replays every existing global before answering the sync,
-    // so one round trip is the whole current session — no polling, and no
+    // so one round trip is the whole current session: no polling, and no
     // arbitrary sleep hoping the list has settled.
     const bool listed = round_trip(session);
 
@@ -1502,8 +1502,8 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
     // `opensles.cpp`, `aaudio.cpp`) share no state, so a second recording is
     // refused here, where they all meet, rather than silently degraded.
     //
-    // Claimed in the same step as checked: counted only once connected, two
-    // paths starting together both passed.
+    // Claimed in the same step as checked: counting only once connected lets two
+    // paths starting together both pass.
     uint32_t open_now = 0;
     if (!g_open_capture_streams.compare_exchange_strong(open_now, 1)) {
         cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -2168,8 +2168,7 @@ const char* effective_backend_name() {
         if (alsa_available()) return "alsa";
         if (oss_available()) return "oss";
         // Nothing answered. PipeWire is returned so the existing path runs and
-        // prints its own diagnosis, which names the library and what to install
-        // -- a better message than anything that could be invented here.
+        // prints its own diagnosis, which names the library and what to install.
         return "pipewire";
     }();
     return chosen;

@@ -406,6 +406,8 @@ pub(crate) fn set_init_params(up: &Bringup) {
         // `PlatformParams.assetFolderPath` takes the unpacked `content` directory, as
         // the app bridge does. The `.apk` would make every path the engine builds from
         // it a file inside a file.
+        // SAFETY: `p` is the export this call names, from the loaded `libroblox.so`,
+        // which is never unloaded.
         match unsafe { linker::game_activity::set_init_params(p, &asset_folder(&opt.apk), width, height) } {
             Ok(()) => tracing::debug!(target: "startup", "init params set"),
             Err(e) => tracing::warn!(target: "startup", "init params failed: {e}"),

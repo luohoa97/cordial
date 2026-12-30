@@ -337,7 +337,7 @@ void PulseStream::on_write(pa_stream* stream, size_t bytes, void* self) {
     s->away_ = false;
 
     // The server's own idea of how much it wants, which is the only truthful
-    // answer to `getFramesPerBurst` -- and FMOD multiplies it by nine to size
+    // answer to `getFramesPerBurst`, and FMOD multiplies it by nine to size
     // itself, so a guess here is a buffer nine times the wrong size.
     s->burst_.store(static_cast<uint32_t>(bytes / s->frame_bytes_), std::memory_order_relaxed);
 

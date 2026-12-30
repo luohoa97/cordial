@@ -284,9 +284,9 @@ public:
     jlong getHistoricalEventTime(ENV*, jint) { return eventTime; }
     jfloat getHistoricalAxisValue(ENV*, jint, jint, jint) { return 0.0f; }
 
-    // Registered for completeness — any caller reading the object directly
+    // Registered for completeness: any caller reading the object directly
     // rather than through the unpacked primitives gets real values instead of
-    // an unresolved-symbol stub — but not on AGDK's own call path.
+    // an unresolved-symbol stub, but not on AGDK's own call path.
     jint getDeviceId(ENV*) { return deviceId; }
     jint getSource(ENV*) { return source; }
     jint getAction(ENV*) { return action; }
@@ -397,7 +397,7 @@ public:
     jint selectionStart = 0;
     jint selectionEnd = 0;
     // -1 means "no composing region", which is what a physical keyboard
-    // produces — composition is an IME concept and there is no IME here.
+    // produces: composition is an IME concept and there is no IME here.
     jint composingRegionStart = -1;
     jint composingRegionEnd = -1;
 
@@ -768,8 +768,8 @@ static bool skip_agdk_lifecycle()
 /// `onWindowFocusChangedNative` only writes. `CORDIAL_SKIP_AGDK_STATE` drops the
 /// first pair and `CORDIAL_SKIP_AGDK_FOCUS` the other, as its control.
 ///
-/// **The blocking-acknowledgement explanation of the freeze is refuted:**
-/// skipping either arm unfroze it equally (docs/analysis/log-startup.md).
+/// **Blocking acknowledgement does not explain the freeze:** skipping either
+/// arm unfreezes it equally (docs/analysis/log-startup.md).
 static bool skip_agdk_state()
 {
     static const bool skip = getenv("CORDIAL_SKIP_AGDK_STATE") != nullptr;
@@ -812,7 +812,7 @@ int cordial_game_activity_start(long handle, int width, int height, int format,
             return it == cls->natives.end() ? nullptr : it->second;
         };
 
-        // The shared thiz and the surface starting a new lifetime — see
+        // The shared thiz and the surface starting a new lifetime; see
         // `shared_activity`/`shared_surface`'s own doc comments.
         auto jactivity = cordial::to_jni(env, cordial::shared_activity(env));
         auto jsurface = cordial::to_jni(env, cordial::shared_surface(env, /*make_new=*/true));
@@ -1118,7 +1118,7 @@ int cordial_input_key_event(void* fn, int down, int key_code, int modifiers, int
     }
 }
 
-/// `NativeGLInterface.nativePassText(J, String, Z, I)` — text entered into a
+/// `NativeGLInterface.nativePassText(J, String, Z, I)`: text entered into a
 /// focused text box, which is a different thing from a key being pressed.
 int cordial_input_pass_text(void* fn, long long which, const char* text, int flag, int cursor,
                             char* err, size_t err_len) {
@@ -1384,8 +1384,8 @@ int cordial_input_pass_input(void* fn, int pointer_id, float x, float y, int act
 // (`tools/dex_method.py`), checked with `readelf --dyn-syms`. The dex has no
 // parameter names, so what the integers mean is marked INFERRED where used.
 //
-// There is no type-less connect event here, and the `gamepadType` ordinals are
-// not established, so `android::gamepad` is off by default.
+// There is no type-less connect event here, and PlayStation's is the only
+// `gamepadType` ordinal that is established (ADR-064).
 //
 // No rumble: a force-feedback call that silently does nothing is a stub that
 // lies.
@@ -1449,7 +1449,7 @@ int cordial_input_gamepad_disconnect(void* fn, int id, char* err, size_t err_len
 /// `NativeInputInterface.nativeGamepadButtonEvent(I id, I keyCode, I value)`.
 ///
 /// The key code is `KeyEvent.KEYCODE_BUTTON_*`. `value` is 1 while held and 0 on
-/// release, **not** `ACTION_DOWN`/`ACTION_UP`, which made every button stick
+/// release, **not** `ACTION_DOWN`/`ACTION_UP`, which make every button stick
 /// (#113, measured in ADR-064).
 int cordial_input_gamepad_button(void* fn, int id, int key_code, int value, char* err,
                                  size_t err_len) {
@@ -1688,7 +1688,7 @@ extern "C" int cordial_registered_natives(const char* class_name, char* out, siz
         snprintf(out, out_len, "class not registered");
         return -1;
     }
-    // The class's own lock, held only while copying names out -- the same
+    // The class's own lock, held only while copying names out, the same
     // discipline the AGDK lookups above use, and for the same reason: the
     // engine may register more natives at any time.
     std::lock_guard<std::mutex> lock(cls->mtx);

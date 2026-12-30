@@ -306,6 +306,7 @@ impl HostWindow {
                     state.ignore_next_warp = true;
                     drop(state);
 
+                    // SAFETY: the display and window live for the process.
                     unsafe {
                         (self.xlib.warp_pointer)(self.display, 0, self.window, 0, 0, 0, 0, cx, cy);
                         (self.xlib.flush)(self.display);

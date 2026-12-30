@@ -1,5 +1,5 @@
-// The host side of the OpenSL ES translation: PCM streams backed by PipeWire,
-// reached without linking against it.
+// The host audio interface: PipeWire playback and capture streams, and the
+// backend seam AAudio plays through (ADR-023). No sound library is linked.
 //
 // No PipeWire types here, so `opensles.cpp` compiles the same with or without
 // pipewire-devel (see the top of `pipewire_backend.cpp`).
@@ -39,7 +39,7 @@ struct DeviceInfo {
     /// device, and therefore what `getProductName()` must return if the
     /// device picker is to be recognisable.
     std::string description;
-    /// `node.nick`, when set — the short form ("Speaker", "HDMI 1").
+    /// `node.nick`, when set: the short form ("Speaker", "HDMI 1").
     std::string nick;
     /// `object.path` ("alsa:acp:sofhdadsp:3:playback", "bluez5:..."), whose
     /// prefix names the SPA plugin: the most reliable signal for the Android
@@ -49,7 +49,7 @@ struct DeviceInfo {
     /// device records. Maps straight onto `AudioDeviceInfo.isSource()`.
     bool is_source = false;
     /// This node is the one the `default` metadata's `default.audio.sink` /
-    /// `default.audio.source` key names — the device the user's desktop
+    /// `default.audio.source` key names, the device the user's desktop
     /// sends audio to when nothing has asked for anything else.
     bool is_default = false;
 };
@@ -164,7 +164,7 @@ public:
     bool enqueue(const void* data, uint32_t size, void* buffer_context);
 
     /// Discards every pending buffer without invoking the drain callback for
-    /// any of them — matching `SLAndroidSimpleBufferQueueItf::Clear`, which
+    /// any of them, matching `SLAndroidSimpleBufferQueueItf::Clear`, which
     /// is a discard, not a fast-forward.
     void clear();
 
@@ -196,7 +196,7 @@ public:
     virtual ~OutputStream() = default;
 
     /// Fill `frames` frames of interleaved PCM at `dst`, in the negotiated
-    /// format. Returns false to ask that the stream stop being pulled — the
+    /// format. Returns false to ask that the stream stop being pulled; the
     /// AAudio callback's `AAUDIO_CALLBACK_RESULT_STOP`.
     using FillCallback = bool (*)(void* dst, uint32_t frames, void* user);
 
@@ -331,7 +331,7 @@ public:
     /// Bits per sample of the negotiated format, and whether it is float.
     uint32_t sample_bits() const override;
     bool sample_is_float() const override;
-    /// Frames PipeWire asked for on the most recent cycle — the graph
+    /// Frames PipeWire asked for on the most recent cycle: the graph
     /// quantum, and the only truthful answer to `getFramesPerBurst`.
     uint32_t burst_frames() const override;
 

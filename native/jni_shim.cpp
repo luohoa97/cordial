@@ -66,7 +66,7 @@ void dump_classes_now() {
     backtrace_symbols_fd(frames, n, 2);
 
     // Dump before dying. Everything Roblox asked Java for up to this point is
-    // the most valuable thing in the process, and it is about to be lost — the
+    // the most valuable thing in the process, and it is about to be lost: the
     // failure happens on a thread nobody can catch, so there is no later.
     dump_classes_now();
     _exit(70);
@@ -130,8 +130,8 @@ void* cordial_jni_create_vm() {
     g_real_vm = g_vm->GetJavaVM();
     g_real_iface = g_real_vm->functions;
 
-    // Copy the table wholesale — reserved0 has to survive, or libjnivm cannot
-    // recover its own VM — then replace only the entry points.
+    // Copy the table wholesale (reserved0 has to survive, or libjnivm cannot
+    // recover its own VM), then replace only the entry points.
     g_traced_iface = *g_real_iface;
     g_traced_iface.DestroyJavaVM = traced_destroy;
     g_traced_iface.AttachCurrentThread = traced_attach;

@@ -260,9 +260,9 @@ pub(super) unsafe fn map_and_place(xlib: &Xlib, display: Display, w: Window, pla
 
         if place.fullscreen {
             set_compositor_bypass(xlib, display, w, true);
-            // Name the monitor outright. `_NET_WM_STATE_FULLSCREEN` alone
-            // fullscreens onto whichever monitor the window manager believes
-            // the window occupies, which is the thing that was wrong.
+            // Name the monitor outright: `_NET_WM_STATE_FULLSCREEN` alone fills
+            // whichever monitor the window manager believes the window is on, which
+            // can be the wrong one.
             if let Some(m) = place.monitor {
                 let a = atom("_NET_WM_FULLSCREEN_MONITORS");
                 if a != 0 {

@@ -150,10 +150,11 @@ fn surface_image_count_limits(surface: u64) -> Option<(u32, u32)> {
     surface_capabilities(surface).map(|c| (c.min_image_count, c.max_image_count))
 }
 
-/// `info` with `presentMode` substituted when the driver has something better than what the engine asked for. This overrides a choice the
-/// engine made, so the chosen mode is always logged and
-/// `CORDIAL_PRESENT_MODE=off` forwards the engine's own. FIFO is the fallback on
-/// every path, the one mode the specification guarantees.
+/// `info` with `presentMode` substituted when the driver has something better
+/// than what the engine asked for. This overrides a choice the engine made, so
+/// the chosen mode is always logged and `CORDIAL_PRESENT_MODE=off` forwards the
+/// engine's own. FIFO is the fallback on every path, the one mode the
+/// specification guarantees.
 ///
 /// Sober #2180 is this renderer crashing on the first render-target resize on
 /// NVIDIA 535 and 550 only (`docs/analysis/nvidia-support.md`), so it says

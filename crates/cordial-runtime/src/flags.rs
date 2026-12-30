@@ -231,7 +231,7 @@ fn data_dir() -> PathBuf {
 }
 
 /// Flags Cordial sets for itself, at the bottom of the stack. **An `INFERRED`
-/// change does not go here**: a guessed default once broke lobby rendering for
+/// change does not go here**: a guessed default can break lobby rendering for
 /// everybody (`docs/analysis/mocktail-backlog.md` T1).
 ///
 /// `FFlagUserLaunchedWithBloxstrap` is how a game learns that the launcher
@@ -252,7 +252,7 @@ const BUILTIN: &[(&str, &str)] = &[("FFlagUserLaunchedWithBloxstrap", "True")];
 /// nothing and is the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Performance {
-    /// Sets nothing. What Cordial has always done.
+    /// Sets nothing.
     #[default]
     Balanced,
     /// More worker threads and parallel prerender, at the cost of using more of
@@ -353,7 +353,7 @@ fn performance_layer() -> Layer {
 
 /// `DFIntTaskSchedulerTargetFps` for a display above 60 Hz, and nothing otherwise
 /// unless `raised` (see below). Passing the refresh rate to the engine (`refresh.rs`) does not move its
-/// scheduler target, so a 120 Hz output sat at 60 without this.
+/// scheduler target, so without this a 120 Hz output sits at 60.
 ///
 /// A rate chosen in Roblox's own settings is left in charge by a target of 0, not by
 /// leaving the target out: the engine can bring back the last launch's value.
@@ -533,8 +533,8 @@ pub enum DeviceProfile {
     /// the engine**, through `InitParams.isTablet`; use it to get mobile-tier
     /// defaults, and measure.
     AndroidTablet,
-    /// mocktail's `pc-windows-11`, the default until 2026-12-25. roblox.com reads
-    /// it as `data-app-type="uwp"`, a Microsoft Store app, which Cordial is not.
+    /// mocktail's `pc-windows-11`. roblox.com reads it as `data-app-type="uwp"`,
+    /// a Microsoft Store app, which Cordial is not.
     PcWindows11,
     /// The Quest build behind an OpenXR session: platform `MetaOS`, no keyboard or
     /// mouse. The default under `cordial-run --guest-arm64`; under the PC identity

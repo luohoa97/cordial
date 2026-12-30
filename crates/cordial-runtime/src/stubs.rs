@@ -1,8 +1,7 @@
 //! Stub implementations for every Android symbol Cordial does not provide yet.
 //!
-//! A stub records that it was called and returns zero. That makes the first
-//! launch attempt produce a *prioritised* list of what to implement — which is
-//! considerably more useful than a list of everything Roblox references.
+//! A stub records that it was called and returns zero, so a launch produces a
+//! *prioritised* list of what to implement.
 //!
 //! `CORDIAL_STUB_ABORT=1` aborts on the first hit instead, for bisecting a
 //! specific failure.
@@ -86,6 +85,7 @@ fn fatal(symbol: &str, why: &str) -> ! {
     eprintln!("       --game-activity path does and why that path does not hit this.");
     report();
     // `_exit`: the engine's atexit handlers expect a live Android process.
+    // SAFETY: `_exit` takes an integer and does not return.
     unsafe { libc_exit(1) }
 }
 

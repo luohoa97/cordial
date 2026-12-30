@@ -29,27 +29,18 @@ license = "GPL-3.0-or-later"  # see LICENSE; third-party notices in THIRD-PARTY-
 # What gtk4-rs 0.11 asks for, the most of any dependency. Our own code needs less.
 rust-version = "1.92"
 
-# ADR-036: the unsafe/safe boundary between the two ABI-edge crates and the
-# other three is a lint, not a habit anyone has to remember. Every member
-# crate opts in with `[lints]\nworkspace = true`; `cordial-runtime` and
-# `cordial-native` each override `unsafe_code` back to `allow` at their
-# own crate root, with a comment saying why.
+# ADR-036: unsafe stays at the edges by lint, not habit. Members opt in with
+# `[lints]\nworkspace = true`; a crate that needs `unsafe_code` lifts it with `allow` at its own
+# crate root, with a comment saying why.
 [workspace.lints.rust]
 unsafe_code = "deny"
-# Measured on 2026-09-16 by setting this to "deny" and building the whole
-# workspace before fixing anything: 16 real sites total (all in
-# cordial-runtime; cordial-native, cordial-shell, cordial-plugins and
-# cordial-update had none), not the hundreds a codebase with ~650 unsafe
-# sites might suggest -- most `unsafe fn` bodies here already wrapped their
-# raw operations in an inner `unsafe {}` out of habit. All 16 are fixed, so
-# this is "deny" rather than a ratchet. See ADR-036 for the measurement.
+# Each unsafe operation is marked where it happens, inside an `unsafe fn` as anywhere else
+# (docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md).
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
-# The unsafe blocks with no SAFETY comment: a gap to close, not a target met.
-# CI's clippy job fails on every other warning and leaves this one out.
-# ADR-036 has the history, `tools/unsafe-audit.py --clippy` the current count.
-undocumented_unsafe_blocks = "warn"
+# Every unsafe block says which condition makes it sound and who guarantees it (ADR-036).
+undocumented_unsafe_blocks = "deny"
 
 [profile.release]
 debug = true      # the runtime is useless to debug without symbols

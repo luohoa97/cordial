@@ -28,6 +28,8 @@ fn cond_timedwait_keeps_the_mutex_usable() {
     // An absolute CLOCK_REALTIME deadline already in the past: the wait
     // releases the mutex, times out at once and retakes it.
     let ts = [0i64, 0i64];
+    // SAFETY: zeroed storage is a valid idle condition variable, this thread holds the
+    // mutex, and `ts` has the layout of a `timespec`.
     let rc = unsafe { cond_timedwait(cond, mutex, ts.as_ptr() as *const c_void) };
     assert_eq!(rc, 110, "ETIMEDOUT");
     assert_eq!(mutex_unlock_for_test(mutex), 0);
@@ -45,6 +47,7 @@ fn mutex_lock_for_test(m: *mut c_void) -> c_int {
         unsafe extern "C" {
             fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
         }
+        // SAFETY: the test's own storage, zeroed, which is an unlocked mutex.
         unsafe { pthread_mutex_lock(m) }
     }
 }
@@ -59,6 +62,7 @@ fn mutex_unlock_for_test(m: *mut c_void) -> c_int {
         unsafe extern "C" {
             fn pthread_mutex_unlock(mutex: *mut c_void) -> c_int;
         }
+        // SAFETY: the mutex this thread locked above.
         unsafe { pthread_mutex_unlock(m) }
     }
 }
@@ -226,8 +230,7 @@ fn thread_specific_data_round_trips() {
     unsafe {
         assert_eq!(key_create(&mut key, None), 0);
     }
-    // A key with nothing stored reads as null, which is what the caller
-    // that used to get a stubbed 0 was entitled to expect.
+    // A key with nothing stored reads as null.
     assert!(getspecific(key).is_null());
     let value = 0xC0FFEEusize as *const c_void;
     // SAFETY: as above.
@@ -546,10 +549,7 @@ fn statically_initialised_errorcheck_mutex_refuses_a_self_relock() {
 #[cfg(target_arch = "aarch64")]
 #[test]
 fn mutex_lock_is_exclusive_under_contention() {
-    // If the lock were not truly exclusive -- the whole point of the
-    // wrapper existing -- concurrent threads racing on this
-    // load-then-store would lose increments and the final count would
-    // come out short.
+    // Without real exclusion this load-then-store loses increments.
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     const THREADS: usize = 8;
     const ITERS: usize = 2000;

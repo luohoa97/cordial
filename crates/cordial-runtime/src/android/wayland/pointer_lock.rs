@@ -628,7 +628,6 @@ mod tests {
         assert!(!drag_takes_the_lock(false, true, true, false), "the pointer is not the engine's");
     }
 
-    /// `CORDIAL_DRAG_LOCK=1` used to mean something and no longer does.
     #[test]
     fn the_drag_lock_variable_only_turns_it_off_and_only_on_hyprland() {
         assert!(drag_lock_allowed(true, None));

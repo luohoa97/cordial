@@ -137,6 +137,7 @@ fn load_host() -> Option<HostVulkan> {
     // SAFETY: `gipa` came from the host loader and `instance = NULL` is its
     // documented way to ask for global commands.
     let create_instance = unsafe { gipa(std::ptr::null_mut(), c"vkCreateInstance".as_ptr()) };
+    // SAFETY: as above.
     let enum_ext = unsafe { gipa(std::ptr::null_mut(), c"vkEnumerateInstanceExtensionProperties".as_ptr()) };
     // SAFETY: resolved from the host loader for exactly these names, and each
     // field of `HostVulkan` has the specification's signature for its own.
@@ -256,6 +257,8 @@ pub(super) fn instance_proc(instance: *mut c_void, name: &CStr) -> *mut c_void {
     let Some(h) = host() else {
         return std::ptr::null_mut();
     };
+    // SAFETY: the host loader's own function and a NUL-terminated name. `instance` must
+    // be null or not yet destroyed, which nothing here checks.
     unsafe { (h.get_instance_proc_addr)(instance, name.as_ptr()) }
 }
 
@@ -297,7 +300,7 @@ fn device_command(name: &[u8], host: *mut c_void, device: *mut c_void) -> *mut c
 /// `VK_NULL_HANDLE` that crashed the driver (issue #39,
 /// `docs/analysis/log-window-graphics.md`). The lost "recreate me" hint is not
 /// needed, since size changes reach the engine as a new surface extent through
-/// [`settle_resize_extent`] (`INFERRED` that the status there is a
+/// [`swapchain::settle_resize_extent`] (`INFERRED` that the status there is a
 /// presentation-hint change, not a size mismatch).
 ///
 /// Deliberately not extended to `VK_ERROR_OUT_OF_DATE_KHR`, where no image was
@@ -554,7 +557,7 @@ fn is_first_or_power_of_ten(n: u64) -> bool {
     p == n
 }
 
-/// The `VkInstance` this shim created: [`supported_present_modes`] needs a
+/// The `VkInstance` this shim created: `present_mode::supported_present_modes` needs a
 /// command that a null instance cannot resolve.
 static HOST_INSTANCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -595,6 +598,7 @@ extern "C" fn vk_create_instance(
     let Some(h) = host() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
+    // SAFETY: null, or the engine's own `VkInstanceCreateInfo`, valid for this call.
     let Some(info) = (unsafe { create_info.as_ref() }) else {
         // SAFETY: `create_info` is caller-supplied; a null pointer here is the
         // caller's bug, not this shim's — hand it to the host unchanged and let
@@ -608,6 +612,7 @@ extern "C" fn vk_create_instance(
     let names: &[*const c_char] = if count == 0 || info.pp_enabled_extension_names.is_null() {
         &[]
     } else {
+        // SAFETY: as above, and neither is zero or null.
         unsafe { std::slice::from_raw_parts(info.pp_enabled_extension_names, count) }
     };
 
@@ -619,6 +624,7 @@ extern "C" fn vk_create_instance(
     let rewritten: Vec<*const c_char> = names
         .iter()
         .map(|&p| {
+            // SAFETY: not null, and the specification requires NUL-terminated names.
             if !p.is_null() && unsafe { CStr::from_ptr(p) }.to_bytes() == b"VK_KHR_android_surface" {
                 swapped = true;
                 real_name.as_ptr()
@@ -748,15 +754,14 @@ extern "C" fn vk_create_android_surface_khr(
             let Some(win) = crate::android::wayland::current() else {
                 return VK_ERROR_INITIALIZATION_FAILED;
             };
-            // SAFETY: `instance` is a real host `VkInstance` by the time the
-            // engine can reach this call, and the name is Mesa's own
-            // documented export.
             type Fn_ = unsafe extern "C" fn(
                 *mut c_void,
                 *const VkWaylandSurfaceCreateInfoKHR,
                 *const c_void,
                 *mut *mut c_void,
             ) -> i32;
+            // SAFETY: `instance` is the host `VkInstance` the engine is creating a
+            // surface on, and `Fn_` is the specification's signature for this name.
             let f = unsafe {
                 fn_from_address::<Fn_>((h.get_instance_proc_addr)(instance, c"vkCreateWaylandSurfaceKHR".as_ptr()))
             };
@@ -778,13 +783,13 @@ extern "C" fn vk_create_android_surface_khr(
             let Some(win) = crate::android::x11::current() else {
                 return VK_ERROR_INITIALIZATION_FAILED;
             };
-            // SAFETY: as above.
             type Fn_ = unsafe extern "C" fn(
                 *mut c_void,
                 *const VkXlibSurfaceCreateInfoKHR,
                 *const c_void,
                 *mut *mut c_void,
             ) -> i32;
+            // SAFETY: as above.
             let f = unsafe {
                 fn_from_address::<Fn_>((h.get_instance_proc_addr)(instance, c"vkCreateXlibSurfaceKHR".as_ptr()))
             };

@@ -121,7 +121,7 @@ fn call(name: &'static str, host: usize, args: &'static [Ty], ret: Ret) -> Handl
     let xr_image = xr_image_arg(name);
     let noted = xr_image.is_some() || matches!(name, "vkCreateImage" | "vkCreateSwapchainKHR");
     // Beside the call and never instead of it: three of the commands noted here
-    // take a `pAllocator`, which used to reach the host untranslated.
+    // take a `pAllocator`, which the call has to translate.
     let note = move |c: &cordial_guest::Call| {
         if let Some(at) = xr_image {
             note_xr_image_use(name, c, at);

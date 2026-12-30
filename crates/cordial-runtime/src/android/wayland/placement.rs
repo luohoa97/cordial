@@ -241,8 +241,7 @@ impl WaylandWindow {
         };
         // **The first placement must happen even when nothing moved.** A
         // subsurface never `set_position`ed and committed does not display, so a
-        // run whose geometry matched the initial bookkeeping stayed white. The
-        // launcher hides this by resizing during bring-up.
+        // run whose geometry matches the initial bookkeeping would stay white.
         let first = !EVER_PLACED.swap(true, Ordering::Relaxed);
         if moved || first {
             INSTR_SET_POSITIONS.fetch_add(1, Ordering::Relaxed);
@@ -395,8 +394,8 @@ impl WaylandWindow {
         // screen before the restack, or the engine vanishes for a frame. Going
         // up, restack first and then stop being transparent.
         if !above && !prepared {
-            // `CORDIAL_STACKING_GATE=off`: the ordering as it was before #53,
-            // kept as the control for a before-and-after on one binary.
+            // `CORDIAL_STACKING_GATE=off`: the ordering without #53's gate, kept
+            // as a control for comparing both on one binary.
             self.host.0.set_canvas_see_through(true);
             self.host.0.repaint_now();
         }
@@ -414,7 +413,7 @@ impl WaylandWindow {
         if !above {
             // **Send the opaque region ourselves, in the same commit as the
             // restack**: GDK may recompute and commit its own after ours, which
-            // left the game black. Not an empty region, which let the compositor
+            // leaves the game black. Not an empty region, which lets the compositor
             // blend the header bar with what is behind the window until the next
             // geometry change. An empty list (no canvas yet) claims nothing.
             //

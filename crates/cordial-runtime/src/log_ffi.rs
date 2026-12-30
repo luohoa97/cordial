@@ -97,7 +97,7 @@ pub unsafe extern "C" fn cordial_log(level: c_int, target: *const c_char, messag
 /// formatting a line nobody will see.
 ///
 /// # Safety
-/// As [`cordial_log`].
+/// As [`fn@cordial_log`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cordial_log_enabled(level: c_int, target: *const c_char) -> bool {
     // SAFETY: the caller's contract.

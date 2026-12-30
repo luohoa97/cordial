@@ -386,13 +386,16 @@ mod tests {
         assert_eq!(real.sa_restorer.map(|f| f as usize), Some(0x2000));
         // SAFETY: `real.sa_mask` is a glibc sigset this test just built.
         assert_eq!(unsafe { libc::sigismember(&real.sa_mask, 10) }, 1);
+        // SAFETY: as above.
         assert_eq!(unsafe { libc::sigismember(&real.sa_mask, 2) }, 0);
     }
 
     #[test]
     fn b_sigaction_reports_the_previous_action_and_installs_the_new_one() {
         extern "C" fn handler(_: c_int) {}
-        const SIG: c_int = 12; // SIGUSR2, which nothing else here installs.
+        // SIGUSR2, which nothing else here installs.
+        const SIG: c_int = 12;
+        // SAFETY: `libc::sigaction` is plain data, valid as zeros.
         let mut original: libc::sigaction = unsafe { std::mem::zeroed() };
         // SAFETY: querying the current action only.
         unsafe { libc::sigaction(SIG, std::ptr::null(), &mut original) };

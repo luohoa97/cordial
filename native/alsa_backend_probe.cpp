@@ -62,7 +62,7 @@ int main() {
                     (unsigned long long)stream->silence_cycles());
     }
     // set_running(false) must silence rather than tear down, and must be safe
-    // to call from anywhere -- the rule the whole file is arranged around.
+    // to call from anywhere, the rule the whole file is arranged around.
     stream->set_running(false);
     uint64_t before = g_frames.load();
     std::this_thread::sleep_for(std::chrono::milliseconds(400));

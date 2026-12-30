@@ -32,7 +32,7 @@ namespace {
 /// What the engine is given, and what Cordial converts from.
 constexpr uint32_t kChannels = 2;
 constexpr uint32_t kRate = 48000;
-/// Frames per write. About 10 ms at 48 kHz -- small enough that stopping is
+/// Frames per write. About 10 ms at 48 kHz, small enough that stopping is
 /// responsive, large enough that the syscall rate is unremarkable.
 constexpr uint32_t kPeriod = 480;
 

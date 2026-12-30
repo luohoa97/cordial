@@ -92,7 +92,7 @@ struct AlternateStack {
 
 // Carries the real start routine across the `pthread_create` boundary. Freed
 // by the trampoline itself once it has read it, on the new thread, before
-// calling into Roblox's own function — nothing else ever touches it.
+// calling into Roblox's own function, and nothing else ever touches it.
 struct ThreadStart {
     void* (*start_routine)(void*);
     void* arg;
@@ -125,7 +125,7 @@ void* trampoline(void* raw) {
 } // namespace
 
 #if defined(__aarch64__)
-// Defined in crates/cordial-runtime/src/bionic/pthread.rs, aarch64 only —
+// Defined in crates/cordial-runtime/src/bionic/pthread.rs, aarch64 only:
 // see that file's own comment on `cordial_pthread_attr_real` for why this
 // call exists and what it would silently overrun without it.
 extern "C" const void* cordial_pthread_attr_real(const void* attr);
@@ -149,7 +149,7 @@ extern "C" int cordial_pthread_create(pthread_t* thread, const pthread_attr_t* a
     return rc;
 }
 
-/// Turn on the thread-creation log, `linker::threads` -- see the file comment
+/// Turn on the thread-creation log, `linker::threads`; see the file comment
 /// for why this is a separate target from `linker::paths` rather than folding
 /// into it.
 extern "C" void cordial_set_thread_trace(int on) {

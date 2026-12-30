@@ -451,6 +451,7 @@ fn observer(name: &str) -> Observer {
         "xrEndFrame" => Observer {
             // SAFETY: the guest's XrFrameEndInfo, read only.
             before: Some(Box::new(|v| {
+                // SAFETY: the guest's `XrFrameEndInfo`, valid for the call.
                 unsafe { end_frame(v[1]) };
                 None
             })),
@@ -872,7 +873,7 @@ static HAPTIC_DROPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 
 /// `xrApplyHapticFeedback`, answering a repeat of the vibration still playing.
 ///
-/// A hover tick buzzed constantly through WiVRn; that this is one vibration
+/// A hover tick buzzes constantly through WiVRn; that this is one vibration
 /// re-applied every frame is INFERRED (design §9.12). An identical call for the
 /// same action and path within half its duration is answered with success, then
 /// forwarded, so a sustained vibration stays continuous. A non-positive duration

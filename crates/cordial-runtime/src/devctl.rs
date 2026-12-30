@@ -205,8 +205,7 @@ fn handle(line: &str) -> String {
         // `wayland::pointer_lock_report`.
         "pointerlock" => crate::android::wayland::pointer_lock_report(),
         // `natives <class>` -- what the engine registered on a Java class, as
-        // opposed to what it exported. See `registered_natives`' own doc for
-        // the weeks-old wrong conclusion this exists to settle.
+        // opposed to what it exported (see `registered_natives`).
         "natives" => match it.next() {
             Some(class) => {
                 let list = cordial_native::game_activity::registered_natives(class);
@@ -362,9 +361,8 @@ fn test_seam_verb(verb: &str, it: &mut SplitWhitespace, line: &str) -> Option<St
                         multiline,
                         x_alignment: 0,
                         y_alignment: 1,
-                        // The one opaque grey every real capture in this
-                        // project has ever reported (`android_classes.cpp`'s
-                        // own doc comment) rather than an invented colour.
+                        // The grey observed on real login boxes (`RawTextBoxInfo`),
+                        // not an invented colour.
                         text_color: 0xffd5_d5ddu32 as i32,
                         font: FAKE_FONT.load(Ordering::Relaxed),
                         text_input_type: 0,
@@ -708,9 +706,8 @@ fn loopers_line() -> String {
             " | tid={} fds={} [{}] polls={} events={} wakes={} since_event={}ms since_wake={}ms",
             s.tid,
             s.registered.load(Ordering::Relaxed),
-            // The descriptors themselves, as `fd:ident:cb`. A count told us a
-            // spinning looper had exactly one registration; naming it is what
-            // turns that into something to go and look at.
+            // The descriptors themselves, as `fd:ident:cb`, since a count alone
+            // does not say what a spinning looper is registered on.
             s.registered_detail.lock().unwrap_or_else(|e| e.into_inner()),
             s.polls.load(Ordering::Relaxed),
             s.events.load(Ordering::Relaxed),

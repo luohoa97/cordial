@@ -28,9 +28,7 @@ pub use cordial_native::game_activity::Jar;
 /// anybody should open, and `.txt` invites exactly that.
 const KIND: Kind = Kind::Cookies;
 
-/// Says what the body is to whoever is looking at it, wherever it ended up.
-/// It used to end "Keep this file at 0600", which is advice that only means
-/// anything in one of the two places this can now live.
+/// Says what the body is to whoever is looking at it, in the file or the keyring.
 const HEADER: &str = "# cordial cookie store v1 -- a live Roblox session. Treat it as a password.";
 
 /// Domains asked for before anything is observed: the engine only reports
@@ -224,10 +222,9 @@ fn load_from(store: Store, dir: &Path) -> Vec<(String, Jar)> {
         }
         let Some((host, jar)) = line.split_once('\t') else { continue };
         let jar = unescape(jar);
-        // Reject a record the engine would not take back: it accepts the old
-        // Netscape form and discards it, reporting a restore that holds nothing.
-        // Detected by shape, not the header's version, which said v1 while the
-        // format changed.
+        // The engine accepts a Netscape-form record and discards it, so a restore
+        // would report success and hold nothing. Detected by shape: the header's
+        // version does not tell the two forms apart.
         if jar.contains('\t') || !jar.contains('=') {
             stale += 1;
             continue;
@@ -350,7 +347,7 @@ fn pull_all(native: usize) -> (Vec<(String, Jar)>, usize) {
 
 /// What the engine holds now, or the store at `dir` while it holds nothing. For
 /// a web window: with the keyring asked for and locked or missing, nothing is
-/// ever saved, and reading the store opened every window signed out and as
+/// ever saved, so reading only the store opens every window signed out and as
 /// another device. Same threads as [`pull_all`].
 pub fn current(dir: &Path) -> Vec<(String, Jar)> {
     let native = PULL.load(Ordering::Acquire);

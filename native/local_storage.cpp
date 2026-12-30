@@ -14,8 +14,8 @@
 // per-account credentials. Nothing below prints a value or a user id at any
 // verbosity, only key names and byte counts.
 //
-// The store is in Rust (`crates/cordial-runtime/src/bin/cordial-run/`, keyring first),
-// reached through the four `cordial_local_storage_*` externs.
+// The store is in Rust (`crates/cordial-runtime/src/bin/cordial-run/local_storage.rs`,
+// keyring first), reached through the four `cordial_local_storage_*` externs.
 //
 // **Never make a stub lie.** A value never stored, or not handed back by the
 // keyring, is `null`, not `""`, which the engine could not tell from empty.
@@ -66,7 +66,7 @@ jlong identity_user_id();
 bool identity_known();
 
 // The Rust side of the secure store, exported with `#[no_mangle]` by
-// `crates/cordial-runtime/src/bin/cordial-run/`.
+// `crates/cordial-runtime/src/bin/cordial-run/local_storage.rs`.
 //
 // All four return `0` for success (a read that found nothing included) and a
 // negative value for a reason to answer the engine with nothing.
@@ -311,7 +311,8 @@ private:
         }
         std::string k(*key);
         // One more than `write` accepts: the Rust side keeps a byte for a NUL,
-        // so a value of exactly `kMaxValue` was stored and never read back.
+        // so without it a value of exactly `kMaxValue` is stored and never read
+        // back.
         std::vector<char> buf(kMaxValue + 1);
         int found = 0;
         size_t len = 0;

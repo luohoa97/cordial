@@ -37,7 +37,7 @@ size_t g_root_len = 0;
 /// the engine abort.
 ///
 /// Keep these the only interception of the path calls: a second set in
-/// `trace.rs` once won the symbol map and the redirect never ran.
+/// `trace.rs` can win the symbol map, and then the redirect never runs.
 bool g_trace = false;
 
 void trace(const char* call, const char* path, const char* result) {
@@ -205,7 +205,7 @@ int s_open(const char* path, int flags, ...) {
 }
 
 /// What bionic's FORTIFY makes of an `open` with no mode, and most of the engine's
-/// opens. Left to glibc it read the original after `stat` had answered for the overlay.
+/// opens. Left to glibc it reads the original after `stat` has answered for the overlay.
 int s_open_2(const char* path, int flags) {
     REDIRECT(path, is_write(flags));
     int r = ::open(real, flags);

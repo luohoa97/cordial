@@ -196,6 +196,7 @@ fn re_encoding_as_bc_switches_bc_on_for_the_call_and_puts_it_back() {
     info[8] = features.as_ptr() as u64;
     let stripped = strip_with(true, true, info.as_ptr() as *const c_void).expect("stripped");
     let given: *const u32 = rd(stripped.as_ptr(info.as_ptr() as *const c_void), 64);
+    // SAFETY: `stripped` owns the copied array, `FEATURE_COUNT` long, and is still alive.
     let given = unsafe { std::slice::from_raw_parts(given, FEATURE_COUNT) };
     assert_eq!((given[FEATURE_ETC2], given[FEATURE_BC]), (0, 1));
     assert_eq!((features[FEATURE_ETC2], features[FEATURE_BC]), (1, 0), "no write to the caller's array");

@@ -290,7 +290,7 @@ public:
         locked_node(node_id).content_description = char_sequence_to_std_string(v);
         g_registry_generation.fetch_add(1, std::memory_order_acq_rel);
     }
-    // Both overloads registered — see the file comment on `CharSequence` for
+    // Both overloads registered: see the file comment on `CharSequence` for
     // why the declared descriptor for `className`/`packageName` is uncertain
     // without the shipping dex to check.
     void setClassNameCs(ENV*, std::shared_ptr<CharSequence> v) {
@@ -482,7 +482,7 @@ public:
         std::lock_guard<std::mutex> lock(g_event_mutex);
         if (g_event_queue.size() >= kMaxQueuedEvents) {
             // A consumer that stopped draining is a bug worth being loud
-            // about once, not a slow leak — drop the oldest rather than grow
+            // about once, not a slow leak: drop the oldest rather than grow
             // without bound.
             g_event_queue.erase(g_event_queue.begin());
         }
@@ -555,7 +555,7 @@ static void fill_node(const cordial::NodeState& n, CordialA11yNode* out) {
     out->action_count = static_cast<unsigned>(k);
 }
 
-/// Copy up to `max` live nodes into `out`. Returns the number written — not
+/// Copy up to `max` live nodes into `out`. Returns the number written, not
 /// the total live count, which callers get from
 /// `cordial_accessibility_node_count` if they need to size the buffer first.
 size_t cordial_accessibility_snapshot(CordialA11yNode* out, size_t max) {

@@ -55,13 +55,16 @@ pub(super) struct WlClient {
 // library that is dlopen'd once and never closed, exactly like `Xlib` in
 // `x11.rs`.
 unsafe impl Send for WlClient {}
+// SAFETY: as `Send`.
 unsafe impl Sync for WlClient {}
 
 pub(super) struct WlEgl {
     pub(super) create: unsafe extern "C" fn(*mut c_void, c_int, c_int) -> *mut c_void,
     pub(super) resize: unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int),
 }
+// SAFETY: two functions of a library that is never closed.
 unsafe impl Send for WlEgl {}
+// SAFETY: as `Send`.
 unsafe impl Sync for WlEgl {}
 
 pub(super) struct Xkb {
@@ -80,7 +83,10 @@ pub(super) struct Xkb {
     pub(super) state_key_get_utf8: unsafe extern "C" fn(*mut c_void, u32, *mut c_char, usize) -> c_int,
     pub(super) state_mod_index_is_active: unsafe extern "C" fn(*mut c_void, u32, u32) -> c_int,
 }
+// SAFETY: functions of a library that is never closed. The objects they work on are
+// `XkbState`'s.
 unsafe impl Send for Xkb {}
+// SAFETY: as `Send`.
 unsafe impl Sync for Xkb {}
 
 impl WlClient {

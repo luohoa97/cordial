@@ -1,8 +1,8 @@
 // extern "C" surface over mcpelauncher-linker's C++ API.
 //
 // The linker's own interface takes std::unordered_map<std::string, void*>, which
-// Rust cannot construct. Everything here is a translation of that, and nothing
-// else — no policy, no state. Policy lives in Rust.
+// Rust cannot construct. Everything here is a translation of that, with no
+// policy and no state. Policy lives in Rust.
 
 #include <mcpelauncher/linker.h>
 
@@ -58,8 +58,8 @@ void* cordial_linker_dlopen(const char* filename, int flags) {
 // constructors past Cordial's directory setup (docs/analysis/flag-init.md §26,
 // patches/README.md).
 //
-// **Weak, and it must stay weak**: these live in `patches/0003` and `0004`, not
-// in the submodule, so a strong reference fails to link on a stock checkout.
+// **Weak, and it must stay weak**: these live in `patches/0003`, not in the
+// submodule, so a strong reference fails to link on a stock checkout.
 extern "C" __attribute__((weak)) void mcpelauncher_defer_next_ctors(int defer);
 extern "C" __attribute__((weak)) void mcpelauncher_run_deferred_ctors(void* handle);
 

@@ -190,8 +190,7 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
         }
     }
     if trace_text() {
-        // The size, not the text. See `trace_text_contents` — this line used to
-        // print a password in full on every keystroke of it.
+        // The size, not the text, which may be a password (`trace_text_contents`).
         tracing::trace!(target: "input::text",
             "text -> {} caret={cursor} sync={} passText={}",
             redacted(text),

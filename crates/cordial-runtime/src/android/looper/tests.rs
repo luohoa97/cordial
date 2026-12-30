@@ -276,7 +276,7 @@ fn pump_poll_timeout_skips_sleep_when_display_events_are_queued() {
 #[test]
 fn pump_poll_timeout_is_short_only_for_a_focused_wayland_client_in_use() {
     assert_eq!(pump_poll_timeout_ms(true, false, true, Some(true), true), 8);
-    // Idle, unfocused, or focus unknown on Wayland: the old cadence.
+    // Idle, unfocused, or focus unknown on Wayland: the 50 ms cadence.
     assert_eq!(pump_poll_timeout_ms(true, false, true, Some(true), false), 50);
     assert_eq!(pump_poll_timeout_ms(true, false, true, Some(false), true), 50);
     assert_eq!(pump_poll_timeout_ms(true, false, true, None, true), 50);

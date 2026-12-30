@@ -346,6 +346,7 @@ fn forward(reader: i32, out: i32) {
     use std::os::fd::FromRawFd;
     // SAFETY: both descriptors were created by `tee` and are owned here.
     let mut input = unsafe { std::fs::File::from_raw_fd(reader) };
+    // SAFETY: as above.
     let mut output = unsafe { std::fs::File::from_raw_fd(out) };
     let mut buf = [0u8; 8192];
     let mut pending: Vec<u8> = Vec::new();

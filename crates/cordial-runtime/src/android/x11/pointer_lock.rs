@@ -12,9 +12,9 @@ const POINTER_MOTION_MASK: c_long = 0x40;
 
 /// X11 pointer capture state.
 ///
-/// X11 has no Wayland relative-pointer protocol in this backend, so the first
-/// implementation uses XGrabPointer + XWarpPointer and derives dx/dy from
-/// MotionNotify events around a fixed centre.
+/// This backend has no relative-pointer protocol, so it uses XGrabPointer and
+/// XWarpPointer and derives dx/dy from MotionNotify events around a fixed
+/// centre.
 pub(super) struct PointerLockState {
     pub(super) locked: bool,
     pub(super) ignore_next_warp: bool,
@@ -150,6 +150,7 @@ impl HostWindow {
         }
 
         let centre = (width / 2, height / 2);
+        // SAFETY: the display lives for the process.
         let root = unsafe { (self.xlib.default_root_window)(self.display) };
 
         let mut root_return = 0;
@@ -160,6 +161,7 @@ impl HostWindow {
         let mut win_y = 0;
         let mut mask = 0;
 
+        // SAFETY: as above, and every out-pointer is a live local.
         let queried = unsafe {
             (self.xlib.query_pointer)(
                 self.display,
@@ -180,6 +182,7 @@ impl HostWindow {
         // owner_events = True
         // pointer_mode = GrabModeAsync
         // keyboard_mode = GrabModeAsync
+        // SAFETY: the display and window live for the process.
         let result = unsafe {
             (self.xlib.grab_pointer)(self.display, self.window, 1, 0x4 | 0x8 | 0x40, 1, 1, self.window, 0, 0)
         };
@@ -201,6 +204,7 @@ impl HostWindow {
             state.saved_root = saved_root;
         }
 
+        // SAFETY: as above, and `scratch` is larger than an `XEvent`.
         unsafe {
             (self.xlib.warp_pointer)(self.display, 0, self.window, 0, 0, 0, 0, centre.0, centre.1);
             (self.xlib.flush)(self.display);
@@ -250,6 +254,7 @@ impl HostWindow {
             return;
         }
 
+        // SAFETY: the display and window live for the process.
         unsafe {
             // X11 CurrentTime is 0.
             (self.xlib.ungrab_pointer)(self.display, 0);

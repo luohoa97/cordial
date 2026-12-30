@@ -1,8 +1,7 @@
-//! The one log subscriber and the one filter, `CORDIAL_LOG` (ADR-075). Every
-//! Cordial program calls [`init`] first. A line is
-//! `2026-12-21T13:37:52.580-05:00  INFO audio: message` on stderr, the stamp the
-//! launcher's session file writes, so [`already_stamped`] lets it through the
-//! launcher's pump untouched.
+//! The one log subscriber and filter, `CORDIAL_LOG` (ADR-075). Every Cordial program
+//! calls [`init`] first. A stderr line is
+//! `2026-12-21T13:37:52.580-05:00  INFO audio: message`, stamped as the launcher's session
+//! file stamps, so [`already_stamped`] lets it through the launcher's pump untouched.
 
 // `localtime_r`, the one call here with no safe wrapper (ADR-036).
 #![allow(unsafe_code)]
@@ -52,8 +51,9 @@ const REMOVED: &[(&str, &str)] = &[
 pub fn stamp() -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let t = now.as_secs() as libc::time_t;
-    // SAFETY: `tm` is plain data, and `localtime_r` writes only into it.
+    // SAFETY: `tm` is plain data, valid as zeros.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: `t` and `tm` are live locals, and `localtime_r` writes only into `tm`.
     if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
         return "????-??-??T??:??:??.???".into();
     }
@@ -167,12 +167,11 @@ pub fn set_filter(wanted: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Install the subscriber from `CORDIAL_LOG`. Call once, before anything logs;
-/// a second call does nothing. In the launcher, after `session_log::install`, so
-/// no colour codes reach the session file.
+/// Install the subscriber from `CORDIAL_LOG`, once, before anything logs. In the launcher,
+/// call after `session_log::install`, so no colour codes reach the session file.
 ///
-/// `warn_removed` names removed variables (ADR-075) still set. Only
-/// `cordial-run` passes it, or the launcher and client would both warn.
+/// `warn_removed` names removed variables (ADR-075) still set. Only `cordial-run` passes
+/// it, or the launcher and client would both warn.
 pub fn init(warn_removed: bool) {
     let wanted = std::env::var("CORDIAL_LOG").ok().filter(|v| !v.trim().is_empty());
     let mut spec = wanted.as_deref().map_or_else(|| DEFAULT_FILTER.to_string(), filter_spec);

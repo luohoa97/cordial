@@ -81,6 +81,8 @@ pub fn keysym_to_char(keysym: c_ulong) -> Option<char> {
         unsafe { HostLibrary::open(c"libxkbcommon.so.0").and_then(|lib| lib.function(c"xkb_keysym_to_utf32")).ok() }
     });
     if let Some(to_utf32) = f {
+        // SAFETY: resolved above with its C signature; it takes and returns plain
+        // integers.
         let cp = unsafe { to_utf32(k) };
         if cp != 0 {
             return char::from_u32(cp);
@@ -160,12 +162,11 @@ pub fn report_keyboard_state(current_geometry: (i32, i32)) {
         *seen = Some(generation);
     }
     // `(visible, x, y, width, height)`. The real-Android capture shows the hidden
-    // baseline as not visible, pinned to the bottom edge, full width, zero
-    // height, and a desktop has no soft keyboard, so report that even with a box
-    // focused. `visible=true` with zero height bounced focus continuously, and an
-    // all-zero rectangle is a value never seen sent. `INFERRED` that the Java
-    // callback in the capture maps 1:1 to this call
-    // (`docs/analysis/log-text-entry.md`).
+    // baseline as not visible, pinned to the bottom edge, full width, zero height,
+    // and a desktop has no soft keyboard, so report that even with a box focused.
+    // `visible=true` with zero height bounces focus continuously, and an all-zero
+    // rectangle is a value never seen sent. `INFERRED` that the Java callback in
+    // the capture maps 1:1 to this call (`docs/analysis/log-text-entry.md`).
     let (w, h) = current_geometry;
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_native::game_activity::update_keyboard_size(f, false, 0, h, w, 0) };
@@ -317,22 +318,10 @@ fn track_key_held(down: bool, evdev_code: i32) {
     KEYS_HELD_COUNT.store(held.len(), Ordering::Release);
 }
 
-/// Whether to acknowledge the keyboard to the engine at all. **Off by default**,
-/// and turning it on is not a fix for text entry.
-///
-/// `updateKeyboardSize(visible=true)` bounced focus, which reset the edit buffer
-/// between keystrokes:
-///
-/// ```text
-/// textbox focused handle=...
-/// updateKeyboardSize(visible=true)
-/// textbox blurred
-/// ```
-///
-/// The corrected report does not bounce it, but the engine
-/// draws a focused box's text no differently with it
-/// (`docs/analysis/log-text-entry.md` §1). `CORDIAL_KEYBOARD_REPORT=1` turns it
-/// on.
+/// Whether to acknowledge the keyboard to the engine at all, set by
+/// `CORDIAL_KEYBOARD_REPORT=1`. **Off by default**, and not a fix for text
+/// entry: the engine draws a focused box's text no differently with it
+/// (`docs/analysis/log-text-entry.md` §1).
 pub fn keyboard_report_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CORDIAL_KEYBOARD_REPORT").is_some())
@@ -429,6 +418,8 @@ mod tests {
             fn dlopen(filename: *const std::ffi::c_char, flag: std::ffi::c_int) -> *mut std::ffi::c_void;
             fn dlsym(handle: *mut std::ffi::c_void, symbol: *const std::ffi::c_char) -> *mut std::ffi::c_void;
         }
+        // SAFETY: NUL-terminated names, a checked handle that is never closed, and the C
+        // signature of `xkb_keysym_to_utf32`.
         let to_utf32: unsafe extern "C" fn(u32) -> u32 = unsafe {
             let lib = dlopen(c"libxkbcommon.so.0".as_ptr(), 2);
             if lib.is_null() {
@@ -447,6 +438,7 @@ mod tests {
         let mut resolved = 0usize;
         for k in (0x0020u32..=0x20ff).chain(0x01000100..=0x0100faff) {
             // Zero means "names no character", not U+0000.
+            // SAFETY: resolved above; it takes and returns plain integers.
             let theirs = match unsafe { to_utf32(k) } {
                 0 => None,
                 cp => char::from_u32(cp),

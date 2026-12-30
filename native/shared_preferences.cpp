@@ -95,7 +95,7 @@ public:
 
     /// Written whole and renamed over the old file, since the engine reads its
     /// own state back from it. Only a temporary file written in full may replace
-    /// it: unchecked, a full disk renamed an empty file over every preference.
+    /// it, or a full disk renames an empty file over every preference.
     bool save() {
         const std::string target = path(), tmp = target + ".tmp";
         FILE* f = fopen(tmp.c_str(), "we");

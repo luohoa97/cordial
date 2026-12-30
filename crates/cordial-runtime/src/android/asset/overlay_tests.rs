@@ -235,6 +235,7 @@ fn the_libc_wrappers_agree_on_the_overlaid_file() {
         // SAFETY: a NUL-terminated path; the fd is owned by the `File`.
         let fd = unsafe { open(c(p).as_ptr(), flags) };
         assert!(fd >= 0, "open {}", p.display());
+        // SAFETY: just opened, checked, and owned by nothing else.
         unsafe { File::from_raw_fd(fd) }
     };
     let fopened = |p: &Path, mode: &CStr| {
@@ -428,9 +429,8 @@ fn extraction_writes_the_assets_and_stamps_only_at_the_end() {
 
 #[test]
 fn a_new_roblox_build_re_extracts_rather_than_serving_the_old_builds_assets() {
-    // The defect this replaces: the test was `out.exists()` per file, so a
-    // new APK left every asset from the old build exactly where it was and
-    // the engine ran the new build against the old build's content.
+    // A per-file `out.exists()` test would leave every asset from the old build
+    // in place, and the engine would run the new build against the old content.
     let dir = scratch("extract-stale");
     let out = dir.join("assets");
 

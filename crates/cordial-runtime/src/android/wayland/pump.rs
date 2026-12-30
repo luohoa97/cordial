@@ -132,9 +132,11 @@ impl WaylandWindow {
         //
         // SAFETY: `self.display` is live for the process's lifetime.
         if unsafe { (self.wl.prepare_read)(self.display) } != 0 {
+            // SAFETY: as above.
             unsafe { (self.wl.dispatch_pending)(self.display) };
             return;
         }
+        // SAFETY: as above.
         unsafe { (self.wl.flush)(self.display) };
 
         let mut pfd = PollFd { fd: self.conn_fd, events: POLLIN, revents: 0 };
@@ -149,6 +151,7 @@ impl WaylandWindow {
             // SAFETY: as above — cancels the reservation instead of using it.
             unsafe { (self.wl.cancel_read)(self.display) };
         }
+        // SAFETY: as above, and the read reservation has been used or cancelled.
         unsafe { (self.wl.dispatch_pending)(self.display) };
         self.report_display_error();
     }
@@ -177,6 +180,7 @@ impl WaylandWindow {
         }
         let mut interface: *const WlInterface = std::ptr::null();
         let mut id: u32 = 0;
+        // SAFETY: as above, and both out-pointers are live locals.
         let code = unsafe { (self.wl.get_protocol_error)(self.display, &mut interface, &mut id) };
         // With `EPROTO` the compositor sent `wl_display.error` and these are
         // filled. Otherwise libwayland gave up, probably on an opcode past a
@@ -224,6 +228,7 @@ pub fn has_pending_events() -> bool {
     // SAFETY: `w.display` is live for the process's lifetime, and
     // `prepare_read` / `cancel_read` are thread-safe by libwayland contract.
     if unsafe { (w.wl.prepare_read)(w.display) } == 0 {
+        // SAFETY: cancels the reservation `prepare_read` just made.
         unsafe { (w.wl.cancel_read)(w.display) };
         false
     } else {

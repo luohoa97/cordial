@@ -37,7 +37,7 @@ std::shared_ptr<String> S(const char* v) {
 ///
 /// Its own class: libjnivm shares no methods between unrelated `Object`
 /// registrations, which is why `register_shared_preferences` in
-/// `android_classes.cpp` hooks it too.
+/// `shared_preferences.cpp` hooks it too.
 class Application : public Object {
 public:
     std::shared_ptr<String> getProcessName(ENV*) { return S("com.roblox.client"); }
@@ -93,9 +93,6 @@ void register_unanswered_classes(ENV* env);
 void register_platform_classes(ENV* env) {
     Application::Register(env);
     ActivityThread::Register(env);
-    // Piggy-backed on this call site rather than given its own in
-    // `android_classes.cpp`, because that file was being edited by other work
-    // in flight and parallel agents have collided in `native/` more than once.
     register_unanswered_classes(env);
 }
 

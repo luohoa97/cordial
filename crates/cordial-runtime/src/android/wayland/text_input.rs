@@ -157,10 +157,12 @@ impl WaylandWindow {
         }
         self.send_surrounding_text();
         self.send_cursor_rectangle();
+        // SAFETY: as above.
         unsafe { (self.wl.marshal_flags)(self.text_input, TEXT_INPUT_COMMIT, std::ptr::null(), 1, 0) };
     }
 
     fn ime_disable(&self) {
+        // SAFETY: as `ime_enable`; neither request has arguments.
         unsafe {
             (self.wl.marshal_flags)(self.text_input, TEXT_INPUT_DISABLE, std::ptr::null(), 1, 0);
             (self.wl.marshal_flags)(self.text_input, TEXT_INPUT_COMMIT, std::ptr::null(), 1, 0);
@@ -176,6 +178,7 @@ impl WaylandWindow {
         // The protocol caps surrounding text at 4000 bytes; Roblox's login
         // fields are nowhere near that, so no truncation is implemented.
         let Ok(cstr) = CString::new(text) else { return };
+        // SAFETY: as `ime_enable`, and `cstr` outlives the call, which copies it.
         unsafe {
             (self.wl.marshal_flags)(
                 self.text_input,
@@ -201,6 +204,7 @@ impl WaylandWindow {
         // on GTK's toplevel and takes surface-local logical units there.
         let scale = self.scale();
         let (x, y) = (x / scale, y / scale);
+        // SAFETY: as `ime_enable`; the request is "iiii".
         unsafe {
             (self.wl.marshal_flags)(
                 self.text_input,

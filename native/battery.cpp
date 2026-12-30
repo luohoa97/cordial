@@ -107,15 +107,15 @@ class BatteryStatus : public Object {
 public:
     std::shared_ptr<JavaBoolean> present;
     std::shared_ptr<JavaInteger> batteryPercentage;
-    std::shared_ptr<JavaBoolean> batterySaverMode; // always null — see class doc
+    std::shared_ptr<JavaBoolean> batterySaverMode; // always null, see class doc
     std::shared_ptr<JavaInteger> chargeCounter;
     std::shared_ptr<JavaInteger> currentAverage;
     std::shared_ptr<JavaInteger> currentNow;
-    std::shared_ptr<JavaLong> energyCounter;       // always null — see class doc
+    std::shared_ptr<JavaLong> energyCounter;       // always null, see class doc
     std::shared_ptr<JavaInteger> health;
     std::shared_ptr<JavaInteger> plugged;
     std::shared_ptr<JavaInteger> power;
-    std::shared_ptr<JavaBoolean> batteryLow;       // always null — see class doc
+    std::shared_ptr<JavaBoolean> batteryLow;       // always null, see class doc
     std::shared_ptr<JavaInteger> status;
     std::shared_ptr<String> technology;
     std::shared_ptr<JavaFloat> temperature;

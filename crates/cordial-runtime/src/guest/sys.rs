@@ -995,6 +995,8 @@ pub fn raw_syscall() -> Handler {
             let tid = unsafe { host_syscall(186, [0; 6]) };
             // SAFETY: openat's path argument, a guest C string.
             let path = if nr == 56 && a[1] != 0 {
+                // SAFETY: as above, and not null. A bad pointer, which the kernel answers
+                // with `EFAULT`, faults here.
                 format!(" path {:?}", unsafe { std::ffi::CStr::from_ptr(a[1] as *const std::ffi::c_char) })
             } else {
                 String::new()

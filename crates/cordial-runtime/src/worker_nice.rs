@@ -192,6 +192,7 @@ mod tests {
         assert_eq!(stat_nice(tricky), Some(-3));
         assert_eq!(stat_nice("nonsense"), None);
         // And against the kernel itself.
+        // SAFETY: takes and returns plain integers.
         let real = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
         let stat = std::fs::read_to_string("/proc/thread-self/stat").unwrap();
         assert_eq!(stat_nice(&stat), Some(real));

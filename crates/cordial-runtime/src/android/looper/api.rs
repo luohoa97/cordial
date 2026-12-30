@@ -41,7 +41,7 @@ const IDLE_SPIN_THRESHOLD: u64 = 64;
 /// No backoff until this many frames have been presented. The core it saves is
 /// burned during play, while the startup freeze is a race during startup, so the
 /// two need not touch. The backoff is probably not the freeze's cause, which
-/// went on happening with this gate in place (`docs/analysis/log-startup.md`).
+/// happens with this gate in place too (`docs/analysis/log-startup.md`).
 const BACKOFF_AFTER_PRESENTS: u64 = 120;
 
 fn zero_timeout_coalesce_ns() -> u64 {
@@ -270,9 +270,8 @@ pub(super) extern "C" fn looper_poll_once(
         && l.empty_zero_streak.load(Ordering::Relaxed) >= IDLE_SPIN_THRESHOLD
     {
         POLLS_COALESCED.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: a plain relative sleep on this thread; the struct is
-        // fully initialised and the call cannot fail in a way that matters.
         let ts = Timespec { tv_sec: 0, tv_nsec: backoff_ns as i64 };
+        // SAFETY: a relative sleep on this thread, with a fully initialised `ts`.
         unsafe { nanosleep(&ts, std::ptr::null_mut()) };
     }
 

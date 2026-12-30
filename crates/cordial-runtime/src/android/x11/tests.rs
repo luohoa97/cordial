@@ -118,9 +118,9 @@ fn an_idle_socket_does_not_strand_queued_events() {
     assert!(x11_pump_wakes(0, 3, true), "stranded events wake the pump");
     // EAGAIN counts as idle, the same as 0.
     assert!(x11_pump_wakes(-1, 1, true));
-    // The off switch restores the old socket-only behaviour exactly.
+    // The off switch checks the socket only.
     assert!(!x11_pump_wakes(0, 3, false), "CORDIAL_X11_DRAIN=0");
-    // Nothing queued anywhere: return, as before.
+    // Nothing queued anywhere: return.
     assert!(!x11_pump_wakes(0, 0, true));
     // A readable socket drains regardless of the count or the switch.
     assert!(x11_pump_wakes(1, 0, false));
@@ -277,8 +277,7 @@ fn input_event_mask_watches_for_expose() {
     // `onSurfaceRedrawNeededNative` never fires.
     const EXPOSURE_MASK: c_long = 0x8000;
     assert_eq!(INPUT_EVENT_MASK & EXPOSURE_MASK, EXPOSURE_MASK);
-    // The previously-driven input classes stay watched too — this is an
-    // addition, not a replacement.
+    // Keys, buttons and motion must stay in the mask too.
     const KEY_BUTTON_MOTION_MASK: c_long = 0x1 | 0x2 | 0x4 | 0x8 | 0x40;
     assert_eq!(INPUT_EVENT_MASK & KEY_BUTTON_MOTION_MASK, KEY_BUTTON_MOTION_MASK);
 }
