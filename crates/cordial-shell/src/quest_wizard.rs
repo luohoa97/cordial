@@ -43,7 +43,7 @@ pub fn open(dialog: &adw::PreferencesDialog, on_imported: Rc<dyn Fn(String)>) {
         return;
     };
     let w2 = w.clone();
-    crate::updater::on_worker_reporting(
+    crate::worker::on_worker_reporting(
         move |_: &dyn Fn(())| quest_adb::probe(adb.as_ref()),
         |_| {},
         move |probed| match probed {
@@ -276,7 +276,7 @@ fn push_connect(w: &Rc<Wizard>) {
             let next = next.clone();
             let trouble = trouble.clone();
             let asking = asking.clone();
-            crate::updater::on_worker_reporting(
+            crate::worker::on_worker_reporting(
                 move |_: &dyn Fn(())| quest_adb::probe(adb.as_ref()),
                 |_| {},
                 move |state| {
@@ -306,7 +306,7 @@ fn push_connect(w: &Rc<Wizard>) {
             b.set_sensitive(false);
             let b = b.clone();
             let ask = ask.clone();
-            crate::updater::on_worker_reporting(
+            crate::worker::on_worker_reporting(
                 move |_: &dyn Fn(())| adb.run(&["kill-server"]),
                 |_| {},
                 move |_| {
@@ -379,7 +379,7 @@ fn push_roblox(w: &Rc<Wizard>) {
             let status = status.clone();
             let copy = copy.clone();
             let found = found.clone();
-            crate::updater::on_worker_reporting(
+            crate::worker::on_worker_reporting(
                 move |_: &dyn Fn(())| {
                     quest_adb::roblox(adb.as_ref(), &device.serial)
                         .inspect_err(|e| log_failure("the headset did not answer", e, &device.serial))
@@ -489,7 +489,7 @@ fn push_copy(w: &Rc<Wizard>, paths: Vec<String>) {
             let status_d = status.clone();
             let retry = retry.clone();
             let w = w.clone();
-            crate::updater::on_worker_reporting(
+            crate::worker::on_worker_reporting(
                 move |report: &dyn Fn((f64, String))| {
                     let staging = quest::root().join(format!(".pulling.{}", std::process::id()));
                     let _ = std::fs::remove_dir_all(&staging);

@@ -43,7 +43,7 @@ pub fn build_vr_page(
     // seconds. Nothing on this page may read `Places` before it answers, or a
     // GTK-thread call blocks on the per-process cache the worker is filling.
     let setting = config.borrow().vr_openxr_runtime.clone();
-    crate::updater::on_worker_reporting(
+    crate::worker::on_worker_reporting(
         move |_: &dyn Fn(())| {
             let places = vr::Places::of_this_machine();
             choices(setting.as_deref(), &places)
@@ -207,7 +207,7 @@ fn build_quest_group(
                 let b = b.clone();
                 // A 140 MB copy and a hash of a 110 MB engine: about a second,
                 // and not on the main thread.
-                crate::updater::on_worker_reporting(
+                crate::worker::on_worker_reporting(
                     move |_: &dyn Fn(())| {
                         quest::import(&path, &quest::root(), &cordial_update::apk_signature::pinned_quest())
                             .map_err(|e| e.to_string())

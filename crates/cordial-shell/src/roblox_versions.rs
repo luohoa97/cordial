@@ -218,7 +218,7 @@ fn ask(view: &Rc<View>) {
     }
     *view.offer.borrow_mut() = Offer::Asking;
     let weak = Rc::downgrade(view);
-    crate::updater::on_worker_reporting(
+    crate::worker::on_worker_reporting(
         |_: &dyn Fn(())| mirror::offered().map_err(|e| e.to_string()),
         |_| {},
         move |outcome| {
@@ -541,7 +541,7 @@ fn start_download(view: &Rc<View>, version: Available, profile_dir: PathBuf) {
     repopulate_soon(&Rc::downgrade(view));
 
     let (meter, finished, weak) = (view.meter.clone(), view.meter.clone(), Rc::downgrade(view));
-    crate::updater::on_worker_reporting(
+    crate::worker::on_worker_reporting(
         move |report: &dyn Fn(provider::Progress)| {
             provider::obtain_into_store(&version, &store::root(), &cancel, &mut |p| report(p))
         },
