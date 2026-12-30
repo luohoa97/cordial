@@ -36,6 +36,7 @@ mod libs;
 mod lock_state;
 mod native_window;
 mod open;
+mod outputs;
 mod placement;
 mod pointer;
 mod pointer_lock;
@@ -51,6 +52,7 @@ use libs::{WlClient, WlEgl};
 pub use native_window::overrides;
 pub use open::open;
 use open::TouchStandIn;
+pub use outputs::{canvas_outputs, on_canvas_outputs_changed};
 pub(crate) use placement::present_canvas;
 #[cfg(test)]
 pub(crate) use placement::take_pending_title_bar;

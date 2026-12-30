@@ -1,7 +1,8 @@
 //! What the engine is told about the display and the battery.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use cordial_linker_sys as linker;
 // `ListModelExt` and `Cast`, for walking `gdk::Display::monitors()`. The `gtk4` this
@@ -31,8 +32,9 @@ pub(crate) fn requested_resolution() -> (u32, u32) {
 fn refresh_outputs() -> Vec<cordial_runtime::refresh::Output> {
     let Some(display) = gtk4::gdk::Display::default() else { return Vec::new() };
 
-    // `None` until the window is realised; `current_for` then falls back to the
-    // first plausible rate.
+    // The outputs the canvas is on, once the compositor has said; until then GTK's
+    // answer for the toplevel under it, and `None` until that is realised.
+    let entered = cordial_runtime::android::wayland::canvas_outputs();
     let current_monitor = cordial_runtime::android::wayland::current()
         .and_then(|w| w.window().surface())
         .and_then(|s| display.monitor_at_surface(&s));
@@ -43,12 +45,19 @@ fn refresh_outputs() -> Vec<cordial_runtime::refresh::Output> {
         .filter_map(|obj| obj.downcast::<gtk4::gdk::Monitor>().ok())
         .map(|m| cordial_runtime::refresh::Output {
             hz: cordial_runtime::refresh::hz_from_millihertz(m.refresh_rate()),
-            // Compares the underlying GObject, so two identical monitors side by side
-            // are not confused for one.
-            current: current_monitor.as_ref() == Some(&m),
+            current: match &entered {
+                Some(on) => cordial_window::refresh_watch::wl_output(&m).is_some_and(|o| on.contains(&(o as usize))),
+                // Compares the underlying GObject, so two identical monitors side by
+                // side are not confused for one.
+                None => current_monitor.as_ref() == Some(&m),
+            },
         })
         .collect()
 }
+
+/// How long a monitor change has to hold before the engine hears of it, so a window
+/// dragged to and fro over an edge does not re-apply the flags at every crossing.
+const SETTLE: Duration = Duration::from_millis(500);
 
 /// Tell the engine what the display can do, and keep it told
 /// (`nativePassSupportedRefreshRates`, `nativePassCurrentDisplayRefreshRate`). The
@@ -70,48 +79,56 @@ pub(crate) fn wire_refresh_rate(lib: linker::Library) {
         return;
     };
 
-    // Shared by the call below and the hotplug callback, so a hotplug that leaves
-    // the rate unchanged is not announced again (`refresh::worth_announcing`).
-    let previous_current: Rc<Cell<Option<f32>>> = Rc::new(Cell::new(None));
-    let announce = {
-        let previous_current = previous_current.clone();
-        move || {
-            let outputs = refresh_outputs();
-            let supported = cordial_runtime::refresh::supported_from(&outputs);
-            if supported.is_empty() {
-                tracing::debug!(target: "display", "no plausible output to report yet");
-            } else {
-                // SAFETY: `supported_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-                match unsafe { linker::game_activity::pass_supported_refresh_rates(supported_native, &supported) } {
-                    Ok(()) => tracing::info!(target: "display", "nativePassSupportedRefreshRates {supported:?}"),
-                    Err(e) => tracing::warn!(target: "display", "nativePassSupportedRefreshRates failed: {e}"),
-                }
+    // False on X11, where there is no canvas to ask which monitor it is on.
+    let tracked = cordial_runtime::android::wayland::current().is_some();
+
+    // What was last told, so that nothing is said twice.
+    let previous_current: Cell<Option<f32>> = Cell::new(None);
+    let previous_supported: RefCell<Vec<f32>> = RefCell::default();
+    let announce = Rc::new(move || {
+        let outputs = refresh_outputs();
+        tracing::debug!(target: "display", "refresh: {outputs:?}");
+        let supported = cordial_runtime::refresh::supported_from(&outputs);
+        if supported.is_empty() {
+            tracing::debug!(target: "display", "no plausible output to report yet");
+        } else if previous_supported.replace(supported.clone()) != supported {
+            // SAFETY: `supported_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+            match unsafe { linker::game_activity::pass_supported_refresh_rates(supported_native, &supported) } {
+                Ok(()) => tracing::info!(target: "display", "nativePassSupportedRefreshRates {supported:?}"),
+                Err(e) => tracing::warn!(target: "display", "nativePassSupportedRefreshRates failed: {e}"),
             }
-            let current = cordial_runtime::refresh::current_for(&outputs);
-            if cordial_runtime::refresh::worth_announcing(previous_current.get(), current) {
-                if let Some(hz) = current {
-                    // The engine still runs at 60; "Display refresh" is the scheduler
-                    // target. Record before asking for the re-apply (ADR-044).
-                    cordial_runtime::refresh::note_announced(hz);
-                    cordial_runtime::flag_reapply::request_apply();
-                    // SAFETY: `current_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-                    match unsafe { linker::game_activity::pass_current_refresh_rate(current_native, hz) } {
-                        Ok(()) => tracing::info!(target: "display", "nativePassCurrentDisplayRefreshRate {hz}"),
-                        Err(e) => tracing::warn!(target: "display", "nativePassCurrentDisplayRefreshRate failed: {e}"),
-                    }
-                }
-            }
-            previous_current.set(current);
         }
-    };
+        if let Some(hz) = cordial_runtime::refresh::to_announce(previous_current.get(), &outputs, tracked) {
+            previous_current.set(Some(hz));
+            // The engine still runs at 60; "Display refresh" is the scheduler
+            // target. Record before asking for the re-apply (ADR-044).
+            cordial_runtime::refresh::note_announced(hz);
+            cordial_runtime::flag_reapply::request_apply();
+            // SAFETY: `current_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+            match unsafe { linker::game_activity::pass_current_refresh_rate(current_native, hz) } {
+                Ok(()) => tracing::info!(target: "display", "nativePassCurrentDisplayRefreshRate {hz}"),
+                Err(e) => tracing::warn!(target: "display", "nativePassCurrentDisplayRefreshRate failed: {e}"),
+            }
+        }
+    });
 
     announce();
 
-    // Hotplug only. GDK's `items-changed` fires from whichever code pumps the
-    // process's one `glib::MainContext`, which `android::wayland` does on every tick.
-    if let Some(display) = gtk4::gdk::Display::default() {
-        display.monitors().connect_items_changed(move |_, _, _, _| announce());
-    }
+    // GDK's signals and the canvas's events arrive from whichever code pumps the process's one
+    // `glib::MainContext`: `android::wayland` on every tick, the text editor on X11.
+    let pending: Rc<Cell<Option<gtk4::glib::SourceId>>> = Rc::default();
+    let changed = move || {
+        if let Some(waiting) = pending.take() {
+            waiting.remove();
+        }
+        let (announce, pending_done) = (announce.clone(), pending.clone());
+        pending.set(Some(gtk4::glib::timeout_add_local_once(SETTLE, move || {
+            pending_done.set(None);
+            announce();
+        })));
+    };
+    cordial_window::refresh_watch::watch_monitors(changed.clone());
+    cordial_runtime::android::wayland::on_canvas_outputs_changed(changed);
 }
 
 /// Tell the engine about the battery, polled every fifteen seconds as the Android

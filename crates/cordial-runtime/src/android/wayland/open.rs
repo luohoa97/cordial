@@ -416,6 +416,7 @@ fn create_canvas(registry: &Registry, core: &Core, toplevel: &Toplevel) -> Resul
     if surface.is_null() {
         return Err("wl_compositor.create_surface failed".into());
     }
+    super::outputs::listen(wl, surface);
     let touch_stand_in = attach_touch_stand_in(wl, host, surface);
     let subsurface = unsafe {
         (wl.marshal_flags)(
