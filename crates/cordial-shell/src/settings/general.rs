@@ -426,7 +426,7 @@ fn touchscreen_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>)
     row
 }
 
-/// The daily usage count (ADR-100), last on the page.
+/// The daily usage count (ADR-100) and log reports (ADR-101), last on the page.
 fn usage_count_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     let counted = crate::usage::counted_here();
@@ -447,7 +447,37 @@ fn usage_count_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf
         row.set_subtitle("Never sent here: this copy runs from a checkout, or DO_NOT_TRACK is set.");
     }
     group.add(&row);
+
+    group.add(&send_logs_row(config, config_path));
     group
+}
+
+/// The switch for log reports (ADR-101), here and on the crash page. Turning it
+/// on makes the session it is turned on in the first one sent, crash and all.
+pub(crate) fn send_logs_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::SwitchRow {
+    let counted = crate::usage::counted_here();
+    let row = adw::SwitchRow::builder()
+        .name("send_logs")
+        .title("Send crash and performance reports")
+        .subtitle("Helps find and fix crashes and slowdowns.")
+        .active(counted && config.borrow().send_logs)
+        .build();
+    if counted {
+        row.add_suffix(&detail(
+            "At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, warnings, \
+             performance, and your system and graphics card. Your account, the games you play and what you type are \
+             left out.\n\nA copy of the last \
+             report is kept in Cordial's state folder as last-log-report.txt.",
+        ));
+        save_switch(&row, config, config_path, |config, on| {
+            config.send_logs = on;
+            crate::log_report::note(on);
+        });
+    } else {
+        row.set_sensitive(false);
+        row.set_subtitle("Never sent here: this copy runs from a checkout, or DO_NOT_TRACK is set.");
+    }
+    row
 }
 
 /// "General": what most people come to change, with the rest folded away last.

@@ -52,6 +52,7 @@ first engine frame, because it only finds unwind tables for libraries glibc
 loaded. The scan can list an address left over from
 an earlier call, and the report says so.
 
-Nothing is uploaded. The report is in the user's own log until they share it. A
-register can hold up to eight bytes of anything, part of a typed password
+The report stays in the user's own log until they share it. If they turned on
+[log reports](ADR-101-log-reports-are-opt-in-and-filtered.md), it is sent without the
+registers. A register can hold up to eight bytes of anything, part of a typed password
 included; that was judged a fair price for knowing which pointer was bad.

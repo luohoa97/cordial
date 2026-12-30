@@ -90,13 +90,14 @@ fn description(
 }
 
 /// Show the crash, transient for `parent`. `output` is what the client last
-/// printed, already redacted.
+/// printed, already redacted. `send_logs` offers to report it (ADR-101).
 pub fn present(
     parent: &impl IsA<gtk::Window>,
     status: &std::process::ExitStatus,
     command_line: &str,
     output: &str,
     pinned_hint: Option<&str>,
+    send_logs: Option<&adw::SwitchRow>,
 ) {
     let status_page = adw::StatusPage::builder()
         .icon_name("dialog-error-symbolic")
@@ -153,6 +154,11 @@ pub fn present(
     let group = adw::PreferencesGroup::new();
     group.add(&expander);
     body.append(&group);
+    if let Some(row) = send_logs {
+        let group = adw::PreferencesGroup::new();
+        group.add(row);
+        body.append(&group);
+    }
 
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     buttons.set_halign(gtk::Align::Center);
@@ -195,7 +201,7 @@ pub fn present(
         // Tall enough that the expander can open without the buttons falling
         // below the fold -- `instructions.rs` records paying for exactly that
         // mistake with a button nobody could see.
-        .default_height(560)
+        .default_height(640)
         .content(&toolbar)
         .build();
 

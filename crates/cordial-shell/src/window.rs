@@ -60,6 +60,8 @@ struct LaunchLifecycle {
     /// Home starts with an empty `PendingJoin`, so an exiting client that asked
     /// its own took the launcher away from a link still being looked up.
     links: Option<PendingJoin>,
+    /// The live settings and their file, for the crash page's switch.
+    settings: Option<(Rc<RefCell<ShellConfig>>, Rc<PathBuf>)>,
 }
 
 impl LaunchLifecycle {
@@ -273,7 +275,11 @@ pub fn build(
     // is never; `AdwBanner` takes no space while it is not revealed.
     let join = PendingJoin::new();
     let signed_out = browser_sign_in::SignedOutBar::new(config.clone(), join.banner());
-    let lifecycle = LaunchLifecycle { links: Some(join.clone()), ..Default::default() };
+    let lifecycle = LaunchLifecycle {
+        links: Some(join.clone()),
+        settings: Some((config.clone(), config_path.clone())),
+        ..Default::default()
+    };
 
     // The header bar's start, a labelled menu button (`profile_switcher.rs`).
     // Its caption is hidden unless the profile changes what Play does.
@@ -1337,6 +1343,7 @@ fn start_attempt(
         Ok(instance) => instance,
         Err(message) => return Outcome::Failed(message),
     };
+    crate::log_report::ran(profile_name);
     let started_at = std::time::Instant::now();
     let pinned = profile::dir(profile_name).ok().and_then(|d| profile::pinned_version(&d)).is_some();
     if first {
@@ -1519,12 +1526,27 @@ fn report_exit(
         ExitPresentation::Crash => {
             tracing::warn!(target: "launch", "the {client} {status}; showing the crash page");
             window.present();
+            let send_logs = lifecycle.settings.as_ref().filter(|_| crate::usage::counted_here());
+            let send_logs = send_logs.map(|(config, path)| {
+                let row = settings::send_logs_row(config, path);
+                let describe = |row: &adw::SwitchRow| {
+                    row.set_subtitle(if row.is_active() {
+                        "This crash will be reported the next time Cordial starts."
+                    } else {
+                        "Turn on to report this crash the next time Cordial starts. Later sessions are reported too."
+                    });
+                };
+                describe(&row);
+                row.connect_active_notify(describe);
+                row
+            });
             crash::present(
                 window,
                 &status,
                 &instance.command_line,
                 &output,
                 crash::pinned_hint(pinned, started_at.elapsed()),
+                send_logs.as_ref(),
             );
         }
         ExitPresentation::Close => {
@@ -1548,7 +1570,7 @@ fn report_exit(
 /// was never shown. What the crash page would have quoted goes to stderr
 /// instead, and the exit status says it was not a clean exit.
 fn quit_after_crash(window: &gtk::Window, status: &std::process::ExitStatus, output: &str) {
-    tracing::warn!(target: "launch", "the client {status}");
+    tracing::warn!(target: "launch", "the client {status}; quitting");
     eprintln!("cordial: the game {status}\n{output}");
     crate::cli::set_status(status.code().map_or(1, |c| c.clamp(1, 255) as u8));
     window.close();
@@ -1580,6 +1602,7 @@ fn start_rosemary(
         Ok(instance) => instance,
         Err(message) => return Outcome::Failed(message),
     };
+    crate::log_report::ran(profile_name);
     let started_at = std::time::Instant::now();
     let joining = join.peek().is_some();
     join.clear();
