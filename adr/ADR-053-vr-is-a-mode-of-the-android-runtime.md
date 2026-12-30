@@ -212,7 +212,7 @@ the end. Seen once.
   a deep link's `referralPage: "DeepLink"` (play-button.md, "In the
   headset"). Haptics
   over WiVRn 26.9 buzz continuously because of a bug in WiVRn's headset app,
-  fixed upstream in WiVRn pull request #1131 and not yet released.
+  fixed in WiVRn 26.11 (pull request #1131).
 - Pinning the Quest certificate is a trust decision for the maintainer; its
   provenance is the headset's store install, recorded beside the digest.
 
