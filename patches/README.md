@@ -283,6 +283,26 @@ a thread's first attach, points `env->functions` back at the `ENV`'s own table.
 `RegisterNatives` after a teleport with voice chat, which has not been
 reproduced.
 
+## 0011, libjnivm: take the class lock to add a method
+
+Against `third_party/libjnivm`, applied after 0010 by the same call. A data race
+fix.
+
+A lookup of a method libjnivm does not have searched the class under its lock,
+then appended a stub without it and filled the stub in afterwards. Two threads
+could move the vector under each other, or read a half-filled method, and calls
+to hooked methods walked the same vector with no lock. The patch fills the stub
+in first, searches again and appends under the lock, so both threads get one
+method, and takes the lock in the call path's search.
+
+Still unlocked: `Class::Hook*` (`hookManager.h`), which Cordial calls only while
+the VM is being made, before `JNI_OnLoad`; and `--dump-classes`'s walk
+(`codegen/class.cpp`), a developer option that also walks class trees nothing
+locks.
+
+`native/jnivm_method_test.cpp` runs during the build. `INFERRED`: no crash has
+been traced to this. Suits upstream as it is.
+
 ## 0003, for timing
 
 `CORDIAL_TIME_CTORS=1` on the native path splits `dlopen`'s time into linking and
