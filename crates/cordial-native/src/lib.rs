@@ -59,8 +59,9 @@ pub const RTLD_NOW: c_int = 2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Library(*mut c_void);
 
-// The linker keeps its own global state under its own lock; a handle is just an
-// index into it. Sending one between threads is no less safe than using it.
+// SAFETY: a handle the linker issued and nothing closes, which means the same on every
+// thread. Only `dlopen`, `symbol` and `set_library_path` take the linker's lock; the
+// other calls must not overlap a `dlopen`, and nothing enforces that.
 unsafe impl Send for Library {}
 
 impl Library {
@@ -70,18 +71,22 @@ impl Library {
 
     /// Base address the object was mapped at.
     pub fn base(self) -> usize {
+        // SAFETY: only the linker's own non-null handles become a `Library`, and none is
+        // ever closed. The lookup takes no lock (see `Send` above).
         unsafe { ffi::cordial_linker_get_library_base(self.0) }
     }
 
     /// Address and length of the executable segment.
     pub fn code_region(self) -> (usize, usize) {
         let (mut base, mut size) = (0usize, 0usize);
+        // SAFETY: as `base`, and both out-pointers are live locals.
         unsafe { ffi::cordial_linker_get_library_code_region(self.0, &mut base, &mut size) };
         (base, size)
     }
 
     pub fn symbol(self, name: &str) -> Option<*mut c_void> {
         let c = CString::new(name).ok()?;
+        // SAFETY: a linker handle that is never closed, and `c` outlives the call.
         let p = unsafe { ffi::cordial_linker_dlsym(self.0, c.as_ptr()) };
         if p.is_null() {
             return None;
@@ -112,6 +117,7 @@ pub fn set_symbol_filter(f: SymbolFilter) -> bool {
 ///
 /// Must be called once, before anything else in this module.
 pub fn init() {
+    // SAFETY: takes no pointers. Calling it once and first is the caller's duty.
     unsafe { ffi::cordial_linker_init() }
 }
 
@@ -130,6 +136,8 @@ pub fn register(name: &str, symbols: &[(String, *mut c_void)]) -> Result<Library
     let addrs: Vec<*mut c_void> = symbols.iter().map(|(_, a)| *a).collect();
 
     let handle =
+        // SAFETY: both arrays hold `symbols.len()` entries and outlive the call, which
+        // copies them, and `cname` is leaked. Takes no lock (see `Library`'s `Send`).
         unsafe { ffi::cordial_linker_load_library(cname.as_ptr(), name_ptrs.as_ptr(), addrs.as_ptr(), symbols.len()) };
     if handle.is_null() {
         Err(Error::Linker(last_error()))
@@ -141,6 +149,7 @@ pub fn register(name: &str, symbols: &[(String, *mut c_void)]) -> Result<Library
 /// Directory the linker searches for real objects.
 pub fn set_library_path(path: &str) -> Result<(), Error> {
     let c = CString::new(path)?;
+    // SAFETY: `c` outlives the call, which copies the path under the linker's lock.
     unsafe { ffi::cordial_linker_update_ld_library_path(c.as_ptr()) };
     Ok(())
 }
@@ -206,6 +215,8 @@ pub fn guest_ctors(lib: Library) -> Option<GuestCtors> {
 /// libraries.
 pub fn dlopen(soname: &str, flags: c_int) -> Result<Library, Error> {
     let c = CString::new(soname)?;
+    // SAFETY: `c` outlives the call. This runs the object's constructors, so it is only
+    // as sound as the library being loaded.
     let handle = unsafe { ffi::cordial_linker_dlopen(c.as_ptr(), flags) };
     if handle.is_null() {
         Err(Error::Linker(last_error()))
@@ -225,20 +236,27 @@ pub fn defer_available() -> bool {
 /// Nothing else runs them: the caller must call [`run_deferred_ctors`]. Used
 /// only by `CORDIAL_TIME_CTORS`, to time constructors apart from linking.
 pub fn defer_next_ctors(defer: bool) {
+    // SAFETY: sets one flag that the next `dlopen` reads. It is not locked, so make both
+    // calls on the same thread.
     unsafe { ffi::cordial_linker_defer_next_ctors(defer as c_int) }
 }
 
 /// Run the constructors [`defer_next_ctors`] left pending for `lib`. Harmless
 /// on a library already constructed: `soinfo::call_constructors()` is guarded.
 pub fn run_deferred_ctors(lib: Library) {
+    // SAFETY: a linker handle that is never closed. Runs the object's constructors, as
+    // `dlopen` does.
     unsafe { ffi::cordial_linker_run_deferred_ctors(lib.0) }
 }
 
 fn last_error() -> String {
+    // SAFETY: takes nothing, and returns null or this thread's own error buffer.
     let p = unsafe { ffi::cordial_linker_dlerror() };
     if p.is_null() {
         "unknown linker error".into()
     } else {
+        // SAFETY: not null, and a NUL-terminated buffer that only this thread's next
+        // linker error rewrites.
         unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
     }
 }

@@ -26,6 +26,7 @@ pub(super) struct XkbState {
 // never runs concurrently with itself; the pointers are opaque libxkbcommon
 // handles this runtime owns exclusively.
 unsafe impl Send for XkbState {}
+// SAFETY: as `Send`.
 unsafe impl Sync for XkbState {}
 
 // ----------------------------------------------------------------- keyboard
@@ -92,8 +93,8 @@ unsafe extern "C" fn keyboard_keymap(_data: *mut c_void, _kb: *mut c_void, forma
 
     let mut slot = w.xkb.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(old) = slot.take() {
-        // A keymap change mid-session (layout switch) — release the old
-        // one rather than leaking it.
+        // A layout switch sends a new keymap; release the old one.
+        // SAFETY: `from_keymap` made all three, and `old` was their only holder.
         unsafe {
             (old.xkb.state_unref)(old.state);
             (old.xkb.keymap_unref)(old.keymap);
@@ -115,7 +116,7 @@ unsafe extern "C" fn keyboard_enter(
     // are accepted, not dialogs or cursors.
     //
     // Remembered unconditionally: this can arrive before the window exists, and
-    // no further `enter` follows, so a scripted launch that missed it dropped
+    // no further `enter` follows, so a scripted launch that missed it would drop
     // every key for good.
     LAST_ENTERED_SURFACE.store(surface as usize, Ordering::Release);
     let Some(w) = current() else { return };
@@ -212,7 +213,7 @@ fn hold_keys_unfocused() -> bool {
 
 unsafe extern "C" fn keyboard_leave(_data: *mut c_void, _kb: *mut c_void, _serial: u32, _surface: *mut c_void) {
     // **Release everything still held, first.** After `leave` Wayland sends no
-    // release for a key that was down, so alt-tabbing with W held left the
+    // release for a key that was down, so alt-tabbing with W held would leave the
     // character walking for ever.
     //
     // The keys are taken and the lock dropped *before* dispatching into the
@@ -417,6 +418,7 @@ impl WaylandWindow {
         // SAFETY: `xk.state` is live for as long as `guard` is held.
         let keysym = unsafe { (xk.xkb.state_key_get_one_sym)(xk.state, xkbcode) } as std::ffi::c_ulong;
         let mut text_buf = [0u8; 8];
+        // SAFETY: as above, and `text_buf` is a live local of the length passed.
         let n = unsafe {
             (xk.xkb.state_key_get_utf8)(xk.state, xkbcode, text_buf.as_mut_ptr() as *mut c_char, text_buf.len())
         };

@@ -157,9 +157,12 @@ pub(super) struct Geometry {
     pub(super) format: i32,
 }
 
-// The window lives for the process and X11 calls are serialised by the caller.
+// SAFETY: the window and display live for the process. That X11 calls never overlap is
+// assumed and not enforced: Mesa is given this display too, and nothing here calls
+// `XInitThreads`.
 unsafe impl Send for HostWindow {}
 
+// SAFETY: as `Send`.
 unsafe impl Sync for HostWindow {}
 
 pub(super) static WINDOW: OnceLock<HostWindow> = OnceLock::new();

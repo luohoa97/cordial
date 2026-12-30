@@ -370,9 +370,8 @@ fn the_resolved_line_is_logged_at_info() {
     assert_eq!(*said.lock().unwrap(), [tracing::Level::INFO]);
 }
 
-/// The Login-screen capture the default rests on, kept as a regression: if
-/// slot 9 stops reading 46 there, the reasoning in the module comment has
-/// changed and the comment is now wrong.
+/// The Login-screen capture the default rests on: if slot 9 stops reading 46
+/// there, the reasoning on `DEFAULT_FONT_SLOT` is wrong.
 #[test]
 fn the_login_capture_reads_46_at_the_default_slot() {
     let username = RawTextBoxInfo {

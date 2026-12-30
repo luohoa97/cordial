@@ -103,7 +103,7 @@ constexpr SLuint32 SL_TIME_UNKNOWN = 0xFFFFFFFF;
 
 /// `SLInterfaceID_` from the spec: a 128-bit UUID. Laid out here so each
 /// exported ID is a distinct object of the right size, not so its value
-/// carries meaning — see the file header on identity-based comparison.
+/// carries meaning; see the file header on identity-based comparison.
 struct InterfaceID {
     uint32_t time_low;
     uint16_t time_mid;
@@ -1010,7 +1010,7 @@ SLresult record_GetRecordState(SLRecordItf self, SLuint32* pState) {
 SLresult record_SetDurationLimit(SLRecordItf, SLmillisecond) {
     // A promise to stop recording after N milliseconds. Nothing here enforces
     // one, and accepting it would be a promise about the microphone
-    // specifically — the worst possible subject for a stub to be wrong about.
+    // specifically, the worst possible subject for a stub to be wrong about.
     return SL_RESULT_FEATURE_UNSUPPORTED;
 }
 SLresult record_GetPosition(SLRecordItf self, SLmillisecond* pMsec) {

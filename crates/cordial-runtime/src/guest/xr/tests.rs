@@ -217,7 +217,7 @@ fn layout_gate() {
     assert_eq!(offset_of.get("XrExtensionProperties, extensionName"), Some(&16));
 }
 
-/// The names were once typed by hand and thirteen were wrong, so a log said
+/// A wrong name misreports the cause, such as
 /// `XR_ERROR_LOCALIZED_NAME_INVALID` for a graphics device the runtime refused.
 #[test]
 fn results_are_named_as_the_headers_name_them() {

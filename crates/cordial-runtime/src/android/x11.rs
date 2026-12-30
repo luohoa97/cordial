@@ -164,7 +164,7 @@ impl HostWindow {
 
     /// Whether the window is fullscreen now. Read from the server and not
     /// remembered: a window manager can end it by itself, as i3 does when another
-    /// window takes the focus, and F11 then did nothing the first time.
+    /// window takes the focus, and F11 would then do nothing the first time.
     pub fn is_fullscreen(&self) -> bool {
         const XA_ATOM: c_ulong = 4;
         let xlib = &self.xlib;
@@ -256,8 +256,8 @@ pub fn pump_input_events(handle: i64) {
     }
 }
 
-/// `eglSwapInterval` clamped to 0. Honouring the engine's 1 on Xwayland blocked
-/// every `eglSwapBuffers` for a second, the ~1 fps GLES fallback
+/// `eglSwapInterval` clamped to 0. Honouring the engine's 1 on Xwayland blocks
+/// every `eglSwapBuffers` for a second, a ~1 fps GLES fallback
 /// (`docs/analysis/log-window-graphics.md`). Done here rather than with
 /// `vblank_mode=0`, which would affect every GL user in the process; the engine
 /// still paces itself.

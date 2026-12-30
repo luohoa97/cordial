@@ -41,8 +41,8 @@ pub fn function_overrides() -> Vec<(&'static str, *mut c_void)> {
         // See each function's own comment for the divergence it translates.
         f!("mallinfo", bionic_mallinfo),
         f!("__cxa_thread_atexit_impl", bionic_cxa_thread_atexit_impl),
-        // Stubbed until now, and a stub here answers 0 — which reads as an
-        // impossibly old Android rather than an unknown one.
+        // A stub would answer 0, which reads as an impossibly old Android
+        // rather than an unknown one.
         f!("android_get_device_api_level", android_get_device_api_level),
         // Selector numbering differs wholesale between the two libcs.
         f!("sysconf", bionic_sysconf),

@@ -548,8 +548,8 @@ pub fn build(
         } else {
             let (handler, answer, note) = function_handler(rt, &answers, name, native_answer, &funcs);
             // A weak import gets no stop stub: the engine tests its address, so a
-            // stub says the thing is there, and JNI_OnLoad once called into the
-            // stub page through one (#154).
+            // stub says the thing is there, and JNI_OnLoad calls into the stub
+            // page through one (#154).
             if answer == Answer::Stop && *binding == Binding::Weak {
                 row.answer = Answer::WeakNull;
                 row.note = "weak, and nothing here provides it".into();
@@ -746,9 +746,8 @@ mod tests {
         t.libraries.values().flatten().find(|(n, _)| n == name).map(|(_, a)| *a as u64)
     }
 
-    /// The engine imports `fgetc` beside `getc`, and only `getc` had a
-    /// signature, so a guest thread stopped on it and took the client with it
-    /// before VR opened (#154).
+    /// The engine imports `fgetc` beside `getc`. Without a signature for both, a
+    /// guest thread stops on it and takes the client down before VR opens (#154).
     #[test]
     fn fgetc_reads_a_host_stream() {
         let (rt, t) = table_for(&[("fgetc", Binding::Strong)], &[], &[]);

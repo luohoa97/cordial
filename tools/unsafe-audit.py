@@ -6,9 +6,8 @@ the two-crate boundary a lint rather than a convention: `cordial-runtime` and
 `cordial-native` are where Roblox's ABI calls into Cordial with raw
 pointers, and `unsafe_code` is denied everywhere else. This script is how to
 watch the two counts that matter without waiting for a full release build --
-whether the two allowed crates are growing relative to the rest of the
-workspace, and whether the SAFETY-comment gap inside them is closing or
-widening.
+whether the crates allowed to use it are growing relative to the rest of the
+workspace, and how many blocks have no SAFETY comment.
 
 **Default mode is a grep, not a build**, so it costs nothing and CI could run
 it on every push. It counts lines that use the `unsafe` keyword as code
@@ -23,12 +22,10 @@ in an ordinary comment is excluded (comment-only lines are skipped for the
 unsafe count, though not for the SAFETY count, since a SAFETY comment is
 itself a comment).
 
-Pass --clippy for the accurate number -- nothing gates on it: CI's clippy job
-leaves this lint out, so it is a number to watch rather than one that will fail
-a build. It runs
+Pass --clippy for the accurate number. The workspace denies that lint, so it is
+zero unless a change has just added a block without a comment. It runs
 `cargo clippy -W clippy::undocumented_unsafe_blocks` in the given
-`CARGO_TARGET_DIR` and counts the real warnings, per crate. That needs a full
-build, so it is not the default and is not fast.
+`CARGO_TARGET_DIR` and counts the warnings per crate, which needs a full build.
 
 Usage:
     tools/unsafe-audit.py                  # grep counts, all crates

@@ -1,5 +1,5 @@
-// Classes the engine looks up that had no implementation here (the two djinni
-// local-storage ones are in `local_storage.cpp`).
+// Assorted classes the engine looks up (the two djinni local-storage ones are in
+// `local_storage.cpp`).
 //
 // **Registering a class matters even when nothing calls it**: libjnivm invents a
 // class when `FindClass` misses, and its invented members resolve and return
@@ -32,7 +32,7 @@ using jnivm::ENV;
 using jnivm::Object;
 using jnivm::String;
 
-/// Device profile from `init_params.cpp` — one source of truth for brand /
+/// Device profile from `init_params.cpp`, one source of truth for brand /
 /// model / build fields. Declared rather than shared through a header because
 /// the framework layer's cross-file surface is declarations like `S_pub`.
 struct DeviceProfile {

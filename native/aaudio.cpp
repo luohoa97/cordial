@@ -1,9 +1,8 @@
-// AAudio, backed by PipeWire: Android's callback-driven audio, which FMOD asks
-// for first.
+// AAudio, Android's callback-driven audio, which FMOD asks for first. This file
+// speaks Android; output goes through a host backend (ADR-023).
 //
 // Its data callback has the shape of PipeWire's `process()`, so playback needs
-// no queue, copy, JNI hop or mutex. `CallbackStream` in `pipewire_backend.cpp`
-// speaks PipeWire; this file speaks Android.
+// no queue, copy, JNI hop or mutex.
 //
 // **Once FMOD has been told AAudio exists, there is no way back**: if every
 // `openStream` then fails it abandons audio, with no fallback to Java or OpenSL
@@ -204,9 +203,7 @@ struct Stream {
     /// which set of answers is the truthful one.
     aaudio_direction_t direction = AAUDIO_DIRECTION_OUTPUT;
 
-    /// The host backend, behind ADR-023's seam rather than named here. This
-    /// was a `CallbackStream` by value, which is what left no room for a
-    /// second backend: every call site below said "PipeWire" by holding one.
+    /// The host backend, behind ADR-023's seam rather than named here.
     std::unique_ptr<cordial::audio::OutputStream> pw = cordial::audio::make_output_stream();
 
     /// **Input only, and it holds no PipeWire resource until `requestStart`.**
@@ -395,8 +392,7 @@ bool fill_from_engine(void* dst, uint32_t frames, void* user) {
         if (now - s->trace_last >= std::chrono::seconds(1)) {
             s->trace_last = now;
             // The counts are the stream's totals; the peak and the slowest
-            // callback are this second's. This line used to say all of it
-            // was "since the last line", which was true of the peak only.
+            // callback are this second's.
             cordial_logf(CORDIAL_LOG_TRACE, "audio",
                 "audio trace: %llu callback(s), %llu frame(s), "
                 "%llu non-silent, %llu silence-filled cycle(s) in total; peak %.4f of full "

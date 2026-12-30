@@ -420,11 +420,6 @@ mod tests {
     use super::*;
     use std::ffi::CStr;
 
-    // The `app_id_matches_the_desktop_entry` test that lived here moved to
-    // `cordial_window::host_window`, which is what sets the app_id now that GTK
-    // owns the toplevel. Same test, same ADR-009 reason; it has to sit beside
-    // the constant that actually reaches the wire or it pins nothing.
-
     /// A listener needs one function pointer per declared event, and the
     /// interface every event of the version bound. Only the hand-written
     /// interface can be checked; `wl_pointer` and `wl_keyboard` come from the

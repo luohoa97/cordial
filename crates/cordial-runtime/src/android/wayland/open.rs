@@ -58,8 +58,8 @@ unsafe extern "C" fn seat_capabilities(_data: *mut c_void, seat: *mut c_void, ca
     if caps & WL_SEAT_CAPABILITY_TOUCH != 0 {
         w.bind_touch();
         // Deliberately not `input::report_touchscreen(true)`: the engine read
-        // `isTouchDevice` at startup, and the join seed follows what it was
-        // told. Revising only our side left Bee Swarm Simulator on "Loading..."
+        // `isTouchDevice` at startup, and the join seed follows what it was told.
+        // Revising only our side leaves Bee Swarm Simulator on "Loading..."
         // (`docs/analysis/movement-keys.md`).
     }
     // A withdrawn touch capability leaves the `wl_touch` object in place; whether
@@ -121,6 +121,7 @@ pub(super) struct TouchStandIn(#[allow(dead_code)] gtk4::gdk::Surface);
 // SAFETY: see above -- created on the thread that called `open`, never used
 // again, and not dropped before the process exits.
 unsafe impl Send for TouchStandIn {}
+// SAFETY: as `Send`.
 unsafe impl Sync for TouchStandIn {}
 
 // -------------------------------------------------------------- construction
@@ -182,13 +183,13 @@ static REGISTRY_LISTENER: RegistryListener =
 /// Give the canvas `wl_surface` something GDK's touch handler can hold.
 ///
 /// GDK's `touch_handle_down` uses `wl_surface_get_user_data` as a `GdkSurface`
-/// without checking, so a touch on our plain surface segfaulted the client (#36,
-/// `INFERRED` mechanism from GTK 4.22; fault and cure measured).
+/// without checking, so without this a touch on our plain surface segfaults the
+/// client (#36, `INFERRED` mechanism from GTK 4.22; fault and cure measured).
 /// `CORDIAL_NO_TOUCH=1` does not help, GDK binds `wl_touch` regardless. The
 /// stand-in is never presented, so GTK drops the touch and our own `wl_touch`
 /// still delivers it.
 ///
-/// GDK now also takes pointer focus over the canvas and sends its own
+/// GDK then also takes pointer focus over the canvas and sends its own
 /// `set_cursor` after ours, hence the `none` cursor on the stand-in (`INFERRED`
 /// with a real cursor theme). Not the toplevel's `GdkSurface`, which would let a
 /// touch click the header bar, nor an empty input region, which lets clicks
@@ -286,6 +287,8 @@ impl<'a> Registry<'a> {
         //
         // This is GDK's connection and default queue, so the roundtrip also
         // dispatches GTK's pending events.
+        // SAFETY: `display` is GDK's live `wl_display`, and `get_registry` takes only a
+        // new id.
         let proxy = unsafe {
             (wl.marshal_flags)(
                 display,
@@ -303,6 +306,10 @@ impl<'a> Registry<'a> {
         // `registry_global` can fire for the life of the process (a hotplug) and
         // write through this pointer.
         let globals: &'static mut Globals = Box::leak(Box::new(Globals::default()));
+        // SAFETY: `proxy` is the registry just made, and the listener and `globals` live
+        // for ever. `registry_global` writes through this pointer while `Registry` holds
+        // the reference: the two never run at once, but Rust's aliasing rules are not
+        // strictly met.
         unsafe {
             (wl.add_listener)(
                 proxy,
@@ -364,6 +371,7 @@ fn bind_core(registry: &Registry, display: *mut c_void) -> Result<Core, String> 
     };
 
     let compositor =
+        // SAFETY: a static table in libwayland-client, which is never closed.
         registry.bind(compositor_name, 1, compositor_ver, unsafe { &*wl.compositor_interface }, "wl_compositor");
     if compositor.is_null() {
         return Err("binding wl_compositor failed".into());
@@ -372,12 +380,14 @@ fn bind_core(registry: &Registry, display: *mut c_void) -> Result<Core, String> 
         subcompositor_name,
         1,
         subcompositor_ver,
+        // SAFETY: as above.
         unsafe { &*wl.subcompositor_interface },
         "wl_subcompositor",
     );
     if subcompositor.is_null() {
         return Err("binding wl_subcompositor failed".into());
     }
+    // SAFETY: as above.
     let seat = registry.bind(seat_name, 1, seat_ver, unsafe { &*wl.seat_interface }, "wl_seat");
     if seat.is_null() {
         return Err("binding wl_seat failed".into());
@@ -385,6 +395,8 @@ fn bind_core(registry: &Registry, display: *mut c_void) -> Result<Core, String> 
     // **Ask the seat what it has before asking for anything.** `get_pointer` on a
     // seat without one is a protocol error that disconnects the client, and a
     // headless wlroots seat has no capabilities at all.
+    // SAFETY: `seat` is the live proxy just bound, and the listener is static with one
+    // function per event `wl_seat` has.
     unsafe {
         (wl.add_listener)(seat, &SEAT_LISTENER as *const SeatListener as *const c_void, std::ptr::null_mut());
         if (wl.roundtrip)(display) < 0 {
@@ -403,6 +415,7 @@ fn create_canvas(registry: &Registry, core: &Core, toplevel: &Toplevel) -> Resul
 
     // ---- the canvas: a `wl_surface` made a subsurface of GTK's toplevel, so no
     // configure or ack.
+    // SAFETY: `compositor` is a live proxy, and `create_surface` takes only a new id.
     let surface = unsafe {
         (wl.marshal_flags)(
             compositor,
@@ -418,6 +431,7 @@ fn create_canvas(registry: &Registry, core: &Core, toplevel: &Toplevel) -> Resul
     }
     super::outputs::listen(wl, surface);
     let touch_stand_in = attach_touch_stand_in(wl, host, surface);
+    // SAFETY: three live proxies, passed as `get_subsurface` declares them.
     let subsurface = unsafe {
         (wl.marshal_flags)(
             subcompositor,
@@ -465,6 +479,8 @@ fn create_canvas(registry: &Registry, core: &Core, toplevel: &Toplevel) -> Resul
         // is "ii".
         unsafe { (wl.marshal_flags)(viewport, VIEWPORT_SET_DESTINATION, std::ptr::null(), 1, 0, cw, ch) };
     }
+    // SAFETY: both proxies are live. `set_desync` and `commit` take nothing, and
+    // `set_position` is "ii".
     unsafe {
         // A subsurface starts synchronised, so without desync its frames show
         // only when GTK happens to repaint.
@@ -536,6 +552,7 @@ fn create_text_input(wl: &WlClient, seat: *mut c_void, manager: Option<*mut c_vo
         // The child's version is the manager's, read back and not assumed.
         // SAFETY: `mgr`/`seat` are live proxies bound above.
         let version = unsafe { (wl.get_version)(mgr) };
+        // SAFETY: live proxies, and `get_text_input` is "no".
         let ti = unsafe {
             (wl.marshal_flags)(
                 mgr,
@@ -610,6 +627,7 @@ fn seat_devices(registry: &Registry, core: &Core) -> (u32, *mut c_void, *mut c_v
         && !no_drag_lock()
         && seat_ver >= 5
     {
+        // SAFETY: a static table in libwayland-client, which is never closed.
         registry.bind(seat_name, 5, seat_ver, unsafe { &*wl.seat_interface }, "wl_seat")
     } else {
         std::ptr::null_mut()
@@ -618,6 +636,7 @@ fn seat_devices(registry: &Registry, core: &Core) -> (u32, *mut c_void, *mut c_v
     // cannot decode it.
     // SAFETY: `seat_interface` is the host library's static interface table.
     let wheel_seat = if seat_ver >= 8 && unsafe { (*wl.seat_interface).version } >= 8 {
+        // SAFETY: as above.
         registry.bind(seat_name, 8, seat_ver, unsafe { &*wl.seat_interface }, "wl_seat")
     } else {
         std::ptr::null_mut()
@@ -625,6 +644,8 @@ fn seat_devices(registry: &Registry, core: &Core) -> (u32, *mut c_void, *mut c_v
     // The touchscreen, checked against the capability for the same reason. Bound
     // here but listened to below, since `bind_touch` needs the published window.
     let touch = if caps & WL_SEAT_CAPABILITY_TOUCH != 0 && !super::input::no_touch() {
+        // SAFETY: `seat` is a live proxy with the touch capability, and `get_touch` takes
+        // only a new id.
         unsafe { (wl.marshal_flags)(seat, WL_SEAT_GET_TOUCH, wl.touch_interface, 1, 0, std::ptr::null_mut::<c_void>()) }
     } else {
         // Logged either way, to tell "never exercised" from "broken".
@@ -666,6 +687,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     let text_input = create_text_input(&wl, core.seat, text_input_manager);
     let idle_inhibit_manager = bind_idle_inhibit_manager(&registry);
 
+    // SAFETY: GDK's live `wl_display`; this only reads its descriptor.
     let conn_fd = unsafe { (wl.get_fd)(toplevel.display) };
 
     let egl = load_egl();
@@ -796,6 +818,8 @@ fn attach_input(host: &'static WaylandWindow, caps: u32, touch: *mut c_void) {
         host.bind_keyboard();
     }
     host.bind_relative_pointer();
+    // SAFETY: `touch` and `text_input` are null or live proxies with no listener yet, and
+    // each listener is static with one function per event of its interface.
     unsafe {
         if !touch.is_null() {
             (host.wl.add_listener)(

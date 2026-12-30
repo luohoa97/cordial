@@ -76,7 +76,8 @@ static int g_height = 720;
 ///
 /// One number for `DisplayMetrics`, `Configuration` and `PlatformParams`,
 /// resolved by `android::density_scale` on the Rust side. Do not parse
-/// `CORDIAL_DPI_SCALE` again here: two parsers told the engine two densities.
+/// `CORDIAL_DPI_SCALE` again here: two parsers can tell the engine two
+/// densities.
 static float g_scale = 1.0f;
 
 /// Tell the framework layer how big the window actually is.
@@ -116,12 +117,12 @@ std::shared_ptr<Insets> cordial_make_zero_insets(ENV* env);
 /// Which device identity Cordial presents to the engine and to roblox.com.
 ///
 /// `roblox-app` is the default: it claims to be the Roblox app and no form
-/// factor. The default used to be `pc-windows-11`, which contradicted the Android
-/// User-Agent a sign-in check's window has to send (ADR-063). `android-tablet`
-/// alone asserts a mobile form factor (`InitParams.isTablet`), so it is the one
-/// for mobile-tier defaults. `MetaQuest` is
-/// the Quest build behind an OpenXR session, chosen by `cordial-run
-/// --guest-arm64`; under the PC identity a game asking `VREnabled` got false.
+/// factor. `pc-windows-11` is not, because it contradicts the Android User-Agent
+/// a sign-in check's window has to send (ADR-063). `android-tablet` alone
+/// asserts a mobile form factor (`InitParams.isTablet`), so it is the one for
+/// mobile-tier defaults. `MetaQuest` is the Quest build behind an OpenXR
+/// session, chosen by `cordial-run --guest-arm64`; under the PC identity a game
+/// asking `VREnabled` gets false.
 ///
 /// This is an identity, not a graphics-quality request. roblox.com branches on
 /// app against browser, not PC against Android
@@ -401,8 +402,8 @@ public:
 /// specific wrong answer (`fontScale` 0.0 scales every glyph to nothing). The
 /// numbers come from the same `g_width`/`g_height` and 160 dpi as
 /// `DisplayMetrics`, which AConfiguration and PlatformParams must agree with.
-// Both defined at the bottom of this file, and declared here because the fields
-// that use them are built above that point.
+// Both are defined further down, and declared here because the fields that use
+// them are built above that point.
 //
 // **Do not wrap these in another `namespace cordial {}`.** This is already inside
 // one, so that declares `cordial::cordial::...`, which nothing defines, and
@@ -461,7 +462,7 @@ public:
     jint navigation = kNavigationNoNav;
     jint navigationHidden = kNavigationHiddenNo;
     /// No SIM. 0 is `MCC_UNDEFINED`/`MNC_UNDEFINED` and is the honest answer
-    /// for a desktop, not a placeholder — this is the one pair where zero is
+    /// for a desktop, not a placeholder: this is the one pair where zero is
     /// what Android itself would report.
     jint mcc = 0;
     jint mnc = 0;
@@ -1143,7 +1144,7 @@ public:
         p->deviceSku = S("cordial");
         p->manufacturer = S("Cordial");
         p->socModel = S("cordial");
-        // The API *level*, which the engine gates on: at 15 it refused Vulkan
+        // The API *level*, which the engine gates on: at 15 it refuses Vulkan
         // ("Android version is too old"), and only this field moves that, not
         // `ro.build.version.sdk` or `android_get_device_api_level()`.
         //
@@ -1607,8 +1608,8 @@ void register_init_params_classes(ENV* env) {
     Resources::Register(env);
     Configuration::Register(env);
     Insets::Register(env);
-    // `Point` before `DeviceUtils`, which returns one -- the ordering that
-    // `Insets::Declare` exists for, applied before it can bite again.
+    // `Point` before `DeviceUtils`, which returns one: the same ordering trap
+    // that `Insets::Declare` exists for.
     Point::Register(env);
     DeviceUtils::Register(env);
     WindowInsetsCompatType::Register(env);
@@ -1881,7 +1882,7 @@ int cordial_init_storage_manager(void* fn, const char* a, const char* b, char* e
     }
 }
 
-/// A native taking only `(JNIEnv*, jobject)` — `nativeRetryInit`.
+/// A native taking only `(JNIEnv*, jobject)`, such as `nativeRetryInit`.
 int cordial_call_bare(void* fn, char* err, size_t err_len) {
     using Call = void (*)(JNIEnv*, jobject);
     auto* env = cordial::process_env();
@@ -2143,7 +2144,7 @@ int cordial_appbridge_start_app(void* fn, const char* assets, int width, int hei
     }
     try {
         auto cls = env->GetClass("com/roblox/engine/jni/NativeGLInterface");
-        // Reuses the android/view/Surface type registered in game_activity.cpp —
+        // Reuses the android/view/Surface type registered in game_activity.cpp:
         // registering a second C++ class for the same Java name makes libjnivm throw.
         auto surface = cordial::AppSurface::Create(env);
         auto params = cordial::StartAppParams::Create(env, assets, width, height, surface);
@@ -2229,7 +2230,7 @@ static int update_surface(void* fn, const char* assets, int width, int height, b
     }
     try {
         auto cls = env->GetClass("com/roblox/engine/jni/NativeGLInterface");
-        // The same Surface and PlatformParams `StartAppWithParams` builds — one
+        // The same Surface and PlatformParams `StartAppWithParams` builds: one
         // registered `android/view/Surface` C++ class for the one Java name, or
         // libjnivm throws on the second registration.
         auto surface = cordial::AppSurface::Create(env);
@@ -2273,8 +2274,8 @@ extern "C" {
 
 /// One of `JNIActivityLifecycleCallbacks`' natives, which take the Activity's
 /// name. The engine stores per-Activity context, including the JNI environment,
-/// when these fire; undriven, it held a null environment on the game thread and
-/// faulted in FindClass.
+/// when these fire; undriven, it holds a null environment on the game thread and
+/// faults in FindClass.
 int cordial_activity_lifecycle(void* fn, const char* activity, char* err, size_t err_len) {
     using Call = void (*)(JNIEnv*, jobject, jstring);
     auto* env = cordial::process_env();

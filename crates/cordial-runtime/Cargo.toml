@@ -41,20 +41,11 @@ cordial-plugins = { path = "../cordial-plugins" }
 # ADR-070: the plugin host, without the engine. This crate supplies its
 # environment (`plugin_host.rs`); `cordial-session` supplies another.
 cordial-plugin-host = { path = "../cordial-plugin-host" }
-# `engine::version_of`, which reads the engine's own version out of
-# `libroblox.so`. That scan lived in `bin/cordial-run/`, where it was a binary's private
-# function and therefore unreachable by the updater -- which then had to report
-# that it could not tell which build was installed. One copy, in the crate that
-# needs to compare it against what Roblox has published. The dependency is new
-# only as a direct edge: this crate already pulls `cordial-update` in through
-# `cordial-host-core`.
+# `engine::version_of`, which reads the engine's version out of `libroblox.so`.
+# One copy, shared with the updater. `cordial-host-core` already pulls this in.
 cordial-update = { path = "../cordial-update" }
-# Only for `client_settings`'s `CORDIAL_SETTINGS_HISTORY` diagnostic: the
-# engine's own settings fetch is `.zst`-compressed
-# (`v2/settings-compressed/application/GoogleAndroidApp.zst`), and decoding a
-# copy of it needs a decoder somewhere. `cordial-plugins` already carries this
-# exact version for its own archive format, so this is not a new algorithm
-# entering the dependency tree, just a second direct edge to it.
+# For `client_settings`: the engine's settings URL serves `.zst`. Same version as
+# `cordial-plugins`.
 zstd = "0.13"
 # The window. ADR-011 makes it GTK4/libadwaita and says of the shell's window
 # and the engine's host window that they "are the same window"; the engine's
@@ -105,13 +96,9 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # `service` is what serves the objects.
 cordial-bus = { path = "../cordial-bus" }
 zbus = { version = "6.8", default-features = false, features = ["default-rt", "service"] }
-# Roblox's engine detects mimalloc at runtime and logs `[DFLog::Mimalloc]
-# Mimalloc integration detected` when it finds it; libroblox.so does not link
-# it (zero `mi_` symbols in its own undefined-symbols table), so it must be
-# offered as a discoverable library rather than a stub. Sober ships a real
-# `libmimalloc.so` beside its binary for the same reason. `extended` pulls in
-# `mi_option_get`/`mi_option_set`/`mi_version`, which is the shape the option
-# dump in the DFLog line implies the engine queries by.
+# For the virtual `libmimalloc.so` (`mimalloc_lib`); the engine has its own
+# statically linked copy (ADR-040). `extended` adds `mi_option_get`,
+# `mi_option_set` and `mi_version`.
 libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
 
 [dev-dependencies]

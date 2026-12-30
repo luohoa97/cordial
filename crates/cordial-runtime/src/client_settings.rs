@@ -21,8 +21,8 @@ use std::time::{Duration, SystemTime};
 const URL: &str = "https://clientsettingscdn.roblox.com/v2/settings/application/AndroidApp";
 
 /// The URL the engine's own reloader asks for, and **the default fetch**. A live
-/// rollout once made the `AndroidApp` document render a grey screen while this one
-/// reached Landing (`docs/analysis/log-startup.md`, "wrong settings document").
+/// rollout can make the `AndroidApp` document render a grey screen while this one
+/// reaches Landing (`docs/analysis/log-startup.md`, "wrong settings document").
 /// `CORDIAL_ENGINE_SETTINGS=0` reverts to [`URL`].
 const ENGINE_URL: &str = "https://clientsettingscdn.roblox.com/v2/settings-compressed/application/GoogleAndroidApp.zst";
 
@@ -38,8 +38,7 @@ fn cache_path() -> PathBuf {
 }
 
 /// Where a document fetched from [`ENGINE_URL`] is cached, kept separate
-/// from [`cache_path`] so the two endpoints never overwrite each other's
-/// copy -- important now that they are known to sometimes disagree.
+/// from [`cache_path`] because the two endpoints' documents can differ.
 fn engine_cache_path() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -84,10 +83,10 @@ pub enum Source {
     /// Nothing did. The engine gets an empty document and resolves almost
     /// every flag to its own compiled default -- this is why.
     Nothing(String),
-    /// The default since 2026-09-24: [`ENGINE_URL`] rather than [`URL`],
-    /// fresh from its own cache ([`engine_cache_path`]).
+    /// The default: [`ENGINE_URL`]'s document, fresh from its own cache
+    /// ([`engine_cache_path`]).
     EngineDocumentCached,
-    /// The default since 2026-09-24, live fetch.
+    /// The default, fetched now.
     EngineDocumentFetched,
     /// The same, when the fetch failed and its stale cache answered.
     EngineDocumentStale,
@@ -147,7 +146,7 @@ fn load_base(explicit: Option<&str>) -> (Option<String>, Source) {
         if let Some(body) = fresh(&cache) {
             return (Some(body), Source::EngineDocumentCached);
         }
-        // No fallback to the old `AndroidApp` cache on failure: it holds the
+        // No fallback to the `AndroidApp` cache on failure: it holds the
         // *other* document.
         return match fetch_and_decompress(ENGINE_URL) {
             // As in `fetch()`, never cache an error body.
@@ -172,9 +171,8 @@ fn load_base(explicit: Option<&str>) -> (Option<String>, Source) {
         };
     }
 
-    // CORDIAL_ENGINE_SETTINGS=0: the old AndroidApp endpoint, kept as the
-    // escape hatch. Its own cache (`cache_path()`) is likewise never
-    // consulted by the branch above, for the same reason in reverse.
+    // CORDIAL_ENGINE_SETTINGS=0: the `AndroidApp` endpoint, the escape hatch,
+    // with a cache of its own.
     let cache = cache_path();
     if let Some(body) = fresh(&cache) {
         return (Some(body), Source::FreshCache);
@@ -312,8 +310,8 @@ fn merge(doc: &str, overrides: serde_json::Map<String, serde_json::Value>) -> Re
 }
 
 /// Returns the reason on failure, for `Source::Nothing`. Uses
-/// `cordial_update::http` for its timeouts (bare `ureq` had none, so a silent CDN
-/// held the launch) and `url_policy`'s host-locked redirects.
+/// `cordial_update::http` for its timeouts (without them a silent CDN holds the
+/// launch) and `url_policy`'s host-locked redirects.
 fn fetch() -> Result<String, String> {
     // The document is ~1.2 MB; `get_text`'s own limit is 8 MB, which is a
     // metadata-sized bound rather than the APK-sized one `crate::download`

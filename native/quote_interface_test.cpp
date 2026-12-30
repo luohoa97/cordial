@@ -57,7 +57,7 @@ int main() {
 
     // A build with libjnivm's trace off has to report a member it does not have
     // (patches/0009), and only once however often it is asked for: without this
-    // every user's report said nothing was missing.
+    // every user's report says nothing is missing.
     require(g_unresolved_count == 0, "nothing above was unresolved");
     jni->GetStaticMethodID(cls, "noSuchMethod", "()V");
     jni->GetStaticMethodID(cls, "noSuchMethod", "()V");

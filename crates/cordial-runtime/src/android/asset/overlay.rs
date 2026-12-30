@@ -8,7 +8,7 @@
 //! process, because Roblox holds a pointer into it.
 //!
 //! The engine also reads assets through libc, from `setAssetFolder`
-//! <cache>/assets/content (ADR-021). Both routes share this resolver and index, or
+//! `<cache>/assets/content` (ADR-021). Both routes share this resolver and index, or
 //! an overlay applies to a texture reached one way and not the other.
 //!
 //! `libroblox.so` imports no `openat`, `fstatat`, `statx` or `open64`, so there is

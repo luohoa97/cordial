@@ -588,9 +588,9 @@ fn watch_input_fd(fd: c_int) -> bool {
 /// End the wait when another thread queues work on `context`, which this thread
 /// must own and iterate every turn: the descriptor stays readable until it does.
 ///
-/// Without this such work waited for the poll to time out. A web page that asks
-/// the UI process something, as reading `window.outerWidth` does, stood still
-/// for 50 ms each time, and for 17 ms while frame callbacks were arriving.
+/// Without this such work waits for the poll to time out: a web page that asks
+/// the UI process something, as reading `window.outerWidth` does, stands still
+/// for 50 ms each time, or 17 ms while frame callbacks are arriving.
 fn watch_glib_wakeups(context: &gtk4::glib::MainContext) -> bool {
     use gtk4::glib::{ffi, translate::ToGlibPtr};
     // GLib does not say which descriptor is its own, so wake it and look.

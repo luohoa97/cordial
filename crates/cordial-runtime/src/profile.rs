@@ -5,9 +5,9 @@
 //! (`secrets.rs`), keyed by this directory's path.
 //!
 //! **The one-instance lock is not here**: it is
-//! `cordial_host_core::profile::claim_for_instance`, called by `main` in
-//! `bin/cordial-run/`. Do not write a second copy; the one this module had was never
-//! called, and `cordial-run` ran unlocked.
+//! `cordial_host_core::profile::claim_for_instance`, called from
+//! `bin/cordial-run/`. Do not write a second copy here: one that nothing calls
+//! leaves `cordial-run` unlocked.
 
 use cordial_host_core::profile::{move_legacy, restrict_to_owner};
 use std::path::PathBuf;

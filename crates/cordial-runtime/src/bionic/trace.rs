@@ -28,9 +28,6 @@ fn log(args: std::fmt::Arguments<'_>) {
     }
 }
 
-// `s` is `super::cstr`: two copies of the null-then-`CStr` conversion for
-// diagnostics, one here and one for `__assert`, are now one in `ffi_util`.
-
 unsafe extern "C" {
     fn open64(path: *const c_char, flags: c_int, ...) -> c_int;
     fn openat(dirfd: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
@@ -50,6 +47,7 @@ type c_ulong = u64;
 extern "C" fn t_open64(path: *const c_char, flags: c_int, mode: u32) -> c_int {
     // SAFETY: forwarding the caller's own arguments.
     let fd = unsafe { open64(path, flags, mode) };
+    // SAFETY: the caller's own path, null or a C string.
     log(format_args!("open64({:?}, {flags:#x}) = {fd}", unsafe { s(path) }));
     fd
 }
@@ -57,6 +55,7 @@ extern "C" fn t_open64(path: *const c_char, flags: c_int, mode: u32) -> c_int {
 extern "C" fn t_openat(dirfd: c_int, path: *const c_char, flags: c_int, mode: u32) -> c_int {
     // SAFETY: forwarding the caller's own arguments.
     let fd = unsafe { openat(dirfd, path, flags, mode) };
+    // SAFETY: the caller's own path, null or a C string.
     log(format_args!("openat({dirfd}, {:?}, {flags:#x}) = {fd}", unsafe { s(path) }));
     fd
 }
@@ -64,6 +63,7 @@ extern "C" fn t_openat(dirfd: c_int, path: *const c_char, flags: c_int, mode: u3
 extern "C" fn t_access(path: *const c_char, mode: c_int) -> c_int {
     // SAFETY: forwarding the caller's own arguments.
     let rc = unsafe { access(path, mode) };
+    // SAFETY: the caller's own path, null or a C string.
     log(format_args!("access({:?}, {mode}) = {rc}", unsafe { s(path) }));
     rc
 }
@@ -71,6 +71,7 @@ extern "C" fn t_access(path: *const c_char, mode: c_int) -> c_int {
 extern "C" fn t_getenv(name: *const c_char) -> *mut c_char {
     // SAFETY: forwarding the caller's own arguments.
     let v = unsafe { getenv(name) };
+    // SAFETY: the caller's own name, and `getenv`'s answer, null or a C string.
     log(format_args!("getenv({:?}) = {:?}", unsafe { s(name) }, unsafe { s(v) }));
     v
 }

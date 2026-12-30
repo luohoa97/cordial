@@ -185,8 +185,8 @@ pub(crate) fn scratch(tag: &str) -> (PathBuf, std::sync::MutexGuard<'static, ()>
 
 #[test]
 fn one_profiles_overrides_are_not_another_profiles() {
-    // A flag set while debugging on a test account used to be set on the
-    // account someone plays, because there was one file for the machine.
+    // One file for the whole machine would put a flag set on a test account
+    // onto the account someone plays.
     let (root, _g) = scratch("isolation");
     let alt = root.join("profiles/alt");
     let main = root.join("profiles/main");
@@ -346,6 +346,7 @@ fn a_user_plugin_cannot_shadow_a_first_party_id() {
 
     let resolved = resolve(collect());
 
+    // SAFETY: as above.
     unsafe {
         std::env::remove_var("CORDIAL_SYSTEM_PLUGIN_DIR");
         std::env::remove_var("CORDIAL_PLUGIN_DIR");

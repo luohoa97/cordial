@@ -77,7 +77,7 @@ fn an_unsafe_access_code_is_dropped_and_named() {
     assert_eq!(dropped, vec!["accessCode"]);
     assert!(!url.contains("accessCode"));
 }
-/// **The ticket is dropped unless the setting says otherwise.**
+/// **The ticket is dropped unless asked for.**
 ///
 /// The default matters more than the feature: `gameinfo` is a live
 /// one-time credential, and a browser click must not move one because

@@ -129,6 +129,8 @@ impl Default for CordialBatteryStatus {
     fn default() -> Self {
         // Every `has_*` flag starts clear, so an untouched struct reaches the
         // engine as an all-null `BatteryStatus`.
+        // SAFETY: integers, floats and raw pointers, for which all zeros is a valid
+        // value.
         unsafe { std::mem::zeroed() }
     }
 }

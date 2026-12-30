@@ -1,7 +1,6 @@
-// Checks that the buffer-queue fill path pads an underrun with silence rather
-// than replaying stale samples, an audible tone that has reached a developer's
-// speakers (`testing::fill_pcm`). A pure function, so it needs no session and
-// cannot make a sound.
+// Checks that the buffer-queue fill path (`testing::fill_pcm`) pads an underrun
+// with silence rather than replaying stale samples, which is an audible tone. A
+// pure function, so it needs no session and cannot make a sound.
 
 #include "pipewire_backend.h"
 
@@ -184,7 +183,7 @@ void no_choice_follows_the_default_and_is_not_a_fallback() {
 }
 
 void an_empty_session_still_falls_back_rather_than_targeting_nothing() {
-    // No sinks at all — a daemon that has just started, or one with every
+    // No sinks at all: a daemon that has just started, or one with every
     // device suspended out of the graph. The answer is the same as a missing
     // device and must not be "target it anyway and hope".
     bool fell_back = false;
@@ -306,9 +305,8 @@ void only_the_first_attempt_is_marked_first() {
     std::printf("ok: only_the_first_attempt_is_marked_first\n");
 }
 
-/// The control: the old behaviour was a retry wait of forever, and it is what a
-/// slot configured that way still does. Without the retry above, the previous
-/// test fails here.
+/// The control: a slot whose retry wait is forever keeps its first failure, so
+/// the previous test fails without the retry.
 void a_slot_that_never_retries_keeps_its_first_failure() {
     using cordial::audio::testing::RetryingSlot;
     using Clock = std::chrono::steady_clock;
@@ -389,7 +387,7 @@ void a_chosen_source_is_the_target_a_missing_one_falls_back_and_none_is_not_a_fa
 /// **The microphone rule, for the picker.** Seeding, changing and reading the
 /// choice, and calling `cordial_audio_sources` with a null out-pointer, must
 /// open no capture stream, and a change with nothing recording must say there
-/// was nothing to move. `audio_devices.rs` checks this with a real session.
+/// was nothing to move.
 void choosing_a_microphone_opens_no_microphone() {
     assert(cordial::audio::active_capture_streams() == 0);
     ::setenv("CORDIAL_AUDIO_SOURCE", "source-from-the-environment", 1);

@@ -200,6 +200,8 @@ fn init_maquettes(opt: &Options, lib: linker::Library) {
     {
         let addr = f as usize;
         let spawned = std::thread::Builder::new().name("maquettes-sdk".into()).spawn(move || {
+            // SAFETY: `f` is the export this call names, from the loaded `libroblox.so`,
+            // which is never unloaded.
             match unsafe {
                 linker::game_activity::call_static_activity(
                     addr as *mut std::ffi::c_void,
@@ -227,8 +229,9 @@ fn deliver_surface_params(lib: linker::Library, apk_path: &str, width: i32, heig
         ] {
             let which = if game { "game" } else { "app" };
             match lib.symbol(native) {
-                // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                 Some(f) => {
+                    // SAFETY: `f` is the export `native` names, from the loaded
+                    // `libroblox.so`, which is never unloaded.
                     match unsafe { linker::game_activity::appbridge_update_surface(f, apk_path, width, height, game) } {
                         Ok(()) => tracing::debug!(target: "startup", "surface+platform params delivered ({which})"),
                         Err(e) => tracing::warn!(target: "startup", "UpdateSurface {which} failed: {e}"),

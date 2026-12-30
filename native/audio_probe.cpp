@@ -11,8 +11,8 @@
 // All the backend files are needed to link (ADR-023's fallback chain).
 //
 // `play` defaults to 1/512 of full scale, about -54 dBFS: inaudible, and still
-// far above a sink monitor's exact zero. Do not raise it; a louder tone has
-// reached a developer's speakers.
+// far above a sink monitor's exact zero. Do not raise it: a louder tone is
+// audible on real speakers.
 
 #include <algorithm>
 #include <atomic>
@@ -300,7 +300,7 @@ bool create_engine() {
 /// Drives `set_output_device` across sinks while a stream plays, marking when
 /// each change has settled so an observer (`tools/audio-switch-e2e.py`, reading
 /// `pw-dump` links) knows when to look. The probe cannot check it itself: the
-/// stream's own view once said "moved" when nothing had.
+/// stream's own view can say "moved" when nothing has.
 ///
 /// An empty step is the system default, played at zero amplitude so it makes no
 /// sound on the desktop's output.

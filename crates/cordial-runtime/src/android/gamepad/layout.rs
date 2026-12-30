@@ -151,7 +151,7 @@ const BTN_MISC: usize = 0x100;
 /// Every set bit of a sysfs capability mask, ascending.
 ///
 /// The mask prints as space-separated hex words, most significant first, each
-/// 64 bits wide -- the layout [`declares_a_gamepad_button`] already relies on.
+/// 64 bits wide -- the layout [`declares_a_gamepad_button`](super::declares_a_gamepad_button) relies on.
 fn set_bits(mask: &str) -> Vec<usize> {
     let words: Vec<&str> = mask.split_whitespace().collect();
     let mut bits = Vec::new();

@@ -1,7 +1,7 @@
 //! `libmimalloc.so`, a virtual library over the vendored mimalloc, in case the
 //! engine asks. It does not need to: mimalloc is statically linked into
 //! `libroblox.so`
-//! ([ADR-040](../../../../docs/adr/ADR-040-the-engine-already-runs-mimalloc.md)).
+//! ([ADR-040](../../../docs/adr/ADR-040-the-engine-already-runs-mimalloc.md)).
 //! The real allocator, not stubs: claiming mimalloc while allocating through
 //! glibc would be a stub that lies.
 

@@ -3,9 +3,9 @@
 //!
 //! The engine is given both eyes with one orientation and the same vertical
 //! angles, as a Quest gives them. A Steam Frame's differ by 0.6 degrees up and
-//! down, and one eye's picture was seen higher than the other's: a double image,
-//! gone with the eyes made level. INFERRED: the engine uses one eye's vertical
-//! angles for both, which would put them 1.9 degrees apart.
+//! down, which shows one eye's picture higher than the other's: a double image
+//! that goes when the eyes are made level. INFERRED: the engine uses one eye's
+//! vertical angles for both, which would put them 1.9 degrees apart.
 //! `CORDIAL_XR_PARALLEL_VIEWS=0` passes the runtime's own through.
 
 use std::collections::VecDeque;

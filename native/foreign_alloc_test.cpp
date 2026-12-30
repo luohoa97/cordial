@@ -46,7 +46,7 @@ static size_t in_use() {
 }
 
 int main() {
-    // vasprintf: -1, ENOMEM, *strp cleared -- never a glibc block.
+    // vasprintf: -1, ENOMEM, *strp cleared, never a glibc block.
     {
         char* s = reinterpret_cast<char*>(0xdead);
         errno = 0;

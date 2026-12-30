@@ -197,7 +197,7 @@ bool AlsaStream::open(uint32_t, bool, const char*, const char* target_node_name,
     fill_ = cb;
     user_ = user;
 
-    // A PCM name, not a PipeWire node name -- see the header. `default` is
+    // A PCM name, not a PipeWire node name (see the header). `default` is
     // alsa-lib's own configured default, which on a machine running PipeWire is
     // usually its ALSA plugin, and on one that is not is the hardware.
     const char* device = (target_node_name && target_node_name[0]) ? target_node_name : "default";
@@ -215,7 +215,7 @@ bool AlsaStream::open(uint32_t, bool, const char*, const char* target_node_name,
 
     // Asked for, then read back. **Every `_near` call may change the value it
     // is given**, and what the engine is told has to be what the device
-    // granted -- not what this file would have preferred.
+    // granted, not what this file would have preferred.
     unsigned int rate = 48000;
     unsigned int channels = 2;
     snd_pcm_uframes_t period = 1024;

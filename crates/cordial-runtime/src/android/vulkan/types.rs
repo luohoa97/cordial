@@ -77,7 +77,7 @@ pub(super) struct VkWaylandSurfaceCreateInfoKHR {
 pub(super) const VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR: i32 = 1000006000;
 
 /// `VkExtent2D` and `VkSurfaceCapabilitiesKHR`, read but never constructed, see
-/// [`vk_get_physical_device_surface_capabilities_khr`].
+/// [`super::swapchain::vk_get_physical_device_surface_capabilities_khr`].
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(super) struct VkExtent2D {
@@ -100,7 +100,7 @@ pub(super) struct VkSurfaceCapabilitiesKHR {
 }
 
 /// `VkSwapchainCreateInfoKHR`, read and partly rewritten by
-/// [`vk_create_swapchain_khr`]. The two non-dispatchable handles are `u64`, as
+/// [`super::swapchain::vk_create_swapchain_khr`]. The two non-dispatchable handles are `u64`, as
 /// the specification defines them, so nothing can mistake them for pointers.
 #[repr(C)]
 #[derive(Clone, Copy)]

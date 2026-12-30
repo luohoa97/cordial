@@ -105,8 +105,8 @@ public:
         // `HookInstanceFunction`, as for every instance method in this directory.
         //
         // It is callable: a signed-out start reaches the sink when the engine registers its
-        // device (2026-12-25). The feature does not depend on it, since the jar is also read
-        // back on a timer and at teardown.
+        // device. The feature does not depend on it, since the jar is also read back on a
+        // timer and at teardown.
         c->HookInstanceFunction(env, "onSetCookie", &OnSetCookieHandler::onSetCookie);
     }
 };

@@ -44,9 +44,9 @@ fn nothing_set_is_mailbox_because_fifo_measured_floaty() {
     );
 }
 
-/// Every mode the settings row offers must be reachable by name, or the
-/// row is decoration. `fifo` especially: it is no longer the default, so
-/// nothing else in this file would notice if it stopped resolving.
+/// Every mode the settings row offers must be reachable by name, or the row is
+/// decoration. `fifo` especially: it is not the default, so nothing else in
+/// this file would notice if it stopped resolving.
 #[test]
 fn every_mode_the_settings_row_offers_is_reachable_by_name() {
     // `Prefer` holds a `&'static [i32]`, so the expected values are
@@ -191,9 +191,9 @@ fn a_continuous_drag_commits_about_every_max_lag() {
     assert_eq!(reported, final_raw);
 }
 
-/// With the lag set far beyond a drag's length the throttle degenerates
-/// to the old debounce: nothing commits mid-drag. This is the control the
-/// `CORDIAL_RESIZE_MAX_LAG_MS` override exists to provide.
+/// With the lag set far beyond a drag's length nothing commits mid-drag, a
+/// pure debounce. This is the control the `CORDIAL_RESIZE_MAX_LAG_MS` override
+/// exists to provide.
 #[test]
 fn an_enormous_max_lag_restores_the_pure_debounce() {
     let huge = std::time::Duration::from_secs(100_000);

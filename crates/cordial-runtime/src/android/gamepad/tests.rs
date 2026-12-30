@@ -188,8 +188,8 @@ fn a_release_lost_to_a_joydev_overflow_is_taken_from_the_resent_state() {
     assert_eq!(p.held, 0b10, "both changes are taken from the re-sent state");
 }
 
-/// The setting is a real switch now, in both directions, and the launch
-/// environment only seeds it.
+/// The setting switches in both directions, and the launch environment only
+/// seeds it.
 #[test]
 fn the_switch_can_be_turned_off_and_back_on_after_it_was_seeded() {
     use super::{current_enabled, set_enabled, SWITCH, SWITCH_UNSET, TEST_GUARD};
@@ -250,7 +250,7 @@ fn indices_follow_what_the_pad_declares_not_the_standard_layout() {
         [96, 97, 99, 100, 102, 103, 109, 108, 110, 106, 107].map(Some),
         "without BTN_C the third button is X"
     );
-    // The old table called index 2 BUTTON_C and index 4 BUTTON_Y for this pad.
+    // The standard-pad table calls index 2 BUTTON_C, which is wrong for this pad.
     assert_eq!(button_keycode(2), Some(98));
     assert_ne!(xbox.button(2), button_keycode(2));
 
@@ -260,7 +260,7 @@ fn indices_follow_what_the_pad_declares_not_the_standard_layout() {
     assert_eq!(digital.axis(2), Some(11), "the right stick's horizontal axis is AXIS_Z");
     assert_eq!(digital.axis(3), Some(14), "and its vertical axis is AXIS_RZ");
     assert_eq!(digital.axis(4), Some(15));
-    // The old table sent that stick sideways into the left trigger.
+    // The standard-pad table would send that stick into the left trigger.
     assert_eq!(axis_code(2), Some(17));
 }
 
@@ -559,11 +559,9 @@ fn odin_axes() -> super::Layout {
     super::Layout::from_capabilities("", "3f")
 }
 
-/// The fault itself. Each Linux axis used to go out alone as `(value, 0, 0)`,
-/// so a stick pushed down arrived as a stick pushed right, and the engine
-/// takes a stick's whole position from one call. It now goes out as the
-/// stick, vertical negated because the engine's y is positive up, and the
-/// other axis is remembered rather than overwritten with zero.
+/// The engine takes a stick's whole position from one call, so an axis sent
+/// alone as `(value, 0, 0)` turns a push down into a push right. Vertical is
+/// negated, the engine's y being positive up, and the other axis is remembered.
 #[test]
 fn a_stick_is_one_call_carrying_both_axes_with_y_up_positive() {
     use super::{axis_call, AxisCall, AxisState};

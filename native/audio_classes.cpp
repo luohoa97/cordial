@@ -956,7 +956,7 @@ private:
             // own record thread does: the engine's audio clock keeps running.
             if (microphoneMuted.load()) std::memset(recordBuffer.get(), 0, bufferBytes);
             // The engine reads fresh samples straight out of `recordBuffer` --
-            // the same address `initRecording` cached with it -- so nothing
+            // the same address `initRecording` cached with it, so nothing
             // beyond the byte count and the handle is passed back.
             data_is_recorded(jni, thiz, static_cast<jint>(bufferBytes), nativeAudioRecord);
             filled = 0;
@@ -1249,7 +1249,7 @@ private:
 
         while (playing.load()) {
             // The engine writes fresh samples straight into `playoutBuffer` --
-            // the same address `initPlayout` cached with it -- so there is
+            // the same address `initPlayout` cached with it, so there is
             // nothing to pass back beyond asking for the next block.
             get_data(jni, thiz, static_cast<jint>(bufferBytes), nativeAudioTrack);
 
@@ -1470,8 +1470,8 @@ public:
 
     /// **Never call into `stream_` while holding `lock_`.** Every `stream_` entry
     /// point takes PipeWire's thread-loop lock, and that thread calls `drained`,
-    /// which takes `lock_`: an AB-BA deadlock that froze the client on leaving a
-    /// game. The pump looks healthy through it, so read the engine's threads
+    /// which takes `lock_`: an AB-BA deadlock that freezes the client on leaving
+    /// a game. The pump looks healthy through it, so read the engine's threads
     /// before the looper's (docs/analysis/log-startup.md).
     void close(jnivm::ENV*) {
         {
@@ -1490,9 +1490,8 @@ public:
         stream_.clear();
         stream_.close();
 
-        // Only now, with the stream closed and no further callback possible,
-        // is it safe to drop the buffers `drained` erases from. Retaken rather
-        // than held across the teardown, which is the entire point.
+        // With the stream closed no further callback is possible, so the buffers
+        // `drained` erases from can be dropped.
         {
             std::lock_guard<std::mutex> guard(lock_);
             owned_.clear();

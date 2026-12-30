@@ -264,8 +264,8 @@ impl WaylandWindow {
     /// Whether a reported rectangle could belong to the window as it is *now*.
     ///
     /// The engine's answer does not update on a mere resize (leaving fullscreen
-    /// kept a box 270 px past the right edge, seen on GNOME), and no native says
-    /// a box lost focus. A generous margin, to catch only grossly outside.
+    /// can keep a box 270 px past the right edge, seen on GNOME), and no native
+    /// says a box lost focus. A generous margin, to catch only grossly outside.
     /// `(0, 0)`, no canvas yet, passes everything.
     fn info_fits_canvas(
         info: &cordial_native::game_activity::RawTextBoxInfo,

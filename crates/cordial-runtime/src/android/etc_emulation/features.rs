@@ -77,6 +77,8 @@ pub(super) fn ran_out_before(marker: &Path, card: &str) -> bool {
 }
 
 pub(super) fn wr<T: Copy>(base: *mut c_void, offset: usize, value: T) {
+    // SAFETY: not checked here. Every caller must pass a Vulkan structure and an offset
+    // inside it, from the 64-bit layout in the Vulkan headers.
     unsafe { std::ptr::write_unaligned((base as *mut u8).add(offset) as *mut T, value) }
 }
 

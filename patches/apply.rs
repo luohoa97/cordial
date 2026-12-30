@@ -3,23 +3,17 @@
 // (0005 and 0006, on mcpelauncher-linker's nested bionic, and 0009 to 0011,
 // on libjnivm) and
 // crates/cordial-guest/build.rs (0007 and 0008, on dynarmic), so every route
-// that runs `cargo build` -- a checkout, `just`, CI, the Flatpak, the
-// AppImage, the AUR, rpm, deb and Nix builds -- compiles the same loader and
-// translator. Until this existed only tools/vr/build-aarch64.sh applied them,
-// and a plain `cargo build` produced a client that could not link the Quest
-// build at all.
+// that runs `cargo build` (a checkout, `just`, CI, the Flatpak, the AppImage,
+// the AUR, rpm, deb and Nix builds) compiles the same loader and translator.
 //
-// **Not in place.** The first version of this patched the submodules' own
-// working trees, as the script had. Every build then left
-// `third_party/dynarmic` and `third_party/mcpelauncher-linker` modified, and
-// crates/cordial-host-core/build.rs stamps `-dirty` on any tree whose `git status`
-// is non-empty, so every x86-64 build from a clean checkout would have called
-// itself dirty -- the provenance AGENTS.md relies on, lost to the build's own
-// bookkeeping. So the overlay is a directory under OUT_DIR mirroring the
-// submodule: a real directory for each of its directories, a symlink for each
-// file, and a real, patched copy of each file a patch touches. CMake is
-// pointed at the overlay. A source file includes its neighbours by relative
-// path (mcpelauncher-linker's `src/linker.cpp` does
+// **Not in place.** Patching the submodules' own working trees would leave them
+// modified, and crates/cordial-host-core/build.rs stamps `-dirty` on any tree
+// whose `git status` is non-empty, so a build from a clean checkout would call
+// itself dirty and lose the provenance AGENTS.md relies on. So the overlay is a
+// directory under OUT_DIR mirroring the submodule: a real directory for each of
+// its directories, a symlink for each file, and a real, patched copy of each
+// file a patch touches. CMake is pointed at the overlay. A source file includes
+// its neighbours by relative path (mcpelauncher-linker's `src/linker.cpp` does
 // `#include "../bionic/linker/linker_soinfo.h"`), and those paths resolve
 // inside the overlay because its directories are real; a symlinked directory
 // would have sent `..` back into the unpatched tree.
@@ -29,16 +23,15 @@
 // unchanged symlink is left alone.
 //
 // Each patch must apply to the pristine file, or already be in it (a working
-// tree where somebody applied it by hand, as tools/vr/build-aarch64.sh used
-// to); anything else stops the build by name, because a patch that silently
-// failed to take produces a binary indistinguishable from one without it
-// (patches/README.md). `git apply` first and GNU `patch` if there is no git,
-// since a Nix build has `patch` and no `git` and the Fedora CI container the
-// reverse. GIT_CEILING_DIRECTORIES keeps git from treating the staging
-// directory, which sits under `target/`, as part of the enclosing repository:
-// there `git apply` would resolve the patch's paths against that
-// repository's root and skip, without an error, every hunk outside the
-// current directory.
+// tree where somebody applied it by hand); anything else stops the build by
+// name, because a patch that silently failed to take produces a binary
+// indistinguishable from one without it (patches/README.md). `git apply` first
+// and GNU `patch` if there is no git, since a Nix build has `patch` and no
+// `git` and the Fedora CI container the reverse. GIT_CEILING_DIRECTORIES keeps
+// git from treating the staging directory, which sits under `target/`, as part
+// of the enclosing repository: there `git apply` would resolve the patch's
+// paths against that repository's root and skip, without an error, every hunk
+// outside the current directory.
 
 /// `under` is the directory inside `src` the patches' paths are relative to:
 /// `bionic` for the loader's, which are made against that nested submodule, and

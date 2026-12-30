@@ -23,7 +23,7 @@ bool g_textbox_info_known = false;
 CordialTextBoxInfo g_textbox_last_built{};
 bool g_textbox_last_built_known = false;
 /// Bumped on every focus change so the input side can tell "same box, keep
-/// editing" from "new box, reseed the buffer" without comparing handles — a
+/// editing" from "new box, reseed the buffer" without comparing handles; a
 /// handle can be reused after a box is destroyed.
 std::atomic<unsigned> g_textbox_generation{0};
 /// Bumped by `onLuaTextBoxPropertyChangedCallback`, and deliberately not

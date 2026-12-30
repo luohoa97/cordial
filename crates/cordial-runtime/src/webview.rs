@@ -477,8 +477,8 @@ pub fn needs_native_bridge(screen: Option<&str>, url: &str) -> bool {
 /// `docs/analysis/webview-surface.md` section 10). Both `ROBLOX Android App` and
 /// `Hybrid()` are needed. The channel stays `Cordial`, not `GooglePlayStore`.
 /// They follow `browser`, WebKitGTK's own User-Agent, as an app's words follow the
-/// web view's in any app: the window once sent an engine name with no system and
-/// no version, which describes no browser there is.
+/// web view's in any app: an engine name with no system and no version describes
+/// no browser there is.
 /// `None` when `engine_ua` has no readable version.
 pub fn native_bridge_user_agent(engine_ua: &str, browser: &str) -> Option<String> {
     if engine_ua.contains("ROBLOX Android App") && engine_ua.contains("Hybrid()") {
@@ -1080,7 +1080,7 @@ pub fn report_window_closed() {
     }
 }
 
-/// The runtime half of the fix for issues #40 and #34, on unless
+/// The runtime half of joining from a web window (#40, #34), on unless
 /// `CORDIAL_WEBVIEW_DISABLE_HYBRID_LAUNCH` is set. The shell's injected script
 /// posts `Roblox.Hybrid.Game.launchGame` through `executeRoblox` and this side
 /// recognises it. The variable is the shell's own, so one setting turns off both

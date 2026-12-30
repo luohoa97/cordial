@@ -416,9 +416,8 @@ mod tests {
 
     #[test]
     fn nobody_signed_in_is_not_an_identity() {
-        // Zero is exactly what the mirrors answered before this module existed.
-        // Persisting it would hand "nobody" back on every launch afterwards as
-        // though it were an account, and the restore would report success.
+        // Persisted, "nobody" would come back on every launch as though it were
+        // an account, and the restore would report success.
         assert!(parse(r#"{"userId":0,"username":""}"#).is_none());
         assert!(parse(r#"{"userId":0,"username":"someone"}"#).is_none());
         assert!(parse(r#"{"userId":12345,"username":""}"#).is_none());

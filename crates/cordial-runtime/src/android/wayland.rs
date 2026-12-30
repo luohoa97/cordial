@@ -83,6 +83,7 @@ struct HostWindowCell(cordial_window::host_window::HostWindow);
 // through `&WaylandWindow`, whose other users (Mesa's EGL/Vulkan paths, from
 // the engine's render thread) never call the methods that go through here.
 unsafe impl Send for HostWindowCell {}
+// SAFETY: as `Send`.
 unsafe impl Sync for HostWindowCell {}
 
 /// What the editor overlay was last drawn from, to skip redrawing it unchanged.
@@ -215,6 +216,7 @@ pub struct WaylandWindow {
 // touched from the input-pump thread) or a host library handle from a library
 // this runtime never closes.
 unsafe impl Send for WaylandWindow {}
+// SAFETY: as `Send`.
 unsafe impl Sync for WaylandWindow {}
 
 static WINDOW: OnceLock<WaylandWindow> = OnceLock::new();

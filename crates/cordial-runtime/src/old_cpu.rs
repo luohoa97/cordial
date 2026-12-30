@@ -1,7 +1,7 @@
 //! `POPCNT` and `PCMPGTQ` for processors without them.
 //!
 //! Android's x86-64 ABI guarantees SSE4.2 and POPCNT, so the engine does not ask,
-//! and a Core 2 died with `SIGILL` (#174). The instruction is emulated on the
+//! and a Core 2 dies with `SIGILL` (#174). The instruction is emulated on the
 //! thread's saved registers; nothing is written into the engine's code (ADR-001),
 //! so each use costs a signal.
 
@@ -31,6 +31,8 @@ pub fn install() -> Result<(), String> {
     // SAFETY: an all-zero sigaction is valid, and `on_sigill` has the signature
     // SA_SIGINFO calls for.
     let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
+    // SAFETY: an all-zero sigaction is valid, `on_sigill` has the signature `SA_SIGINFO`
+    // calls for, and `previous` is a live local.
     let rc = unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = on_sigill as *const () as usize;
@@ -347,6 +349,8 @@ mod tests {
             // SAFETY: zero is valid, and each is a whole instruction.
             let mut regs: libc::mcontext_t = unsafe { std::mem::zeroed() };
             regs.gregs[libc::REG_RIP as usize] = code.as_ptr() as i64;
+            // SAFETY: `rip` points at a whole instruction, and each is refused before a
+            // memory operand or `fpregs` is read.
             assert!(!unsafe { emulate(&mut regs) }, "{code:02x?}");
             assert_eq!(regs.gregs[libc::REG_RIP as usize] as usize, code.as_ptr() as usize);
         }

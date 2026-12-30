@@ -230,9 +230,8 @@ impl Manager {
         }
 
         let Some(bytes) = (|| -> Option<&'static [u8]> {
-            // `archive()` parses the central directory once for the process
-            // and hands back a clone that shares it; this used to open the
-            // APK and re-index all 1,835 entries here, per asset.
+            // `archive()` shares one parsed central directory, so this does not
+            // re-index the whole APK per asset.
             let mut zip = self.archive()?;
             let mut entry = zip.by_name(&format!("assets/{name}")).ok()?;
             if let Some(bytes) = self.mapped_entry(&entry) {
@@ -284,9 +283,7 @@ pub fn extract_to(dir: &Path) -> Result<PathBuf, String> {
 /// The half of [`extract_to`] that needs no `MANAGER`, which is set at most once
 /// per process, so tests can use an archive built in memory.
 fn extract_archive_to<R: Read + Seek>(dir: &Path, apk: &Path, mut zip: zip::ZipArchive<R>) -> Result<PathBuf, String> {
-    // Said out loud, because until now this was silent either way and a user
-    // whose first launch after an update took an extra second had nothing to
-    // attribute it to.
+    // Without this line a slow first launch after an update is unexplained.
     tracing::info!(target: "assets", "{} is not extracted from {}; extracting", dir.display(), apk.display());
 
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;

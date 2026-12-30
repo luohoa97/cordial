@@ -1,4 +1,4 @@
-//! Display-server-independent input, shared by [`super::window`] (X11) and
+//! Display-server-independent input, shared by [`super::x11`] and
 //! [`super::wayland`].
 //!
 //! X11 delivers keysyms; Wayland delivers evdev keycodes and an xkb keymap the
