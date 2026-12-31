@@ -23,8 +23,9 @@ fn unpack565(c: u16) -> [i32; 3] {
     [expand5(c >> 11), expand6((c >> 5) & 63), expand5(c & 31)]
 }
 
+#[inline]
 fn pack565(c: [f32; 3]) -> u16 {
-    let q = |v: f32, max: f32| (v.clamp(0.0, 255.0) * max / 255.0 + 0.5) as u16;
+    let q = |v: f32, max: f32| (v.clamp(0.0, 255.0) * max * (1.0 / 255.0) + 0.5) as u16;
     (q(c[0], 31.0) << 11) | (q(c[1], 63.0) << 5) | q(c[2], 31.0)
 }
 
@@ -56,9 +57,28 @@ fn solid_tables() -> &'static [[(u8, u8); 256]; 2] {
     })
 }
 
+/// Fixed-point reciprocals `ceil(2^20 / r)` for `r in 1..=255`. With
+/// `0 <= d <= r`, `((7 * d + (r >> 1)) * BC4_RECIP[r]) >> 20` is bit-exact
+/// with `(7 * d + r / 2) / r` for every `(r, d)` pair without integer division.
+const BC4_RECIP: [u32; 256] = {
+    let mut t = [0u32; 256];
+    let mut r = 1usize;
+    while r < 256 {
+        t[r] = (1u32 << 20).div_ceil(r as u32);
+        r += 1;
+    }
+    t
+};
+
+/// Step `k in 0..=7` from `a0` (hi) to `a1` (lo) -> BC4 3-bit index.
+const BC4_INDEX: [u64; 8] = [0, 2, 3, 4, 5, 6, 7, 1];
+
+#[inline]
 fn palette(c0: u16, c1: u16, four: bool) -> [[i32; 3]; 4] {
     let (a, b) = (unpack565(c0), unpack565(c1));
-    let mix = |wa: i32, wb: i32, d: i32| std::array::from_fn(|i| (wa * a[i] + wb * b[i]) / d);
+    let mix = |wa: i32, wb: i32, d: i32| {
+        [(wa * a[0] + wb * b[0]) / d, (wa * a[1] + wb * b[1]) / d, (wa * a[2] + wb * b[2]) / d]
+    };
     if four {
         [a, b, mix(2, 1, 3), mix(1, 2, 3)]
     } else {
@@ -75,15 +95,52 @@ fn pick(px: &Px, mask: u16, pal: &[[i32; 3]; 4], choices: usize) -> ([u8; 16], i
         if mask & (1 << i) == 0 {
             continue;
         }
-        let mut best = (i32::MAX, 0u8);
+        let (r, g, b) = (i32::from(px[i][0]), i32::from(px[i][1]), i32::from(px[i][2]));
+        let mut best_d = i32::MAX;
+        let mut best_k = 0u8;
         for (k, c) in pal.iter().take(choices).enumerate() {
-            let d: i32 = (0..3).map(|j| (i32::from(px[i][j]) - c[j]).pow(2)).sum();
-            if d < best.0 {
-                best = (d, k as u8);
+            let dr = r - c[0];
+            let dg = g - c[1];
+            let db = b - c[2];
+            let d = dr * dr + dg * dg + db * db;
+            if d < best_d {
+                best_d = d;
+                best_k = k as u8;
             }
         }
-        idx[i] = best.1;
-        total += i64::from(best.0);
+        idx[i] = best_k;
+        total += i64::from(best_d);
+    }
+    (idx, total)
+}
+
+/// Unrolled four-colour `pick` when all 16 pixels are opaque.
+#[inline]
+fn pick4_all(px: &Px, pal: &[[i32; 3]; 4]) -> ([u8; 16], i64) {
+    let mut idx = [0u8; 16];
+    let mut total = 0i64;
+    let [p0, p1, p2, p3] = *pal;
+    for i in 0..16 {
+        let (r, g, b) = (i32::from(px[i][0]), i32::from(px[i][1]), i32::from(px[i][2]));
+        let d0 = (r - p0[0]) * (r - p0[0]) + (g - p0[1]) * (g - p0[1]) + (b - p0[2]) * (b - p0[2]);
+        let d1 = (r - p1[0]) * (r - p1[0]) + (g - p1[1]) * (g - p1[1]) + (b - p1[2]) * (b - p1[2]);
+        let d2 = (r - p2[0]) * (r - p2[0]) + (g - p2[1]) * (g - p2[1]) + (b - p2[2]) * (b - p2[2]);
+        let d3 = (r - p3[0]) * (r - p3[0]) + (g - p3[1]) * (g - p3[1]) + (b - p3[2]) * (b - p3[2]);
+        let (mut best_d, mut best_k) = (d0, 0u8);
+        if d1 < best_d {
+            best_d = d1;
+            best_k = 1;
+        }
+        if d2 < best_d {
+            best_d = d2;
+            best_k = 2;
+        }
+        if d3 < best_d {
+            best_d = d3;
+            best_k = 3;
+        }
+        idx[i] = best_k;
+        total += i64::from(best_d);
     }
     (idx, total)
 }
@@ -118,19 +175,7 @@ fn principal_endpoints(px: &Px, mask: u16) -> ([f32; 3], [f32; 3]) {
         sq[4] as f32 - s[1] * s[2] * inv,
         sq[5] as f32 - s[2] * s[2] * inv,
     ];
-    let mut axis = [0.9f32, 1.0, 0.7];
-    for _ in 0..4 {
-        let v = [
-            cov[0] * axis[0] + cov[1] * axis[1] + cov[2] * axis[2],
-            cov[1] * axis[0] + cov[3] * axis[1] + cov[4] * axis[2],
-            cov[2] * axis[0] + cov[4] * axis[1] + cov[5] * axis[2],
-        ];
-        let m = v[0].abs().max(v[1].abs()).max(v[2].abs());
-        if m < 1e-6 {
-            break;
-        }
-        axis = v.map(|x| x / m);
-    }
+    let axis = power_axis(cov);
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     let (mut lo_i, mut hi_i) = (0, 0);
     for (i, p) in px.iter().enumerate() {
@@ -149,6 +194,25 @@ fn principal_endpoints(px: &Px, mask: u16) -> ([f32; 3], [f32; 3]) {
     (rgb(hi_i), rgb(lo_i))
 }
 
+#[inline]
+fn power_axis(cov: [f32; 6]) -> [f32; 3] {
+    let mut axis = [0.9f32, 1.0, 0.7];
+    for _ in 0..4 {
+        let v = [
+            cov[0] * axis[0] + cov[1] * axis[1] + cov[2] * axis[2],
+            cov[1] * axis[0] + cov[3] * axis[1] + cov[4] * axis[2],
+            cov[2] * axis[0] + cov[4] * axis[1] + cov[5] * axis[2],
+        ];
+        let m = v[0].abs().max(v[1].abs()).max(v[2].abs());
+        if m < 1e-6 {
+            break;
+        }
+        let inv_m = 1.0 / m;
+        axis = [v[0] * inv_m, v[1] * inv_m, v[2] * inv_m];
+    }
+    axis
+}
+
 /// Least-squares end colours for fixed four-colour indices, or `None` if the
 /// indices do not determine them.
 fn refit(px: &Px, idx: &[u8; 16]) -> Option<([f32; 3], [f32; 3])> {
@@ -161,23 +225,26 @@ fn refit(px: &Px, idx: &[u8; 16]) -> Option<([f32; 3], [f32; 3])> {
         aa += a * a;
         bb += b * b;
         ab += a * b;
-        for j in 0..3 {
-            ax[j] += a * f32::from(px[i][j]);
-            bx[j] += b * f32::from(px[i][j]);
-        }
+        let (r, g, bl) = (f32::from(px[i][0]), f32::from(px[i][1]), f32::from(px[i][2]));
+        ax[0] += a * r;
+        ax[1] += a * g;
+        ax[2] += a * bl;
+        bx[0] += b * r;
+        bx[1] += b * g;
+        bx[2] += b * bl;
     }
     let det = aa * bb - ab * ab;
     if det.abs() < 1e-3 {
         return None;
     }
     let f = 1.0 / det;
-    let c0 = std::array::from_fn(|j| (ax[j] * bb - bx[j] * ab) * f);
-    let c1 = std::array::from_fn(|j| (bx[j] * aa - ax[j] * ab) * f);
+    let c0 = [(ax[0] * bb - bx[0] * ab) * f, (ax[1] * bb - bx[1] * ab) * f, (ax[2] * bb - bx[2] * ab) * f];
+    let c1 = [(bx[0] * aa - ax[0] * ab) * f, (bx[1] * aa - ax[1] * ab) * f, (bx[2] * aa - ax[2] * ab) * f];
     Some((c0, c1))
 }
 
-fn pack(c0: u16, c1: u16, idx: &[u8; 16]) -> [u8; 8] {
-    let bits = idx.iter().enumerate().fold(0u32, |acc, (i, &v)| acc | (u32::from(v) << (2 * i)));
+#[inline]
+fn pack_bits(c0: u16, c1: u16, bits: u32) -> [u8; 8] {
     let mut out = [0u8; 8];
     out[0..2].copy_from_slice(&c0.to_le_bytes());
     out[2..4].copy_from_slice(&c1.to_le_bytes());
@@ -185,15 +252,325 @@ fn pack(c0: u16, c1: u16, idx: &[u8; 16]) -> [u8; 8] {
     out
 }
 
+#[inline]
+fn pack(c0: u16, c1: u16, idx: &[u8; 16]) -> [u8; 8] {
+    let mut bits = 0u32;
+    for (i, &v) in idx.iter().enumerate() {
+        bits |= u32::from(v) << (2 * i);
+    }
+    pack_bits(c0, c1, bits)
+}
+
 /// A four-colour block: endpoints ordered `c0 > c1`, so that BC1 decodes it
 /// in four-colour mode. (BC3's colour half is four-colour regardless.)
-fn four_colour(c0: u16, c1: u16, idx: [u8; 16]) -> [u8; 8] {
+#[inline]
+fn four_colour_bits(c0: u16, c1: u16, bits: u32) -> [u8; 8] {
     match c0.cmp(&c1) {
-        std::cmp::Ordering::Greater => pack(c0, c1, &idx),
-        // Swapping the ends swaps 0 with 1 and 2 with 3.
-        std::cmp::Ordering::Less => pack(c1, c0, &idx.map(|i| i ^ 1)),
+        std::cmp::Ordering::Greater => pack_bits(c0, c1, bits),
+        // Swapping the ends swaps 0 with 1 and 2 with 3, i.e. XOR 1 per 2-bit slot.
+        std::cmp::Ordering::Less => pack_bits(c1, c0, bits ^ 0x5555_5555),
         // One colour: every index 0, which both modes decode as c0.
-        std::cmp::Ordering::Equal => pack(c0, c1, &[0; 16]),
+        std::cmp::Ordering::Equal => pack_bits(c0, c1, 0),
+    }
+}
+
+#[inline]
+fn four_colour(c0: u16, c1: u16, idx: [u8; 16]) -> [u8; 8] {
+    let mut bits = 0u32;
+    for (i, &v) in idx.iter().enumerate() {
+        bits |= u32::from(v) << (2 * i);
+    }
+    four_colour_bits(c0, c1, bits)
+}
+
+#[inline]
+fn encode_solid(first: [u8; 4]) -> [u8; 8] {
+    let t = solid_tables();
+    let (r, g, b) = (t[0][first[0] as usize], t[1][first[1] as usize], t[0][first[2] as usize]);
+    let c0 = (u16::from(r.0) << 11) | (u16::from(g.0) << 5) | u16::from(b.0);
+    let c1 = (u16::from(r.1) << 11) | (u16::from(g.1) << 5) | u16::from(b.1);
+    four_colour_bits(c0, c1, 0xAAAA_AAAA) // all 16 indices == 2
+}
+
+/// AVX2 + FMA fast path for opaque four-colour BC1 encoding. Processes all 16
+/// pixels in two 8-wide `f32` vectors (every integer squared distance up to
+/// `3 * 255^2 = 195_075` is exact in `f32`).
+///
+/// # Safety
+/// Caller must verify `avx2` and `fma` CPU features are available.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn bc1_opaque_avx2(px: &Px) -> [u8; 8] {
+    use std::arch::x86_64::*;
+
+    // Expand an 8-bit mask into even bit positions (0, 2, 4, ..., 14).
+    const SPREAD8: [u16; 16] = [
+        0x0000, 0x0001, 0x0004, 0x0005, 0x0010, 0x0011, 0x0014, 0x0015, 0x0040, 0x0041, 0x0044, 0x0045, 0x0050, 0x0051,
+        0x0054, 0x0055,
+    ];
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    unsafe fn hsum4_ps(v0: __m256, v1: __m256, v2: __m256, v3: __m256) -> [f32; 4] {
+        // Horizontally sum 4 __m256 vectors at once: 256->128 fold, then two
+        // horizontal adds produce [sum(v0), sum(v1), sum(v2), sum(v3)].
+        let a = _mm_add_ps(_mm256_castps256_ps128(v0), _mm256_extractf128_ps(v0, 1));
+        let b = _mm_add_ps(_mm256_castps256_ps128(v1), _mm256_extractf128_ps(v1, 1));
+        let c = _mm_add_ps(_mm256_castps256_ps128(v2), _mm256_extractf128_ps(v2, 1));
+        let d = _mm_add_ps(_mm256_castps256_ps128(v3), _mm256_extractf128_ps(v3, 1));
+        let ab = _mm_hadd_ps(a, b);
+        let cd = _mm_hadd_ps(c, d);
+        let sums = _mm_hadd_ps(ab, cd);
+        let mut out = [0.0f32; 4];
+        // SAFETY: `out` is a 16-byte writable local array.
+        unsafe { _mm_storeu_ps(out.as_mut_ptr(), sums) };
+        out
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    unsafe fn hsum_ps(v: __m256) -> f32 {
+        let hi = _mm256_extractf128_ps(v, 1);
+        let lo = _mm256_castps256_ps128(v);
+        let s1 = _mm_add_ps(lo, hi);
+        let s2 = _mm_add_ps(s1, _mm_movehl_ps(s1, s1));
+        let s3 = _mm_add_ss(s2, _mm_shuffle_ps(s2, s2, 1));
+        _mm_cvtss_f32(s3)
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    unsafe fn pack_idx_bits(k0: __m256i, k1: __m256i) -> u32 {
+        // Bit 0 of each 32-bit lane -> sign bit via shl 31 -> movemask_ps.
+        // Bit 1 of each 32-bit lane -> sign bit via shl 30 -> movemask_ps.
+        let lo0 = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_slli_epi32(k0, 31))) as usize;
+        let hi0 = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_slli_epi32(k0, 30))) as usize;
+        let lo1 = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_slli_epi32(k1, 31))) as usize;
+        let hi1 = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_slli_epi32(k1, 30))) as usize;
+        let spread = |m: usize| -> u32 { u32::from(SPREAD8[m & 15]) | (u32::from(SPREAD8[m >> 4]) << 8) };
+        let w0 = spread(lo0) | (spread(hi0) << 1);
+        let w1 = spread(lo1) | (spread(hi1) << 1);
+        w0 | (w1 << 16)
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    unsafe fn pick4_avx2(
+        r0: __m256,
+        r1: __m256,
+        g0: __m256,
+        g1: __m256,
+        b0: __m256,
+        b1: __m256,
+        (c0, c1): (u16, u16),
+    ) -> (u32, f32, __m256i, __m256i) {
+        let a = [
+            i32::from(((c0 >> 11) << 3) | ((c0 >> 11) >> 2)),
+            i32::from((((c0 >> 5) & 63) << 2) | (((c0 >> 5) & 63) >> 4)),
+            i32::from(((c0 & 31) << 3) | ((c0 & 31) >> 2)),
+        ];
+        let b = [
+            i32::from(((c1 >> 11) << 3) | ((c1 >> 11) >> 2)),
+            i32::from((((c1 >> 5) & 63) << 2) | (((c1 >> 5) & 63) >> 4)),
+            i32::from(((c1 & 31) << 3) | ((c1 & 31) >> 2)),
+        ];
+        let p2 = [(2 * a[0] + b[0]) / 3, (2 * a[1] + b[1]) / 3, (2 * a[2] + b[2]) / 3];
+        let p3 = [(a[0] + 2 * b[0]) / 3, (a[1] + 2 * b[1]) / 3, (a[2] + 2 * b[2]) / 3];
+        let pal = [a, b, p2, p3];
+
+        // SAFETY: AVX2+FMA enabled by enclosing `#[target_feature]`.
+        unsafe {
+            let dr0 = _mm256_sub_ps(r0, _mm256_set1_ps(pal[0][0] as f32));
+            let dg0 = _mm256_sub_ps(g0, _mm256_set1_ps(pal[0][1] as f32));
+            let db0 = _mm256_sub_ps(b0, _mm256_set1_ps(pal[0][2] as f32));
+            let mut best_d0 = _mm256_fmadd_ps(db0, db0, _mm256_fmadd_ps(dg0, dg0, _mm256_mul_ps(dr0, dr0)));
+
+            let dr1 = _mm256_sub_ps(r1, _mm256_set1_ps(pal[0][0] as f32));
+            let dg1 = _mm256_sub_ps(g1, _mm256_set1_ps(pal[0][1] as f32));
+            let db1 = _mm256_sub_ps(b1, _mm256_set1_ps(pal[0][2] as f32));
+            let mut best_d1 = _mm256_fmadd_ps(db1, db1, _mm256_fmadd_ps(dg1, dg1, _mm256_mul_ps(dr1, dr1)));
+
+            let mut best_k0 = _mm256_setzero_si256();
+            let mut best_k1 = _mm256_setzero_si256();
+
+            for k in 1..4i32 {
+                let pr = _mm256_set1_ps(pal[k as usize][0] as f32);
+                let pg = _mm256_set1_ps(pal[k as usize][1] as f32);
+                let pb = _mm256_set1_ps(pal[k as usize][2] as f32);
+                let kv = _mm256_set1_epi32(k);
+
+                let dr = _mm256_sub_ps(r0, pr);
+                let dg = _mm256_sub_ps(g0, pg);
+                let db = _mm256_sub_ps(b0, pb);
+                let d0 = _mm256_fmadd_ps(db, db, _mm256_fmadd_ps(dg, dg, _mm256_mul_ps(dr, dr)));
+                let m0 = _mm256_cmp_ps(d0, best_d0, _CMP_LT_OQ);
+                best_d0 = _mm256_blendv_ps(best_d0, d0, m0);
+                best_k0 = _mm256_blendv_epi8(best_k0, kv, _mm256_castps_si256(m0));
+
+                let dr = _mm256_sub_ps(r1, pr);
+                let dg = _mm256_sub_ps(g1, pg);
+                let db = _mm256_sub_ps(b1, pb);
+                let d1 = _mm256_fmadd_ps(db, db, _mm256_fmadd_ps(dg, dg, _mm256_mul_ps(dr, dr)));
+                let m1 = _mm256_cmp_ps(d1, best_d1, _CMP_LT_OQ);
+                best_d1 = _mm256_blendv_ps(best_d1, d1, m1);
+                best_k1 = _mm256_blendv_epi8(best_k1, kv, _mm256_castps_si256(m1));
+            }
+
+            let err = hsum_ps(_mm256_add_ps(best_d0, best_d1));
+            let bits = pack_idx_bits(best_k0, best_k1);
+            (bits, err, best_k0, best_k1)
+        }
+    }
+
+    // SAFETY: `px` is 64 bytes (`[[u8; 4]; 16]`), so two unaligned 32-byte loads
+    // cover it exactly; AVX2+FMA are enabled by `#[target_feature]`.
+    unsafe {
+        let ptr = px.as_ptr() as *const __m256i;
+        let p0 = _mm256_loadu_si256(ptr);
+        let p1 = _mm256_loadu_si256(ptr.add(1));
+
+        // Fast solid-block check ignoring alpha.
+        let rgb_mask = _mm256_set1_epi32(0x00ff_ffff);
+        let m0 = _mm256_and_si256(p0, rgb_mask);
+        let m1 = _mm256_and_si256(p1, rgb_mask);
+        let first_rgb = (u32::from_le_bytes(px[0]) & 0x00ff_ffff) as i32;
+        let first_v = _mm256_set1_epi32(first_rgb);
+        let eq = _mm256_and_si256(_mm256_cmpeq_epi32(m0, first_v), _mm256_cmpeq_epi32(m1, first_v));
+        if _mm256_movemask_epi8(eq) == -1 {
+            return encode_solid(px[0]);
+        }
+
+        let ff = _mm256_set1_epi32(0xff);
+        let r0 = _mm256_cvtepi32_ps(_mm256_and_si256(p0, ff));
+        let r1 = _mm256_cvtepi32_ps(_mm256_and_si256(p1, ff));
+        let g0 = _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32(p0, 8), ff));
+        let g1 = _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32(p1, 8), ff));
+        let b0 = _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32(p0, 16), ff));
+        let b1 = _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32(p1, 16), ff));
+
+        // Covariance sums in f32 (exact: max sum is 16 * 255^2 = 1_040_400 < 2^24).
+        let [sr, sg, sb, srr] = hsum4_ps(
+            _mm256_add_ps(r0, r1),
+            _mm256_add_ps(g0, g1),
+            _mm256_add_ps(b0, b1),
+            _mm256_fmadd_ps(r1, r1, _mm256_mul_ps(r0, r0)),
+        );
+        let [srg, srb, sgg, sgb] = hsum4_ps(
+            _mm256_fmadd_ps(r1, g1, _mm256_mul_ps(r0, g0)),
+            _mm256_fmadd_ps(r1, b1, _mm256_mul_ps(r0, b0)),
+            _mm256_fmadd_ps(g1, g1, _mm256_mul_ps(g0, g0)),
+            _mm256_fmadd_ps(g1, b1, _mm256_mul_ps(g0, b0)),
+        );
+        let sbb = hsum_ps(_mm256_fmadd_ps(b1, b1, _mm256_mul_ps(b0, b0)));
+
+        const INV16: f32 = 1.0 / 16.0;
+        let cov = [
+            srr - sr * sr * INV16,
+            srg - sr * sg * INV16,
+            srb - sr * sb * INV16,
+            sgg - sg * sg * INV16,
+            sgb - sg * sb * INV16,
+            sbb - sb * sb * INV16,
+        ];
+        let mut axis = [0.9f32, 1.0, 0.7];
+        for _ in 0..4 {
+            let v = [
+                cov[0] * axis[0] + cov[1] * axis[1] + cov[2] * axis[2],
+                cov[1] * axis[0] + cov[3] * axis[1] + cov[4] * axis[2],
+                cov[2] * axis[0] + cov[4] * axis[1] + cov[5] * axis[2],
+            ];
+            let m = v[0].abs().max(v[1].abs()).max(v[2].abs());
+            if m < 1e-6 {
+                break;
+            }
+            let inv_m = 1.0 / m;
+            axis = [v[0] * inv_m, v[1] * inv_m, v[2] * inv_m];
+        }
+
+        // Project all 16 pixels onto principal axis to locate extreme endpoints.
+        let ax = _mm256_set1_ps(axis[0]);
+        let ay = _mm256_set1_ps(axis[1]);
+        let az = _mm256_set1_ps(axis[2]);
+        let t0 = _mm256_fmadd_ps(b0, az, _mm256_fmadd_ps(g0, ay, _mm256_mul_ps(r0, ax)));
+        let t1 = _mm256_fmadd_ps(b1, az, _mm256_fmadd_ps(g1, ay, _mm256_mul_ps(r1, ax)));
+
+        let vmin = _mm256_min_ps(t0, t1);
+        let vmax = _mm256_max_ps(t0, t1);
+        let mut lo_v = _mm_min_ps(_mm256_castps256_ps128(vmin), _mm256_extractf128_ps(vmin, 1));
+        lo_v = _mm_min_ps(lo_v, _mm_movehl_ps(lo_v, lo_v));
+        lo_v = _mm_min_ps(lo_v, _mm_shuffle_ps(lo_v, lo_v, 1));
+        let lo_bcast = _mm256_broadcastss_ps(lo_v);
+
+        let mut hi_v = _mm_max_ps(_mm256_castps256_ps128(vmax), _mm256_extractf128_ps(vmax, 1));
+        hi_v = _mm_max_ps(hi_v, _mm_movehl_ps(hi_v, hi_v));
+        hi_v = _mm_max_ps(hi_v, _mm_shuffle_ps(hi_v, hi_v, 1));
+        let hi_bcast = _mm256_broadcastss_ps(hi_v);
+
+        let lo_mask = (_mm256_movemask_ps(_mm256_cmp_ps(t0, lo_bcast, _CMP_EQ_OQ)) as u32)
+            | ((_mm256_movemask_ps(_mm256_cmp_ps(t1, lo_bcast, _CMP_EQ_OQ)) as u32) << 8);
+        let hi_mask = (_mm256_movemask_ps(_mm256_cmp_ps(t0, hi_bcast, _CMP_EQ_OQ)) as u32)
+            | ((_mm256_movemask_ps(_mm256_cmp_ps(t1, hi_bcast, _CMP_EQ_OQ)) as u32) << 8);
+        let lo_i = (lo_mask.trailing_zeros() as usize).min(15);
+        let hi_i = (hi_mask.trailing_zeros() as usize).min(15);
+
+        let pack_rgb565 = |r: f32, g: f32, b: f32| -> u16 {
+            let qr = (r.clamp(0.0, 255.0) * (31.0 / 255.0) + 0.5) as u16;
+            let qg = (g.clamp(0.0, 255.0) * (63.0 / 255.0) + 0.5) as u16;
+            let qb = (b.clamp(0.0, 255.0) * (31.0 / 255.0) + 0.5) as u16;
+            (qr << 11) | (qg << 5) | qb
+        };
+        let (mut c0, mut c1) = (
+            pack_rgb565(f32::from(px[hi_i][0]), f32::from(px[hi_i][1]), f32::from(px[hi_i][2])),
+            pack_rgb565(f32::from(px[lo_i][0]), f32::from(px[lo_i][1]), f32::from(px[lo_i][2])),
+        );
+        let (mut bits, err, k0, k1) = pick4_avx2(r0, r1, g0, g1, b0, b1, (c0, c1));
+
+        if err > 0.0 {
+            // Vectorised least-squares refit: map index 0->1, 1->0, 2->2/3, 3->1/3
+            // via lane-local permute (`vpermilps`) on a 4-float weight register.
+            let w_lut = _mm256_setr_ps(1.0, 0.0, 2.0 / 3.0, 1.0 / 3.0, 1.0, 0.0, 2.0 / 3.0, 1.0 / 3.0);
+            let a0 = _mm256_permutevar_ps(w_lut, k0);
+            let a1 = _mm256_permutevar_ps(w_lut, k1);
+            let one = _mm256_set1_ps(1.0);
+            let bb0 = _mm256_sub_ps(one, a0);
+            let bb1 = _mm256_sub_ps(one, a1);
+
+            let [aa, bb, ab, ax0] = hsum4_ps(
+                _mm256_fmadd_ps(a1, a1, _mm256_mul_ps(a0, a0)),
+                _mm256_fmadd_ps(bb1, bb1, _mm256_mul_ps(bb0, bb0)),
+                _mm256_fmadd_ps(a1, bb1, _mm256_mul_ps(a0, bb0)),
+                _mm256_fmadd_ps(a1, r1, _mm256_mul_ps(a0, r0)),
+            );
+            let det = aa * bb - ab * ab;
+            if det.abs() >= 1e-3 {
+                let ax1 = hsum_ps(_mm256_fmadd_ps(a1, g1, _mm256_mul_ps(a0, g0)));
+                let ax2 = hsum_ps(_mm256_fmadd_ps(a1, b1, _mm256_mul_ps(a0, b0)));
+                let bx0 = sr - ax0;
+                let bx1 = sg - ax1;
+                let bx2 = sb - ax2;
+                let f = 1.0 / det;
+                let n0 = pack_rgb565((ax0 * bb - bx0 * ab) * f, (ax1 * bb - bx1 * ab) * f, (ax2 * bb - bx2 * ab) * f);
+                let n1 = pack_rgb565((bx0 * aa - ax0 * ab) * f, (bx1 * aa - ax1 * ab) * f, (bx2 * aa - ax2 * ab) * f);
+                if n0 != c0 || n1 != c1 {
+                    let (nbits, nerr, _, _) = pick4_avx2(r0, r1, g0, g1, b0, b1, (n0, n1));
+                    if nerr < err {
+                        (c0, c1, bits) = (n0, n1, nbits);
+                    }
+                }
+            }
+        }
+        let (ec0, ec1, ebits) = if c0 > c1 {
+            (c0, c1, bits)
+        } else if c0 < c1 {
+            (c1, c0, bits ^ 0x5555_5555)
+        } else {
+            (c0, c1, 0)
+        };
+        let mut out = [0u8; 8];
+        out[0..2].copy_from_slice(&ec0.to_le_bytes());
+        out[2..4].copy_from_slice(&ec1.to_le_bytes());
+        out[4..8].copy_from_slice(&ebits.to_le_bytes());
+        out
     }
 }
 
@@ -202,15 +579,41 @@ fn four_colour(c0: u16, c1: u16, idx: [u8; 16]) -> [u8; 8] {
 /// With `punchthrough`, a pixel with alpha 0 is encoded as BC1's transparent
 /// black, which is exactly what ETC2's punch-through alpha decodes it to.
 pub fn bc1(px: &Px, punchthrough: bool) -> [u8; 8] {
-    let transparent = if punchthrough { (0..16).filter(|&i| px[i][3] == 0).fold(0u16, |m, i| m | (1 << i)) } else { 0 };
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2")
+        && std::arch::is_x86_feature_detected!("fma")
+        && (!punchthrough || px.iter().all(|p| p[3] != 0))
+    {
+        // SAFETY: AVX2 and FMA were just checked, and no pixel is transparent.
+        return unsafe { bc1_opaque_avx2(px) };
+    }
+    bc1_scalar(px, punchthrough)
+}
+
+fn bc1_scalar(px: &Px, punchthrough: bool) -> [u8; 8] {
+    let transparent = if punchthrough {
+        let mut m = 0u16;
+        for (i, p) in px.iter().enumerate() {
+            if p[3] == 0 {
+                m |= 1 << i;
+            }
+        }
+        m
+    } else {
+        0
+    };
     let opaque = !transparent;
     if opaque == 0 {
         // Three-colour mode (c0 <= c1), every index 3.
-        return pack(0, 0, &[3; 16]);
+        return pack_bits(0, 0, 0xFFFF_FFFF);
     }
     let first = px[opaque.trailing_zeros() as usize];
-    let rgb = |p: [u8; 4]| u32::from_le_bytes(p) & 0x00ff_ffff;
-    let solid = (0..16).all(|i| opaque & (1 << i) == 0 || rgb(px[i]) == rgb(first));
+    let first_rgb = u32::from_le_bytes(first) & 0x00ff_ffff;
+    let solid = if transparent == 0 {
+        px.iter().all(|&p| (u32::from_le_bytes(p) & 0x00ff_ffff) == first_rgb)
+    } else {
+        (0..16).all(|i| opaque & (1 << i) == 0 || (u32::from_le_bytes(px[i]) & 0x00ff_ffff) == first_rgb)
+    };
 
     if transparent != 0 {
         // Three-colour mode: c0 <= c1, index 3 transparent, 2 the midpoint.
@@ -234,21 +637,19 @@ pub fn bc1(px: &Px, punchthrough: bool) -> [u8; 8] {
     }
 
     if solid {
-        let t = solid_tables();
-        let (r, g, b) = (t[0][first[0] as usize], t[1][first[1] as usize], t[0][first[2] as usize]);
-        let c0 = (u16::from(r.0) << 11) | (u16::from(g.0) << 5) | u16::from(b.0);
-        let c1 = (u16::from(r.1) << 11) | (u16::from(g.1) << 5) | u16::from(b.1);
-        return four_colour(c0, c1, [2; 16]);
+        return encode_solid(first);
     }
 
     let (hi, lo) = principal_endpoints(px, 0xffff);
     let (mut c0, mut c1) = (pack565(hi), pack565(lo));
-    let (mut idx, err) = pick(px, 0xffff, &palette(c0, c1, true), 4);
+    let (mut idx, err) = pick4_all(px, &palette(c0, c1, true));
     if let Some((r0, r1)) = (err > 0).then(|| refit(px, &idx)).flatten() {
         let (n0, n1) = (pack565(r0), pack565(r1));
-        let (nidx, nerr) = pick(px, 0xffff, &palette(n0, n1, true), 4);
-        if nerr < err {
-            (c0, c1, idx) = (n0, n1, nidx);
+        if n0 != c0 || n1 != c1 {
+            let (nidx, nerr) = pick4_all(px, &palette(n0, n1, true));
+            if nerr < err {
+                (c0, c1, idx) = (n0, n1, nidx);
+            }
         }
     }
     four_colour(c0, c1, idx)
@@ -256,8 +657,14 @@ pub fn bc1(px: &Px, punchthrough: bool) -> [u8; 8] {
 
 /// Encode sixteen 8-bit values as a BC4 block (the alpha half of BC3), using
 /// the eight-value mode with the block's own extremes as endpoints.
+#[inline]
 pub fn bc4(values: &[u8; 16]) -> [u8; 8] {
-    let (lo, hi) = values.iter().fold((255u8, 0u8), |(l, h), &v| (l.min(v), h.max(v)));
+    let mut lo = 255u8;
+    let mut hi = 0u8;
+    for &v in values {
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
     let mut out = [0u8; 8];
     out[0] = hi;
     out[1] = lo;
@@ -265,16 +672,14 @@ pub fn bc4(values: &[u8; 16]) -> [u8; 8] {
         return out;
     }
     // a0 > a1: step k from a0 (k = 0) to a1 (k = 7) is index 0, 2..=7, 1.
-    let range = i32::from(hi - lo);
+    let range = usize::from(hi - lo);
+    let half = (range >> 1) as u32;
+    let recip = BC4_RECIP[range];
+    let hi_u = u32::from(hi);
     let mut bits = 0u64;
     for (i, &v) in values.iter().enumerate() {
-        let k = ((i32::from(hi - v) * 7 + range / 2) / range) as u64;
-        let index = match k {
-            0 => 0,
-            7 => 1,
-            k => k + 1,
-        };
-        bits |= index << (3 * i);
+        let k = (((hi_u - u32::from(v)) * 7 + half) * recip) >> 20;
+        bits |= BC4_INDEX[k as usize] << (3 * i);
     }
     out[2..8].copy_from_slice(&bits.to_le_bytes()[..6]);
     out
@@ -387,6 +792,59 @@ mod tests {
             for i in 0..16 {
                 assert!((i32::from(values[i]) - i32::from(out[i])).abs() <= step, "{values:?} -> {out:?}");
             }
+        }
+    }
+
+    #[test]
+    fn bc4_reciprocal_table_is_bit_exact_for_all_ranges() {
+        for range in 1u32..=255 {
+            let half = range / 2;
+            let recip = BC4_RECIP[range as usize];
+            for d in 0..=range {
+                let exact = (d * 7 + half) / range;
+                let fast = ((d * 7 + half) * recip) >> 20;
+                assert_eq!(fast, exact, "range={range} d={d}");
+            }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_bc1_matches_scalar_quality() {
+        if !std::arch::is_x86_feature_detected!("avx2") || !std::arch::is_x86_feature_detected!("fma") {
+            return;
+        }
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        for block_idx in 0..500 {
+            let mut px = [[0u8; 4]; 16];
+            if block_idx < 20 {
+                let c = [(block_idx * 13) as u8, (block_idx * 7) as u8, (255 - block_idx * 11) as u8, 255];
+                px = [c; 16];
+            } else {
+                for p in &mut px {
+                    s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    *p = [(s >> 8) as u8, (s >> 16) as u8, (s >> 24) as u8, 255];
+                }
+            }
+            let scalar = bc1_scalar(&px, false);
+            // SAFETY: AVX2 and FMA were checked at the top of the test.
+            let simd = unsafe { bc1_opaque_avx2(&px) };
+            let sse = |blk: &[u8; 8]| -> i64 {
+                let out = decode_bc1(blk, false);
+                (0..16)
+                    .map(|i| {
+                        (0..3)
+                            .map(|j| {
+                                let d = i64::from(px[i][j]) - i64::from(out[i][j]);
+                                d * d
+                            })
+                            .sum::<i64>()
+                    })
+                    .sum()
+            };
+            let (e_s, e_v) = (sse(&scalar), sse(&simd));
+            // Allow at most tiny tie-break differences from FMA rounding.
+            assert!((e_s - e_v).abs() <= e_s / 20 + 64, "block {block_idx}: scalar sse={e_s}, avx2 sse={e_v}");
         }
     }
 

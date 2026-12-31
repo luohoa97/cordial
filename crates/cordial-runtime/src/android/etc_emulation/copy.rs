@@ -115,7 +115,7 @@ fn emulate_copy(
     emu: EmuImage,
     layout: i32,
     region: &BufferImageCopy,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     let fmt = emu.format;
     let [w, h, d] = region.image_extent;
     if d != 1 {
@@ -169,6 +169,7 @@ fn emulate_copy(
         staging(dev, &mut cs, dst_len as u64)?
     };
     (job.dst, job.dst_len) = (dst, dst_len);
+    let tracing = crate::android::tracing();
     let (decoded, h64, note) = SRC_BUF.with(|cell| -> Result<(bool, u64, std::borrow::Cow<'static, str>), String> {
         let mut src_buf = cell.borrow_mut();
         match copy_source_bytes(&st.mapped, memory, mem_offset, src_len, &mut src_buf) {
@@ -179,14 +180,15 @@ fn emulate_copy(
                 let us = t.elapsed().as_micros() as u64;
                 CONVERTED_TEXELS.fetch_add((w * h * layers) as u64, Relaxed);
                 DECODE_US.fetch_add(us as usize, Relaxed);
-                Ok((
-                    true,
-                    hv,
+                let note = if tracing {
                     std::borrow::Cow::Owned(format!(
                         "decoded at record in {us} us ({} ms total)",
                         DECODE_US.load(Relaxed) / 1000
-                    )),
-                ))
+                    ))
+                } else {
+                    std::borrow::Cow::Borrowed("")
+                };
+                Ok((true, hv, note))
             }
             Err(e) => {
                 slice_mut(dst as *mut c_void, dst_len).fill(0);
@@ -206,10 +208,14 @@ fn emulate_copy(
     let out = BufferImageCopy { buffer_offset: offset, buffer_row_length: 0, buffer_image_height: 0, ..*region };
     (dev.copy_buffer_to_image)(cmd, buffer, image, layout, 1, &out as *const BufferImageCopy as *const c_void);
     glcount::ETC_REGION_DECODED.fetch_add(1, Relaxed);
-    Ok(format!(
-        "{note}: src buffer 0x{src_buffer:x} mem 0x{memory:x}+{mem_offset} {src_len} B, rowLength={} imageHeight={} -> staging 0x{buffer:x}+{offset} {dst_len} B",
-        region.buffer_row_length, region.buffer_image_height
-    ))
+    if tracing {
+        Ok(Some(format!(
+            "{note}: src buffer 0x{src_buffer:x} mem 0x{memory:x}+{mem_offset} {src_len} B, rowLength={} imageHeight={} -> staging 0x{buffer:x}+{offset} {dst_len} B",
+            region.buffer_row_length, region.buffer_image_height
+        )))
+    } else {
+        Ok(None)
+    }
 }
 
 pub(super) type CopyBufferToImageFn = extern "C" fn(*mut c_void, u64, u64, i32, u32, *const c_void);
@@ -226,6 +232,11 @@ pub(super) extern "C" fn cmd_copy_buffer_to_image(
     let (Some(emu), Some(dev)) = (is_emulated(image), active()) else {
         return f(cmd, src, image, layout, count, regions);
     };
+    if count == 1 {
+        let single = [rd::<BufferImageCopy>(regions, 0)];
+        copy_regions(dev, cmd, src, image, emu, layout, &single, "vkCmdCopyBufferToImage");
+        return;
+    }
     let regions: Vec<BufferImageCopy> =
         (0..count as usize).map(|i| rd(regions, i * std::mem::size_of::<BufferImageCopy>())).collect();
     copy_regions(dev, cmd, src, image, emu, layout, &regions, "vkCmdCopyBufferToImage");
@@ -243,22 +254,34 @@ fn copy_regions(
     via: &str,
 ) {
     for r in regions {
-        let what = format!(
-            "{via}(image=0x{image:x} {}x{} fmt={}->{} mip={} layers={}+{} offset={:?} extent={:?} bufferOffset={})",
-            emu.width,
-            emu.height,
-            emu.etc,
-            emu.substitute,
-            r.mip_level,
-            r.base_array_layer,
-            r.layer_count,
-            r.image_offset,
-            r.image_extent,
-            r.buffer_offset
-        );
         match emulate_copy(dev, cmd, src, image, emu, layout, r) {
-            Ok(how) => trace(format_args!("{what}: {how}")),
-            Err(e) => unhandled(format_args!("{what}: region skipped, {e}")),
+            Ok(Some(how)) => trace(format_args!(
+                "{via}(image=0x{image:x} {}x{} fmt={}->{} mip={} layers={}+{} offset={:?} extent={:?} bufferOffset={}): {how}",
+                emu.width,
+                emu.height,
+                emu.etc,
+                emu.substitute,
+                r.mip_level,
+                r.base_array_layer,
+                r.layer_count,
+                r.image_offset,
+                r.image_extent,
+                r.buffer_offset
+            )),
+            Ok(None) => {}
+            Err(e) => unhandled(format_args!(
+                "{via}(image=0x{image:x} {}x{} fmt={}->{} mip={} layers={}+{} offset={:?} extent={:?} bufferOffset={}): region skipped, {e}",
+                emu.width,
+                emu.height,
+                emu.etc,
+                emu.substitute,
+                r.mip_level,
+                r.base_array_layer,
+                r.layer_count,
+                r.image_offset,
+                r.image_extent,
+                r.buffer_offset
+            )),
         }
     }
 }

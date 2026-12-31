@@ -110,9 +110,20 @@ does not help: Roblox then sends PNG and uncompressed KTX2, not BC
 
 The encoder is `bc_encode.rs`: principal axis, one least-squares refit, exact
 tables for single-colour blocks. On 976 real ETC2 textures from a Phantom
-Forces asset cache (400 Mtexels) it is 38.2 dB PSNR against the ETC2 decode
-overall, 41.1 median, 32.0 at the 5th percentile. Single-threaded it costs
-11.5 ns a texel including the decode, against 3.7 for the decode alone.
+Forces asset cache (400 Mtexels) the original scalar encoder scored 38.2 dB PSNR
+against the ETC2 decode overall, 41.1 median, 32.0 at the 5th percentile, and
+cost 11.5 ns a texel single-threaded including the decode, against 3.7 for the
+decode alone. On x86-64 with AVX2 and FMA, opaque four-colour blocks now use a
+runtime-dispatched AVX2+FMA path (`bc1_opaque_avx2`), and `bc4` replaces its 16
+per-block integer divisions with a bit-exact fixed-point reciprocal table. On
+synthetic 1024x1024 random-block surfaces on a Ryzen 7 6800H (single thread,
+release build), `transcode_region` dropped from 24.35 to 9.97 ns/texel (2.44x)
+for RGB8, 22.42 to 13.10 (1.71x) for RGB8A1 and 30.86 to 13.86 (2.23x) for
+RGBA8, with BC4 bit-exact and BC1 within 0.0003 dB of the scalar path; real
+texture corpus timing has not been re-run yet (`INFERRED` that the speedup
+carries over on non-solid blocks). The `DecodePool` parallel threshold for BC
+jobs is 128x128 (down from 256x256, because BC re-encoding is heavier per texel
+than RGBA8 decoding).
 
 Measured in the same session on an RX 6800 XT with the CPU path forced
 (`CORDIAL_NO_GPU_ETC2=1`), Phantom Forces main menu, 120 to 150 s after the

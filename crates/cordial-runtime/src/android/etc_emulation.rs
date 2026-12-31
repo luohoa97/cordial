@@ -1058,14 +1058,12 @@ extern "C" fn queue_submit(queue: *mut c_void, count: u32, submits: *const c_voi
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     if LIVE_CMDS.load(Relaxed) != 0 && !submits.is_null() {
-        let mut all = Vec::new();
-        for i in 0..count as usize {
+        check_pending((0..count as usize).flat_map(|i| {
             let s = (submits as *const u8).wrapping_add(i * 72) as *const c_void;
             let n: u32 = rd(s, 40);
             let p: *const c_void = rd(s, 48);
-            all.extend((0..n as usize).map(|j| rd::<usize>(p, j * 8)));
-        }
-        check_pending(all.into_iter());
+            (0..n as usize).map(move |j| rd::<usize>(p, j * 8))
+        }));
     }
     f(queue, count, submits, fence)
 }
@@ -1075,14 +1073,12 @@ extern "C" fn queue_submit2(queue: *mut c_void, count: u32, submits: *const c_vo
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     if LIVE_CMDS.load(Relaxed) != 0 && !submits.is_null() {
-        let mut all = Vec::new();
-        for i in 0..count as usize {
+        check_pending((0..count as usize).flat_map(|i| {
             let s = (submits as *const u8).wrapping_add(i * 64) as *const c_void;
             let n: u32 = rd(s, 32);
             let p: *const c_void = rd(s, 40);
-            all.extend((0..n as usize).map(|j| rd::<usize>(p, j * 32 + 16)));
-        }
-        check_pending(all.into_iter());
+            (0..n as usize).map(move |j| rd::<usize>(p, j * 32 + 16))
+        }));
     }
     f(queue, count, submits, fence)
 }
