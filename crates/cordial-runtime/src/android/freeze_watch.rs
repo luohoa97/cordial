@@ -5,16 +5,21 @@
 //! (input and window events) and the engine's presented frames are reported
 //! apart, because either can stop alone.
 //!
+//! The same thread also samples every thread while a single frame is late, too
+//! briefly to be a stall here, for [`super::hitch`] to log with that frame.
+//!
 //! It must never wait for the thread it describes: it reads atomics the pump
 //! publishes and files under `/proc`, and asks GTK and the display backend
 //! nothing.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cordial_host_core::startup_watch::{cpu_ticks, thread_stack};
+
+use super::frame_pacing::{self, IDLE_GAP_US};
 
 const STEP: Duration = Duration::from_secs(1);
 
@@ -33,6 +38,16 @@ const STARTUP_SECS: u32 = 60;
 /// debugger) stops this thread too, and must not wake to find an hour-long
 /// stall it slept through. Three because taking a report costs about two.
 const MAX_SAMPLE_SECS: u32 = 3;
+
+/// How often the last present is looked at, and how old it is when the threads
+/// are sampled. A sample takes [`SAMPLE_FOR`], so it is ready for a frame about
+/// 450 ms late and may not be for a shorter one.
+const POLL: Duration = Duration::from_millis(50);
+const SAMPLE_AFTER_NS: u64 = 300_000_000;
+const SAMPLE_FOR: Duration = Duration::from_millis(100);
+
+/// The latest sample: the present it followed, and the line to log.
+static SAMPLE: Mutex<Option<(u64, String)>> = Mutex::new(None);
 
 static PUMP_TICKS: AtomicU64 = AtomicU64::new(0);
 static BACKGROUND: AtomicBool = AtomicBool::new(false);
@@ -176,16 +191,51 @@ fn describe_threads(
     [format!("threads using CPU or not asleep: {}", or_none(busy)), format!("threads asleep: {}", or_none(asleep))]
 }
 
-fn log_threads() {
+/// The threads now, and what each used over `period`.
+fn sample_threads(period: Duration) -> [String; 2] {
     // SAFETY: `sysconf` with a valid name has no preconditions.
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
     let before = threads();
     let at = Instant::now();
-    std::thread::sleep(Duration::from_secs(1));
+    std::thread::sleep(period);
     let after = threads();
-    for line in describe_threads(&before, &after, hz * at.elapsed().as_millis() as u64 / 1000) {
+    describe_threads(&before, &after, hz * at.elapsed().as_millis() as u64 / 1000)
+}
+
+fn log_threads() {
+    for line in sample_threads(Duration::from_secs(1)) {
         tracing::warn!(target: "looper", "{line}");
     }
+}
+
+/// Whether to sample: the present at `last` is old, and was not sampled already.
+/// Not after an interval as long as the idle throttle's, whose next one is the
+/// throttle again and no hitch.
+fn sample_due(last: u64, sampled: u64, now: u64, previous_us: u32) -> bool {
+    last != 0 && last != sampled && now.saturating_sub(last) >= SAMPLE_AFTER_NS && previous_us < IDLE_GAP_US
+}
+
+/// Sample the threads if the frame being waited for is late. Whether the sample
+/// is worth logging is not known until it arrives, so it is only kept.
+fn sample_late_frame(sampled: &mut u64) {
+    let last = frame_pacing::last_ns();
+    let now = frame_pacing::now_ns();
+    if !sample_due(last, *sampled, now, frame_pacing::previous_us()) {
+        return;
+    }
+    *sampled = last;
+    let [busy, asleep] = sample_threads(SAMPLE_FOR);
+    // One that ran on past the frame would describe the wrong time.
+    if frame_pacing::last_ns() == last {
+        let line = format!("{} ms into that frame, {busy}; {asleep}", (now - last) / 1_000_000);
+        *SAMPLE.lock().unwrap_or_else(|e| e.into_inner()) = Some((last, line));
+    }
+}
+
+/// The sample taken during the frame that followed the present at `last`.
+pub fn take_sample(last: u64) -> Option<String> {
+    let sample = SAMPLE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    sample.filter(|&(at, _)| at == last).map(|(_, line)| line)
 }
 
 fn log_main_stack(main_tid: i64) {
@@ -264,10 +314,15 @@ pub fn start(presents_expected: bool) -> Guard {
     let spawned = std::thread::Builder::new().name("freeze-watch".into()).spawn(move || {
         let mut watch = Watch::default();
         let mut at = Instant::now();
+        let mut sampled = 0;
         loop {
-            std::thread::sleep(STEP);
+            std::thread::sleep(POLL);
             if stopped.load(Ordering::Relaxed) {
                 return;
+            }
+            sample_late_frame(&mut sampled);
+            if at.elapsed() < STEP {
+                continue;
             }
             let secs = at.elapsed().as_secs_f64().round() as u32;
             at = Instant::now();
@@ -422,6 +477,22 @@ mod tests {
         let [busy, asleep] = describe_threads(&before, &after, 100);
         assert_eq!(busy, "threads using CPU or not asleep: Main (tid 1) 97% R, Gpu (tid 4) 0% D in dma_fence_wait");
         assert_eq!(asleep, "threads asleep: 2x Worker S in futex_do_wait");
+    }
+
+    #[test]
+    fn a_late_frame_is_sampled_once_and_logged_only_with_that_frame() {
+        let late = 1 + SAMPLE_AFTER_NS;
+        assert!(sample_due(1, 0, late, 16_000));
+        assert!(!sample_due(1, 0, late - 1, 16_000), "not late yet");
+        assert!(!sample_due(1, 1, late, 16_000), "sampled already");
+        assert!(!sample_due(0, 0, late, 16_000), "nothing presented yet");
+        assert!(!sample_due(1, 0, late, IDLE_GAP_US), "the idle throttle");
+
+        *SAMPLE.lock().unwrap() = Some((7, "threads".into()));
+        assert_eq!(take_sample(8), None);
+        *SAMPLE.lock().unwrap() = Some((7, "threads".into()));
+        assert_eq!(take_sample(7).as_deref(), Some("threads"));
+        assert_eq!(take_sample(7), None);
     }
 
     #[test]
