@@ -43,6 +43,11 @@ void dump_classes_now() {
             fprintf(stderr, "    class dump failed\n");
         }
     }
+#else
+    const char* path = getenv("CORDIAL_JNI_DUMP");
+    if (path && *path) {
+        fprintf(stderr, "    CORDIAL_JNI_DUMP=%s ignored: built without CORDIAL_JNI_DEBUG=1\n", path);
+    }
 #endif
 }
 
