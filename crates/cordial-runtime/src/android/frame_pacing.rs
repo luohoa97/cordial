@@ -17,6 +17,25 @@ static HEAD: AtomicUsize = AtomicUsize::new(0);
 /// Nanoseconds, from the same monotonic base as every other reading here.
 static LAST_NS: AtomicU64 = AtomicU64::new(0);
 
+/// Frames in a row that each came [`IDLE_FRAME_US`] or more after the one before.
+static IDLE_FRAMES: AtomicU32 = AtomicU32::new(0);
+
+/// The engine presents once a second when nobody touches anything or the window
+/// is hidden. Half of that, so an ordinary slow frame is not taken for it.
+const IDLE_FRAME_US: u32 = 500_000;
+
+/// Whether the engine has slowed itself to about a frame a second. Three frames in
+/// a row, because one long gap is also what a freeze or a loading game looks like.
+pub(super) fn engine_idle() -> bool {
+    IDLE_FRAMES.load(Ordering::Relaxed) >= 3
+}
+
+fn note_idle(frames: &AtomicU32, us: u32) {
+    // Only the presenting thread writes this.
+    let run = if us >= IDLE_FRAME_US { frames.load(Ordering::Relaxed).saturating_add(1) } else { 0 };
+    frames.store(run, Ordering::Relaxed);
+}
+
 /// Slow frames since the last [`take_hitches`]. The ring above holds 1024 frames
 /// (17 s at 60 fps) and the health line is written every 30 s, so a hitch in the
 /// rest of that window would reach no log.
@@ -197,6 +216,7 @@ pub fn record_present() {
     let us = ((now - last) / 1_000).min(u32::MAX as u64) as u32;
     let slot = HEAD.fetch_add(1, Ordering::Relaxed) & (RING - 1);
     INTERVALS_US[slot].store(us, Ordering::Relaxed);
+    note_idle(&IDLE_FRAMES, us);
     // Input just before the gap or during it. The throttle engages some time
     // after the last mouse move, so its first gap starts later than this.
     let active = || super::input::recently_active(std::time::Duration::from_micros(u64::from(us) + 250_000));
@@ -266,6 +286,19 @@ mod tests {
         assert_eq!(s.fps(), Some((97, 25)));
         s.restart(100);
         assert_eq!(s.fps(), None);
+    }
+
+    #[test]
+    fn the_engine_is_idle_after_three_slow_frames_and_busy_after_one_quick_one() {
+        let frames = AtomicU32::new(0);
+        let run = |gaps: &[u32]| {
+            gaps.iter().for_each(|&us| note_idle(&frames, us));
+            frames.load(Ordering::Relaxed)
+        };
+        assert_eq!(run(&[16_667, 1_000_000, 1_000_000]), 2, "a stall or two while loading");
+        assert_eq!(run(&[1_000_000]), 3);
+        assert_eq!(run(&[16_667]), 0, "the first quick frame ends it");
+        assert_eq!(run(&[400_000; 9]), 0, "a very slow game is not idle");
     }
 
     #[test]

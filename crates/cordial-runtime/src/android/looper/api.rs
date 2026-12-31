@@ -8,7 +8,7 @@ use super::{
     census, clock_ms, epoll_ctl, epoll_wait, publish_registrations, read, write, EpollEvent, Looper, Registration,
     BLOCK_EXPIRED, EPOLLIN, EPOLL_CTL_ADD, POLLS, POLLS_COALESCED, POLL_CALLBACK, POLL_ERROR, POLL_TIMEOUT, POLL_WAKE,
 };
-use crate::android::{glcount, trace};
+use crate::android::{frame_pacing, glcount, trace};
 
 #[repr(C)]
 struct Timespec {
@@ -32,6 +32,21 @@ pub(super) const BLOCK_CEILING_MS: c_int = 50;
 /// 250 is a thirtieth of a 120 fps frame and caps the syscalls at 4000 a
 /// second. `CORDIAL_POLL_COALESCE_US=0` turns it off, which is the control.
 pub(super) const ZERO_TIMEOUT_COALESCE_US_DEFAULT: u64 = 250;
+
+/// The same while the engine has slowed itself to a frame a second
+/// ([`frame_pacing::engine_idle`]), when nothing is waiting for the next look and
+/// 4000 wake-ups a second only keep a laptop's processor out of deep sleep. It is
+/// also the most this adds to the first frame after input.
+pub(super) const IDLE_COALESCE_NS: u64 = 4_000_000;
+
+/// How long an idle zero-timeout poll waits. A `configured` 0 is off, idle or not.
+pub(super) fn backoff_wait_ns(configured: u64, engine_idle: bool) -> u64 {
+    if engine_idle && configured > 0 {
+        configured.max(IDLE_COALESCE_NS)
+    } else {
+        configured
+    }
+}
 
 /// Empty zero-timeout polls in a row before the loop counts as idle: high enough
 /// never to slow a burst during a frame, low enough to catch a spin within a
@@ -306,7 +321,7 @@ pub(super) extern "C" fn looper_poll_once(
     // (`docs/analysis/startup-and-idle-cost.md`): once enough polls in a row are
     // empty, wait up to `backoff_ns` in `epoll_pwait2` so a wake or ready fd
     // returns immediately instead of sleeping through the full window.
-    let backoff_ns = zero_timeout_coalesce_ns();
+    let backoff_ns = backoff_wait_ns(zero_timeout_coalesce_ns(), frame_pacing::engine_idle());
     let use_backoff = timeout_millis == 0
         && backoff_ns > 0
         && glcount::QUEUE_PRESENT.load(Ordering::Relaxed) >= BACKOFF_AFTER_PRESENTS

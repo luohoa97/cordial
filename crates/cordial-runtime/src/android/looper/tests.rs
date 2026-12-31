@@ -1,6 +1,6 @@
 use super::api::{
-    as_looper, epoll_wait_backoff, looper_add_fd, looper_prepare, looper_remove_fd, looper_wake, BLOCK_CEILING_MS,
-    EVENT_INPUT,
+    as_looper, backoff_wait_ns, epoll_wait_backoff, looper_add_fd, looper_prepare, looper_remove_fd, looper_wake,
+    BLOCK_CEILING_MS, EVENT_INPUT, IDLE_COALESCE_NS,
 };
 use super::health::{health_line, memory_summary, proc_mib, ThrottleWatch};
 use super::teardown::{leave_if_in_game, watch_teardown, TEARDOWN_LIFECYCLE_SEQUENCE};
@@ -209,6 +209,13 @@ fn wake_interrupts_a_blocked_poll() {
     let looper = looper_prepare(0);
     looper_wake(looper);
     assert_eq!(looper_poll_once(1000, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), POLL_WAKE);
+}
+
+#[test]
+fn the_backoff_is_longer_only_while_the_engine_idles_and_can_be_turned_off() {
+    assert_eq!(backoff_wait_ns(250_000, false), 250_000);
+    assert_eq!(backoff_wait_ns(250_000, true), IDLE_COALESCE_NS);
+    assert_eq!(backoff_wait_ns(0, true), 0, "CORDIAL_POLL_COALESCE_US=0 is the control");
 }
 
 #[test]
