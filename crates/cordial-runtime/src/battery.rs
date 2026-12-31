@@ -205,6 +205,10 @@ pub fn scan(power_supply_dir: &Path) -> Reading {
 
     for entry in entries {
         let Some(type_str) = trimmed(&entry.join("type")) else { continue };
+        // A mouse or gamepad battery: it powers that device, not this computer.
+        if trimmed(&entry.join("scope")).as_deref() == Some("Device") {
+            continue;
+        }
         if type_str == "Battery" {
             if battery.is_none() {
                 battery = Some(read_battery(&entry));
