@@ -65,6 +65,7 @@ These targets replace no variable. Their lines were untargeted prints:
 | `wayland`, `window`, `display`, `looper` | windowing, monitors and refresh rate, the main loop and any stall of it or of drawing |
 | `input`, `fonts`, `accessibility` | input delivery, the text editor's faces, AT-SPI |
 | `health` | the `[cordial] health:` line every 30 seconds |
+| `hitch` | why a frame came 50 ms or more after the one before, at most ten lines a minute |
 | `webview`, `deeplink`, `linking`, `permissions`, `cookies`, `secrets`, `battery`, `plugins`, `profile`, `disk`, `gamemode` | the subsystem each names |
 | `settings`, `update`, `live` | the launcher's own: saving settings, installing Roblox, settings sent to a running game |
 | `session` | `cordial-session`, the per-game wrapper |
