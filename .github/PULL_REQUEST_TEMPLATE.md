@@ -37,6 +37,11 @@ Do not use an account you care about, and put the test account on a different IP
 — see [CONTRIBUTING.md](https://github.com/luohoa97/cordial/blob/main/CONTRIBUTING.md). The risk is collateral rather than
 causal, and it is not worth taking with your main.
 
+## AI use
+
+AI contributions are very welcome. We're just curious: if you used a model, which
+one, and at what effort level (if it has one)?
+
 ---
 
 Licensed GPL-3.0-or-later. By contributing you agree your work ships under it.
