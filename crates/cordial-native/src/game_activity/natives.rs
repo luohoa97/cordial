@@ -15,7 +15,7 @@ pub unsafe fn call_static_strings(native: *mut c_void, class_name: &str, args: &
     let owned: Vec<CString> =
         args.iter().map(|a| CString::new(*a).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
     let ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `native` is the exported JNI native; every buffer outlives the call.
     let rc = unsafe {
         cordial_call_static_strings(
@@ -45,7 +45,7 @@ pub unsafe fn call_static_strings(native: *mut c_void, class_name: &str, args: &
 pub unsafe fn call_static_bare_bool(native: *mut c_void, class_name: &str) -> Result<bool, String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
     let mut out: c_int = -1;
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `native` is the exported JNI native; every buffer outlives the call.
     let rc = unsafe {
         cordial_call_static_bare_bool(
@@ -74,8 +74,8 @@ pub unsafe fn call_static_bare_bool(native: *mut c_void, class_name: &str) -> Re
 /// Nothing here can check it.
 pub unsafe fn call_static_ret_string(native: *mut c_void, class_name: &str) -> Result<String, String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
-    let mut out = vec![0u8; 512];
-    let mut err = vec![0u8; 512];
+    let mut out = [0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `native` is the exported JNI native; every buffer outlives the call.
     let rc = unsafe {
         cordial_deeplink_protocol_string(
@@ -107,7 +107,7 @@ pub unsafe fn cold_start_protocol_launch(native: *mut c_void, class_name: &str, 
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
     let u = CString::new(url).map_err(|e| e.to_string())?;
     let mut out: c_int = -1;
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `native` is the exported JNI native; every buffer outlives the call.
     let rc = unsafe {
         cordial_deeplink_cold_start(
@@ -135,7 +135,7 @@ pub unsafe fn cold_start_protocol_launch(native: *mut c_void, class_name: &str, 
 /// Nothing here can check it.
 pub unsafe fn protocol_init(native: *mut c_void, class_name: &str) -> Result<(), String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `native` is the exported JNI native; `cls`/`err` outlive the call.
     let rc =
         unsafe { cordial_deeplink_protocol_init(native, cls.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
@@ -164,8 +164,8 @@ pub unsafe fn call_static_two_strings_ret_string(
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
     let ca = CString::new(a).map_err(|e| e.to_string())?;
     let cb = CString::new(b).map_err(|e| e.to_string())?;
-    let mut out = vec![0u8; 512];
-    let mut err = vec![0u8; 512];
+    let mut out = [0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `native` is the exported JNI native; every buffer outlives the call.
     let rc = unsafe {
         cordial_deeplink_two_strings_ret_string(
@@ -205,7 +205,7 @@ pub unsafe fn call_static_string_ret_string(
     // Generous, because a bus payload is JSON and truncation is reported as
     // an error rather than silently returning a prefix that still parses.
     let mut out = vec![0u8; 8192];
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `native` is the exported JNI native; every buffer outlives the call.
     let rc = unsafe {
         cordial_deeplink_string_ret_string(
@@ -240,7 +240,7 @@ pub unsafe fn call_static_bool_string(
 ) -> Result<(), String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
     let t = CString::new(text).map_err(|e| e.to_string())?;
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `native` is the exported JNI native; every buffer outlives the call.
     let rc = unsafe {
         cordial_call_static_bool_string(
@@ -270,7 +270,7 @@ pub unsafe fn call_static_bool_string(
 /// Nothing here can check it.
 pub unsafe fn call_static_activity(native: *mut c_void, class_name: &str) -> Result<(), String> {
     let cls = CString::new(class_name).map_err(|e| e.to_string())?;
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `native` is the exported JNI native; buffers outlive the call.
     let rc = unsafe { cordial_call_static_activity(native, cls.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
     if rc == 0 {
@@ -288,7 +288,7 @@ pub unsafe fn call_static_activity(native: *mut c_void, class_name: &str) -> Res
 /// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
 /// Nothing here can check it.
 pub unsafe fn call_bare(native: *mut c_void) -> Result<(), String> {
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: as above.
     let rc = unsafe { cordial_call_bare(native, err.as_mut_ptr() as *mut c_char, err.len()) };
     if rc == 0 {
