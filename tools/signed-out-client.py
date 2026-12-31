@@ -12,9 +12,16 @@ draws with OpenGL ES in software (ADR-061) and Vulkan is not covered.
 `--out` gets Cordial's log and a picture per step, and is what CI uploads.
 Everything Roblox's own, unpacked assets included, stays in a temporary
 directory that is deleted. Exits 0 if all of it worked, 1 if not.
+
+With `--join PLACE` it is signed in instead, as the account whose
+`.ROBLOSECURITY` is in ROBLOX_CI_COOKIE, and has to join that place and stay
+half a minute. Nothing is kept: the log and pictures name the account, so there
+is no `--out`. Exits 2 if Roblox does not accept the cookie, which says nothing
+about Cordial. Use a throwaway account.
 """
 
 import argparse
+import json
 import os
 import pathlib
 import re
@@ -25,18 +32,46 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 SCREEN = (1280, 720)
 TYPED = "cordialtest"
 NOT_BLANK = 200_000
+COOKIE = "ROBLOX_CI_COOKIE"
 
 
 class Failed(Exception):
     pass
 
 
+def whose(session):
+    """Who Roblox says `session` is. Never prints it, nor anything it answers."""
+    # Checked first: http.client quotes a header value it refuses.
+    if not re.fullmatch(r"[!-:<-~]+", session):
+        raise Failed(f"{COOKIE} is not a cookie value; store the value alone, without its name")
+    request = urllib.request.Request("https://users.roblox.com/v1/users/authenticated",
+                                     headers={"Cookie": f".ROBLOSECURITY={session}", "User-Agent": "cordial-ci"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            user = json.load(reply)
+        return {"userId": user["id"], "username": user["name"], "displayName": user["displayName"]}
+    except (OSError, ValueError, KeyError) as e:
+        raise Failed(f"Roblox did not accept the cookie ({getattr(e, 'code', type(e).__name__)}): "
+                     "it has expired or been signed out, or Roblox refuses it from this address") from None
+
+
+def seed(home, session, user):
+    """Sign the `ci` profile in, in the format of secrets/sign_in.rs."""
+    profile = home / ".local/share/cordial/profiles/ci"
+    profile.mkdir(parents=True)
+    for name, body in (("cookies", f".roblox.com\t.ROBLOSECURITY={session}\n"),
+                       ("identity", json.dumps({"schema": 1, **user}) + "\n")):
+        with open(os.open(profile / name, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            f.write(body)
+
+
 class Run:
-    def __init__(self, args, work):
+    def __init__(self, args, work, login=None):
         self.out = args.out
         self.log = args.out / "client.log"
         self.work = work
@@ -53,6 +88,11 @@ class Run:
         }
         for name in ("home", "run"):
             (work / name).mkdir(mode=0o700)
+        extra = []
+        if login:
+            seed(work / "home", *login)
+            self.env["CORDIAL_SECRET_STORE"] = "file"
+            extra = ["--join-url", f"roblox://experiences/start?placeId={args.join}"]
 
         self.weston = subprocess.Popen(
             # `--debug` lets weston-screenshooter in. Without `--fake-seat` there
@@ -64,9 +104,9 @@ class Run:
 
         self.client = subprocess.Popen(
             ["dbus-run-session", "--", args.client, "--lib-dir", args.build, "--apk", args.build / "base.apk",
-             "--host-libc", "--game-activity", "--run", "300", "--profile", "ci"],
+             "--host-libc", "--game-activity", "--run", "600", "--profile", "ci", *extra],
             env=self.env | {"CORDIAL_DEV_CONTROL": "1", "CORDIAL_DEV_CONTROL_SOCKET": str(self.sock)},
-            stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
+            stdout=open(self.log, "w"), stderr=subprocess.STDOUT, start_new_session=True)
 
     def wait(self, seconds, what, done):
         end = time.monotonic() + seconds
@@ -123,7 +163,15 @@ class Run:
     def kill(self):
         for name in ("client", "weston"):
             program = getattr(self, name, None)
-            if program and program.poll() is None:
+            if name == "client" and program:
+                # The whole group: killing dbus-run-session alone leaves the
+                # client writing into the directory about to be deleted.
+                try:
+                    os.killpg(program.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                program.wait()
+            elif program and program.poll() is None:
                 program.kill()
                 program.wait()
 
@@ -161,23 +209,63 @@ def check(run):
     step("exited cleanly")
 
 
+def check_join(run, place, user_id):
+    began = time.monotonic()
+
+    def step(text):
+        print(f"{time.monotonic() - began:5.1f} s  {text}", flush=True)
+
+    run.wait(60, "a start signed in", lambda: run.in_log("app start as a signed-in user"))
+    step("started signed in")
+    # From the engine's own report of a finished join (game_log.rs).
+    def joined():
+        if run.in_log("signed out; the saved identity is gone"):
+            raise Failed("the client was signed out before it joined")
+        return run.in_log(rf"joined place {place} \(universe \d+\) user_id={user_id}\b")
+    run.wait(300, f"place {place} to be joined", joined)
+    step("joined the game")
+    stay = time.monotonic() + 30
+    run.wait(40, "half a minute in the game", lambda: time.monotonic() > stay)
+    run.pid()  # still answering
+    step("stayed in the game")
+    status = run.end()
+    if status:
+        raise Failed(f"the client exited with {status}")
+    step("exited cleanly")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--client", required=True, type=pathlib.Path, help="the cordial-run to test")
     p.add_argument("--build", required=True, type=pathlib.Path, help="a build from Cordial's store")
-    p.add_argument("--out", required=True, type=pathlib.Path, help="where the log and pictures go")
+    to = p.add_mutually_exclusive_group(required=True)
+    to.add_argument("--out", type=pathlib.Path, help="where the log and pictures go")
+    to.add_argument("--join", type=int, metavar="PLACE", help=f"sign in from {COOKIE} and join this place")
     args = p.parse_args()
-    args.client, args.build, args.out = args.client.resolve(), args.build.resolve(), args.out.resolve()
-    args.out.mkdir(parents=True, exist_ok=True)
+    args.client, args.build = args.client.resolve(), args.build.resolve()
+    # Popped, so that neither Weston nor the client inherits it.
+    session = os.environ.pop(COOKIE, "").strip()
+    login = None
+    if args.join:
+        try:
+            login = session, whose(session)
+        except Failed as e:
+            print(f"FAILED: {e}", flush=True)
+            return 2
+    else:
+        args.out = args.out.resolve()
+        args.out.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="cordial-client-") as work:
         run = None
+        if login:
+            args.out = pathlib.Path(work)  # deleted with the rest
         try:
-            run = Run(args, pathlib.Path(work))
-            check(run)
+            run = Run(args, pathlib.Path(work), login)
+            check_join(run, args.join, login[1]["userId"]) if login else check(run)
         except Failed as e:
             print(f"FAILED: {e}", flush=True)
-            if run and run.weston.poll() is None:
+            if not login and run and run.weston.poll() is None:
                 run.picture("failed")
             return 1
         finally:

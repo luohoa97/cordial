@@ -16,9 +16,10 @@ No workflow loaded Roblox, so a change that broke loading, startup or drawing sh
 3. **"Drawn" is the size of a PNG of the screen.** The client's own `screenshot` and present count read the Vulkan swapchain, and Roblox draws with OpenGL ES here. A blank window is 24 KB and the landing page 493 KB, so the limit is 200 KB.
 4. **Roblox is downloaded by `cordial --update-roblox` in every run**, with its signature check, and never put into a cache, an artifact or the repository. What a failed run uploads is Cordial's log and the pictures.
 5. **A failed download is a warning, not a failure.** The mirror being down says nothing about the change. The check is not a required one for the same reason.
-6. **Signed out only.** Pull requests from forks get no secrets, and Roblox asks test accounts for a human check. Joining a game stays a manual test.
+6. **Signed out on every change.** Pull requests from forks get no secrets, and Roblox asks test accounts for a human check at sign-in.
 7. **Once a day it runs on `main` against the newest build**, because Roblox updates with no change here. A version that passed is remembered in the Actions cache, which holds its number and nothing else, and is not tested again. If the client fails, `.github/scripts/client_report.py` opens one issue, or adds the version to the open one. If the download fails, the run is red and there is no issue.
 8. **A second job writes the issue**, so the one that runs Roblox has no permission to.
+9. **The daily run also joins a game, if `ROBLOX_CI_COOKIE` is set** to a throwaway account's `.ROBLOSECURITY`, so no sign-in form or check is met on the runner. It runs on `main` from the schedule or by hand, never for a pull request or a push. It passes when the engine's log reports the join and the client is still running half a minute later. The repository is public, so it uploads no artifact, prints only its own step names and opens no issue; a failure is a red run. A cookie Roblox does not accept fails it too, with a message that says so. To find why a join failed, run the script locally with the throwaway account.
 
 ## Measured
 
@@ -30,6 +31,8 @@ On a GitHub runner the same day: passed, 10 s in the client, 15 s to download an
 
 The schedule, since GitHub starts one only from `main`, and the reporter creating a real issue. Its steps were run on a pull request with the event name changed: the first run passed, the second stopped at the version check, and one made to fail kept its log and pictures and printed the report.
 
+The signed-in join has never passed, on a runner or anywhere: no account existed when it was written. With a made-up session, on 2.751.0.1608 under KWin's virtual backend, the client started signed in from the seeded profile, held the link for the sign-in and was signed out by Roblox about a second later, which the script reports (3 of 3). Unknown are whether Roblox accepts a cookie made at one address from a GitHub runner (Roblox [advises](https://devforum.roblox.com/t/recent-and-upcoming-changes-to-roblox-web-apis/1834186) using a cookie on the address it was made on, and its [Account Session Protection](https://devforum.roblox.com/t/introducing-account-session-protection/2668306) ties one to a device), whether it then lets the join through, and whether the game loads in software OpenGL.
+
 ## Not covered
 
-Vulkan, which Cordial withholds here (ADR-061), sound, aarch64, web views, and anything past the sign-in page. The two clicks are at fixed places on Roblox's pages, so a new layout there fails this test with Cordial unchanged; the uploaded picture shows it.
+Vulkan, which Cordial withholds here (ADR-061), sound, aarch64, web views, signing in through the form, and anything in a game beyond staying connected. The two clicks are at fixed places on Roblox's pages, so a new layout there fails this test with Cordial unchanged; the uploaded picture shows it.

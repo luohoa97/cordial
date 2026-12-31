@@ -3,6 +3,10 @@
 # drawing used to show only when somebody ran it. Why, and what this does not
 # cover: ADR-094.
 #
+# Once a day it also joins a game signed in, if the ROBLOX_CI_COOKIE secret is
+# set to a throwaway account's `.ROBLOSECURITY`. That never runs for a pull
+# request, and keeps no log, picture or artifact.
+#
 # **Not a required check.** Every run downloads Roblox from a mirror, and the
 # mirror being down is no fault of the pull request: that ends green, with a
 # warning that nothing was tested.
@@ -48,7 +52,7 @@ jobs:
     outputs:
       version: ${{ steps.roblox.outputs.version }}
       client: ${{ steps.start.outcome }}
-    env:
+    env: &env
       # All five as in test.yml, whose compiler cache this reads.
       CARGO_INCREMENTAL: 0
       RUSTC_WRAPPER: sccache
@@ -56,7 +60,8 @@ jobs:
       SCCACHE_IGNORE_SERVER_IO_ERROR: 1
       SCCACHE_CACHE_SIZE: 1G
     steps:
-      - name: Install the toolchain, Weston and a software OpenGL
+      - &install
+        name: Install the toolchain, Weston and a software OpenGL
         # Tried twice, as in test.yml.
         run: |
           set -- git rust cargo clang cmake gcc-c++ binutils lld \
@@ -71,11 +76,13 @@ jobs:
             dnf clean metadata
           done
           dnf install -y --setopt=install_weak_deps=False "$@"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive
-      - name: Restore test.yml's compiler cache
+      - &sccache
+        name: Restore test.yml's compiler cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache
@@ -96,11 +103,13 @@ jobs:
         with:
           path: tested-roblox
           key: tested-roblox-${{ steps.newest.outputs.version }}
-      - name: cargo build
+      - &build
+        name: cargo build
         if: steps.tested.outputs.cache-hit != 'true'
         # The same command as test.yml's last build, so that its cache fits.
         run: cargo build --workspace
-      - name: Download Roblox
+      - &download
+        name: Download Roblox
         id: roblox
         if: steps.tested.outputs.cache-hit != 'true'
         # As `nobody` from here on: a player is not root either.
@@ -142,6 +151,53 @@ jobs:
         with:
           path: tested-roblox
           key: tested-roblox-${{ steps.newest.outputs.version }}
+
+  # A job condition cannot read a secret, so this one says whether there is one.
+  has-account:
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      set: ${{ steps.secret.outputs.set }}
+    steps:
+      - id: secret
+        env:
+          SET: ${{ secrets.ROBLOX_CI_COOKIE != '' }}
+        run: echo "set=$SET" >>"$GITHUB_OUTPUT"
+
+  # Every day, whether or not this version has passed: what a join depends on is
+  # mostly on Roblox's servers. A failure is a red run and no issue, since an
+  # expired or refused account fails it too. No artifact: the log and pictures
+  # name the account, and this repository is public.
+  join:
+    needs: has-account
+    if: needs.has-account.outputs.set == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: registry.fedoraproject.org/fedora:44
+    env: *env
+    steps:
+      - *install
+      - *checkout
+      - *sccache
+      # The build and download steps ask whether a version has passed before.
+      # Here none is looked up, so both always run.
+      - id: tested
+        run: 'true'
+      - *build
+      - *download
+      - name: Join a game, signed in
+        if: steps.roblox.outputs.version != ''
+        env:
+          VERSION: ${{ steps.roblox.outputs.version }}
+          ROBLOX_CI_COOKIE: ${{ secrets.ROBLOX_CI_COOKIE }}
+          # Crossroads, Roblox's own classic map.
+          PLACE: 1818
+        run: |
+          setpriv --reuid=nobody --regid=nobody --clear-groups env HOME=/var/tmp/client \
+            tools/signed-out-client.py --client target/debug/cordial-run \
+            --build "/var/tmp/client/.local/share/cordial/builds/$VERSION" --join "$PLACE"
 
   # Its own job, so that the one that runs Roblox cannot write to the issues.
   report:
