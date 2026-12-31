@@ -1,0 +1,45 @@
+diff --git a/include/jnivm/class.h b/include/jnivm/class.h
+--- a/include/jnivm/class.h
++++ b/include/jnivm/class.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include "object.h"
+ #include <mutex>
++#include <string>
+ #include <unordered_map>
+ #include <vector>
+ #include <functional>
+diff --git a/include/jnivm/vm.h b/include/jnivm/vm.h
+--- a/include/jnivm/vm.h
++++ b/include/jnivm/vm.h
+@@ -2,6 +2,7 @@
+ #define JNIVM_VM_H_1
+ #include <memory>
+ #include <mutex>
++#include <string>
+ #include <vector>
+ #include <unordered_map>
+ #include <typeindex>
+diff --git a/src/jnivm/internal/findclass.cpp b/src/jnivm/internal/findclass.cpp
+--- a/src/jnivm/internal/findclass.cpp
++++ b/src/jnivm/internal/findclass.cpp
+@@ -2,6 +2,7 @@
+ #include <jnivm/env.h>
+ #include <jnivm/jnitypes.h>
+ #include <cstring>
++#include <mutex>
+ #include "log.h"
+ 
+ std::shared_ptr<jnivm::Class> jnivm::InternalFindClass(ENV *env, const char *name, bool returnZero, bool trace) {
+@@ -81,6 +82,11 @@
+ 		} while (pos != end);
+ 	} else {
+ #endif
++	// JNI FindClass holds vm->mtx, but ENV::GetClass does not; a dedicated
++	// mutex avoids deadlock with FindClass while keeping concurrent lookups
++	// and insertions on vm->classes safe when JNI_DEBUG is off.
++	static std::mutex classes_mtx;
++	std::lock_guard<std::mutex> classes_lock(classes_mtx);
+ 	auto ccl = vm->classes.find(name);
+ 	if (ccl != vm->classes.end()) {
+ 		curc = ccl->second;

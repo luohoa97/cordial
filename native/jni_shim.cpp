@@ -156,6 +156,17 @@ void* cordial_jni_env() {
     return g_vm ? g_vm->GetJNIEnv() : nullptr;
 }
 
+/// Whether libjnivm was built with `JNI_DEBUG` (`CORDIAL_JNI_DEBUG=1`), which
+/// `cordial_jni_dump_classes` needs. Checked at startup so `--dump-classes`
+/// fails before running the client rather than at exit.
+int cordial_jni_debug_enabled() {
+#ifdef JNI_DEBUG
+    return 1;
+#else
+    return 0;
+#endif
+}
+
 /// Write C++ stubs for every Java class and method the native code has reached
 /// for so far. This is the Phase 2 backlog, observed rather than guessed.
 int cordial_jni_dump_classes(const char* path) {

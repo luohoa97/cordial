@@ -57,7 +57,7 @@ artefacts (not committed — see Reproducing, below).
 
 ## Control and result
 
-Two runs, identical command, same profile shape, only the flags file present
+Two runs, identical command (built with `CORDIAL_JNI_DEBUG=1` for `--dump-classes`), same profile shape, only the flags file present
 or absent:
 
 ```
@@ -219,6 +219,8 @@ verdict, and both are recorded because an unchecked number repeated twice
 becomes a fact.
 
 ## Reproducing
+
+(Build with `CORDIAL_JNI_DEBUG=1` for `--dump-classes`.)
 
 ```
 mkdir -p <root>/data/cordial/profiles/default

@@ -29,14 +29,21 @@ fn main() {
     // 0009 lets libjnivm say which Java member it did not have without its
     // trace, which is too slow for a build anybody plays. 0010 keeps each
     // thread's JNIEnv table usable as long as the engine holds a pointer to it.
-    // 0011 takes the class's lock to add a method it did not have.
+    // 0011 takes the class's lock to add a method it did not have. 0012 locks
+    // vm->classes during InternalFindClass so ENV::GetClass cannot race
+    // FindClass when JNI_DEBUG is off.
     let jnivm = linker.with_file_name("libjnivm");
     patched_overlay(
         &root.join("third_party/libjnivm"),
         "",
         &jnivm,
         &root.join("patches"),
-        &["0009-libjnivm-say-what-was-not-found", "0010-libjnivm-keep-envs", "0011-libjnivm-lock-method-appends"],
+        &[
+            "0009-libjnivm-say-what-was-not-found",
+            "0010-libjnivm-keep-envs",
+            "0011-libjnivm-lock-method-appends",
+            "0012-libjnivm-lock-class-lookup",
+        ],
     );
 
     // Fedora 44's aarch64 kernel headers use `__u128` and bionic's `linux/types.h`
@@ -58,6 +65,14 @@ fn main() {
         .define("CMAKE_BUILD_TYPE", "Release")
         .define("CORDIAL_LINKER_DIR", &linker)
         .define("CORDIAL_JNIVM_DIR", &jnivm)
+        // `CORDIAL_JNI_DEBUG=1 cargo build` enables libjnivm's namespace tree
+        // for `--dump-classes`; off by default so `InternalFindClass` uses an
+        // O(1) map lookup (guarded by patches/0012) instead of splitting paths
+        // and linearly scanning namespaces.
+        .define(
+            "CORDIAL_JNI_DEBUG",
+            if std::env::var_os("CORDIAL_JNI_DEBUG").is_some_and(|v| v != "0") { "ON" } else { "OFF" },
+        )
         // `CORDIAL_JNI_TRACE=1 cargo build` makes libjnivm log every JNI call it
         // answers, for taking an inventory. It is far too slow to play with. Missing
         // Java members are reported in every build by patches/0009.
@@ -81,6 +96,7 @@ fn main() {
     println!("cargo:rustc-link-lib=dylib=dl");
     println!("cargo:rustc-link-lib=dylib=pthread");
 
+    println!("cargo:rerun-if-env-changed=CORDIAL_JNI_DEBUG");
     println!("cargo:rerun-if-env-changed=CORDIAL_JNI_TRACE");
 
     // Watch the whole native tree, not a hand-maintained list. A file missing
