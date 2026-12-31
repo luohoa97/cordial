@@ -21,7 +21,7 @@ chooses to attach it, and still names the place, the game, the server's address 
 city. A report is sent unread, so only listed log targets go, then through the redactor,
 then every number of six digits or more is removed. The engine's lines are left out whole:
 they hold what games print, player names included. The `hitch` lines are left out for room, up to
-ten a minute, and the health line has their counts. Lines with no level go only if they have
+ten hitches a minute and the thread lists of long ones, and the health line has their counts. Lines with no level go only if they have
 the shape of a crash report's, without its registers and addresses, of a panic's location,
 or of a GDK or GSK warning. An address can hold six characters of whatever was in memory.
 

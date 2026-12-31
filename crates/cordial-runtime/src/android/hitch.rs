@@ -10,6 +10,9 @@
 //! is read as well ([`watch`]), and `other_thread` means that it was working.
 //! `waiting` is what is left over: the thread slept, and nothing here says for what.
 //! In VR that includes the wait for the headset.
+//!
+//! A frame late enough to have been sampled while it was awaited
+//! ([`super::freeze_watch`]) has a second line, naming what every thread was doing.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -313,8 +316,8 @@ impl Frame {
     }
 }
 
-/// Count and log a hitch of `us` that ended at `now`.
-pub fn report(now: u64, us: u32, frame: Option<Frame>) {
+/// Count and log a hitch of `us`, from the present at `last` to `now`.
+pub fn report(now: u64, last: u64, us: u32, frame: Option<Frame>) {
     static WRITTEN: Mutex<[(u64, u32); 2]> = Mutex::new([(0, 0); 2]);
     let cause = frame.map_or(Cause::Unknown, |frame| frame.cause(us.into()));
     let since = now.saturating_sub(LOADING_FROM_NS.load(Ordering::Relaxed));
@@ -339,6 +342,9 @@ pub fn report(now: u64, us: u32, frame: Option<Frame>) {
         if loading { format!("; {} s after a start, join or leave", since / 1_000_000_000) } else { String::new() },
         if line.1 == LINES { "; the rest of this minute's are only counted" } else { "" },
     );
+    if let Some(threads) = super::freeze_watch::take_sample(last) {
+        tracing::info!(target: "hitch", "{threads}");
+    }
 }
 
 /// How many hitches each cause had since the last call, for the health line. Empty

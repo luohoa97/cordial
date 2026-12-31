@@ -32,7 +32,7 @@ struct Hitches {
 }
 
 /// The engine's idle throttle presents once a second, which is not a stutter.
-const IDLE_GAP_US: u32 = 500_000;
+pub(super) const IDLE_GAP_US: u32 = 500_000;
 
 impl Hitches {
     const fn new() -> Self {
@@ -183,6 +183,11 @@ pub(super) fn last_ns() -> u64 {
     LAST_NS.load(Ordering::Relaxed)
 }
 
+/// The last finished frame interval.
+pub(super) fn previous_us() -> u32 {
+    HITCHES.previous_us.load(Ordering::Relaxed)
+}
+
 /// Called once per `vkQueuePresentKHR` or `eglSwapBuffers`, before it is forwarded.
 pub fn record_present() {
     let now = now_ns();
@@ -201,7 +206,7 @@ pub fn record_present() {
     // after the last mouse move, so its first gap starts later than this.
     let active = || super::input::recently_active(std::time::Duration::from_micros(u64::from(us) + 250_000));
     if HITCHES.note(us, active) {
-        super::hitch::report(now, us, frame);
+        super::hitch::report(now, last, us, frame);
     }
     SESSION.note(now, us, active);
 }
