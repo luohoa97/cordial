@@ -155,7 +155,8 @@ pub(super) fn run_job(job: &Job, src: &[u8]) -> Result<(), String> {
     let (per_layer, band_row_bytes) = job.out_layout();
     let block_rows = job.height.div_ceil(4);
     let total_texels = job.width * job.height * job.layers;
-    let parallel = total_texels >= 256 * 256;
+    let parallel_threshold = if job.bc { 128 * 128 } else { 256 * 256 };
+    let parallel = total_texels >= parallel_threshold;
     let pool = if parallel { Some(ensure_decode_workers()) } else { None };
     let worker_threads = pool.map_or(1, |p| p.worker_count + 1);
     if worker_threads <= 1 {
@@ -166,7 +167,7 @@ pub(super) fn run_job(job: &Job, src: &[u8]) -> Result<(), String> {
         }
         return Ok(());
     }
-    let bands_per_layer = if job.width * job.height >= 256 * 256 { worker_threads } else { 1 };
+    let bands_per_layer = if job.width * job.height >= parallel_threshold { worker_threads } else { 1 };
     let band = block_rows.div_ceil(bands_per_layer).max(1);
     let mut tasks = Vec::with_capacity(job.layers * bands_per_layer);
     for (layer, out) in dst.chunks_mut(per_layer).take(job.layers).enumerate() {

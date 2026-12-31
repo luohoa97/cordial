@@ -220,6 +220,15 @@ fn eac_index(bits: u64, x: usize, y: usize) -> usize {
     ((bits >> (45 - 3 * i)) & 7) as usize
 }
 
+fn decode_eac_alpha_plane(block: &[u8], out: &mut [u8; 16]) {
+    let (base, mult, table, bits) = eac_parts(block);
+    for y in 0..4 {
+        for x in 0..4 {
+            out[y * 4 + x] = clamp8(i32::from(base) + table[eac_index(bits, x, y)] * mult);
+        }
+    }
+}
+
 pub fn decode_eac_alpha(block: &[u8], out: &mut [[u8; 4]; 16]) {
     let (base, mult, table, bits) = eac_parts(block);
     for y in 0..4 {
@@ -323,6 +332,7 @@ pub fn transcode_region(
         return Err(format!("destination has {} bytes, region needs {}", dst.len(), bw * bh * bb));
     }
     let mut px = [[0u8; 4]; 16];
+    let mut alpha = [0u8; 16];
     for by in 0..bh {
         for bx in 0..bw {
             let s = &src.data[(by * src.row_blocks + bx) * bb..][..bb];
@@ -335,8 +345,8 @@ pub fn transcode_region(
                 }
                 EtcFormat::Rgba8 => {
                     decode_etc2_rgb(&s[8..16], false, &mut px);
-                    decode_eac_alpha(&s[0..8], &mut px);
-                    d[0..8].copy_from_slice(&bc4(&px.map(|p| p[3])));
+                    decode_eac_alpha_plane(&s[0..8], &mut alpha);
+                    d[0..8].copy_from_slice(&bc4(&alpha));
                     d[8..16].copy_from_slice(&bc1(&px, false));
                 }
                 _ => return Err(format!("{format:?} is not re-encoded as BC")),
