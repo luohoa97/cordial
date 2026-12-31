@@ -80,6 +80,13 @@ mod pump_tests {
         KEYS.fetch_add(1, Ordering::Relaxed);
     }
 
+    static VM_INIT: std::sync::Once = std::sync::Once::new();
+    fn ensure_vm() {
+        VM_INIT.call_once(|| {
+            cordial_native::jni::create_vm().expect("JavaVM");
+        });
+    }
+
     /// In this binary rather than beside `pump`, because a JavaVM only links
     /// where `local_storage`'s symbols are.
     #[test]
@@ -101,7 +108,7 @@ mod pump_tests {
         }
         let mut control = UnixStream::connect(&socket).expect("control socket");
 
-        cordial_native::jni::create_vm().expect("JavaVM");
+        ensure_vm();
         let none = std::ptr::null_mut();
         cordial_runtime::android::input::set_input_natives(
             none,
@@ -122,5 +129,45 @@ mod pump_tests {
 
         assert_eq!(KEYS.load(Ordering::Relaxed), 2, "the tick never reached the native");
         assert_eq!(cordial_native::jni::local_refs(), before);
+    }
+
+    #[test]
+    fn hot_input_and_bare_bool_calls_do_not_leak_local_refs() {
+        extern "C" fn noop_mouse(_env: *mut c_void, _cls: *mut c_void, _x: f32, _y: f32, _dx: f32, _dy: f32) {}
+        extern "C" fn stub_bool(_env: *mut c_void, _cls: *mut c_void) -> u8 {
+            1
+        }
+        ensure_vm();
+        // Warm up caches once, then verify repeated calls hold local-ref count steady.
+        // SAFETY: function pointers match the exact JNI signatures expected by the C shims.
+        unsafe {
+            cordial_native::game_activity::pass_mouse_move(noop_mouse as *const () as *mut c_void, 1.0, 2.0, 0.5, -0.5)
+                .unwrap();
+            assert!(cordial_native::game_activity::call_static_bare_bool(
+                stub_bool as *const () as *mut c_void,
+                "com/roblox/engine/jni/NativeInputInterface",
+            )
+            .unwrap());
+        }
+        let before = cordial_native::jni::local_refs();
+        for _ in 0..200 {
+            // SAFETY: function pointers match the exact JNI signatures expected by the C shims.
+            unsafe {
+                cordial_native::game_activity::pass_mouse_move(
+                    noop_mouse as *const () as *mut c_void,
+                    1.0,
+                    2.0,
+                    0.5,
+                    -0.5,
+                )
+                .unwrap();
+                assert!(cordial_native::game_activity::call_static_bare_bool(
+                    stub_bool as *const () as *mut c_void,
+                    "com/roblox/engine/jni/NativeInputInterface",
+                )
+                .unwrap());
+            }
+        }
+        assert_eq!(cordial_native::jni::local_refs(), before, "local references leaked across repeated JNI calls");
     }
 }

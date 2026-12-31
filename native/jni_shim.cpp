@@ -82,6 +82,8 @@ JavaVM g_traced_vm;
 const JNIInvokeInterface* g_real_iface = nullptr;
 JavaVM* g_real_vm = nullptr;
 bool g_trace_invoke = false;
+thread_local jnivm::VM* g_tls_vm = nullptr;
+thread_local jnivm::ENV* g_tls_env = nullptr;
 
 void note(const char* what, JavaVM* vm) {
     if (g_trace_invoke) {
@@ -104,6 +106,8 @@ jint traced_attach_daemon(JavaVM* vm, JNIEnv** env, void* args) {
 }
 jint traced_detach(JavaVM* vm) {
     note("DetachCurrentThread", vm);
+    g_tls_vm = nullptr;
+    g_tls_env = nullptr;
     return g_real_iface->DetachCurrentThread(g_real_vm);
 }
 jint traced_get_env(JavaVM* vm, void** env, jint version) {
@@ -175,14 +179,8 @@ int cordial_jni_dump_classes(const char* path) {
 /// guest's JNI stubs (crates/cordial-runtime/src/guest/jni.rs) use this env in
 /// place of the guest's.
 void* cordial_jni_thread_env() {
-    if (!g_real_vm) {
-        return nullptr;
-    }
-    JNIEnv* env = nullptr;
-    if (g_real_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
-        return nullptr;
-    }
-    return env;
+    auto* env = cordial::process_env();
+    return env ? env->GetJNIEnv() : nullptr;
 }
 
 /// A jmethodID's JNI descriptor. libjnivm's method IDs are its `Method`
@@ -223,8 +221,12 @@ int cordial_jni_call_onload(void* fn, char* err, size_t err_len) {
 
 namespace cordial {
 jnivm::ENV* process_env() {
-    if (!g_vm || !g_real_vm) {
+    auto* vm = g_vm.get();
+    if (!vm || !g_real_vm) {
         return nullptr;
+    }
+    if (g_tls_vm == vm && g_tls_env) {
+        return g_tls_env;
     }
     // NOT `g_vm->GetEnv()`: it default-constructs a null env for a thread it has
     // not seen, and the engine calls hooks from threads it created.
@@ -233,7 +235,10 @@ jnivm::ENV* process_env() {
     if (g_real_vm->AttachCurrentThread(&env, nullptr) != JNI_OK || !env) {
         return nullptr;
     }
-    return jnivm::ENV::FromJNIEnv(env);
+    auto* wrapped = jnivm::ENV::FromJNIEnv(env);
+    g_tls_vm = vm;
+    g_tls_env = wrapped;
+    return wrapped;
 }
 } // namespace cordial
 

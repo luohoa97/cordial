@@ -14,6 +14,7 @@
 
 #include "insets.h"
 #include "host_locale.h"
+#include "local_frame.h"
 #include "cordial_log.h"
 #include "to_jni.h"
 #include <vector>
@@ -1915,9 +1916,10 @@ int cordial_call_static_bare_bool(void* fn, const char* class_name, int* out_res
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass(class_name);
-        jboolean r = reinterpret_cast<Call>(fn)(env->GetJNIEnv(),
-                                                 (jobject)cordial::to_jni(env, cls));
+        jboolean r = reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls));
         if (out_result) {
             *out_result = r ? 1 : 0;
         }
