@@ -21,6 +21,7 @@ impl Heartbeat {
         if self.at.elapsed() < std::time::Duration::from_secs(30) {
             return;
         }
+        crate::android::hitch::watch();
         // OpenGL ES swaps instead, and an XR engine does neither.
         let now = crate::android::glcount::QUEUE_PRESENT.load(Ordering::Relaxed)
             + crate::android::glcount::SWAP_BUFFERS.load(Ordering::Relaxed)

@@ -1,21 +1,26 @@
 //! Why a frame was late: what the presenting thread did since the frame before.
 //!
 //! [`super::frame_pacing`] decides what a hitch is. Each one gets a line under the
-//! log target `hitch`, at most [`LINES`] a minute, and is counted by cause in the
-//! health line. Every frame costs two small system calls, and each timed Vulkan
+//! log target `hitch`, at most ten a minute ([`LINES`]), and is counted by cause in the
+//! health line. Every frame costs three small system calls, and each timed Vulkan
 //! call two clock reads.
 //!
 //! The cause is the largest part of the frame, so it says where the time went and
-//! not why. `waiting` is what is left over: the thread slept outside the timed
-//! calls, for another of Roblox's threads, its frame limit or, in VR, the headset.
+//! not why. Roblox presents from a thread that does little else and waits for its
+//! others, so the busiest of those is read as well ([`watch`]) and `other_thread`
+//! means that it was working. `waiting` is what is left over: the thread slept, and
+//! nothing here says for what. In VR that includes the wait for the headset.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-/// Lines a minute. The health line counts the rest.
-const LINES: u32 = 10;
+/// Lines a minute while loading, and as many outside it, so that a join does not
+/// use up those of the play after it. The health line counts the rest.
+const LINES: u32 = 5;
 /// Hitches this soon after a start, join or leave are counted as `loading`.
 const LOADING_NS: u64 = 10_000_000_000;
 /// What a page fault is taken to cost, in microseconds: from memory, and from
@@ -46,6 +51,8 @@ enum Cause {
     NoFreeCore,
     PageFaults,
     Disk,
+    /// The busiest other thread was working.
+    OtherThread,
     Waiting,
     /// Another thread presented the frame before.
     Unknown,
@@ -54,7 +61,7 @@ enum Cause {
 }
 
 /// As the log has them: the calls, then the causes after [`Cause::Call`].
-const NAMES: [&str; CALLS + 7] = [
+const NAMES: [&str; CALLS + 8] = [
     "acquire",
     "fence",
     "present",
@@ -65,6 +72,7 @@ const NAMES: [&str; CALLS + 7] = [
     "no_free_core",
     "page_faults",
     "disk",
+    "other_thread",
     "waiting",
     "unknown",
     "loading",
@@ -78,9 +86,10 @@ impl Cause {
             Cause::NoFreeCore => CALLS + 1,
             Cause::PageFaults => CALLS + 2,
             Cause::Disk => CALLS + 3,
-            Cause::Waiting => CALLS + 4,
-            Cause::Unknown => CALLS + 5,
-            Cause::Loading => CALLS + 6,
+            Cause::OtherThread => CALLS + 4,
+            Cause::Waiting => CALLS + 5,
+            Cause::Unknown => CALLS + 6,
+            Cause::Loading => CALLS + 7,
         }
     }
 }
@@ -95,6 +104,9 @@ struct Used {
     faults: u64,
     disk_faults: u64,
     calls: [u64; CALLS],
+    /// The busiest other thread, and its `cpu` and `no_core`.
+    other_id: u32,
+    other: [u64; 2],
 }
 
 /// One frame of the presenting thread.
@@ -109,8 +121,14 @@ thread_local! {
     static IN_CALLS: Cell<[u64; CALLS]> = const { Cell::new([0; CALLS]) };
     /// When this thread last presented, and what it had used by then.
     static BEFORE: Cell<(u64, Used)> = Cell::new((0, Used::default()));
-    static SCHEDSTAT: Option<std::fs::File> = std::fs::File::open("/proc/thread-self/schedstat").ok();
+    static SCHEDSTAT: Option<File> = File::open("/proc/thread-self/schedstat").ok();
+    /// [`BUSIEST`] when it was opened, and its `schedstat`.
+    static OTHER: RefCell<(u32, Option<File>)> = const { RefCell::new((0, None)) };
 }
+
+/// The thread that presents, and the busiest of the others. Zero until known.
+static PRESENTER: AtomicU32 = AtomicU32::new(0);
+static BUSIEST: AtomicU32 = AtomicU32::new(0);
 
 /// [`WORK`] by every thread since the last present, in microseconds.
 static WORKED: [AtomicU64; CALLS - WORK] = [const { AtomicU64::new(0) }; CALLS - WORK];
@@ -144,6 +162,7 @@ pub fn blocked_ms() -> f64 {
 /// A join began or finished, or a game was left.
 pub fn loading() {
     LOADING_FROM_NS.store(super::frame_pacing::now_ns(), Ordering::Relaxed);
+    watch();
 }
 
 fn used() -> Used {
@@ -152,24 +171,66 @@ fn used() -> Used {
     // SAFETY: `usage` is live and writable for the call.
     unsafe { libc::getrusage(libc::RUSAGE_THREAD, &mut usage) };
     let us = |t: libc::timeval| t.tv_sec as u64 * 1_000_000 + t.tv_usec as u64;
-    // The second number of three. Zero on a kernel that does not count it.
-    let no_core = SCHEDSTAT.with(|file| {
-        let mut text = [0u8; 80];
-        let n = file.as_ref()?.read_at(&mut text, 0).ok()?;
-        std::str::from_utf8(&text[..n]).ok()?.split_whitespace().nth(1)?.parse::<u64>().ok()
+    let (other_id, other) = OTHER.with_borrow_mut(|(id, file)| {
+        let busiest = BUSIEST.load(Ordering::Relaxed);
+        if *id != busiest {
+            (*id, *file) = (busiest, File::open(format!("/proc/self/task/{busiest}/schedstat")).ok());
+        }
+        (busiest, file.as_ref().and_then(schedstat).unwrap_or_default())
     });
     Used {
         cpu: us(usage.ru_utime) + us(usage.ru_stime),
-        no_core: no_core.unwrap_or(0) / 1000,
+        // Zero on a kernel that does not count it.
+        no_core: SCHEDSTAT.with(|file| schedstat(file.as_ref()?)).map_or(0, |[_, no_core]| no_core),
         faults: usage.ru_minflt as u64,
         disk_faults: usage.ru_majflt as u64,
         calls: IN_CALLS.get(),
+        other_id,
+        other,
     }
+}
+
+/// Microseconds a thread has run and has been ready to.
+fn schedstat(file: &File) -> Option<[u64; 2]> {
+    let mut text = [0u8; 80];
+    let n = file.read_at(&mut text, 0).ok()?;
+    let mut us =
+        std::str::from_utf8(&text[..n]).ok()?.split_whitespace().map(|ns| Some(ns.parse::<u64>().ok()? / 1000));
+    Some([us.next()??, us.next()??])
+}
+
+/// Find the thread to read beside the presenting one: the busiest since the last
+/// call. Not for the presenting thread, as there are a hundred files to read.
+pub fn watch() {
+    static BEFORE: Mutex<Option<HashMap<u32, u64>>> = Mutex::new(None);
+    let mut before = BEFORE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(id) = busiest(before.get_or_insert_default()) {
+        BUSIEST.store(id, Ordering::Relaxed);
+    }
+}
+
+fn busiest(before: &mut HashMap<u32, u64>) -> Option<u32> {
+    let now: HashMap<u32, u64> = std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .filter_map(|task| {
+            let task = task.ok()?;
+            let [cpu, _] = schedstat(&File::open(task.path().join("schedstat")).ok()?)?;
+            Some((task.file_name().to_str()?.parse().ok()?, cpu))
+        })
+        .collect();
+    let presenter = PRESENTER.load(Ordering::Relaxed);
+    let ran = |(id, cpu): (&u32, &u64)| (cpu.saturating_sub(before.get(id).copied().unwrap_or(0)), *id);
+    let most = now.iter().map(ran).filter(|&(_, id)| id != presenter).max();
+    *before = now;
+    most.map(|(_, id)| id)
 }
 
 /// End a frame that began at `last`, on the thread that presents it. `None` if
 /// that one was presented by another thread.
 pub fn end_frame(now: u64, last: u64) -> Option<Frame> {
+    // SAFETY: takes nothing and cannot fail.
+    PRESENTER.store(unsafe { libc::gettid() } as u32, Ordering::Relaxed);
     let used = used();
     let (at, before) = BEFORE.replace((now, used));
     let worked = WORKED.each_ref().map(|worked| worked.swap(0, Ordering::Relaxed));
@@ -186,6 +247,11 @@ impl Frame {
                 faults: after.faults.saturating_sub(before.faults),
                 disk_faults: after.disk_faults.saturating_sub(before.disk_faults),
                 calls,
+                other_id: after.other_id,
+                other: std::array::from_fn(|i| match before.other_id == after.other_id {
+                    true => after.other[i].saturating_sub(before.other[i]),
+                    false => 0,
+                }),
             },
             elsewhere: std::array::from_fn(|i| worked[i].saturating_sub(calls[WORK + i])),
         }
@@ -193,7 +259,7 @@ impl Frame {
 
     /// The largest part of a frame that took `us`.
     fn cause(&self, us: u64) -> Cause {
-        let Used { cpu, no_core, faults, disk_faults, calls } = self.used;
+        let Used { cpu, no_core, faults, disk_faults, calls, other, .. } = self.used;
         // First, because a call that waited for a processor looks slow itself.
         if no_core * 2 >= us {
             return Cause::NoFreeCore;
@@ -212,11 +278,14 @@ impl Frame {
         match largest {
             Some((_, Cause::Cpu)) if faults * FAULT_US * 2 >= cpu => Cause::PageFaults,
             Some((_, Cause::Waiting)) if disk_faults * DISK_FAULT_US * 2 >= asleep => Cause::Disk,
-            // That this thread waited for that work is INFERRED from the times.
-            Some((_, Cause::Waiting)) => std::iter::zip(self.elsewhere, work)
+            // That this thread waited for the other one is INFERRED from the times.
+            // Its calls first, as they are part of its work.
+            Some((_, Cause::Waiting)) => std::iter::zip(self.elsewhere, work.map(Cause::Call))
                 .max_by_key(|&(us, _)| us)
-                .filter(|&(worked, _)| worked * 2 >= us)
-                .map_or(Cause::Waiting, |(_, call)| Cause::Call(call)),
+                .into_iter()
+                .chain([(other[1], Cause::NoFreeCore), (other[0], Cause::OtherThread)])
+                .find(|&(worked, _)| worked * 2 >= us)
+                .map_or(Cause::Waiting, |(_, cause)| cause),
             largest => largest.map_or(Cause::Unknown, |(_, cause)| cause),
         }
     }
@@ -227,12 +296,17 @@ impl Frame {
         let list = |names: &[&str], us: &[u64]| {
             std::iter::zip(names, us).map(|(name, &us)| format!("{name}={:.1}", ms(us))).collect::<Vec<_>>().join(" ")
         };
+        let name = std::fs::read_to_string(format!("/proc/self/task/{}/comm", self.used.other_id)).ok();
         format!(
-            "cpu={:.1} no_free_core={:.1} {}; other threads {}; faults={} disk_faults={}",
+            "cpu={:.1} no_free_core={:.1} {}; other threads {}; busiest ({}) cpu={:.1} no_free_core={:.1}; \
+             faults={} disk_faults={}",
             ms(self.used.cpu),
             ms(self.used.no_core),
             list(&NAMES[..CALLS], &self.used.calls),
             list(&NAMES[WORK..CALLS], &self.elsewhere),
+            name.as_deref().map_or("not known yet", str::trim),
+            ms(self.used.other[0]),
+            ms(self.used.other[1]),
             self.used.faults,
             self.used.disk_faults,
         )
@@ -241,13 +315,14 @@ impl Frame {
 
 /// Count and log a hitch of `us` that ended at `now`.
 pub fn report(now: u64, us: u32, frame: Option<Frame>) {
-    static LINE: Mutex<(u64, u32)> = Mutex::new((0, 0));
+    static WRITTEN: Mutex<[(u64, u32); 2]> = Mutex::new([(0, 0); 2]);
     let cause = frame.map_or(Cause::Unknown, |frame| frame.cause(us.into()));
     let since = now.saturating_sub(LOADING_FROM_NS.load(Ordering::Relaxed));
     let loading = since < LOADING_NS;
     TOTALS[if loading { Cause::Loading } else { cause }.index()].fetch_add(1, Ordering::Relaxed);
     let minute = now / 60_000_000_000;
-    let mut line = LINE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    let line = &mut written[usize::from(loading)];
     if line.0 != minute {
         *line = (minute, 0);
     }
@@ -262,7 +337,7 @@ pub fn report(now: u64, us: u32, frame: Option<Frame>) {
         NAMES[cause.index()],
         frame.map(|frame| frame.describe()).unwrap_or_default(),
         if loading { format!("; {} s after a start, join or leave", since / 1_000_000_000) } else { String::new() },
-        if line.1 == LINES { "; no more of these lines this minute" } else { "" },
+        if line.1 == LINES { "; the rest of this minute's are only counted" } else { "" },
     );
 }
 
@@ -317,6 +392,39 @@ mod tests {
         assert_eq!(with(5_000, 60_000), Cause::Call(Call::Textures));
         assert_eq!(with(5_000, 10_000), Cause::Waiting);
         assert_eq!(with(70_000, 60_000), Cause::Cpu);
+        let busiest = |other| {
+            let mut frame = frame(5_000, 0, None);
+            frame.used.other = other;
+            frame.cause(80_000)
+        };
+        assert_eq!(busiest([75_000, 0]), Cause::OtherThread);
+        assert_eq!(busiest([10_000, 60_000]), Cause::NoFreeCore);
+        assert_eq!(busiest([10_000, 1_000]), Cause::Waiting);
+    }
+
+    #[test]
+    fn the_busiest_other_thread_is_found() {
+        static FOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let (tell, told) = std::sync::mpsc::channel();
+        let spinning = std::thread::spawn(move || {
+            // SAFETY: takes nothing and cannot fail.
+            tell.send(unsafe { libc::gettid() } as u32).unwrap();
+            let start = std::time::Instant::now();
+            while !FOUND.load(Ordering::Relaxed) && start.elapsed().as_secs() < 5 {
+                std::hint::spin_loop();
+            }
+        });
+        let id = told.recv().unwrap();
+        // It has done nothing yet, and other tests' threads have.
+        let mut before = HashMap::from([(id, 0)]);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        for task in std::fs::read_dir("/proc/self/task").unwrap().flatten() {
+            before.entry(task.file_name().to_str().unwrap().parse().unwrap()).or_insert(u64::MAX);
+        }
+        assert_eq!(busiest(&mut before), Some(id));
+        FOUND.store(true, Ordering::Relaxed);
+        assert!(before[&id] > 0);
+        spinning.join().unwrap();
     }
 
     #[test]
@@ -327,6 +435,7 @@ mod tests {
             (Cause::NoFreeCore, "no_free_core"),
             (Cause::PageFaults, "page_faults"),
             (Cause::Disk, "disk"),
+            (Cause::OtherThread, "other_thread"),
             (Cause::Waiting, "waiting"),
             (Cause::Unknown, "unknown"),
             (Cause::Loading, "loading"),
