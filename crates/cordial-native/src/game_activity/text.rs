@@ -4,7 +4,7 @@ use super::*;
 /// fields receive state, not keystrokes, so keys alone leave boxes empty.
 pub fn text_input(handle: i64, text: &str, sel_start: i32, sel_end: i32) -> Result<(), String> {
     let t = CString::new(text).map_err(|e| e.to_string())?;
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `t` and `err` outlive the call.
     let rc = unsafe {
         cordial_game_activity_text_input(
@@ -123,7 +123,7 @@ pub struct RawTextBoxInfo {
 /// Nothing here can check it.
 pub unsafe fn textbox_info_now(native: *mut c_void) -> Result<Option<RawTextBoxInfo>, String> {
     let mut info = RawTextBoxInfo::default();
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `info` is a live, fully initialised mirror of the C++ struct
     // and `err` outlives the call; both are only written into.
     let rc = unsafe {
@@ -232,7 +232,7 @@ pub unsafe fn update_keyboard_size(
     w: i32,
     h: i32,
 ) -> Result<(), String> {
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `err` outlives the call.
     let rc = unsafe {
         cordial_input_update_keyboard_size(
@@ -263,7 +263,7 @@ pub unsafe fn update_keyboard_size(
 /// Nothing here can check it.
 pub unsafe fn sync_textbox(native: *mut c_void, text: &str, cursor: i32) -> Result<(), String> {
     let t = CString::new(text).map_err(|e| e.to_string())?;
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `t` and `err` outlive the call.
     let rc =
         unsafe { cordial_input_sync_textbox(native, t.as_ptr(), cursor, err.as_mut_ptr() as *mut c_char, err.len()) };
@@ -285,7 +285,7 @@ pub unsafe fn sync_textbox(native: *mut c_void, text: &str, cursor: i32) -> Resu
 /// Nothing here can check it. `which` reaches the engine unchecked, so it must
 /// be a handle `showKeyboard` issued, never [`SYNTHETIC_TEXTBOX_HANDLE`].
 pub unsafe fn return_pressed(native: *mut c_void, which: i64) -> Result<(), String> {
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `err` outlives the call.
     let rc = unsafe { cordial_input_return_pressed(native, which, err.as_mut_ptr() as *mut c_char, err.len()) };
     if rc == 0 {
@@ -307,7 +307,7 @@ pub unsafe fn return_pressed(native: *mut c_void, which: i64) -> Result<(), Stri
 /// Nothing here can check it.
 pub unsafe fn pass_text(native: *mut c_void, which: i64, text: &str, flag: bool, cursor: i32) -> Result<(), String> {
     let t = CString::new(text).map_err(|e| e.to_string())?;
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `t` and `err` outlive the call.
     let rc = unsafe {
         cordial_input_pass_text(

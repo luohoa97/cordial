@@ -64,6 +64,7 @@ namespace {
 std::shared_ptr<String> jstr(const char* v) {
     return std::make_shared<String>(std::string(v ? v : ""));
 }
+
 } // namespace
 
 /// `java.lang.ClassLoader`
@@ -1104,8 +1105,10 @@ int cordial_input_key_event(void* fn, int down, int key_code, int modifiers, int
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeGLInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls),
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls),
                                    down ? JNI_TRUE : JNI_FALSE, key_code, modifiers,
                                    is_repeat ? JNI_TRUE : JNI_FALSE);
         return 0;
@@ -1129,9 +1132,11 @@ int cordial_input_pass_text(void* fn, long long which, const char* text, int fla
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeGLInterface");
         auto str = std::make_shared<cordial::String>(std::string(text ? text : ""));
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls),
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls),
                                    (jlong)which, (jstring)cordial::to_jni(env, str),
                                    flag ? JNI_TRUE : JNI_FALSE, cursor);
         return 0;
@@ -1157,6 +1162,7 @@ int cordial_game_activity_surface_resized(long long handle, int format, int widt
     }
     try {
         auto* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 8);
         auto cls = env->GetClass("com/google/androidgamesdk/GameActivity");
         auto native = [&](const char* name) -> void* {
             std::lock_guard<std::mutex> lock(cls->mtx);
@@ -1202,8 +1208,10 @@ int cordial_input_update_keyboard_size(void* fn, int visible, int x, int y, int 
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeGLInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls),
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls),
                                    visible ? JNI_TRUE : JNI_FALSE, x, y, w, h);
         return 0;
     } catch (const std::exception& e) {
@@ -1229,9 +1237,11 @@ int cordial_input_sync_textbox(void* fn, const char* text, int cursor, char* err
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeGLInterface");
         auto str = std::make_shared<cordial::String>(std::string(text ? text : ""));
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls),
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls),
                                    (jstring)cordial::to_jni(env, str), cursor);
         return 0;
     } catch (const std::exception& e) {
@@ -1257,8 +1267,10 @@ int cordial_input_return_pressed(void* fn, long long which, char* err, size_t er
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeGLInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls),
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls),
                                    (jlong)which);
         return 0;
     } catch (const std::exception& e) {
@@ -1284,8 +1296,10 @@ int cordial_input_mouse_move(void* fn, float x, float y, float dx, float dy, cha
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), x, y, dx,
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls), x, y, dx,
                                    dy);
         return 0;
     } catch (const std::exception& e) {
@@ -1306,8 +1320,10 @@ int cordial_input_mouse_button(void* fn, float x, float y, int down, int button,
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), x, y,
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls), x, y,
                                    down ? JNI_TRUE : JNI_FALSE, button);
         return 0;
     } catch (const std::exception& e) {
@@ -1333,8 +1349,10 @@ int cordial_input_mouse_wheel(void* fn, float x, float y, float delta, char* err
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), x, y,
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls), x, y,
                                    delta);
         return 0;
     } catch (const std::exception& e) {
@@ -1365,8 +1383,10 @@ int cordial_input_pass_input(void* fn, int pointer_id, float x, float y, int act
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), pointer_id,
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls), pointer_id,
                                    x, y, action, width, height);
         return 0;
     } catch (const std::exception& e) {
@@ -1411,8 +1431,10 @@ int cordial_input_gamepad_connect(void* fn, int id, int gamepad_type, char* err,
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), id,
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls), id,
                                    gamepad_type);
         return 0;
     } catch (const std::exception& e) {
@@ -1434,8 +1456,10 @@ int cordial_input_gamepad_disconnect(void* fn, int id, char* err, size_t err_len
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), id);
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls), id);
         return 0;
     } catch (const std::exception& e) {
         snprintf(err, err_len, "%s", e.what());
@@ -1460,8 +1484,10 @@ int cordial_input_gamepad_button(void* fn, int id, int key_code, int value, char
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), id,
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls), id,
                                    key_code, value);
         return 0;
     } catch (const std::exception& e) {
@@ -1488,8 +1514,10 @@ int cordial_input_gamepad_axis(void* fn, int id, int axis, float x, float y, flo
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), id, axis,
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls), id, axis,
                                    x, y, z);
         return 0;
     } catch (const std::exception& e) {
@@ -1515,8 +1543,10 @@ int cordial_input_gamepad_supported_key(void* fn, int id, int key_code, int supp
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), id,
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls), id,
                                    key_code, supported ? JNI_TRUE : JNI_FALSE, gamepad_type);
         return 0;
     } catch (const std::exception& e) {
@@ -1544,8 +1574,10 @@ int cordial_input_gamepad_supported_motion(void* fn, int id, int axis, int sourc
         return -1;
     }
     try {
+        JNIEnv* jni = env->GetJNIEnv();
+        cordial::LocalFrame frame(jni, 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), id, axis,
+        reinterpret_cast<Call>(fn)(jni, (jobject)cordial::to_jni(env, cls), id, axis,
                                    source, supported ? JNI_TRUE : JNI_FALSE, gamepad_type);
         return 0;
     } catch (const std::exception& e) {

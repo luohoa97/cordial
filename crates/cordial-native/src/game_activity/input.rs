@@ -16,7 +16,7 @@ pub fn touch(
     event_time_ms: i64,
     down_time_ms: i64,
 ) -> Result<Option<bool>, String> {
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     let mut consumed: c_int = 0;
     // SAFETY: `handle` came from `initialize`; `err`/`consumed` are live.
     let rc = unsafe {
@@ -69,7 +69,7 @@ pub fn touch_multi(
     if contacts.is_empty() {
         return Err("a touch event with no contacts".into());
     }
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     let mut consumed: c_int = 0;
     // SAFETY: `handle` came from `initialize`; `contacts` is a live slice
     // borrowed for the duration of the call and the C side neither keeps
@@ -107,7 +107,7 @@ pub fn scroll(
     vscroll: f32,
     event_time_ms: i64,
 ) -> Result<Option<bool>, String> {
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     let mut consumed: c_int = 0;
     // SAFETY: `handle` came from `initialize`; `err`/`consumed` are live.
     let rc = unsafe {
@@ -145,7 +145,7 @@ pub fn key(
     event_time_ms: i64,
     down_time_ms: i64,
 ) -> Result<Option<bool>, String> {
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     let mut consumed: c_int = 0;
     // SAFETY: as above.
     let rc = unsafe {
@@ -185,7 +185,7 @@ pub unsafe fn pass_key_event(
     modifiers: i32,
     is_repeat: bool,
 ) -> Result<(), String> {
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `err` outlives the call.
     let rc = unsafe {
         cordial_input_key_event(
@@ -214,7 +214,7 @@ pub unsafe fn pass_key_event(
 /// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
 /// Nothing here can check it.
 pub unsafe fn pass_mouse_move(native: *mut c_void, x: f32, y: f32, dx: f32, dy: f32) -> Result<(), String> {
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: `native` is the exported JNI native; `err` outlives the call.
     let rc = unsafe { cordial_input_mouse_move(native, x, y, dx, dy, err.as_mut_ptr() as *mut c_char, err.len()) };
     if rc == 0 {
@@ -232,7 +232,7 @@ pub unsafe fn pass_mouse_move(native: *mut c_void, x: f32, y: f32, dx: f32, dy: 
 /// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
 /// Nothing here can check it.
 pub unsafe fn pass_mouse_button(native: *mut c_void, x: f32, y: f32, down: bool, button: i32) -> Result<(), String> {
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: as above.
     let rc = unsafe {
         cordial_input_mouse_button(
@@ -261,7 +261,7 @@ pub unsafe fn pass_mouse_button(native: *mut c_void, x: f32, y: f32, down: bool,
 /// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
 /// Nothing here can check it.
 pub unsafe fn pass_mouse_wheel(native: *mut c_void, x: f32, y: f32, delta: f32) -> Result<(), String> {
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: as above.
     let rc = unsafe { cordial_input_mouse_wheel(native, x, y, delta, err.as_mut_ptr() as *mut c_char, err.len()) };
     if rc == 0 {
@@ -290,7 +290,7 @@ pub unsafe fn pass_input(
     width: i32,
     height: i32,
 ) -> Result<(), String> {
-    let mut err = vec![0u8; 512];
+    let mut err = [0u8; 512];
     // SAFETY: as above.
     let rc = unsafe {
         cordial_input_pass_input(

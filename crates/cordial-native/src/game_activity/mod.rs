@@ -31,7 +31,8 @@ pub use text::*;
 mod tests;
 
 /// The NUL-terminated message a native shim left in its error buffer.
-pub fn take_err(err: Vec<u8>) -> String {
+pub fn take_err(err: impl AsRef<[u8]>) -> String {
+    let err = err.as_ref();
     let end = err.iter().position(|&b| b == 0).unwrap_or(err.len());
     String::from_utf8_lossy(&err[..end]).into_owned()
 }
