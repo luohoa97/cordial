@@ -176,6 +176,7 @@ fn no_log_target_is_read_as_a_key() {
         "gamemode",
         "graphics",
         "health",
+        "hitch",
         "input",
         "input::gamepad",
         "input::keys",

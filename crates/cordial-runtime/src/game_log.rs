@@ -343,11 +343,13 @@ pub fn poll() {
                 // so the snapshot it can ask for and the event it hears are one
                 // thing seen twice (ADR-055).
                 crate::control::game_joined(&session_state());
+                crate::android::hitch::loading();
                 crate::play_session::joined(universe_id, place_id);
                 crate::plugin_host::publish_core(cordial_plugins::core_events::GAME_PRESENCE, presence_payload());
                 resolve_game_in_background(universe_id);
             }
             Event::Joining { job_id, place_id } => {
+                crate::android::hitch::loading();
                 tracing::info!(target: "game", "joining server {job_id} of place {place_id}");
                 let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
                 // A different place means a different visit, so nothing from
@@ -365,6 +367,7 @@ pub fn poll() {
                 STATE.lock().unwrap_or_else(|e| e.into_inner()).server_address = Some(address);
             }
             Event::Left => {
+                crate::android::hitch::loading();
                 tracing::info!(target: "game", "left");
                 // Or the game's presence would stay on the Discord profile.
                 *PRESENCE.lock().unwrap_or_else(|e| e.into_inner()) = crate::bloxstrap_rpc::Presence::new();

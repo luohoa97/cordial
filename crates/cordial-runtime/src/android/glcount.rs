@@ -5,6 +5,7 @@
 //! not inside the wrapper body**: resolving allocates and takes glibc's linker
 //! lock, so timings taken with the counters on would be timing the loader.
 
+use super::hitch::{timed, Call};
 use std::ffi::{c_void, CString};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -103,7 +104,7 @@ extern "C" fn swap_buffers(a: *mut c_void, b: *mut c_void) -> *mut c_void {
     let f = unsafe { std::mem::transmute::<usize, extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>(f) };
     super::zoom_pacing::wait();
     super::frame_pacing::record_present();
-    super::wayland::present_canvas(|| f(a, b))
+    timed(Call::Present, || super::wayland::present_canvas(|| f(a, b)))
 }
 
 // CORDIAL_SWAP_TIMES=1 prints a timestamp and how long each real
