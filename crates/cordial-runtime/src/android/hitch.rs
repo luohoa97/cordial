@@ -6,10 +6,10 @@
 //! call two clock reads.
 //!
 //! The cause is the largest part of the frame, so it says where the time went and
-//! not why. Roblox presents from a thread that does little else and waits for its
-//! others, so the busiest of those is read as well ([`watch`]) and `other_thread`
-//! means that it was working. `waiting` is what is left over: the thread slept, and
-//! nothing here says for what. In VR that includes the wait for the headset.
+//! not why. The presenting thread waits for Roblox's others, so the busiest of those
+//! is read as well ([`watch`]), and `other_thread` means that it was working.
+//! `waiting` is what is left over: the thread slept, and nothing here says for what.
+//! In VR that includes the wait for the headset.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
