@@ -1,5 +1,6 @@
 use super::api::{
-    as_looper, looper_add_fd, looper_prepare, looper_remove_fd, looper_wake, BLOCK_CEILING_MS, EVENT_INPUT,
+    as_looper, epoll_wait_backoff, looper_add_fd, looper_prepare, looper_remove_fd, looper_wake, BLOCK_CEILING_MS,
+    EVENT_INPUT,
 };
 use super::health::{health_line, memory_summary, proc_mib, ThrottleWatch};
 use super::teardown::{leave_if_in_game, watch_teardown, TEARDOWN_LIFECYCLE_SEQUENCE};
@@ -208,6 +209,42 @@ fn wake_interrupts_a_blocked_poll() {
     let looper = looper_prepare(0);
     looper_wake(looper);
     assert_eq!(looper_poll_once(1000, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), POLL_WAKE);
+}
+
+#[test]
+fn epoll_wait_backoff_wakes_promptly_before_long_timeout() {
+    // SAFETY: creating our own epoll and eventfd descriptors for this test.
+    let (epfd, efd) = unsafe { (epoll_create1(0), eventfd(0, 0)) };
+    assert!(epfd >= 0 && efd >= 0);
+    let mut ev = EpollEvent { events: EPOLLIN, data: efd as u64 };
+    // SAFETY: `epfd` and `efd` are open; `ev` is live.
+    assert_eq!(unsafe { epoll_ctl(epfd, EPOLL_CTL_ADD, efd, &mut ev) }, 0);
+
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let one: u64 = 1;
+        // SAFETY: `efd` stays open until after `t.join()`.
+        unsafe { write(efd, &one as *const u64 as *const c_void, 8) };
+    });
+    let mut events = [EpollEvent { events: 0, data: 0 }; 4];
+    let start = std::time::Instant::now();
+    // 3-second timeout: an uninterruptible sleep would wait all 3 seconds;
+    // epoll_pwait2 wakes as soon as `efd` becomes readable (~15 ms).
+    let n = epoll_wait_backoff(epfd, &mut events, 3_000_000_000);
+    let elapsed = start.elapsed();
+    t.join().unwrap();
+    // SAFETY: closing the test descriptors.
+    unsafe {
+        close(efd);
+        close(epfd);
+    }
+    assert_eq!(n, 1, "backoff wait must report the woken descriptor");
+    let data = events[0].data;
+    assert_eq!(data, efd as u64);
+    assert!(
+        elapsed < std::time::Duration::from_secs(1),
+        "backoff wait took {elapsed:?} instead of waking promptly on eventfd"
+    );
 }
 
 #[test]
