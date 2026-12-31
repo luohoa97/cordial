@@ -1,7 +1,7 @@
 //! The `ALooper_*` functions the engine calls.
 
 use std::ffi::{c_int, c_void};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 use super::{
@@ -36,13 +36,13 @@ pub(super) const ZERO_TIMEOUT_COALESCE_US_DEFAULT: u64 = 250;
 /// Empty zero-timeout polls in a row before the loop counts as idle: high enough
 /// never to slow a burst during a frame, low enough to catch a spin within a
 /// fraction of a millisecond.
-const IDLE_SPIN_THRESHOLD: u64 = 64;
+pub(super) const IDLE_SPIN_THRESHOLD: u64 = 64;
 
 /// No backoff until this many frames have been presented. The core it saves is
 /// burned during play, while the startup freeze is a race during startup, so the
 /// two need not touch. The backoff is probably not the freeze's cause, which
 /// happens with this gate in place too (`docs/analysis/log-startup.md`).
-const BACKOFF_AFTER_PRESENTS: u64 = 120;
+pub(super) const BACKOFF_AFTER_PRESENTS: u64 = 120;
 
 fn zero_timeout_coalesce_ns() -> u64 {
     static NS: OnceLock<u64> = std::sync::OnceLock::new();
@@ -226,6 +226,47 @@ fn block_forever() -> bool {
     })
 }
 
+/// Wait on `epfd` for up to `timeout_ns` via Linux 5.11+'s `epoll_pwait2`,
+/// falling back to `nanosleep` + `epoll_wait(0)` on any error other than
+/// `EINTR` (for example `ENOSYS` on older kernels or `EPERM` under seccomp).
+/// Unlike `nanosleep`, `epoll_pwait2` wakes immediately on `ALooper_wake` or
+/// any ready descriptor and collapses two syscalls into one.
+pub(super) fn epoll_wait_backoff(epfd: c_int, events: &mut [EpollEvent], timeout_ns: u64) -> c_int {
+    static UNSUPPORTED: AtomicBool = AtomicBool::new(false);
+
+    let ts = Timespec { tv_sec: (timeout_ns / 1_000_000_000) as i64, tv_nsec: (timeout_ns % 1_000_000_000) as i64 };
+    if !UNSUPPORTED.load(Ordering::Relaxed) {
+        // SAFETY: `epfd` is an open epoll fd, `events` is a live buffer of
+        // `events.len()` elements, `ts` is initialized, and a null sigmask with
+        // kernel `sigset_t` size 8 is valid for `epoll_pwait2`.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_epoll_pwait2,
+                epfd as libc::c_long,
+                events.as_mut_ptr(),
+                events.len() as libc::c_long,
+                &ts as *const Timespec,
+                std::ptr::null::<c_void>(),
+                8usize,
+            )
+        };
+        if rc >= 0 {
+            return rc as c_int;
+        }
+        if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+            return -1;
+        }
+        // Any other failure (ENOSYS on < 5.11, EPERM under seccomp, etc.)
+        // falls back cleanly to nanosleep + epoll_wait(0).
+        UNSUPPORTED.store(true, Ordering::Relaxed);
+    }
+    // SAFETY: fallback when `epoll_pwait2` is unavailable; `ts` and `events` are live.
+    unsafe {
+        nanosleep(&ts, std::ptr::null_mut());
+        epoll_wait(epfd, events.as_mut_ptr(), events.len() as c_int, 0)
+    }
+}
+
 pub(super) extern "C" fn looper_poll_once(
     timeout_millis: c_int,
     out_fd: *mut c_int,
@@ -236,7 +277,8 @@ pub(super) extern "C" fn looper_poll_once(
         trace(format_args!("ALooper_pollOnce on a thread with no looper"));
         return POLL_ERROR;
     };
-    l.stats.polls.fetch_add(1, Ordering::Relaxed);
+    // Loopers are thread-local so there is a single writer; avoid LOCK XADD on every poll.
+    l.stats.polls.store(l.stats.polls.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
     let instrumentation = census::on();
     if instrumentation {
         POLLS.fetch_add(1, Ordering::Relaxed);
@@ -262,25 +304,28 @@ pub(super) extern "C" fn looper_poll_once(
     // The idle backoff, only for the zero timeout the engine spins on. Making
     // each call cheaper does not help, since the loop free-runs
     // (`docs/analysis/startup-and-idle-cost.md`): once enough polls in a row are
-    // empty, sleep before looking. Any event or wake resets the streak.
+    // empty, wait up to `backoff_ns` in `epoll_pwait2` so a wake or ready fd
+    // returns immediately instead of sleeping through the full window.
     let backoff_ns = zero_timeout_coalesce_ns();
-    if timeout_millis == 0
+    let use_backoff = timeout_millis == 0
         && backoff_ns > 0
         && glcount::QUEUE_PRESENT.load(Ordering::Relaxed) >= BACKOFF_AFTER_PRESENTS
-        && l.empty_zero_streak.load(Ordering::Relaxed) >= IDLE_SPIN_THRESHOLD
-    {
+        && l.empty_zero_streak.load(Ordering::Relaxed) >= IDLE_SPIN_THRESHOLD;
+    if use_backoff {
         POLLS_COALESCED.fetch_add(1, Ordering::Relaxed);
-        let ts = Timespec { tv_sec: 0, tv_nsec: backoff_ns as i64 };
-        // SAFETY: a relative sleep on this thread, with a fully initialised `ts`.
-        unsafe { nanosleep(&ts, std::ptr::null_mut()) };
     }
 
     let mut events = [EpollEvent { events: 0, data: 0 }; 16];
     // Time one call in 1024: two clock reads cost about as much as the syscall.
-    let timed = seat.is_some_and(|s| s.calls.load(Ordering::Relaxed) % 1024 == 0);
+    // Skip samples during idle backoff so `epoll_wait~ns` does not count sleep time.
+    let timed = !use_backoff && seat.is_some_and(|s| s.calls.load(Ordering::Relaxed) % 1024 == 0);
     let t0 = timed.then(std::time::Instant::now);
-    // SAFETY: `events` is a live array of the length passed.
-    let n = unsafe { epoll_wait(l.epoll, events.as_mut_ptr(), events.len() as c_int, effective_timeout) };
+    let n = if use_backoff {
+        epoll_wait_backoff(l.epoll, &mut events, backoff_ns)
+    } else {
+        // SAFETY: `events` is a live array of the length passed.
+        unsafe { epoll_wait(l.epoll, events.as_mut_ptr(), events.len() as c_int, effective_timeout) }
+    };
     if let (Some(s), Some(t0)) = (seat, t0) {
         s.ns.store(s.ns.load(Ordering::Relaxed) + t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
         census::bump(&s.ns_samples);
@@ -296,13 +341,15 @@ pub(super) extern "C" fn looper_poll_once(
     // Count empty zero-timeout polls for the backoff; anything ready resets it.
     if timeout_millis == 0 {
         if n == 0 {
-            l.empty_zero_streak.fetch_add(1, Ordering::Relaxed);
+            if l.empty_zero_streak.load(Ordering::Relaxed) < IDLE_SPIN_THRESHOLD {
+                l.empty_zero_streak.fetch_add(1, Ordering::Relaxed);
+            }
         } else {
             l.empty_zero_streak.store(0, Ordering::Relaxed);
         }
     }
     if n > 0 {
-        l.stats.events.fetch_add(1, Ordering::Relaxed);
+        l.stats.events.store(l.stats.events.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
         l.stats.last_event_ms.store(clock_ms(), Ordering::Relaxed);
     }
     if n == 0 {
