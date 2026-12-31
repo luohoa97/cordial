@@ -8,7 +8,7 @@
 //! spare would lose up to a sixth of its frame rate, and by default frames are
 //! held only while [`Spare`] finds some. `CORDIAL_FRAME_SPACING` overrides that.
 
-use std::cell::Cell;
+use super::hitch;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -54,26 +54,14 @@ enum Mode {
     Always(f64),
 }
 
-thread_local! {
-    static BLOCKED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
-}
-
-/// Run a Vulkan call that can wait for the graphics card or the screen. That
-/// time is not to spare: the card or the screen is the limit then.
-pub fn blocking<T>(call: impl FnOnce() -> T) -> T {
-    let start = Instant::now();
-    let result = call();
-    BLOCKED.set(BLOCKED.get() + start.elapsed());
-    result
-}
-
 /// Milliseconds this thread has worked, waited for a processor or been blocked in
-/// Vulkan since it started. What is left is waiting for the frame limit, for other
-/// threads, or our own hold.
+/// Vulkan since it started: the card or the screen is the limit then, so that time is
+/// not to spare. What is left is waiting for the frame limit, for other threads, or
+/// our own hold.
 fn used_ms() -> Option<f64> {
     let stat = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
     let mut ns = stat.split_whitespace().map(|n| n.parse::<f64>().ok());
-    Some((ns.next()?? + ns.next()??) / 1e6 + BLOCKED.get().as_secs_f64() * 1000.0)
+    Some((ns.next()?? + ns.next()??) / 1e6 + hitch::blocked_ms())
 }
 
 /// Whether the engine has the time that holding its frames takes.
@@ -408,7 +396,7 @@ mod tests {
     #[test]
     fn this_thread_can_see_what_it_used() {
         let before = used_ms().unwrap();
-        blocking(|| std::thread::sleep(Duration::from_millis(20)));
+        hitch::timed(hitch::Call::Fence, || std::thread::sleep(Duration::from_millis(20)));
         let after = used_ms().unwrap();
         assert!((20.0..200.0).contains(&(after - before)), "{before} to {after}");
     }

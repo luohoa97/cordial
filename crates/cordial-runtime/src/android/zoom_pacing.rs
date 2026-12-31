@@ -8,6 +8,7 @@
 //! moved by the game or pushed in by a wall comes with no input and is not
 //! covered.
 
+use super::hitch::{timed, Call};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, OnceLock};
@@ -108,7 +109,7 @@ extern "C" fn swap_buffers(display: *mut c_void, surface: *mut c_void) -> u32 {
     super::frame_pacing::record_present();
     // SAFETY: EGL's signature for this name.
     match HOST.get_or_init(|| unsafe { crate::bionic::host_fn(c"eglSwapBuffers") }) {
-        Some(f) => super::wayland::present_canvas(|| f(display, surface)),
+        Some(f) => timed(Call::Present, || super::wayland::present_canvas(|| f(display, surface))),
         None => 0, // EGL_FALSE
     }
 }

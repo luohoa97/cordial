@@ -3,7 +3,8 @@
 //! reports the distribution of intervals between presents.
 //!
 //! It runs on the engine's render thread inside `vkQueuePresentKHR`, so a frame
-//! costs one clock read and a few relaxed atomics, with no allocation or lock.
+//! costs one clock read, a few relaxed atomics and what [`super::hitch`] reads, with
+//! no allocation or lock.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
@@ -50,24 +51,25 @@ impl Hitches {
     ///
     /// `active` is asked only about a gap long enough to be the throttle. A real
     /// freeze with no input looks the same from here and is counted as idle, so
-    /// the line reports that count too.
-    fn note(&self, us: u32, active: impl FnOnce() -> bool) {
+    /// the line reports that count too. Whether this one was a hitch.
+    fn note(&self, us: u32, active: impl FnOnce() -> bool) -> bool {
         let previous = self.previous_us.swap(us, Ordering::Relaxed);
         if us < 50_000 {
-            return;
+            return false;
         }
         if us >= IDLE_GAP_US && !active() {
             self.idle_gaps.fetch_add(1, Ordering::Relaxed);
-            return;
+            return false;
         }
         if us / 2 < previous {
-            return;
+            return false;
         }
         self.over_50ms.fetch_add(1, Ordering::Relaxed);
         if us >= 100_000 {
             self.over_100ms.fetch_add(1, Ordering::Relaxed);
         }
         self.worst_us.fetch_max(us, Ordering::Relaxed);
+        true
     }
 
     fn take(&self) -> String {
@@ -81,11 +83,18 @@ impl Hitches {
     }
 }
 
-/// Every slow frame since the last call, and start counting again. For the
+/// Every slow frame since the last call and its cause, and start counting again. For the
 /// health line only: a second caller would take its counts. `None` before the
 /// first interval.
 pub fn take_hitches() -> Option<String> {
-    (HEAD.load(Ordering::Relaxed) > 0).then(|| HITCHES.take())
+    (HEAD.load(Ordering::Relaxed) > 0).then(|| {
+        let (hitches, causes) = (HITCHES.take(), super::hitch::take_causes());
+        if causes.is_empty() {
+            hitches
+        } else {
+            format!("{hitches} causes{causes}")
+        }
+    })
 }
 
 /// How a whole game ran, for the play history. [`INTERVALS_US`] is its last few
@@ -163,16 +172,22 @@ pub fn session_fps() -> Option<(u32, u32)> {
     SESSION.fps()
 }
 
-fn now_ns() -> u64 {
+pub(super) fn now_ns() -> u64 {
     static BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let base = BASE.get_or_init(std::time::Instant::now);
     base.elapsed().as_nanos() as u64
+}
+
+/// When the last frame went out, zero before the first.
+pub(super) fn last_ns() -> u64 {
+    LAST_NS.load(Ordering::Relaxed)
 }
 
 /// Called once per `vkQueuePresentKHR` or `eglSwapBuffers`, before it is forwarded.
 pub fn record_present() {
     let now = now_ns();
     let last = LAST_NS.swap(now, Ordering::Relaxed);
+    let frame = super::hitch::end_frame(now, last);
     if last == 0 || now <= last {
         return;
     }
@@ -185,7 +200,9 @@ pub fn record_present() {
     // Input just before the gap or during it. The throttle engages some time
     // after the last mouse move, so its first gap starts later than this.
     let active = || super::input::recently_active(std::time::Duration::from_micros(u64::from(us) + 250_000));
-    HITCHES.note(us, active);
+    if HITCHES.note(us, active) {
+        super::hitch::report(now, us, frame);
+    }
     SESSION.note(now, us, active);
 }
 

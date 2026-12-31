@@ -55,8 +55,8 @@ pub(super) fn xr_frames() -> u64 {
 /// The periodic health line. It carries the frame-interval distribution because a
 /// mean cannot show stutter: 34/s reads the same for even pacing and for uneven
 /// pairs. The suffix is left out, not zeroed, until there are enough frames. The
-/// distribution covers the last 1024 frames; `hitches` covers all since the
-/// previous line.
+/// distribution covers the last 1024 frames; `hitches` and their causes
+/// ([`crate::android::hitch`]) cover all since the previous line.
 pub(super) fn health_line(
     drawn: u64,
     secs: f64,

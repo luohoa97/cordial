@@ -22,6 +22,7 @@ pub mod gamepad;
 pub mod gl;
 pub mod glcount;
 pub mod gpu_choice;
+pub(crate) mod hitch;
 pub mod image_reader;
 pub mod input;
 pub mod looper;

@@ -8,6 +8,7 @@ use super::{
     H_CMD_COPY_IMAGE_TO_BUFFER2, LIVE_CMDS, WHOLE_SIZE,
 };
 use crate::android::glcount;
+use crate::android::hitch::{timed, Call};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::Ordering::Relaxed;
@@ -172,11 +173,11 @@ fn emulate_copy(
     let tracing = crate::android::tracing();
     let (decoded, h64, note) = SRC_BUF.with(|cell| -> Result<(bool, u64, std::borrow::Cow<'static, str>), String> {
         let mut src_buf = cell.borrow_mut();
-        match copy_source_bytes(&st.mapped, memory, mem_offset, src_len, &mut src_buf) {
+        let copied = timed(Call::Textures, || copy_source_bytes(&st.mapped, memory, mem_offset, src_len, &mut src_buf));
+        match copied {
             Ok(()) => {
                 let t = std::time::Instant::now();
-                let hv = hash(&src_buf);
-                run_job(&job, &src_buf)?;
+                let hv = timed(Call::Textures, || run_job(&job, &src_buf).map(|()| hash(&src_buf)))?;
                 let us = t.elapsed().as_micros() as u64;
                 CONVERTED_TEXELS.fetch_add((w * h * layers) as u64, Relaxed);
                 DECODE_US.fetch_add(us as usize, Relaxed);

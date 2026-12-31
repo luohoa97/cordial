@@ -16,6 +16,7 @@
 //! ([`vk_acquire_next_image_khr`]), and on Wayland the surface's
 //! `currentExtent` is filled in.
 
+use crate::android::hitch::{timed, Call};
 use crate::ffi_util::{fn_from_address, HostFn};
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -298,9 +299,61 @@ fn device_command(name: &[u8], host: *mut c_void, device: *mut c_void) -> *mut c
             b"vkWaitForFences" => HOST_WAIT_FOR_FENCES.hook(host, vk_wait_for_fences as *const ()),
             // Counted, not altered.
             b"vkCreateShaderModule" => HOST_CREATE_SHADER_MODULE.hook(host, vk_create_shader_module as *const ()),
+            b"vkCreateGraphicsPipelines" => {
+                HOST_CREATE_GRAPHICS_PIPELINES.hook(host, vk_create_graphics_pipelines as *const ())
+            }
+            b"vkCreateComputePipelines" => {
+                HOST_CREATE_COMPUTE_PIPELINES.hook(host, vk_create_compute_pipelines as *const ())
+            }
+            // Around the texture emulation's own hook, where there is one.
+            b"vkAllocateMemory" => {
+                let host = super::etc_emulation::hook(name, host, device).unwrap_or(host);
+                HOST_ALLOCATE_MEMORY.hook(host, vk_allocate_memory as *const ())
+            }
             _ => super::etc_emulation::hook(name, host, device).unwrap_or(host),
         }
     }
+}
+
+/// Device, cache, count, create infos, allocator, pipelines.
+type CreatePipelines = extern "C" fn(*mut c_void, u64, u32, *const c_void, *const c_void, *mut u64) -> i32;
+static HOST_CREATE_GRAPHICS_PIPELINES: HostFn<CreatePipelines> = HostFn::new();
+static HOST_CREATE_COMPUTE_PIPELINES: HostFn<CreatePipelines> = HostFn::new();
+static HOST_ALLOCATE_MEMORY: HostFn<extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32> =
+    HostFn::new();
+
+extern "C" fn vk_create_graphics_pipelines(
+    device: *mut c_void,
+    cache: u64,
+    count: u32,
+    infos: *const c_void,
+    allocator: *const c_void,
+    out: *mut u64,
+) -> i32 {
+    let Some(f) = HOST_CREATE_GRAPHICS_PIPELINES.get() else { return VK_ERROR_INITIALIZATION_FAILED };
+    timed(Call::Pipelines, || f(device, cache, count, infos, allocator, out))
+}
+
+extern "C" fn vk_create_compute_pipelines(
+    device: *mut c_void,
+    cache: u64,
+    count: u32,
+    infos: *const c_void,
+    allocator: *const c_void,
+    out: *mut u64,
+) -> i32 {
+    let Some(f) = HOST_CREATE_COMPUTE_PIPELINES.get() else { return VK_ERROR_INITIALIZATION_FAILED };
+    timed(Call::Pipelines, || f(device, cache, count, infos, allocator, out))
+}
+
+extern "C" fn vk_allocate_memory(
+    device: *mut c_void,
+    info: *const c_void,
+    allocator: *const c_void,
+    out: *mut u64,
+) -> i32 {
+    let Some(f) = HOST_ALLOCATE_MEMORY.get() else { return VK_ERROR_INITIALIZATION_FAILED };
+    timed(Call::Allocation, || f(device, info, allocator, out))
 }
 
 /// `vkAcquireNextImageKHR`, interposed for one status code: `VK_SUBOPTIMAL_KHR`,
@@ -327,7 +380,7 @@ extern "C" fn vk_acquire_next_image_khr(
     image_index: *mut u32,
 ) -> i32 {
     let Some(f) = HOST_ACQUIRE_NEXT_IMAGE.get() else { return VK_ERROR_INITIALIZATION_FAILED };
-    let rc = crate::android::frame_spacing::blocking(|| f(device, swapchain, timeout, semaphore, fence, image_index));
+    let rc = timed(Call::Acquire, || f(device, swapchain, timeout, semaphore, fence, image_index));
     crate::android::looper::wake_input_pump_if_pending();
 
     if rc == VK_SUBOPTIMAL_KHR {
@@ -362,10 +415,10 @@ fn normalize_acquire_result(rc: i32) -> i32 {
 
 static HOST_WAIT_FOR_FENCES: HostFn<extern "C" fn(*mut c_void, u32, *const u64, u32, u64) -> i32> = HostFn::new();
 
-/// `vkWaitForFences`, timed for [`crate::android::frame_spacing`].
+/// `vkWaitForFences`, timed for [`crate::android::hitch`] and `frame_spacing`.
 extern "C" fn vk_wait_for_fences(device: *mut c_void, count: u32, fences: *const u64, all: u32, timeout: u64) -> i32 {
     let Some(f) = HOST_WAIT_FOR_FENCES.get() else { return VK_ERROR_INITIALIZATION_FAILED };
-    crate::android::frame_spacing::blocking(|| f(device, count, fences, all, timeout))
+    timed(Call::Fence, || f(device, count, fences, all, timeout))
 }
 
 /// The real `vkQueuePresentKHR`, resolved on first request and then called
@@ -393,7 +446,7 @@ extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i
     if super::capture::pending() {
         take_capture(queue, info);
     }
-    let rc = crate::android::frame_spacing::blocking(|| crate::android::wayland::present_canvas(|| f(queue, info)));
+    let rc = timed(Call::Present, || crate::android::wayland::present_canvas(|| f(queue, info)));
     crate::android::looper::wake_input_pump_if_pending();
     if rc != VK_SUCCESS {
         report_present_result(rc);
