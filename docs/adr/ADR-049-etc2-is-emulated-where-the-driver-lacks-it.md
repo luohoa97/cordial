@@ -116,14 +116,16 @@ cost 11.5 ns a texel single-threaded including the decode, against 3.7 for the
 decode alone. On x86-64 with AVX2 and FMA, opaque four-colour blocks now use a
 runtime-dispatched AVX2+FMA path (`bc1_opaque_avx2`), and `bc4` replaces its 16
 per-block integer divisions with a bit-exact fixed-point reciprocal table. On
-synthetic 1024x1024 random-block surfaces on a Ryzen 7 6800H (single thread,
-release build), `transcode_region` dropped from 24.35 to 9.97 ns/texel (2.44x)
-for RGB8, 22.42 to 13.10 (1.71x) for RGB8A1 and 30.86 to 13.86 (2.23x) for
-RGBA8, with BC4 bit-exact and BC1 within 0.0003 dB of the scalar path; real
-texture corpus timing has not been re-run yet (`INFERRED` that the speedup
-carries over on non-solid blocks). The `DecodePool` parallel threshold for BC
-jobs is 128x128 (down from 256x256, because BC re-encoding is heavier per texel
-than RGBA8 decoding).
+1,854 real ETC2 textures (600 Mtexels) from a Roblox asset cache on one thread
+of a Ryzen 5 7600 (x86-64 baseline build), RGB8 to BC1 dropped from 11.24 to
+4.98 ns/texel (PSNR 37.96 to 37.96 dB) and RGBA8 to BC3 from 11.17 to
+5.32 ns/texel (PSNR 37.89 to 37.89 dB, worst texture -0.006 dB, alpha blocks
+identical). On synthetic 1024x1024 random-block surfaces on a Ryzen 7 6800H
+(single thread, release build), `transcode_region` dropped from 23.2 to
+9.5 ns/texel for RGB8 (24.35 to 9.97 ms per surface), 21.4 to 12.5 ns/texel for
+RGB8A1 (22.42 to 13.10 ms) and 29.4 to 13.2 ns/texel for RGBA8 (30.86 to
+13.86 ms). The `DecodePool` parallel threshold for BC jobs is 128x128 (down
+from 256x256, because BC re-encoding is heavier per texel than RGBA8 decoding).
 
 Measured in the same session on an RX 6800 XT with the CPU path forced
 (`CORDIAL_NO_GPU_ETC2=1`), Phantom Forces main menu, 120 to 150 s after the
