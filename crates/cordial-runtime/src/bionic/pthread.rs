@@ -163,6 +163,12 @@ wrapper!(BionicSem, sem_destroy);
 /// Returns null if the wrapper's state is a value this file never wrote.
 fn resolve<W: Wrapper>(w: &W, init: impl FnOnce(*mut c_void)) -> *mut c_void {
     let (state, real_lo, real_hi) = (w.state(), w.real_lo(), w.real_hi());
+    // Fast path: a shared Acquire load avoids a write-intent LOCK CMPXCHG and
+    // inter-core cache-line bouncing on every already-initialised cond/sem op.
+    if state.load(Ordering::Acquire) == READY {
+        let address = (real_lo.load(Ordering::Relaxed) as u64) | ((real_hi.load(Ordering::Relaxed) as u64) << 32);
+        return address as usize as *mut c_void;
+    }
     loop {
         match state.compare_exchange(UNINIT, INITIALISING, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => {
