@@ -5,10 +5,11 @@ not inferred from the dex. This is the difference between *which* Android APIs
 are referenced (framework-api-inventory.md) and *which ones Roblox reaches for
 on the startup path* — the second is the work queue.
 
-Regenerate:
+Regenerate (requires a build with `CORDIAL_JNI_DEBUG=1`):
 
 ```bash
-cordial-load --lib-dir <apk lib/x86_64> --host-libc --dump-classes out.cpp
+CORDIAL_JNI_DEBUG=1 cargo run --release --bin cordial-run -- \
+  --lib-dir <apk lib/x86_64> --host-libc --dump-classes out.cpp
 ```
 
 ## 22 classes

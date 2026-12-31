@@ -11,7 +11,7 @@ decides to fork.
 | 0001 to 0003 | loader | by hand, for measurements; nothing in a release needs them |
 | 0005, 0006 | loader | every build, by `crates/cordial-native/build.rs` |
 | 0007, 0008 | dynarmic | x86-64 builds with VR, by `crates/cordial-guest/build.rs` |
-| 0009 to 0011 | libjnivm | every build, by `crates/cordial-native/build.rs` |
+| 0009 to 0012 | libjnivm | every build, by `crates/cordial-native/build.rs` |
 
 The build never writes to a submodule. `patches/apply.rs` makes an overlay under
 `OUT_DIR`, in which patched files are copies and everything else is a symlink, so
@@ -147,3 +147,14 @@ lock, and the call path's search takes it too. Still unlocked are `Class::Hook*`
 which Cordial calls only before `JNI_OnLoad`, and the `--dump-classes` walk.
 `native/jnivm_method_test.cpp` runs during the build. `INFERRED`: no crash has been
 traced to this. Suits upstream as it is.
+
+## 0012: libjnivm, lock `vm->classes` in `InternalFindClass` and include `<string>`
+
+With `JNI_DEBUG` off, every lookup in `InternalFindClass` reads and writes
+`vm->classes`. JNI `FindClass` holds `vm->mtx`, but `ENV::GetClass` (used by
+Cordial's own C++ calls) does not, so concurrent lookups racing insertions can
+miss an existing class and overwrite it with an empty stub. The patch guards
+`vm->classes` with a dedicated mutex (separate from `vm->mtx`, which `FindClass`
+already holds) and adds the missing `#include <string>` to `include/jnivm/class.h`
+(previously only satisfied transitively when `JNI_DEBUG` was on).
+`native/jnivm_class_test.cpp` runs during the build. Suits upstream as it is.

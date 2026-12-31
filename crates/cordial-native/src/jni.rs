@@ -3,6 +3,7 @@ use std::ffi::{c_char, c_int, c_void, CString};
 unsafe extern "C" {
     fn cordial_jni_create_vm() -> *mut c_void;
     fn cordial_jni_env() -> *mut c_void;
+    fn cordial_jni_debug_enabled() -> c_int;
     fn cordial_jni_dump_classes(path: *const c_char) -> c_int;
     fn cordial_jni_call_onload(f: *mut c_void, err: *mut c_char, err_len: usize) -> c_int;
     fn cordial_jni_push_local_frame() -> c_int;
@@ -80,6 +81,13 @@ pub fn env() -> Option<*mut c_void> {
     (!env.is_null()).then_some(env)
 }
 
+/// Whether `libjnivm` was built with `JNI_DEBUG` (`CORDIAL_JNI_DEBUG=1`),
+/// which [`dump_classes`] requires.
+pub fn debug_enabled() -> bool {
+    // SAFETY: returns a compile-time constant integer.
+    unsafe { cordial_jni_debug_enabled() != 0 }
+}
+
 /// Write C++ stubs for every Java class and method the native code reached
 /// for. This is the observed Phase 2 backlog.
 pub fn dump_classes(path: &str) -> Result<(), String> {
@@ -88,7 +96,7 @@ pub fn dump_classes(path: &str) -> Result<(), String> {
     match unsafe { cordial_jni_dump_classes(c.as_ptr()) } {
         0 => Ok(()),
         -1 => Err("no JavaVM has been created".into()),
-        -2 => Err("libjnivm was built without JNI_DEBUG".into()),
+        -2 => Err("libjnivm was built without JNI_DEBUG; rebuild with CORDIAL_JNI_DEBUG=1".into()),
         n => Err(format!("class dump failed ({n})")),
     }
 }

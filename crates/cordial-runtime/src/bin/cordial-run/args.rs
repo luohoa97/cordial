@@ -72,7 +72,8 @@ usage: cordial-load --lib-dir <dir> [options]
                     process either way — the timer is a backstop for headless
                     and scripted runs, not the way a session is meant to end
   --dump-classes <f>  implies --jni-onload; write the Java classes Roblox asked
-                    for to <f> — the observed Phase 2 backlog
+                    for to <f> — the observed Phase 2 backlog (requires a build
+                    with CORDIAL_JNI_DEBUG=1)
   --guest-arm64     link an arm64 libroblox.so (the Quest build) for the
                     dynarmic translator instead of loading an x86-64 one.
                     Runs its constructors under the translator, and with
@@ -353,6 +354,12 @@ pub(crate) fn parse() -> Result<Options, String> {
                 cordial_runtime::android::looper::note_join_requested();
             }
             "--dump-classes" => {
+                if !cordial_native::jni::debug_enabled() {
+                    return Err(
+                        "--dump-classes requires a build with JNI_DEBUG; rebuild with `CORDIAL_JNI_DEBUG=1 cargo build`"
+                            .into(),
+                    );
+                }
                 opt.jni_onload = true;
                 opt.dump_classes = Some(args.next().ok_or("--dump-classes needs a path")?);
             }

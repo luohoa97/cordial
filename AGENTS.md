@@ -250,7 +250,8 @@ cargo run --release --bin cordial-run -- \
 
 Useful switches: `CORDIAL_LOG=input::text=trace`,
 `CORDIAL_LOG=linker::paths=trace`
-([ADR-075](docs/adr/ADR-075-one-log-filter.md)), `--dump-classes <file>`.
+([ADR-075](docs/adr/ADR-075-one-log-filter.md)), `--dump-classes <file>`
+(requires a build with `CORDIAL_JNI_DEBUG=1`).
 **`CORDIAL_TRACE=1` aborts the engine.** Do not reach for it.
 
 ## Do not use present counts as a frame rate

@@ -220,6 +220,8 @@ becomes a fact.
 
 ## Reproducing
 
+(Build with `CORDIAL_JNI_DEBUG=1` for `--dump-classes`.)
+
 ```
 mkdir -p <root>/data/cordial/profiles/default
 # write flags.json there with the VR overrides, or omit it for the control

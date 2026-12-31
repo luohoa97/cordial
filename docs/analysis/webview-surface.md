@@ -15,7 +15,7 @@ and that is what this document inventories.
 
 Four sources, in descending order of authority.
 
-A live run of the current build, today, reaching the landing page:
+A live run of the current build, today, reaching the landing page (`--dump-classes` now needs a build with `CORDIAL_JNI_DEBUG=1`):
 
 ```bash
 CORDIAL_LOG_LEVEL=v CORDIAL_STUB_QUIET=1 ./target/release/cordial-run \

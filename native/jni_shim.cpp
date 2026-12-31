@@ -43,6 +43,11 @@ void dump_classes_now() {
             fprintf(stderr, "    class dump failed\n");
         }
     }
+#else
+    const char* path = getenv("CORDIAL_JNI_DUMP");
+    if (path && *path) {
+        fprintf(stderr, "    CORDIAL_JNI_DUMP=%s ignored: built without CORDIAL_JNI_DEBUG=1\n", path);
+    }
 #endif
 }
 
@@ -158,6 +163,17 @@ void* cordial_jni_create_vm() {
 /// The current thread's `JNIEnv*`.
 void* cordial_jni_env() {
     return g_vm ? g_vm->GetJNIEnv() : nullptr;
+}
+
+/// Whether libjnivm was built with `JNI_DEBUG` (`CORDIAL_JNI_DEBUG=1`), which
+/// `cordial_jni_dump_classes` needs. Checked at startup so `--dump-classes`
+/// fails before running the client rather than at exit.
+int cordial_jni_debug_enabled() {
+#ifdef JNI_DEBUG
+    return 1;
+#else
+    return 0;
+#endif
 }
 
 /// Write C++ stubs for every Java class and method the native code has reached

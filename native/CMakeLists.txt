@@ -324,10 +324,14 @@ endif()
 
 # JNI virtual machine. Roblox's native code calls into Java through 518 statically
 # registered natives and expects a JavaVM to call back into; libjnivm supplies both
-# sides without a JVM. Debug mode is what makes VM::GenerateClassDump available —
-# it records the Java classes and methods Roblox actually reaches for, which is the
-# only reliable way to turn the framework-API inventory into a work queue.
-set(JNIVM_ENABLE_DEBUG ON CACHE BOOL "" FORCE)
+# sides without a JVM.
+#
+# JNIVM_ENABLE_DEBUG builds the namespace tree used by VM::GenerateClassDump
+# (`--dump-classes`), which splits every class path into heap-allocated strings
+# and linearly scans namespace vectors on every lookup. Off by default; opt in
+# with `CORDIAL_JNI_DEBUG=1 cargo build` when dumping classes.
+option(CORDIAL_JNI_DEBUG "Enable libjnivm class-dump metadata (slower FindClass)" OFF)
+set(JNIVM_ENABLE_DEBUG ${CORDIAL_JNI_DEBUG} CACHE BOOL "" FORCE)
 
 # JNIVM_ENABLE_TRACE printfs *every* JNI call libjnivm handles. That is
 # genuinely how most of the framework surface was discovered — `String.getBytes`
@@ -343,10 +347,9 @@ set(JNIVM_ENABLE_DEBUG ON CACHE BOOL "" FORCE)
 #
 #     cmake -DCORDIAL_JNI_TRACE=ON ...
 #
-# `--dump-classes` remains available without it (that is JNIVM_ENABLE_DEBUG,
-# above, which costs nothing per call) and answers "what did Roblox reach for"
-# for most purposes. Reach for the trace when the question is "and what happened
-# when it did".
+# `--dump-classes` requires `CORDIAL_JNI_DEBUG=1` (above) and answers "what did
+# Roblox reach for" for most purposes. Reach for the trace when the question is
+# "and what happened when it did".
 option(CORDIAL_JNI_TRACE "Log every JNI call libjnivm handles (very slow)" OFF)
 set(JNIVM_ENABLE_TRACE ${CORDIAL_JNI_TRACE} CACHE BOOL "" FORCE)
 set(JNIVM_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
@@ -420,5 +423,13 @@ add_custom_command(TARGET cordial_jnivm_method_test POST_BUILD
   COMMAND cordial_jnivm_method_test
   COMMENT "Running libjnivm concurrent method lookup checks")
 add_dependencies(cordial_jni_shim cordial_jnivm_method_test)
+
+add_executable(cordial_jnivm_class_test EXCLUDE_FROM_ALL jnivm_class_test.cpp)
+target_compile_options(cordial_jnivm_class_test PRIVATE -UNDEBUG)
+target_link_libraries(cordial_jnivm_class_test PRIVATE jnivm)
+add_custom_command(TARGET cordial_jnivm_class_test POST_BUILD
+  COMMAND cordial_jnivm_class_test
+  COMMENT "Running libjnivm concurrent class lookup checks")
+add_dependencies(cordial_jni_shim cordial_jnivm_class_test)
 
 install(TARGETS cordial_jni_shim jnivm logger ARCHIVE DESTINATION lib)

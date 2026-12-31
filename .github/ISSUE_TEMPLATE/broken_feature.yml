@@ -53,7 +53,7 @@ body:
                  StaticMethod=`onLuaTextBoxChangedCallback`, Signature=`(Ljava/lang/String;)V`
         ```
 
-        From a source checkout, `cordial-run --dump-classes <file>` writes the whole set Roblox asked for (`cordial` itself has no such option). `docs/analysis/observed-java-surface.md` is the running record.
+        From a source checkout built with `CORDIAL_JNI_DEBUG=1`, `cordial-run --dump-classes <file>` writes the whole set Roblox asked for (`cordial` itself has no such option). `docs/analysis/observed-java-surface.md` is the running record.
 
         **A native symbol answered by a stub.** Printed on exit:
 
