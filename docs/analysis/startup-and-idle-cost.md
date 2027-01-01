@@ -831,6 +831,22 @@ past 967 MHz of 1.50 GHz. With the backoff on and off in one session
 thread, 9.0% for the process, median 240 fps. Off: 9,670,516 polls/s, 99.7% and
 108.7%, median 237 fps.
 
+With the window focused and nobody touching it, the engine drops to a frame a
+second but keeps polling, so the backoff alone woke that thread about 3,900 times
+a second. It now waits 4 ms instead of 250 us while the engine idles like that
+(`frame_pacing::engine_idle`). Home page, signed out, 2.751.0.1608, three launches
+of each build at once, two 10 s samples each:
+
+| | 250 us | 4 ms while idle |
+|---|---|---|
+| Voluntary context switches a second, that thread | 3,897 to 3,928 | 249 to 250 |
+| The whole client, median | 4,617 | 935 |
+| CPU, % of one core, mean | 3.8 | 2.9 |
+| Mouse move to next frame, mean of 323 | 39.8 +- 1.6 ms | 40.5 +- 1.6 ms |
+
+A minimised window gains nothing: there the engine already waits with a timeout,
+41 polls a second. Neither does a game that keeps drawing.
+
 ## Lowering Roblox's worker threads is a trade on two cores
 
 Measured in Phantom Forces' menu and free camera on two cores (four CPU
