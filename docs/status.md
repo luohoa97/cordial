@@ -86,9 +86,10 @@ continues in the older notes they link.
 - **On X11, Roblox's web windows open as separate windows**, and inside gamescope
   they cover the game until closed. Finishing a sign-in check there has not been
   tested.
-- **The AppImage's web windows probably do not open on Ubuntu 24.04 and newer**
-  (`INFERRED`), because Ubuntu blocks something they need. Use the
-  [Flatpak](install.md) there.
+- **Roblox's web windows do not open in the AppImage on Ubuntu 24.04 and newer,
+  nor in the `.deb` on 24.04**, because Ubuntu blocks the sandbox they run in.
+  Cordial says so instead of opening one; up to 0.37.8 the game closed. Use the
+  [Flatpak](install.md) there, or Quick Sign-in if only a sign-in check needs one.
 - **A game can become unplayable after going fullscreen a second time**
   ([#126](https://github.com/luohoa97/cordial/issues/126)). One report, from an RTX 3070 on 0.34.0. 0.37.0 changed how
   Cordial draws its window on NVIDIA, and 0.37.7 resizes Roblox once

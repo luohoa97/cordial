@@ -54,6 +54,7 @@ ones are deleted once they are over a week old or the logs pass 200 MB.
 | The GPU | Vendor, device and driver, from asking Vulkan rather than the files on disk. A machine whose only Vulkan device is a CPU renderer (llvmpipe) is a `warn`: Vulkan works and the GPU is not used for it. Roblox skips that device and draws with OpenGL ES instead, which is fast only if OpenGL reaches the GPU |
 | NVIDIA | Only when Vulkan lists an NVIDIA GPU: the driver series, whether a Flatpak's GL extension matches the host driver, and whether `nvidia-drm` has `modeset` on. See below |
 | Other host pieces | Vulkan driver files, sound sockets (PipeWire or PulseAudio), whether the keyring can be used (a locked one is a `warn`), GameMode when the setting is on, and whether the website's Play button opens Cordial (a Flatpak cannot check that, and gives the host commands instead) |
+| Web windows | A `warn` where the system refuses the sandbox Roblox's web pages run in, as Ubuntu 24.04 does outside the Flatpak |
 | Deno | Needed by plugins that run code. Only a note when absent |
 | Disk space | Where Roblox's files and the profiles live |
 | Profile locks | A count: `2 of 3 profiles are open`, never which |
