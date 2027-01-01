@@ -260,9 +260,11 @@ fn open_toplevel(width: u32, height: u32, title: &str) -> Result<Toplevel, Strin
     );
 
     host.present();
-    host.wait_until_mapped(std::time::Duration::from_secs(5))?;
-    if !host.wait_for_output(std::time::Duration::from_millis(500)) {
-        tracing::warn!(target: "wayland", "the compositor has not put the window on an output; its scale is a guess");
+    if let Err(e) = wait_for_surface(&host) {
+        if host.closed() {
+            super::WINDOW_CLOSED.store(true, Ordering::Release);
+        }
+        return Err(e);
     }
 
     let display =
@@ -271,6 +273,22 @@ fn open_toplevel(width: u32, height: u32, title: &str) -> Result<Toplevel, Strin
     let (cx, cy, cw, ch) = host.content_rect().ok_or_else(|| "GTK's window has no content allocation".to_string())?;
 
     Ok(Toplevel { host, display, parent_surface, content: (cx, cy, cw, ch) })
+}
+
+/// Wait for the toplevel's `wl_surface`, and for the output it is on.
+fn wait_for_surface(host: &cordial_window::host_window::HostWindow) -> Result<(), String> {
+    use std::time::Duration;
+    host.wait_until_mapped(Duration::from_secs(5))?;
+    if !host.wait_for_output(Duration::from_millis(500)) {
+        tracing::warn!(target: "wayland", "the compositor has not put the window on an output; its scale is a guess");
+    }
+    // GTK ran while the output was waited for, and the surface can be gone after it
+    // (#767). `INFERRED` that only a close does that.
+    if host.wl_surface().is_none() {
+        tracing::warn!(target: "wayland", "the window lost its wl_surface while it opened ({})", host.state());
+        host.wait_until_mapped(Duration::from_secs(2))?;
+    }
+    Ok(())
 }
 
 /// The registry proxy and what it advertised.

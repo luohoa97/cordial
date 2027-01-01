@@ -39,7 +39,7 @@ On Fedora 44, gamescope 3.16.29, `--backend headless`, in the `cordial` distrobo
 
 **6. Choosing which controller an instance gets is the launcher's sandbox's job, not a Cordial setting.** PartyDeck's `bwrap` makes exactly one pad visible; Cordial's job is to use whatever is visible. So the scan reads `/dev/input` for `js*` nodes and gives each pad the lowest free engine id (up to four), rather than assuming `js0` to `js3`. The engine's id stays small and dense; whether it wants that is still `INFERRED`, as it was. A `CORDIAL_GAMEPAD_DEVICE` was rejected: it would duplicate, less safely, a mask the launcher already enforces, and PartyDeck would not set it.
 
-**7. A client that cannot open a window exits 5.** It exited 0, which is why finding 1 looked like success. Measured on a nonexistent `DISPLAY`: the old build exits 0 and the new one 5.
+**7. A client that cannot open a window exits 5.** It exited 0, which is why finding 1 looked like success. Measured on a nonexistent `DISPLAY`: the old build exits 0 and the new one 5. A window the user closes while it is still opening is not that, and exits 0 (#767).
 
 **8. Profile names are not rewritten.** PartyDeck's guest profiles are `.Name`. ADR-012 refuses a name rather than altering it, a guest profile could not sign in under X11 anyway, and mapping `.Blinky` to a directory Cordial then keeps for ever would be a quiet side effect. The command line says so and exits 2. A profile that does not exist yet is allowed and is said once on stderr, because a typo creates one.
 

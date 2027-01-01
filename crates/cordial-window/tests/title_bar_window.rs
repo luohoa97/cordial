@@ -356,3 +356,21 @@ fn hyprland_gets_cordials_bar() {
     println!("bar on Hyprland: {} px", game.toolbar().top_bar_height());
     game.window().close();
 }
+
+/// A window closed while the launch waits for it ends the wait, and says so.
+#[test]
+#[ignore = "requires a Wayland display"]
+fn a_window_closed_while_it_opens_is_not_waited_for() {
+    libadwaita::init().unwrap();
+    let game = HostWindow::with_canvas("Cordial closed window fixture", 640, 480);
+    game.present();
+    game.wait_until_mapped(Duration::from_secs(5)).unwrap();
+    assert!(!game.closed(), "an open window: {}", game.state());
+
+    game.window().close();
+    let asked = std::time::Instant::now();
+    game.wait_until_mapped(Duration::from_secs(30)).unwrap_err();
+    assert!(asked.elapsed() < Duration::from_secs(10), "it waited for a window that was gone");
+    assert!(game.closed(), "a closed window: {}", game.state());
+    assert!(game.wl_surface().is_none(), "a close is what takes the surface away");
+}
