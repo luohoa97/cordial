@@ -430,15 +430,15 @@ is enough.
 A share link is `roblox://navigation/share_links?code=…&type=…`, which is what
 `www.roblox.com/share` redirects to. The Lua app registers `roblox.*://navigation/…`
 patterns of its own, so `Linking.detectURL` reaches it although the same message
-launches no place (§6.4). Roblox 2.751.0.1608, 2027-01-01, a signed-in test account,
-one run each:
+launches no place (§6.4). Roblox 2.751.0.1608, 2027-01-01, a signed-in test account:
 
-| Link | Published | The app shell then showed |
-|---|---|---|
-| A made-up code, `type=Server` | into a running client | `ShareLinkInvalidModal`: "Invalid Link. This link doesn't exist." |
-| A game's public link, `type=ExperienceDetails` | into a running client | `GameDetail`, that game's page |
-| The made-up code | at start, after `DID_LOG_IN` | `ShareLinkInvalidModal` |
-| The game's link | at start, after `DID_LOG_IN` | `GameDetail` |
+| Link | Published | The app shell then showed | Runs |
+|---|---|---|---|
+| A made-up code, `type=Server` | into a running client | `ShareLinkInvalidModal`: "Invalid Link. This link doesn't exist." | 1 of 1 |
+| A game's public link, `type=ExperienceDetails` | into a running client | `GameDetail`, that game's page | 1 of 1 |
+| The made-up code | at start, after `DID_LOG_IN` | `ShareLinkInvalidModal` | 4 of 4 |
+| The game's link | at start, after `DID_LOG_IN` | `GameDetail` | 4 of 4 |
+| Each of them, with `CORDIAL_DEEPLINK_NO_PUBLISH=1` (control) | nothing | Home | 1 of 1 each |
 
 **INFERRED:** that a real `type=Server` link joins its server. Nobody had one to try.
 
