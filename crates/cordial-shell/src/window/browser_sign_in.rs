@@ -12,6 +12,7 @@ use std::time::Duration;
 use crate::browser_account::{self, Offer};
 use crate::shell_config::ShellConfig;
 use cordial_shell::doctor::{self, Level};
+use cordial_shell::i18n::{fill, noop, tr};
 use cordial_shell::profile;
 
 /// The answer that signs in.
@@ -30,21 +31,21 @@ const LOOK_FIRST: Duration = Duration::from_secs(1);
 pub(super) fn question(offer: &Offer, in_use: bool) -> adw::AlertDialog {
     let (name, profile) = (offer.username(), offer.profile());
     let place = if in_use {
-        format!("Roblox is open on profile “{profile}”. Close that window first, then press Sign In.")
+        tr("Roblox is open on profile “{profile}”. Close that window first, then press Sign In.")
     } else if offer.is_new() {
-        format!("It will be signed in on a new profile, “{profile}”.")
+        tr("It will be signed in on a new profile, “{profile}”.")
     } else {
-        format!("It will be signed in on profile “{profile}”, where nobody is signed in now.")
+        tr("It will be signed in on profile “{profile}”, where nobody is signed in now.")
     };
+    let place = fill(&place, &[("profile", &profile)]);
+    let warning = tr("Your browser opened Roblox with this account. Only sign in if @{name} is your account and \
+                      you pressed Play yourself.");
     let dialog = adw::AlertDialog::builder()
-        .heading(format!("Sign in as @{name}?"))
-        .body(format!(
-            "Your browser opened Roblox with this account. Only sign in if @{name} is your account and \
-             you pressed Play yourself.\n\n{place}"
-        ))
+        .heading(fill(&tr("Sign in as @{name}?"), &[("name", &name)]))
+        .body(format!("{}\n\n{place}", fill(&warning, &[("name", &name)])))
         .build();
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response(YES, "Sign In");
+    dialog.add_response("cancel", &tr("Cancel"));
+    dialog.add_response(YES, &tr("Sign In"));
     dialog.set_response_appearance(YES, adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
@@ -77,15 +78,15 @@ pub(super) struct SignedOutBar {
 
 fn show(banner: &adw::Banner, join: &adw::Banner, nobody: bool, waiting: bool) {
     let (title, button) = if waiting {
-        ("In your browser, press Play on any game to finish signing in", "Cancel")
+        (tr("In your browser, press Play on any game to finish signing in"), tr("Cancel"))
     } else {
-        ("Nobody is signed in on this profile", START)
+        (tr("Nobody is signed in on this profile"), tr(START))
     };
     let revealed = (waiting || nobody) && !join.is_revealed();
     // Not while it goes, or the old words flash past in the closing bar.
     if revealed {
-        banner.set_title(title);
-        banner.set_button_label(Some(button));
+        banner.set_title(&title);
+        banner.set_button_label(Some(&button));
     }
     banner.set_revealed(revealed);
 }
@@ -162,7 +163,7 @@ impl SignedOutBar {
 }
 
 /// What the bar and the profile menu call it, and the action both activate.
-pub(crate) const START: &str = "Sign In with Browser…";
+pub(crate) const START: &str = noop("Sign In with Browser…");
 pub(crate) const ACTION: &str = "win.browser-sign-in";
 
 /// Say what to do in the browser, and open Roblox in it.
@@ -171,17 +172,18 @@ pub(super) fn explain(window: &adw::Window, bar: &SignedOutBar) {
     glib::spawn_future_local(async move {
         let in_flatpak = std::path::Path::new("/.flatpak-info").exists();
         let handler = gio::spawn_blocking(move || doctor::browser_handler(in_flatpak)).await;
-        let mut body = "Sign in on roblox.com, open any game and press Play. Your browser then opens Cordial, \
-                        which asks whether to sign that account in here."
-            .to_string();
+        let mut body = tr("Sign in on roblox.com, open any game and press Play. Your browser then opens Cordial, \
+                           which asks whether to sign that account in here.");
         // Or Play opens Sober, say, and nothing at all happens here.
-        if let Some(check) = handler.ok().filter(|check| check.level == Level::Warn) {
+        if handler.is_ok_and(|check| check.level == Level::Warn) {
+            body += "\n\n";
             body +=
-                &format!("\n\nRight now {}. Report a Problem in the main menu shows how to change that.", check.what);
+                &tr("Right now the website's Play button does not open Cordial. Report a Problem in the main menu \
+                         shows what it opens and how to change that.");
         }
-        let dialog = adw::AlertDialog::builder().heading("Sign in with your browser").body(body).build();
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("open", "Open roblox.com");
+        let dialog = adw::AlertDialog::builder().heading(tr("Sign in with your browser")).body(body).build();
+        dialog.add_response("cancel", &tr("Cancel"));
+        dialog.add_response("open", &tr("Open roblox.com"));
         dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("open"));
         dialog.set_close_response("cancel");
@@ -191,7 +193,7 @@ pub(super) fn explain(window: &adw::Window, bar: &SignedOutBar) {
         match gtk::UriLauncher::new("https://www.roblox.com/").launch_future(Some(&window)).await {
             Ok(()) => bar.wait_for_play(),
             Err(e) if e.matches(gtk::DialogError::Dismissed) => {}
-            Err(e) => super::alert(window.upcast_ref(), "Your browser could not be opened", e.message()),
+            Err(e) => super::alert(window.upcast_ref(), &tr("Your browser could not be opened"), e.message()),
         }
     });
 }

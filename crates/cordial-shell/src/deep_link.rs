@@ -12,6 +12,8 @@
 //! and the client must refuse a bad `--join-url` from anywhere. The two must
 //! agree, or a launch dies after the launcher said it was joining.
 
+use cordial_shell::i18n::noop;
+
 /// The schemes Cordial answers for. Keep in step with `MimeType` in
 /// `packaging/io.github.luohoa97.Cordial.desktop`.
 pub const SCHEMES: [&str; 2] = ["roblox-player", "roblox"];
@@ -173,7 +175,9 @@ pub fn from_pasted(text: &str) -> Result<Pasted, Rejected> {
             Some(c)
         }
         Some(_) => {
-            return Err(Rejected::NotAGameLink("the private server code in that link is not one Cordial can pass on"))
+            return Err(Rejected::NotAGameLink(noop(
+                "the private server code in that link is not one Cordial can pass on",
+            )))
         }
     };
     finish(place, code)
@@ -193,7 +197,7 @@ fn start_link(query: &str) -> Result<Pasted, Rejected> {
         let data = name == "launchData";
         let fits = |b: u8| b.is_ascii_alphanumeric() || b"-_".contains(&b) || (data && b"%.~".contains(&b));
         if (!data && value.len() > MAX_LINK_CODE) || !value.bytes().all(fits) {
-            return Err(Rejected::NotAGameLink("that link has a value in it that Cordial cannot pass on"));
+            return Err(Rejected::NotAGameLink(noop("that link has a value in it that Cordial cannot pass on")));
         }
         private_server |= matches!(name, "linkCode" | "accessCode");
         url.push('&');
@@ -204,7 +208,7 @@ fn start_link(query: &str) -> Result<Pasted, Rejected> {
     Ok(Pasted { url: accept(&url)?, place_id: Some(place), private_server })
 }
 
-const NOT_A_GAME: &str = "that is not a roblox.com game link, a roblox-player: link or a place ID";
+const NOT_A_GAME: &str = noop("that is not a roblox.com game link, a roblox-player: link or a place ID");
 
 /// Private server link codes are a long run of digits in practice; the cap is a
 /// bound on what is willing to be put in an argument, not Roblox's format.
@@ -215,7 +219,7 @@ fn parse_place(digits: &str) -> Result<u64, Rejected> {
         .parse::<u64>()
         .ok()
         .filter(|&n| n > 0 && digits.bytes().all(|b| b.is_ascii_digit()))
-        .ok_or(Rejected::NotAGameLink("that link has no usable place ID in it"))
+        .ok_or(Rejected::NotAGameLink(noop("that link has no usable place ID in it")))
 }
 
 fn finish(place: u64, code: Option<&str>) -> Result<Pasted, Rejected> {

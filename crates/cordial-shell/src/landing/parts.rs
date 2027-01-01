@@ -1,6 +1,7 @@
 //! The widgets the launcher page is built from.
 
 use cordial_shell::branding::{self, Brand};
+use cordial_shell::i18n::tr;
 use cordial_shell::{character, version};
 use libadwaita::gtk;
 use libadwaita::gtk::pango;
@@ -79,10 +80,10 @@ pub(super) fn join_and_play() -> (gtk::Button, gtk::Button, gtk::Label) {
         content
     };
     let join = gtk::Button::builder()
-        .child(&content(Glyph::Link, &gtk::Label::new(Some("Join"))))
+        .child(&content(Glyph::Link, &gtk::Label::new(Some(&tr("Join")))))
         .css_classes(["landing-join"])
         .build();
-    let go_label = gtk::Label::new(Some("Play"));
+    let go_label = gtk::Label::new(Some(&tr("Play")));
     let go = gtk::Button::builder()
         .child(&content(Glyph::Play, &go_label))
         .css_classes(["suggested-action", "landing-go"])
@@ -99,14 +100,13 @@ pub(super) fn search_field(join: &gtk::Button) -> (gtk::Overlay, gtk::Text) {
     find.set_margin_start(23);
     find.set_can_target(false);
     let entry = gtk::Text::builder()
-        .placeholder_text("Search games or paste a link")
+        .placeholder_text(tr("Search games or paste a link"))
         .can_focus(false)
         .can_target(false)
         .margin_start(54)
-        .margin_end(130)
         .css_classes(["landing-entry"])
         .build();
-    entry.update_property(&[gtk::accessible::Property::Label("Game name, link or place ID")]);
+    entry.update_property(&[gtk::accessible::Property::Label(&tr("Game name, link or place ID"))]);
     // The bar starts closed, and `set_open` only speaks up on a change.
     entry.update_state(&[gtk::accessible::State::Hidden(true)]);
     let field = gtk::Overlay::builder()

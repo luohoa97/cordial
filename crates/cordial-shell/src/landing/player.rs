@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cordial_shell::branding::{self, Brand};
+use cordial_shell::i18n::{fill, tr, trn};
 use cordial_shell::play_history::{self, Played};
 use cordial_shell::{character, profile};
 use libadwaita::gtk::{gdk, gio, glib};
@@ -129,7 +130,7 @@ impl Page {
             |dir, user| Some(game_search::player_name(dir, user)),
             |page, name| {
                 let name = match name {
-                    None => "Not signed in".into(),
+                    None => tr("Not signed in"),
                     // Without an answer, what the player calls the profile.
                     Some(name) => name.unwrap_or_else(|| page.config().borrow().profile.clone()),
                 };
@@ -211,8 +212,10 @@ pub(super) fn for_the_same<T>(user: impl Fn() -> Option<u64>, load: impl Fn(u64)
 pub(super) fn all_played(games: &[Played]) -> String {
     let seconds = games.iter().map(|game| game.seconds).fold(0, u64::saturating_add);
     match games.len() {
-        0 => "No games played yet".into(),
-        1 => format!("{} played  ·  1 game", play_history::time_played(seconds)),
-        n => format!("{} played  ·  {n} games", play_history::time_played(seconds)),
+        0 => tr("No games played yet"),
+        n => {
+            let text = trn("{time} played  ·  {n} game", "{time} played  ·  {n} games", n as u64);
+            fill(&text, &[("time", &play_history::time_played(seconds)), ("n", &n)])
+        }
     }
 }

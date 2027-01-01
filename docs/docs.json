@@ -24,6 +24,7 @@
         "group": "Using Cordial",
         "pages": [
           "settings",
+          "translations",
           "usage-count",
           "log-reports",
           "fastflags",

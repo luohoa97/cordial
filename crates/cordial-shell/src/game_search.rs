@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
+use cordial_shell::i18n::noop;
 use cordial_shell::{character, network};
 use cordial_update::http::{self, Answer};
 use cordial_update::Unreachable;
@@ -373,16 +374,16 @@ const ASKED_AGE: Duration = Duration::from_secs(10 * 60);
 /// and each search would send it again and wait for it.
 const FAILED_AGE: Duration = Duration::from_secs(60);
 
-/// The reason to show for a game that cannot be played. One for sale can be:
+/// The reason to show, in English, for a game that cannot be played. One for sale can be:
 /// Roblox sells it on the way in.
 fn why_not(game: &Playability) -> Option<&'static str> {
     match game.status.as_str() {
         _ if game.is_playable => None,
         "PurchaseRequired" => None,
-        "DeviceRestricted" => Some("Not on this device"),
-        status if status.starts_with("InsufficientPermission") || status.ends_with("Private") => Some("Private"),
-        status if status.starts_with("ContextualPlayability") => Some("Restricted by Roblox"),
-        _ => Some("Not available"),
+        "DeviceRestricted" => Some(noop("Not on this device")),
+        status if status.starts_with("InsufficientPermission") || status.ends_with("Private") => Some(noop("Private")),
+        status if status.starts_with("ContextualPlayability") => Some(noop("Restricted by Roblox")),
+        _ => Some(noop("Not available")),
     }
 }
 

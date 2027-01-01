@@ -49,6 +49,8 @@ on:
       - 'packaging/version.sh'
       - 'packaging/check-glibc-floor.sh'
       - 'packaging/icons/**'
+      - 'packaging/install-translations.sh'
+      - 'po/**'
       - 'packaging/io.github.luohoa97.Cordial.desktop'
       - 'packaging/io.github.luohoa97.Cordial.metainfo.xml'
       - '.github/workflows/release.yml'
@@ -180,7 +182,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             git ca-certificates curl build-essential clang cmake pkg-config \
-            binutils llvm lld libboost-dev \
+            binutils llvm lld libboost-dev gettext \
             libssl-dev \
             libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
             glib-networking \
@@ -329,7 +331,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             git ca-certificates curl build-essential clang cmake pkg-config \
-            binutils libboost-dev libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
+            binutils libboost-dev gettext libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev \
             libpipewire-0.3-dev libpulse-dev libasound2-dev zlib1g-dev \
             desktop-file-utils weston dbus-daemon libegl1 libgl1-mesa-dri fonts-dejavu-core
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \

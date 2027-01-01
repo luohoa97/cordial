@@ -67,6 +67,7 @@
           nativeBuildInputs = with pkgs; [
             clang
             cmake
+            gettext
             pkg-config
             wrapGAppsHook4
           ];
@@ -192,6 +193,7 @@
               "$out/share/applications/io.github.luohoa97.Cordial.desktop"
             install -Dm644 packaging/io.github.luohoa97.Cordial.metainfo.xml \
               "$out/share/metainfo/io.github.luohoa97.Cordial.metainfo.xml"
+            bash packaging/install-translations.sh "$out"
 
             # MIT requires its notice with the binary and Apache-2.0 section 4(d) requires NOTICE
             # with derivative works.

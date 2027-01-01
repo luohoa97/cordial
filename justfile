@@ -381,3 +381,19 @@ sober-corpus-derive:
       --allow-read=tools/sober-corpus/data \
       --allow-write=tools/sober-corpus/data \
       tools/sober-corpus/derive.ts
+
+# Refresh po/*.po after changing text the launcher shows (po/README.md). Needs gettext 0.24 or newer.
+translations:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pot=$(mktemp)
+    trap 'rm -f "$pot"' EXIT
+    git grep -lzE '\b(tr|trn|noop)\(' -- 'crates/*.rs' ':!crates/cordial-host-core/src/i18n.rs' | xargs -0 xgettext --language=Rust --from-code=UTF-8 \
+        --keyword --keyword=tr --keyword=trn:1,2 --keyword=noop --no-location --sort-by-file \
+        --package-name=Cordial --msgid-bugs-address=https://github.com/luohoa97/cordial/issues -o "$pot"
+    for po in po/*.po; do
+        msgmerge --quiet --update --backup=none --no-fuzzy-matching "$po" "$pot"
+        # Prints how much is left. An untranslated text is shown in English.
+        printf '%s: ' "$po"
+        msgfmt --check --statistics -o /dev/null "$po"
+    done
