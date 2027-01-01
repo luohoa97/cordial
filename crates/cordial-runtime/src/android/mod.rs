@@ -83,9 +83,9 @@ pub fn backend() -> Backend {
         // Prefer Wayland (ADR-011). `CORDIAL_X11=1` forces X11.
         //
         // "Is there a compositor" is `gamescope::wayland_usable_here`, not "is
-        // `WAYLAND_DISPLAY` set": gamescope without `--expose-wayland` sets it
-        // empty, and with it the socket lacks `wl_subcompositor`, which the
-        // engine's surface needs (ADR-058).
+        // `WAYLAND_DISPLAY` set": it can name a socket nothing answers on, and
+        // gamescope sets it empty, or with `--expose-wayland` to a socket that
+        // lacks `wl_subcompositor`, which the engine's surface needs (ADR-058).
         let forced = std::env::var_os("CORDIAL_X11").is_some();
         let b = if forced {
             Backend::X11
@@ -104,6 +104,10 @@ pub fn backend() -> Backend {
             Backend::X11 if cordial_host_core::gamescope::inside_here() => tracing::info!(
                 target: "display",
                 "display backend: X11 (inside gamescope, whose Wayland server cannot host the engine's surface)"
+            ),
+            Backend::X11 if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) => tracing::info!(
+                target: "display",
+                "display backend: X11 (nothing answers on WAYLAND_DISPLAY)"
             ),
             Backend::X11 => tracing::info!(
                 target: "display",

@@ -105,6 +105,14 @@ fn a_wayland_display_whose_socket_is_missing_fails_and_names_it() {
 }
 
 #[test]
+fn a_dead_wayland_display_beside_an_x_display_is_a_warning_and_x11() {
+    let env = Env { display: Some(":0".into()), ..wayland_env() };
+    let c = session(&env);
+    assert_eq!(c.level, Level::Warn);
+    assert!(c.what.contains("wayland-1") && c.what.contains("X11"), "{c:?}");
+}
+
+#[test]
 fn wayland_is_ok_and_x11_is_a_warning_with_a_reason() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("wayland-1"), "").unwrap();
