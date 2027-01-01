@@ -170,4 +170,26 @@ mod pump_tests {
         }
         assert_eq!(cordial_native::jni::local_refs(), before, "local references leaked across repeated JNI calls");
     }
+
+    /// The re-apply worker sends the whole settings document every two minutes.
+    #[test]
+    fn a_settings_document_does_not_leak_local_refs() {
+        extern "C" fn stub(
+            _env: *mut c_void,
+            _cls: *mut c_void,
+            _a: *mut c_void,
+            _b: *mut c_void,
+            _c: *mut c_void,
+        ) -> i32 {
+            7
+        }
+        ensure_vm();
+        let before = cordial_native::jni::local_refs();
+        // SAFETY: the stub has the signature of `nativeInitClientSettings`.
+        let code = unsafe {
+            cordial_native::game_activity::init_client_settings(stub as *const () as *mut c_void, "{}", "", "")
+        };
+        assert_eq!(code, Ok(7));
+        assert_eq!(cordial_native::jni::local_refs(), before);
+    }
 }

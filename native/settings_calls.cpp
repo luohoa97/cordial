@@ -3,6 +3,7 @@
 // which ends that handshake, is in init_params.cpp with the `ArrayList` it takes.
 
 #include <jnivm.h>
+#include "local_frame.h"
 #include "to_jni.h"
 
 #include <cstdio>
@@ -160,6 +161,8 @@ int cordial_init_client_settings(void* fn, const char* a, const char* b, const c
         return -1;
     }
     try {
+        // flag_reapply.rs sends the 1.6 MB document twice after each engine refresh.
+        cordial::LocalFrame frame(env->GetJNIEnv(), 4);
         auto cls = env->GetClass("com/roblox/engine/jni/NativeGLInterface");
         auto sa = cordial::S_pub(a ? a : "");
         auto sb = cordial::S_pub(b ? b : "");
