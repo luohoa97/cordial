@@ -12,6 +12,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use super::drag_hold::CAMERA_BUTTONS;
 use super::lock_state::LOCK;
@@ -144,6 +145,83 @@ fn force_pointer_lock() -> bool {
     })
 }
 
+/// A lock asked for and not answered yet.
+#[derive(Clone, Copy)]
+pub(super) struct LockRequest {
+    at: Instant,
+    /// How long it has gone unanswered with the window focused and the pointer over
+    /// the canvas. A compositor only has to lock then, so no other time counts.
+    waited: Duration,
+    checked: Instant,
+    warned: bool,
+    /// What was asked for, for the warning.
+    on_toplevel: bool,
+    asked_by: &'static str,
+    focused: Option<bool>,
+    over_canvas: bool,
+}
+
+impl LockRequest {
+    /// How long an answer may take.
+    const LIMIT: Duration = Duration::from_secs(1);
+    /// The most one tick adds. The pump reads the answer, so time it spent stalled or
+    /// returned early is not time the compositor was silent.
+    const TICK: Duration = Duration::from_millis(100);
+
+    fn new(
+        now: Instant,
+        on_toplevel: bool,
+        asked_by: &'static str,
+        focused: Option<bool>,
+        over_canvas: bool,
+    ) -> LockRequest {
+        LockRequest {
+            at: now,
+            waited: Duration::ZERO,
+            checked: now,
+            warned: false,
+            on_toplevel,
+            asked_by,
+            focused,
+            over_canvas,
+        }
+    }
+
+    /// Count the time since the last tick. True once, when the limit has passed.
+    fn overdue(&mut self, now: Instant, focused: Option<bool>, over_canvas: bool) -> bool {
+        let since = now.saturating_duration_since(self.checked).min(Self::TICK);
+        self.checked = now;
+        // `None` is a backend that does not track focus.
+        if focused != Some(false) && over_canvas {
+            self.waited += since;
+        }
+        self.waited > Self::LIMIT && !std::mem::replace(&mut self.warned, true)
+    }
+
+    /// The warning for it.
+    fn unanswered(&self, now: Instant, focused: Option<bool>, over_canvas: bool) -> String {
+        let place = |focused, over_canvas| {
+            let focus = match focused {
+                Some(true) => "window focused",
+                Some(false) => "window not focused",
+                None => "focus unknown",
+            };
+            format!("{focus}, pointer {}", if over_canvas { "over the game" } else { "not over the game" })
+        };
+        format!(
+            "asked the compositor to lock the pointer and it has not answered with `locked` in {:.1} s of the \
+             window being focused with the pointer over the game. Until it does, a camera drag can run off the \
+             edge of the window. Asked for by {}, on the {}, {:.1} s ago ({}). Now: {}.",
+            self.waited.as_secs_f32(),
+            self.asked_by,
+            if self.on_toplevel { "toplevel" } else { "canvas" },
+            now.saturating_duration_since(self.at).as_secs_f32(),
+            place(self.focused, self.over_canvas),
+            place(focused, over_canvas),
+        )
+    }
+}
+
 impl WaylandWindow {
     /// One relative movement while captured; the absolute position stays put.
     ///
@@ -185,10 +263,10 @@ impl WaylandWindow {
             && !LOCK.surface_proven()
             && LOCK.on_canvas()
             && self
-                .lock_requested_at
+                .lock_request
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .is_some_and(|at| at.elapsed() > std::time::Duration::from_millis(200))
+                .is_some_and(|request| request.waited > Duration::from_millis(200))
     }
 
     /// Take or release the pointer to match what the engine and the mouse are
@@ -207,7 +285,7 @@ impl WaylandWindow {
         let bypass_cache = force
             || super::input::FAKE_ENGINE_LOCK.load(Ordering::Relaxed) != 0
             || LOCK.drag_latch_standing()
-            || self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+            || self.lock_request.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|request| !request.warned);
         let cached = if !bypass_cache {
             self.engine_lock_poll
                 .lock()
@@ -306,7 +384,13 @@ impl WaylandWindow {
         }
         if want && !held {
             if lockable_here && !chord {
-                self.lock_pointer();
+                self.lock_pointer(if engine_wants {
+                    "the engine"
+                } else if dragging {
+                    "a camera drag"
+                } else {
+                    "CORDIAL_FORCE_POINTER_LOCK"
+                });
             }
         } else if !want && held {
             self.release_pointer();
@@ -320,6 +404,7 @@ impl WaylandWindow {
             );
             self.release_pointer();
         } else if want && held && self.lock_wants_the_other_surface() {
+            let request = *self.lock_request.lock().unwrap_or_else(|e| e.into_inner());
             // Released before the switch, so the position hint is in the old
             // surface's coordinates. The next tick asks again.
             self.release_pointer();
@@ -333,19 +418,21 @@ impl WaylandWindow {
                 );
             }
             // Back where it started: neither surface was answered.
-            if !LOCK.surface_switched() {
-                report_lock_refused();
+            if !LOCK.surface_switched()
+                && let Some(request) = request
+            {
+                report_lock_unanswered(&request, self.host.0.focused());
             }
         }
 
         // A compositor may decline, and the only sign is that `locked` never comes. Say
-        // so once.
-        let mut requested = self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(at) = *requested
-            && at.elapsed() > std::time::Duration::from_secs(1)
+        // so once. The request stands, so `locked` can still come after that.
+        let focused = self.host.0.focused();
+        let mut request = self.lock_request.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(request) = request.as_mut()
+            && request.overdue(Instant::now(), focused, LOCK.on_canvas())
         {
-            *requested = None;
-            report_lock_refused();
+            report_lock_unanswered(request, focused);
         }
     }
 
@@ -429,7 +516,7 @@ impl WaylandWindow {
         }
     }
 
-    fn lock_pointer(&self) {
+    fn lock_pointer(&self, asked_by: &'static str) {
         let Some(gdk_pointer) = self.host.0.wl_pointer() else { return };
         LOCK.set_requested(true);
         let mut slot = self.locked_pointer.lock().unwrap_or_else(|e| e.into_inner());
@@ -476,7 +563,8 @@ impl WaylandWindow {
             (self.wl.flush)(self.display);
         }
         *slot = lp;
-        *self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        *self.lock_request.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(LockRequest::new(Instant::now(), on_toplevel, asked_by, self.host.0.focused(), LOCK.on_canvas()));
         if super::input::trace_mouse() {
             let (x, y) = self.pointer_position();
             tracing::trace!(target: "input::mouse", "pointer lock: requested at ({x}, {y})");
@@ -526,7 +614,7 @@ impl WaylandWindow {
         }
         *slot = std::ptr::null_mut();
         LOCK.deactivated();
-        *self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.lock_request.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // Or the next lock would pass for dead before the compositor has answered.
         *self.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // Where the cursor went is not a movement the user made with it.
@@ -575,15 +663,26 @@ pub(crate) fn pointer_lock_report() -> String {
 /// So a compositor that declines to lock says so once rather than every second.
 static LOCK_REFUSAL_REPORTED: AtomicBool = AtomicBool::new(false);
 
-fn report_lock_refused() {
+fn report_lock_unanswered(request: &LockRequest, focused: Option<bool>) {
     if !LOCK_REFUSAL_REPORTED.swap(true, Ordering::Relaxed) {
-        tracing::warn!(
+        tracing::warn!(target: "wayland", "{}", request.unanswered(Instant::now(), focused, LOCK.on_canvas()));
+    }
+}
+
+/// `locked` arrived, for `request` if one was waiting. Said once after the warning
+/// above, which otherwise reads as if the pointer was never locked.
+pub(super) fn report_late_lock(request: Option<LockRequest>) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !LOCK_REFUSAL_REPORTED.load(Ordering::Relaxed) || SAID.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    match request.filter(|request| request.warned) {
+        Some(request) => tracing::info!(
             target: "wayland",
-            "asked the compositor to lock the pointer and it \
-             never answered with `locked`. The lock is the compositor's decision \
-             and it may decline; the cursor stays free and camera drags will run \
-             off the edge of the window."
-        );
+            "the compositor locked the pointer after all, {:.1} s after it was asked",
+            request.at.elapsed().as_secs_f32()
+        ),
+        None => tracing::info!(target: "wayland", "the compositor has locked the pointer, at a later request"),
     }
 }
 
@@ -597,6 +696,50 @@ fn f32_to_fixed(v: f32) -> i32 {
 mod tests {
     use super::super::pointer::fixed_to_f32;
     use super::*;
+
+    /// Only time with the window focused and the pointer over the game counts, and
+    /// the limit is reported once.
+    #[test]
+    fn an_unanswered_lock_is_overdue_only_after_a_second_in_place() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut request = LockRequest::new(start, false, "the engine", Some(true), false);
+        for tick in 1..=100 {
+            assert!(!request.overdue(at(tick * 50), Some(true), false), "the pointer is elsewhere");
+        }
+        for tick in 101..=200 {
+            assert!(!request.overdue(at(tick * 50), Some(false), true), "the window is not focused");
+        }
+        for tick in 201..=220 {
+            assert!(!request.overdue(at(tick * 50), Some(true), true), "not a second yet");
+        }
+        assert!(request.overdue(at(221 * 50), Some(true), true));
+        assert!(!request.overdue(at(222 * 50), Some(true), true), "once");
+    }
+
+    /// The pump was not there to read an answer while it was stalled.
+    #[test]
+    fn a_stall_is_not_a_second_without_an_answer() {
+        let start = Instant::now();
+        let mut request = LockRequest::new(start, true, "a camera drag", None, true);
+        assert!(!request.overdue(start + Duration::from_secs(5), None, true));
+        assert_eq!(request.waited, LockRequest::TICK);
+    }
+
+    #[test]
+    fn the_warning_says_what_was_asked_and_where_the_pointer_was() {
+        let start = Instant::now();
+        let mut request = LockRequest::new(start, true, "a camera drag", Some(true), false);
+        request.waited = Duration::from_millis(1_100);
+        let said = request.unanswered(start + Duration::from_millis(3_500), None, true);
+        for part in [
+            "in 1.1 s of",
+            "by a camera drag, on the toplevel, 3.5 s ago (window focused, pointer not over the game)",
+            "Now: focus unknown, pointer over the game.",
+        ] {
+            assert!(said.contains(part), "{part:?} is not in {said:?}");
+        }
+    }
 
     /// A left button held under a right-button drag stays held on Hyprland
     /// because the drag does not take the lock that would release it.

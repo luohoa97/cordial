@@ -82,7 +82,7 @@ reads it and nothing outside does. The five files held 39; 19 moved. What stayed
   read them, and the second is read on the render thread.
 
 **Not every piece of lock state was a static.** `WaylandWindow` holds
-`locked_pointer`, `lock_requested_at`, `lock_inactive_since`, `engine_lock_poll`,
+`locked_pointer`, `lock_request`, `lock_inactive_since`, `engine_lock_poll`,
 `pointer_buttons` and `pointer_pos`. They were left alone, so the state is now in
 two places and not one.
 
