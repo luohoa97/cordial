@@ -145,7 +145,7 @@ fn close_then_launch(
         return;
     }
     if let Err(message) = holder.ask_to_stop() {
-        alert(&window, &tr("Could not close the other client"), &message);
+        alert(&window, noop("Could not close the other client"), &message, &[]);
         return;
     }
     // One toast for the whole wait, reworded as it goes on: a second one would
@@ -199,7 +199,7 @@ fn close_then_launch(
                     );
                     if let Err(message) = holder.force_stop() {
                         lifecycle.done_closing();
-                        alert(&window, &tr("Could not close the other client"), &message);
+                        alert(&window, noop("Could not close the other client"), &message, &[]);
                         return glib::ControlFlow::Break;
                     }
                     toast.set_title(&fill(
@@ -213,14 +213,14 @@ fn close_then_launch(
                     lifecycle.done_closing();
                     alert(
                         &window,
-                        &tr("The other client will not close"),
-                        &fill(
-                            &tr("Process {pid} did not stop even after being forced to close. This is \
+                        noop("The other client will not close"),
+                        noop(
+                            "Process {pid} did not stop even after being forced to close. This is \
                                  unusual — it is likely stuck waiting on the kernel rather than on \
                                  Roblox. Wait a moment and press Play again, or investigate the \
-                                 process yourself (its pid is {pid})."),
-                            &[("pid", &holder.pid)],
+                                 process yourself (its pid is {pid}).",
                         ),
+                        &[("pid", &holder.pid)],
                     );
                     return glib::ControlFlow::Break;
                 }

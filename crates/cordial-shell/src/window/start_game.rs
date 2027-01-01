@@ -313,7 +313,7 @@ fn launch_now_tracked(
                 return give_up(window, &message, 1);
             }
             window.present();
-            alert(window, &tr("Roblox could not start"), &message);
+            alert(window, noop("Roblox could not start"), &message, &[]);
         }
         Outcome::ProfileBusy(name, holder) => {
             if crate::cli::playing() {

@@ -87,7 +87,7 @@ fn the_status_line_is_one_plain_sentence_with_the_attempt_in_it() {
 
 #[test]
 fn the_give_up_message_points_at_the_issue_and_names_the_off_switch() {
-    let body = give_up_body();
+    let body = fill(GIVE_UP_BODY, &[("n", &(MAX_RESTARTS + 1))]);
     assert!(body.contains("issue 92"));
     assert!(body.contains("CORDIAL_NO_FREEZE_RESTART=1"));
     assert!(body.contains("3 times"));

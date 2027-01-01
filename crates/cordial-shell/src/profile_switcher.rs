@@ -21,7 +21,7 @@ use libadwaita::prelude::*;
 use crate::settings::persist;
 use crate::shell_config::ShellConfig;
 use crate::window::browser_sign_in;
-use cordial_shell::i18n::{fill, tr};
+use cordial_shell::i18n::{fill, noop, tr};
 use cordial_shell::profile;
 
 /// The most characters a profile name may give the row. Names can be 64 long,
@@ -427,17 +427,17 @@ fn delete_current(parent: &gtk::Window, switcher: &Switcher) {
                 if let Some(why) = removed.keyring_unreached {
                     crate::window::alert(
                         &parent,
-                        &tr("Profile deleted, but not its keyring entry"),
-                        &fill(
-                            &tr("The desktop keyring was not available ({why}), so a sign-in kept there for \
+                        noop("Profile deleted, but not its keyring entry"),
+                        noop(
+                            "The desktop keyring was not available ({why}), so a sign-in kept there for \
                                  this profile could not be erased. Remove it in your keyring application \
-                                 (Seahorse, KeePassXC) under \"Cordial\"."),
-                            &[("why", &why)],
+                                 (Seahorse, KeePassXC) under \"Cordial\".",
                         ),
+                        &[("why", &why)],
                     );
                 }
             }
-            Err(e) => crate::window::alert(&parent, &tr("Cordial could not delete that profile"), &e.to_string()),
+            Err(e) => crate::window::alert(&parent, noop("Cordial could not delete that profile"), &e.to_string(), &[]),
         }
     });
     dialog.present(Some(&present_parent));
@@ -528,7 +528,7 @@ fn create(parent: &gtk::Window, switcher: &Switcher) {
             }
             // Both remaining cases already have a sentence written for them on
             // `profile::Error`, and this is not the place to write a second one.
-            Err(e) => crate::window::alert(&parent, &tr("Cordial could not open that profile"), &e.to_string()),
+            Err(e) => crate::window::alert(&parent, noop("Cordial could not open that profile"), &e.to_string(), &[]),
         }
     });
 

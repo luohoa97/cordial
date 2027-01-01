@@ -11,7 +11,7 @@
 //! Restarting does not fix the race, whose cause is still INFERRED, and a recovery says
 //! nothing about how often it is lost.
 
-use crate::i18n::{fill, noop, tr};
+use crate::i18n::{fill, noop};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -154,16 +154,13 @@ pub fn status_line(attempt: u32, of: u32) -> String {
 
 pub const GIVE_UP_HEADING: &str = noop("Roblox keeps getting stuck starting");
 
-/// What the user is told when every attempt froze.
-pub fn give_up_body() -> String {
-    fill(
-        &tr("Roblox got stuck while starting {n} times in a row, and Cordial stopped it each time. \
+/// What the user is told when every attempt froze, `{n}` of them.
+pub const GIVE_UP_BODY: &str = noop(
+    "Roblox got stuck while starting {n} times in a row, and Cordial stopped it each time. \
              This is a known problem on some starts (issue 92 on Cordial's GitHub) and Cordial \
              does not yet know how to prevent it. Pressing Play again usually works. To stop \
-             Cordial restarting a stuck start on its own, set CORDIAL_NO_FREEZE_RESTART=1."),
-        &[("n", &(MAX_RESTARTS + 1))],
-    )
-}
+             Cordial restarting a stuck start on its own, set CORDIAL_NO_FREEZE_RESTART=1.",
+);
 
 /// `CORDIAL_NO_FREEZE_RESTART=1` turns the recovery off, so a freeze can be
 /// measured as a freeze rather than recovered from.

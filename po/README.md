@@ -48,6 +48,7 @@ trn("{n} day ago", "{n} days ago", n)       // and fill() for {n}
   needed, mark it with `noop("…")` and call `tr` on it when it is shown.
 - Write whole sentences. Do not put one together from pieces.
 - Do not use it for logs, `--doctor`, or what is copied into a report.
+- `window::alert` logs what it shows, so give it English text marked with `noop`. It translates for the dialog.
 
 Nothing else is needed: until somebody translates it, the text is in English. `just translations`
 (gettext 0.24 or newer) adds new texts to the `.po` files and retires old ones. It can wait until
