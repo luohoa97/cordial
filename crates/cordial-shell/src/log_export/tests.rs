@@ -280,6 +280,39 @@ fn a_short_profile_name_goes_where_a_line_gives_one() {
     );
 }
 
+/// `user` and `main` are common ones. The home folder still goes.
+#[test]
+fn a_name_that_is_a_word_does_not_mangle_ordinary_lines() {
+    let named = |user: &str| {
+        Redactor::new(Identity {
+            home: Some(format!("/home/{user}")),
+            os_user: Some(user.into()),
+            profiles: vec!["main".into()],
+        })
+    };
+    for user in ["user", "deck", "main", "startup"] {
+        let r = named(user);
+        for line in ["INFO startup: app start as a signed-in user", "WARN looper: the main loop has not run for 5s"] {
+            assert_eq!(r.redact_line(line), line, "{user}");
+        }
+        let out = r.redact_line(&format!("/home/{user}/x and /var/home/{user}/x on profile \"main\""));
+        assert_eq!(out, "~/x and /var~/x on profile \"<profile>\"");
+    }
+    assert_eq!(named("bob").redact_line("for bob"), "for <os-user>");
+}
+
+#[test]
+fn a_second_pass_changes_nothing() {
+    for user in ["query", "username", "redacted", "alice"] {
+        let mut r = Redactor::new(Identity { os_user: Some(user.into()), ..Identity::default() });
+        r.learn("userid:1826805362, username: BlockyBuilder99");
+        let once = r.redact("alice 1826805362 BlockyBuilder99 token=abc https://example.com/x?y=z <alice>");
+        assert_eq!(r.redact(&once), once);
+    }
+    let out = Redactor::new(identity()).redact_line("written by Alice <alice>");
+    assert_eq!(out, "written by Alice <<os-user>>", "only Cordial's own placeholders are left alone");
+}
+
 #[test]
 fn ordinary_diagnostics_survive_the_pass() {
     let r = redactor();

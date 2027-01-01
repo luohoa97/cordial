@@ -148,6 +148,13 @@ fn a_freeze_is_named_until_it_ends() {
     assert_eq!(kind(&[stuck, ended, killed]), "stopped: signal: 9 (SIGKILL)");
 }
 
+#[test]
+fn a_profile_called_main_does_not_hide_a_freeze() {
+    let stuck = "[game 1]  WARN looper: the main loop has not run for 5s, so input and window events are waiting";
+    let identity = Identity { profiles: vec!["main".into()], ..Identity::default() };
+    assert_eq!(Report::read(&session(&[stuck]), identity).unwrap().kind, "froze: the main loop stopped");
+}
+
 /// The shape of a real one. libc's offset differs between distributions,
 /// and an address can hold six characters of typed text.
 #[test]
