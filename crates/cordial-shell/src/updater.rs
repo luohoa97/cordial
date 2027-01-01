@@ -306,13 +306,14 @@ fn installed_version() -> Option<String> {
 /// Ask the network and the cache off the GTK thread and hand the answer back on
 /// it. `avoid_broken` is the setting of that name.
 fn check(avoid_broken: bool, then: impl Fn(Checked) + 'static) {
+    let wanted = avoid_broken.then(cordial_update::broken::wanted);
     on_worker(
         move || {
             let metered = metered::current();
             // First, because it decides which build is the installed one.
             let store = cordial_update::store::root();
-            if avoid_broken {
-                cordial_update::broken::refresh(&store);
+            if let Some(wanted) = wanted {
+                cordial_update::broken::refresh(&store, wanted);
             }
             let installed = installed_version();
             let release = changelog::latest().and_then(|r| changelog::notes(&r).map(|n| (r, n)));

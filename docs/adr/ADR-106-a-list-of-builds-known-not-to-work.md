@@ -45,16 +45,23 @@ can at worst keep a user on an older build that is already installed and already
 - Collection ignores the list when it picks what to remove. It then spares the newest build
   that has loaded, and the newest of those not listed, so the list can only keep a build.
 
-**No list is no list.** Offline, an error, more than 16 KiB or 64 builds, or anything that does
-not parse leaves Cordial as it was without one, and drops the list kept before. A launch itself
-never waits for the network (ADR-054): it uses the list from the last check.
+**No list is no list.** Without one, Cordial is as it was before this. A 404, more than 16 KiB or
+64 builds, or anything that does not parse is no list, and drops the one kept before.
+
+**No answer is not an answer.** A failed connection, a 429 or a 5xx says nothing about the list, so
+the last one stays, for 7 days after GitHub last confirmed it. Dropping it at once would let a
+laptop that starts before its Wi-Fi go back to the broken build, or download it, and a later
+collection could then remove the one that works. The limit is there because a list may have been
+taken back meanwhile. It also ends a hold for somebody who never checks.
+
+A launch itself never waits for the network (ADR-054): it uses the list from the last check.
 
 **The user is told** on the launcher page, the build button and its window, the Version page
 and in `cordial --doctor`.
 
-**On by default, with a switch** under Settings > Version > Updates. Off means no request, and
-the kept list is deleted. Roblox updates set to *Only when I check* makes no request either
-until the user checks.
+**On by default, with a switch** under Settings > Version > Updates. Off means no request, the
+kept list is deleted, and an answer still on its way is not kept. Roblox updates set to *Only
+when I check* makes no request either until the user checks.
 
 ## Consequences
 
@@ -63,9 +70,8 @@ until the user checks.
 - A build that loads and then fails in a game counts as one that loaded. Cordial cannot tell
   without the list, which is why the list exists.
 - Whoever already has the broken build open keeps it until the next Play.
-- One failed request, as on a laptop that starts before its Wi-Fi, drops the list until the
-  next check. Keeping the old answer would cover that, and would let a list that was taken back
-  hold on for as long as GitHub cannot be reached.
+- A list that was taken back can hold a build for up to 7 more days where GitHub cannot be
+  reached. The switch ends that at once.
 - If the newest build is listed and the one before it was never downloaded, the user stays
   where they are. The Version page can download it.
 - GitHub sees an IP address and `Cordial/<version>` at each check.

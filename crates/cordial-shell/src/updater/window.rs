@@ -120,7 +120,7 @@ pub(super) fn present_with(
         installing,
         running: Rc::default(),
         automatic,
-        avoid_broken: config.borrow().avoid_broken_builds,
+        config,
         job,
     });
     // Setup and the Version page install without this window, so what the last
@@ -173,7 +173,8 @@ struct UpdateWindow {
     /// cancel also reported a background install that did not exist.
     running: Rc<RefCell<Option<std::sync::Arc<cordial_update::provider::Cancel>>>>,
     automatic: Automatic,
-    avoid_broken: bool,
+    /// Read at each check: this window can outlast a visit to Settings.
+    config: Rc<RefCell<ShellConfig>>,
     job: fn() -> DownloadJob,
 }
 
@@ -221,7 +222,8 @@ impl UpdateWindow {
         // and the wrong thing to leave sitting under the next check.
         self.meter.widget().set_visible(false);
         let ui = self.clone();
-        check(self.avoid_broken, move |checked| {
+        let avoid_broken = self.config.borrow().avoid_broken_builds;
+        check(avoid_broken, move |checked| {
             *ui.last.borrow_mut() = Some(checked);
             ui.paint(&ui.last.borrow());
             // After `paint`, which owns this label and would overwrite it.
