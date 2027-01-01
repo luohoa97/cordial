@@ -22,7 +22,7 @@ pub struct Holder {
     pub pid: u32,
     /// `/proc/<pid>/cmdline`, NULs replaced with spaces. Empty if unreadable.
     pub command: String,
-    /// How long it has been up, from the mtime of `/proc/<pid>`.
+    /// How long it has been up, from its start time.
     pub running_for: Option<std::time::Duration>,
     /// `ROSEMARY_PREFIX`, read while the process was alive: once it has exited
     /// its environment is gone, but its siblings on the same prefix may not be.
@@ -30,6 +30,12 @@ pub struct Holder {
 }
 
 impl Holder {
+    /// The program's file name, for a log line. Not the whole command line,
+    /// which can carry a join link.
+    pub fn name(&self) -> Option<&str> {
+        self.command.split_whitespace().next()?.rsplit('/').next()
+    }
+
     /// Whether this is one of ours, and so may be offered closing. Deliberately
     /// narrow: a button that ends whatever has the file open will one day end
     /// something else.
@@ -185,6 +191,20 @@ impl Holder {
     }
 }
 
+/// How long `pid` has been running. Not the mtime of `/proc/<pid>`, which is
+/// when the entry was first looked up.
+fn running_for(pid: u32) -> Option<std::time::Duration> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // `starttime`, field 22 of proc(5), in ticks since boot. The slice starts at
+    // field 3, as in `cpu_ticks`. A tick is 1/100 s in this interface on both
+    // architectures Cordial builds for.
+    let started: u64 = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+    let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
+    let uptime: f64 = uptime.split_whitespace().next()?.parse().ok()?;
+    let seconds = uptime - started as f64 / 100.0;
+    Some(std::time::Duration::from_secs_f64(seconds.max(0.0)))
+}
+
 /// Which process has `path` open, if it can be told. Not from `/proc/locks`,
 /// which names whoever took the lock: after [`super::Claim::hand_to`] that is a
 /// launcher that has usually exited. The lock follows the open file, so
@@ -213,8 +233,7 @@ pub(super) fn holder_of(path: &Path) -> Option<Holder> {
             let command = std::fs::read(entry.path().join("cmdline"))
                 .map(|raw| String::from_utf8_lossy(&raw).replace('\0', " ").trim().to_string())
                 .unwrap_or_default();
-            let running_for =
-                std::fs::metadata(entry.path()).and_then(|m| m.modified()).ok().and_then(|start| start.elapsed().ok());
+            let running_for = running_for(pid);
             let mut holder = Holder { pid, command, running_for, prefix: None };
             holder.prefix = holder.rosemary_prefix();
             return Some(holder);
@@ -255,4 +274,29 @@ fn runs_rosemary(pid: u32) -> bool {
             line.ends_with("/rosemary") || line.ends_with("/.rosemary-wrapped")
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// `/proc/<pid>` is first looked up here, well after the start.
+    #[test]
+    fn the_age_is_the_process_s_and_not_the_proc_entry_s() {
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        let age = running_for(child.id()).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(age >= Duration::from_secs(1) && age < Duration::from_secs(20), "{age:?}");
+    }
+
+    #[test]
+    fn the_name_leaves_out_the_path_and_the_arguments() {
+        let command = "/usr/bin/cordial-run --join-url roblox://x/y".to_string();
+        let holder = Holder { pid: 1, command, running_for: None, prefix: None };
+        assert_eq!(holder.name(), Some("cordial-run"));
+        assert_eq!(Holder { command: String::new(), ..holder }.name(), None);
+    }
 }

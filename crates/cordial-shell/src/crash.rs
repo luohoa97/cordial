@@ -44,6 +44,12 @@ pub fn is_crash(status: &std::process::ExitStatus, output: &str) -> bool {
     !display_shutdown
 }
 
+/// Whether the client did not start because another one holds its profile:
+/// `cordial-run` exits 3 for that. Nothing crashed, so it gets no crash page.
+pub fn is_profile_refusal(status: &std::process::ExitStatus, output: &str) -> bool {
+    status.code() == Some(3) && output.contains("is already open in another Cordial client")
+}
+
 /// The exit in one sentence. Signal names come from `ExitStatus`'s own
 /// `Display`.
 pub fn describe(status: &std::process::ExitStatus) -> String {
@@ -338,6 +344,15 @@ mod tests {
         let said = description(&status, output, "cordial-run", None);
         assert!(said.contains("The graphics card ran out of memory"), "{said}");
         assert!(!description(&status, "", "cordial-run", None).contains("graphics card ran out"));
+    }
+
+    #[test]
+    fn a_profile_refusal_is_told_from_a_crash() {
+        let refusal = cordial_shell::profile::Error::Busy("default".into(), None).to_string();
+        let exit = |code: i32| ExitStatus::from_raw(code << 8);
+        assert!(is_profile_refusal(&exit(3), &refusal));
+        assert!(!is_profile_refusal(&exit(3), ""));
+        assert!(!is_profile_refusal(&exit(1), &refusal));
     }
 
     /// Only a pinned profile, and only for an exit soon after the start.
