@@ -37,6 +37,12 @@ Shelf marks Playing and Updated on the picture. Sidebar and Backdrop write how m
 
 Search results also show how long you have played a game.
 
+Right-click a game for its menu, or hold a finger on it. With the keyboard, go to the game and press Shift+F10 or the Menu key. Backdrop has the last game's menu on **Play**.
+
+- **Add to App Menu** puts the game in your desktop's application menu, with its picture. It starts that game on this profile, without opening the launcher. Adding it again replaces the entry. In the Flatpak your desktop asks you to confirm first, and you can change the name there. To delete an entry, use your desktop's menu editor or delete its file, `io.github.luohoa97.Cordial.GamePLACE_PROFILE.desktop` in `~/.local/share/applications`. Clearing the history or deleting the profile leaves it.
+- **Copy Link** copies the address of the game's page on roblox.com.
+- **Remove from History…** deletes your time in that game and its pictures. If you are in the game, it is added again with the time played after that.
+
 - The history stays on this computer, in the profile's folder. To delete it and the pictures kept with it, go to Settings → Roblox → **Clear play history**. If a game is running, it is added again with the time played after that.
 - The launcher asks Roblox for the games' pictures, names, players and last updates, without your account. A profile that requires a VPN asks only while its check passes.
 - For games played in Cordial (rosemary) there is no server, ms or FPS.
