@@ -184,10 +184,10 @@ from before this was added: download the new version by hand once.
 ./appimageupdatetool-x86_64.AppImage Cordial-<version>-x86_64.AppImage
 ```
 
-**On Ubuntu 24.04 and newer, use the Flatpak.** The AppImage's sign-in window
-needs unprivileged user namespaces, which Ubuntu restricts by default
-(`INFERRED` from Ubuntu's documentation, not tried). Where they are refused, the
-AppImage warns on standard error and the window fails. HTTPS also needs
+**On Ubuntu 24.04 and newer, use the Flatpak.** The AppImage's web windows, some
+sign-in checks among them, need unprivileged user namespaces, which Ubuntu
+restricts by default. Where they are refused Cordial tells you instead of opening
+one, and `--doctor` has a line about it. HTTPS also needs
 `/etc/ssl/certs/ca-certificates.crt`, which a Fedora upgraded to 44 can lack. No
 built image has been tested signing in. The Flatpak is unaffected. Background:
 [ADR-032](/adr/ADR-032-appimage-build-base-moves-to-ubuntu-24-04).
@@ -203,6 +203,9 @@ installs with no repository:
 ```bash
 sudo apt install ./cordial_*_amd64.deb     # or _arm64.deb
 ```
+
+On Ubuntu 24.04, Roblox's web windows do not open in this package either, for the
+same reason as [the AppImage's](#appimage). On 26.04 they can.
 
 Cordial's own apt repository keeps you current through `apt upgrade`. It is
 Cordial's repository, not a package in Debian or Ubuntu
