@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Cordial\n"
 "Report-Msgid-Bugs-To: https://github.com/luohoa97/cordial/issues\n"
-"POT-Creation-Date: 2027-01-01 00:49-0500\n"
+"POT-Creation-Date: 2027-01-01 01:22-0500\n"
 "PO-Revision-Date: 2027-01-01 12:00+0000\n"
 "Last-Translator: AI-written, not checked by a native speaker\n"
 "Language-Team: none\n"
@@ -319,6 +319,47 @@ msgstr "около {ms} мс"
 msgid "1% lows {fps}"
 msgstr "1% low: {fps}"
 
+msgid "_Add to App Menu"
+msgstr "_Добавить в меню приложений"
+
+msgid "_Copy Link"
+msgstr "_Копировать ссылку"
+
+msgid "_Remove from History…"
+msgstr "_Удалить из истории…"
+
+msgid "Link copied"
+msgstr "Ссылка скопирована"
+
+#, rust-format
+msgid "{game} is now in the app menu"
+msgstr "Добавлено в меню приложений: {game}"
+
+#, rust-format
+msgid "Not added: {why}"
+msgstr "Не удалось добавить: {why}"
+
+#, rust-format
+msgid "Remove {game} from history?"
+msgstr "Удалить {game} из истории?"
+
+msgid ""
+"Your time in it on this profile and how it ran are deleted. This cannot be "
+"undone."
+msgstr ""
+"Время, проведённое в этой игре с этим профилем, и данные о том, как она "
+"работала, будут удалены. Отменить это нельзя."
+
+msgid "Remove"
+msgstr "Удалить"
+
+msgid "Cancel"
+msgstr "Отмена"
+
+#, rust-format
+msgid "Not removed: {why}"
+msgstr "Не удалось удалить: {why}"
+
 msgid "Your games"
 msgstr "Ваши игры"
 
@@ -363,6 +404,10 @@ msgstr "Закреплена версия Roblox {version}"
 
 msgid "Switch Profile"
 msgstr "Сменить профиль"
+
+#, rust-format
+msgid "Join this game in Cordial on the {profile} profile"
+msgstr "Войти в эту игру в Cordial с профилем {profile}"
 
 msgid ""
 "If Roblox updated recently, this Quest build may no longer be accepted. "
@@ -442,9 +487,6 @@ msgstr ""
 #, rust-format
 msgid "Sign in as @{name}?"
 msgstr "Войти как @{name}?"
-
-msgid "Cancel"
-msgstr "Отмена"
 
 msgid "Sign In"
 msgstr "Войти"

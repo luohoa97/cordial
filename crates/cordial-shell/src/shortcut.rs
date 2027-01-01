@@ -12,6 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use cordial_autostart::{Install, Where};
+use cordial_shell::i18n::{fill, tr};
 use libadwaita::glib;
 use zbus::Variant;
 
@@ -42,7 +43,7 @@ impl Shortcut {
         let name = self.name.replace(|c: char| c.is_control() || moves(c), " ");
         let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST_NAME).collect();
         if name.is_empty() {
-            format!("Place {}", self.place)
+            fill(&tr("Place {id}"), &[("id", &self.place)])
         } else {
             name
         }
@@ -55,7 +56,7 @@ impl Shortcut {
         let set = |key, value: &str| file.set_string(GROUP, key, value);
         set("Type", "Application");
         set("Name", &self.name());
-        set("Comment", &format!("Join this game in Cordial on the {} profile", self.profile));
+        set("Comment", &fill(&tr("Join this game in Cordial on the {profile} profile"), &[("profile", &self.profile)]));
         set("Exec", &format!("{program} --profile={} --place-id={}", self.profile, self.place));
         if let Some(icon) = icon {
             set("Icon", icon);

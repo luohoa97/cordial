@@ -65,10 +65,10 @@ impl Shelf {
     pub(super) fn open_menu(&self, on: &gtk::Widget, game: Played, at: Option<(f64, f64)>) {
         self.close_menu();
         let model = gio::Menu::new();
-        model.append(Some("_Add to App Menu"), Some("game.add"));
-        model.append(Some("_Copy Link"), Some("game.copy"));
+        model.append(Some(&tr("_Add to App Menu")), Some("game.add"));
+        model.append(Some(&tr("_Copy Link")), Some("game.copy"));
         let last = gio::Menu::new();
-        last.append(Some("_Remove from History…"), Some("game.remove"));
+        last.append(Some(&tr("_Remove from History…")), Some("game.remove"));
         model.append_section(None, &last);
 
         let actions = gio::SimpleActionGroup::new();
@@ -121,7 +121,7 @@ impl Shelf {
 
     fn copy_link(&self, game: &Played) {
         self.clipboard().set_text(&link(self.place(game)));
-        self.say("Link copied");
+        self.say(&tr("Link copied"));
     }
 
     fn add_to_app_menu(&self, game: &Played) {
@@ -144,12 +144,12 @@ impl Shelf {
             let added = added.await.unwrap_or_else(|_| Err("adding it crashed".into()));
             let Some(shelf) = weak.upgrade() else { return };
             match added {
-                Ok(true) => shelf.say(&format!("Added {name} to the app menu")),
+                Ok(true) => shelf.say(&fill(&tr("{game} is now in the app menu"), &[("game", &name)])),
                 // Cancelled in the portal's dialog.
                 Ok(false) => {}
                 Err(why) => {
                     tracing::warn!(target: "window", "could not add a game to the app menu: {why}");
-                    shelf.say(&format!("Not added: {why}"));
+                    shelf.say(&fill(&tr("Not added: {why}"), &[("why", &why)]));
                 }
             }
         });
@@ -157,10 +157,12 @@ impl Shelf {
 
     fn ask_to_remove(&self, game: &Played) {
         let dialog = adw::AlertDialog::builder()
-            .heading(format!("Remove {} from history?", self.name(game)))
-            .body("Your time in it on this profile and how it ran are deleted. This cannot be undone.")
+            .heading(fill(&tr("Remove {game} from history?"), &[("game", &self.name(game))]))
+            .body(tr("Your time in it on this profile and how it ran are deleted. This cannot be undone."))
             .build();
-        offer_destructive(&dialog, "remove", "Remove");
+        offer_destructive(&dialog, "remove", &tr("Remove"));
+        // Settings, which shares that, is not translated.
+        dialog.set_response_label("cancel", &tr("Cancel"));
         let (weak, universe) = (self.downgrade(), game.universe);
         let dir = self.imp().profile_dir.borrow().clone();
         dialog.connect_response(Some("remove"), move |_, _| {
@@ -169,7 +171,7 @@ impl Shelf {
                 // The page watches the file, so the game leaves the shelf by itself.
                 let removed = gio::spawn_blocking(move || play_history::remove(&dir, universe)).await;
                 if let (Ok(Err(e)), Some(shelf)) = (removed, weak.upgrade()) {
-                    shelf.say(&format!("Not removed: {e}"));
+                    shelf.say(&fill(&tr("Not removed: {why}"), &[("why", &e)]));
                 }
             });
         });

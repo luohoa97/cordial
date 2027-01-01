@@ -876,12 +876,12 @@ mod tests {
         save(dir.path(), &NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] }).unwrap();
         let games = |order: [u64; 2]| order.map(|universe| Played { universe, place: universe, ..Default::default() });
         games([2, 1]).into_iter().for_each(|game| play_history::add(dir.path(), game).unwrap());
-        let wait = |done: &dyn Fn() -> bool| {
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
             let until = Instant::now() + Duration::from_secs(5);
             while !done() && Instant::now() < until {
                 glib::MainContext::default().iteration(false);
             }
-            assert!(done());
+            assert!(done(), "waited 5 s for {what}");
         };
         for layout in
             [LauncherLayout::Shelf, LauncherLayout::Sidebar, LauncherLayout::Backdrop, LauncherLayout::PlayerCard]
@@ -895,7 +895,7 @@ mod tests {
             page.append(&shelf.others().view);
             let window = adw::Window::builder().content(&page).default_width(900).default_height(900).build();
             window.present();
-            wait(&|| shelf.is_mapped() && shelf.width() > 0);
+            wait("the window", &|| shelf.is_mapped() && shelf.width() > 0);
 
             let row = shelf.last().row.clone().upcast::<gtk::Widget>();
             let cards = shelf.imp().cards.borrow().iter().map(|card| card.button.clone().upcast()).collect::<Vec<_>>();
@@ -916,13 +916,13 @@ mod tests {
                 for open in [&by_key as &dyn Fn(), &by_pointer] {
                     open();
                     let menu = shelf.imp().menu.upgrade().unwrap();
-                    wait(&|| menu.is_mapped());
+                    wait(&format!("the menu of game {of} in {layout:?}"), &|| menu.is_mapped());
                     assert_eq!(menu.parent().as_ref(), Some(&widget), "{layout:?}");
                     menu.activate_action("game.copy", None).unwrap();
                     let copied = glib::MainContext::default().block_on(shelf.clipboard().read_text_future());
                     assert_eq!(copied.unwrap().unwrap(), format!("https://www.roblox.com/games/{}", of + 1));
                     menu.popdown();
-                    wait(&|| menu.parent().is_none());
+                    wait("the closed menu to go", &|| menu.parent().is_none());
                 }
             }
 
@@ -941,7 +941,7 @@ mod tests {
                 assert_eq!(dialog.heading().unwrap(), "Remove Place 2 from history?");
                 assert_eq!(play_history::load(dir.path()).unwrap().len(), 2, "not before it is confirmed");
                 dialog.emit_by_name_with_details::<()>("response", glib::Quark::from_str("remove"), &[&"remove"]);
-                wait(&|| play_history::load(dir.path()).unwrap().len() == 1);
+                wait("the removal", &|| play_history::load(dir.path()).unwrap().len() == 1);
                 assert_eq!(play_history::load(dir.path()).unwrap()[0].universe, 1);
             }
             // And with the window.
