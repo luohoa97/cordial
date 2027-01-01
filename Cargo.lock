@@ -339,6 +339,7 @@ dependencies = [
 name = "cordial-shell"
 version = "0.37.8"
 dependencies = [
+ "cordial-autostart",
  "cordial-bus",
  "cordial-host-core",
  "cordial-log",

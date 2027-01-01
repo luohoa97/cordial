@@ -42,6 +42,7 @@ mod runtime_update;
 mod runtime_versions;
 mod settings;
 mod shell_config;
+mod shortcut;
 mod sleigh;
 mod snow;
 mod updater;

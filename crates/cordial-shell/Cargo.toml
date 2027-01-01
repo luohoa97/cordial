@@ -52,6 +52,8 @@ cordial-protocol-launcher = { path = "../cordial-protocol-launcher" }
 # The engine cache's stamp (ADR-015), `cordial_update::cache`, which writes the same stamp
 # string as the `justfile`'s client recipe.
 cordial-update = { path = "../cordial-update" }
+# Which command starts this install again, quoted for a desktop entry.
+cordial-autostart = { path = "../cordial-autostart" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 cordial-bus = { path = "../cordial-bus" }

@@ -128,7 +128,7 @@ pub(crate) fn suffix_button(row: &impl IsA<adw::ActionRow>, label: &str) -> gtk:
 }
 
 /// Offer `cancel` or a destructive `id`. Cancel is the default and what Escape means.
-fn offer_destructive(dialog: &adw::AlertDialog, id: &str, label: &str) {
+pub(crate) fn offer_destructive(dialog: &adw::AlertDialog, id: &str, label: &str) {
     dialog.add_responses(&[("cancel", "Cancel"), (id, label)]);
     dialog.set_response_appearance(id, adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));

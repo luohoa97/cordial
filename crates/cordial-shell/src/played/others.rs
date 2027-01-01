@@ -244,6 +244,11 @@ impl Others {
         self.items.replace(items);
     }
 
+    /// Every game's own widget, and which game it is.
+    pub fn widgets(&self) -> Vec<(usize, gtk::Widget)> {
+        self.items.borrow().iter().map(|item| (item.of, item.widget.clone())).collect()
+    }
+
     fn list(&self) -> Option<gtk::ListBox> {
         let view = self.scroller.child()?.downcast::<gtk::Viewport>().ok()?;
         view.child()?.downcast().ok()

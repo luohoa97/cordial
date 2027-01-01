@@ -20,7 +20,9 @@ use libadwaita::subclass::prelude::*;
 use crate::game_search::{self, Details};
 use crate::landing::{glyph, Glyph};
 use crate::shell_config::LauncherLayout;
+use crate::shortcut::Shortcut;
 
+mod menu;
 mod others;
 
 pub use others::CSS as OTHERS_CSS;
@@ -143,6 +145,8 @@ mod imp {
         pub(super) asked: RefCell<Option<(Instant, Vec<u64>)>>,
         /// The profile the cards are of.
         pub(super) profile_dir: RefCell<PathBuf>,
+        /// The menu of a game, while it is open.
+        pub(super) menu: glib::WeakRef<gtk::PopoverMenu>,
     }
 
     #[glib::object_subclass]
@@ -158,6 +162,12 @@ mod imp {
 
     impl ObjectImpl for Shelf {}
     impl WidgetImpl for Shelf {
+        /// The window can close with the menu open.
+        fn unroot(&self) {
+            self.obj().close_menu();
+            self.parent_unroot();
+        }
+
         /// GTK 4.24 takes Tab through a row from left to right also where that is its
         /// end, and right to left it came to the oldest game first.
         fn focus(&self, direction: gtk::DirectionType) -> bool {
@@ -223,6 +233,7 @@ impl Shelf {
                 shelf.join(0);
             }
         });
+        shelf.offer_game_menu(&row, 0);
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list", "landing-last"])
@@ -284,6 +295,7 @@ impl Shelf {
         let (choose, join) = (self.downgrade(), self.downgrade());
         // Its widgets are made anew, and the one with the focus goes with the old.
         let focused = has_focus_inside(&self.others().view);
+        self.close_menu();
         self.others().build(
             imp.layout.get(),
             games,
@@ -298,6 +310,9 @@ impl Shelf {
                 }
             },
         );
+        for (of, widget) in self.others().widgets() {
+            self.offer_game_menu(&widget, of);
+        }
         self.others().select(self.chosen());
         self.show_now();
         self.show_pictures();
@@ -307,7 +322,7 @@ impl Shelf {
     }
 
     /// Which game Play is for, in the layouts where it is for one.
-    fn chosen(&self) -> usize {
+    pub fn chosen(&self) -> usize {
         // Everywhere else it is the last one, whatever was chosen before.
         let sidebar = self.imp().layout.get() == LauncherLayout::Sidebar;
         let chosen = self.imp().chosen.get().filter(|_| sidebar);
@@ -385,6 +400,7 @@ impl Shelf {
             imp.chosen.set(None);
         }
         let focused = has_focus_inside(self);
+        self.close_menu();
         for card in imp.cards.take() {
             imp.row.remove(&card.button);
         }
@@ -619,6 +635,7 @@ impl Shelf {
                 shelf.join(i);
             }
         });
+        self.offer_game_menu(&button, i);
         Card { button, art, name, stats, playing, updated, game: game.clone() }
     }
 
@@ -848,6 +865,92 @@ mod tests {
         shelf.imp().now.borrow_mut().insert(1, Details { root_place: Some(100), ..Default::default() });
         shelf.join_chosen();
         assert_eq!(*joined.borrow(), ["111", "100"]);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn every_game_has_its_menu_by_pointer_and_by_key() {
+        use cordial_shell::network::{save, Mode, NetworkConfig};
+        adw::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), &NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] }).unwrap();
+        let games = |order: [u64; 2]| order.map(|universe| Played { universe, place: universe, ..Default::default() });
+        games([2, 1]).into_iter().for_each(|game| play_history::add(dir.path(), game).unwrap());
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !done() && Instant::now() < until {
+                glib::MainContext::default().iteration(false);
+            }
+            assert!(done(), "waited 5 s for {what}");
+        };
+        for layout in
+            [LauncherLayout::Shelf, LauncherLayout::Sidebar, LauncherLayout::Backdrop, LauncherLayout::PlayerCard]
+        {
+            let shelf = Shelf::new();
+            shelf.set_layout(layout);
+            shelf.show(&games([1, 2]), dir.path());
+            let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            page.append(&shelf);
+            page.append(shelf.row());
+            page.append(&shelf.others().view);
+            let window = adw::Window::builder().content(&page).default_width(900).default_height(900).build();
+            window.present();
+            wait("the window", &|| shelf.is_mapped() && shelf.width() > 0);
+
+            let row = shelf.last().row.clone().upcast::<gtk::Widget>();
+            let cards = shelf.imp().cards.borrow().iter().map(|card| card.button.clone().upcast()).collect::<Vec<_>>();
+            let shown = cards.into_iter().enumerate().chain([(0, row)]).chain(shelf.others().widgets());
+            for (of, widget) in shown.collect::<Vec<_>>() {
+                let controllers = widget.observe_controllers();
+                let all = || controllers.iter::<glib::Object>().flatten();
+                let mut clicks = all().filter_map(|it| it.downcast::<gtk::GestureClick>().ok());
+                let click = clicks.find(|it| it.button() == gdk::BUTTON_SECONDARY).unwrap();
+                let keys = all().find_map(|it| it.downcast::<gtk::ShortcutController>().ok()).unwrap();
+                let keys = keys.item(0).and_downcast::<gtk::Shortcut>().unwrap();
+                assert_eq!(keys.trigger().unwrap().to_str(), "<Shift>F10|Menu");
+                let by_key = || {
+                    let done = keys.action().unwrap().activate(gtk::ShortcutActionFlags::empty(), &widget, None);
+                    assert!(done);
+                };
+                let by_pointer = || click.emit_by_name::<()>("pressed", &[&1, &5.0, &5.0]);
+                for open in [&by_key as &dyn Fn(), &by_pointer] {
+                    open();
+                    let menu = shelf.imp().menu.upgrade().unwrap();
+                    wait(&format!("the menu of game {of} in {layout:?}"), &|| menu.is_mapped());
+                    assert_eq!(menu.parent().as_ref(), Some(&widget), "{layout:?}");
+                    menu.activate_action("game.copy", None).unwrap();
+                    let copied = glib::MainContext::default().block_on(shelf.clipboard().read_text_future());
+                    assert_eq!(copied.unwrap().unwrap(), format!("https://www.roblox.com/games/{}", of + 1));
+                    menu.popdown();
+                    wait("the closed menu to go", &|| menu.parent().is_none());
+                }
+            }
+
+            // One that is open goes with the widget it is on.
+            let first = || shelf.imp().cards.borrow()[0].button.clone();
+            shelf.open_menu(first().upcast_ref(), games([1, 2])[0].clone(), None);
+            let menu = shelf.imp().menu.upgrade().unwrap();
+            shelf.show(&games([2, 1]), dir.path());
+            assert!(menu.parent().is_none());
+
+            if layout == LauncherLayout::Shelf {
+                shelf.open_menu(first().upcast_ref(), games([2, 1])[0].clone(), None);
+                let menu = shelf.imp().menu.upgrade().unwrap();
+                menu.activate_action("game.remove", None).unwrap();
+                let dialog = window.visible_dialog().and_downcast::<adw::AlertDialog>().unwrap();
+                assert_eq!(dialog.heading().unwrap(), "Remove Place 2 from history?");
+                assert_eq!(play_history::load(dir.path()).unwrap().len(), 2, "not before it is confirmed");
+                dialog.emit_by_name_with_details::<()>("response", glib::Quark::from_str("remove"), &[&"remove"]);
+                wait("the removal", &|| play_history::load(dir.path()).unwrap().len() == 1);
+                assert_eq!(play_history::load(dir.path()).unwrap()[0].universe, 1);
+            }
+            // And with the window.
+            shelf.open_menu(first().upcast_ref(), games([2, 1])[0].clone(), None);
+            let menu = shelf.imp().menu.upgrade().unwrap();
+            window.destroy();
+            drop(window);
+            assert!(menu.parent().is_none());
+        }
     }
 
     #[test]

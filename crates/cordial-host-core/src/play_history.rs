@@ -1,8 +1,9 @@
 //! The games played on a profile, written by the client and read by the launcher.
 //!
 //! One small file in the profile, so it is per account and goes when the profile
-//! does. Nothing sends it anywhere (ADR-083). Only the client that holds the
-//! profile writes it; the launcher reads it, or deletes the whole file.
+//! does. Nothing sends it anywhere (ADR-083). The client that holds the profile
+//! adds to it. The launcher reads it, takes one game out of it, or deletes the
+//! whole file.
 
 use crate::i18n::{fill, tr};
 use serde::{Deserialize, Serialize};
@@ -59,12 +60,53 @@ pub fn load(profile_dir: &Path) -> io::Result<Vec<Played>> {
 ///
 /// The file is read again each time, so clearing it while a game runs works.
 pub fn add(profile_dir: &Path, session: Played) -> io::Result<()> {
-    add_with(profile_dir, session, &|| ())
+    change(profile_dir, &|games| add_to(games, session.clone()), &|| ())
 }
 
-/// `written` is called between writing the new file and putting it in place, for
-/// the test.
-fn add_with(profile_dir: &Path, session: Played, written: &dyn Fn()) -> io::Result<()> {
+fn add_to(games: &mut Vec<Played>, mut entry: Played) {
+    if let Some(at) = games.iter().position(|game| game.universe == entry.universe) {
+        let old = games.remove(at);
+        entry.seconds = entry.seconds.saturating_add(old.seconds);
+        if entry.name.is_empty() {
+            (entry.name, entry.creator, entry.place) = (old.name, old.creator, old.place);
+        }
+    }
+    games.insert(0, entry);
+}
+
+/// Take one game out of the history, with its pictures. A client still in that
+/// game adds it again with what is played from here on.
+pub fn remove(profile_dir: &Path, universe: u64) -> io::Result<()> {
+    change(profile_dir, &|games| games.retain(|game| game.universe != universe), &|| ())?;
+    remove_pictures(&icons_dir(profile_dir), universe);
+    Ok(())
+}
+
+/// The launcher names them after the game and their size, the square ones in a
+/// folder of their own.
+fn remove_pictures(icons: &Path, universe: u64) {
+    let of_game = format!("{universe}-");
+    for dir in [icons.to_owned(), icons.join("square")] {
+        for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if file.file_name().to_string_lossy().starts_with(&of_game) {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
+    }
+}
+
+/// Read the history, `edit` it and put it back. `written` is called between writing
+/// the new file and putting it in place, for the test.
+fn change(profile_dir: &Path, edit: &dyn Fn(&mut Vec<Played>), written: &dyn Fn()) -> io::Result<()> {
+    // The launcher and a client can both be here, and each would put back what the
+    // other just changed. On the folder, because the file itself is replaced. A
+    // filesystem without locks still gets the change.
+    let folder = std::fs::File::open(profile_dir)?;
+    let _ = folder.lock();
+    change_locked(profile_dir, edit, written)
+}
+
+fn change_locked(profile_dir: &Path, edit: &dyn Fn(&mut Vec<Played>), written: &dyn Fn()) -> io::Result<()> {
     // Before reading, so that `clear` finds it if it runs from here on.
     let tmp = tmp_in(profile_dir);
     let mut file = std::fs::File::create(&tmp)?;
@@ -78,15 +120,7 @@ fn add_with(profile_dir: &Path, session: Played, written: &dyn Fn()) -> io::Resu
         }
         Err(e) => return Err(e),
     };
-    let mut entry = session.clone();
-    if let Some(at) = games.iter().position(|game| game.universe == entry.universe) {
-        let old = games.remove(at);
-        entry.seconds = entry.seconds.saturating_add(old.seconds);
-        if entry.name.is_empty() {
-            (entry.name, entry.creator, entry.place) = (old.name, old.creator, old.place);
-        }
-    }
-    games.insert(0, entry);
+    edit(&mut games);
     file.write_all(&serde_json::to_vec(&games)?)?;
     // Or a power cut can leave the new name on an empty file, and with it goes
     // every game there was.
@@ -94,7 +128,7 @@ fn add_with(profile_dir: &Path, session: Played, written: &dyn Fn()) -> io::Resu
     written();
     match std::fs::rename(&tmp, path_in(profile_dir)) {
         // Cleared since it was read, so what was read must not come back.
-        Err(e) if e.kind() == io::ErrorKind::NotFound => add_with(profile_dir, session, written),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => change_locked(profile_dir, edit, written),
         done => done,
     }
 }
@@ -164,12 +198,40 @@ mod tests {
                 clear_both(dir.path(), &dir.path().join("icons")).unwrap();
             }
         };
-        add_with(dir.path(), session(1, 5), &clear_once).unwrap();
+        change(dir.path(), &|games| add_to(games, session(1, 5)), &clear_once).unwrap();
         assert_eq!(load(dir.path()).unwrap(), [session(1, 5)]);
         // What a crash left goes as well.
         std::fs::write(tmp_in(dir.path()), "[]").unwrap();
         clear_both(dir.path(), &dir.path().join("icons")).unwrap();
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn one_game_is_removed_with_its_pictures_and_the_rest_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        [1, 12, 2].into_iter().for_each(|universe| add(dir.path(), session(universe, 60)).unwrap());
+        remove(dir.path(), 1).unwrap();
+        assert_eq!(load(dir.path()).unwrap(), [session(2, 60), session(12, 60)]);
+        let icons = dir.path().join("icons");
+        std::fs::create_dir_all(icons.join("square")).unwrap();
+        let files = ["1-480.jpg", "12-480.jpg", "square/1-150.jpg", "square/12-150.jpg"].map(|file| icons.join(file));
+        files.iter().for_each(|file| std::fs::write(file, "").unwrap());
+        remove_pictures(&icons, 1);
+        assert_eq!(files.map(|file| file.exists()), [false, true, false, true]);
+    }
+
+    #[test]
+    fn a_removal_during_a_save_waits_and_neither_undoes_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        [1, 2].into_iter().for_each(|universe| add(dir.path(), session(universe, 60)).unwrap());
+        std::thread::scope(|scope| {
+            let meanwhile = || {
+                scope.spawn(|| remove(dir.path(), 1).unwrap());
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            };
+            change(dir.path(), &|games| add_to(games, session(2, 5)), &meanwhile).unwrap();
+        });
+        assert_eq!(load(dir.path()).unwrap(), [session(2, 65)]);
     }
 
     #[test]
