@@ -74,7 +74,7 @@ fn save(path: &Path, body: &str) {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Err(e) = crate::roblox_theme::write_beside(path, body).and_then(|new| std::fs::rename(new, path)) {
-        let _ = std::fs::remove_file(path.with_extension("cordial-new"));
+        let _ = std::fs::remove_file(crate::roblox_theme::beside(path));
         tracing::warn!(target: "flags", "client settings: {} was not saved: {e}", path.display());
     }
 }
@@ -561,7 +561,7 @@ mod tests {
         assert_eq!(fresh(&cache).as_deref(), Some(old));
 
         // A directory where the new copy goes, which stops root as well.
-        let blocker = cache.with_extension("cordial-new");
+        let blocker = crate::roblox_theme::beside(&cache);
         std::fs::create_dir(&blocker).unwrap();
         save(&cache, new);
         assert_eq!(fresh(&cache).as_deref(), Some(old));

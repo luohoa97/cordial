@@ -65,10 +65,16 @@ fn with_system_mode(app_storage: &str, seen: &mut BTreeSet<String>, dark: bool) 
     (changed, Some(Value::Object(saved).to_string()))
 }
 
+/// Where [`write_beside`] writes. With the process id, so that two profiles writing
+/// the same file at once do not share it.
+pub(crate) fn beside(path: &Path) -> PathBuf {
+    path.with_extension(format!("cordial-new-{}", std::process::id()))
+}
+
 /// A new version of `path`, with its mode, to rename over it. Synced, because a rename
 /// can reach the disk before the bytes do and a power cut would leave an empty file.
 pub(crate) fn write_beside(path: &Path, text: &str) -> io::Result<PathBuf> {
-    let new = path.with_extension("cordial-new");
+    let new = beside(path);
     let mut file = File::create(&new)?;
     if let Ok(old) = path.metadata() {
         file.set_permissions(old.permissions())?;
@@ -118,7 +124,7 @@ mod tests {
     fn an_account_whose_change_was_not_saved_is_tried_again() {
         let dir = std::env::temp_dir().join(format!("cordial-roblox-theme-unsaved-{}", std::process::id()));
         // A directory where the new storage goes, which stops root as well.
-        let blocker = dir.join("appStorage.cordial-new");
+        let blocker = beside(&dir.join("appStorage.json"));
         std::fs::create_dir_all(&blocker).unwrap();
         let (app, record) = (dir.join("appStorage.json"), dir.join("theme-accounts"));
         let light = storage(r#"{"7":"light"}"#);
