@@ -93,6 +93,8 @@ install -Dm644 packaging/io.github.luohoa97.Cordial.desktop \
 install -Dm644 packaging/io.github.luohoa97.Cordial.metainfo.xml \
     "$root/usr/share/metainfo/io.github.luohoa97.Cordial.metainfo.xml"
 
+packaging/install-translations.sh "$root/usr"
+
 docdir="$root/usr/share/doc/cordial"
 install -Dm644 THIRD-PARTY-NOTICES.md "$docdir/THIRD-PARTY-NOTICES.md"
 # Apache-2.0 section 4(d): the NOTICE for mocktail-webview, the basis for Cordial's in-experience

@@ -528,3 +528,12 @@ fn the_manifest_tells_an_edit_an_addition_and_a_removal_apart() {
     assert_eq!(states(&trimmed), ["manifest.txt changed", "engine/b.log OK"]);
     assert_eq!(verify(&rezip(&zip, |n, t| (n != "manifest.txt").then_some(t), None)).unwrap(), None);
 }
+
+#[test]
+fn a_share_links_code_is_cut_from_the_engines_own_warning() {
+    // The shape Roblox 2.751 prints for every link it is given.
+    let line = "06:46:18.175Z,51.1,95b5b440,6,Warning [FLog::Warning] DLIC seedless detect (seed_absent, admitted): \
+                roblox://navigation/share_links?code=0123456789abcdef&type=Server";
+    let shown = redactor().redact_line(line);
+    assert!(!shown.contains("0123456789abcdef"), "{shown}");
+}

@@ -7,6 +7,7 @@
 //! `active_runtime.json`, which would break other OpenXR programs, or starts or
 //! installs anything.
 
+use crate::i18n::tr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -403,10 +404,9 @@ impl Readiness {
 /// been observed on this path (ADR-053).
 pub fn crash_hint(command_line: &str) -> Option<String> {
     command_line.contains("--guest-arm64").then(|| {
-        "If Roblox updated recently, this Quest build may no longer be accepted. Update Roblox on \
+        tr("If Roblox updated recently, this Quest build may no longer be accepted. Update Roblox on \
          your Quest from the Meta Horizon Store, then copy it again in Settings → VR → Get it from \
-         Your Quest."
-            .to_string()
+         Your Quest.")
     })
 }
 

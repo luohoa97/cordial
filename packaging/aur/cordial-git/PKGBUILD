@@ -43,6 +43,7 @@ makedepends=(
   # AOSP bionic does not compile with GCC; native/CMakeLists.txt refuses it.
   'clang'
   'cmake'
+  'gettext'
   'git'
   # Headers for the audio backends. Without them the build still succeeds, with
   # that backend compiled out and no sound from it.
@@ -147,6 +148,7 @@ package() {
     packaging/io.github.luohoa97.Cordial.desktop
   install -Dm644 -t "$pkgdir/usr/share/metainfo" \
     packaging/io.github.luohoa97.Cordial.metainfo.xml
+  packaging/install-translations.sh "$pkgdir/usr"
 
   # Everything linked into the binaries has to ship its notice.
   local licenses="$pkgdir/usr/share/licenses/$pkgname"

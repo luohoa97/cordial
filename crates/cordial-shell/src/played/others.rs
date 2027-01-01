@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 
+use cordial_shell::i18n::{fill, tr};
 use libadwaita::gtk::{self, gdk, pango};
 use libadwaita::prelude::*;
 
@@ -107,7 +108,7 @@ impl Others {
     pub fn new() -> Others {
         let title = label("landing-games-title");
         title.add_css_class("dim-label");
-        title.set_label("Your games");
+        title.set_label(&tr("Your games"));
         let scroller =
             gtk::ScrolledWindow::builder().propagate_natural_height(true).overflow(gtk::Overflow::Hidden).build();
         let view = gtk::Box::builder()
@@ -115,12 +116,12 @@ impl Others {
             .accessible_role(gtk::AccessibleRole::Group)
             .css_classes(["landing-games"])
             .build();
-        view.update_property(&[gtk::accessible::Property::Label("Games you played")]);
+        view.update_property(&[gtk::accessible::Property::Label(&tr("Games you played"))]);
         view.append(&title);
         view.append(&scroller);
 
         let over = label("landing-about-over");
-        over.set_label("Continue");
+        over.set_label(&tr("Continue"));
         let name = label("landing-about-name");
         name.set_wrap(true);
         name.set_wrap_mode(pango::WrapMode::WordChar);
@@ -264,7 +265,7 @@ impl Others {
             item.line.set_label(&super::dotted(line.into_iter().skip(usize::from(sidebar))));
             item.time.set_label(&told.time);
             item.widget.set_tooltip_text(Some(&told.tooltip));
-            let label = if sidebar { told.name.clone() } else { format!("Join {}", told.name) };
+            let label = if sidebar { told.name.clone() } else { fill(&tr("Join {game}"), &[("game", &told.name)]) };
             item.widget.update_property(&[
                 gtk::accessible::Property::Label(&label),
                 gtk::accessible::Property::Description(&super::dotted(

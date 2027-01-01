@@ -371,7 +371,8 @@ dropped. A link carrying a sign-in `ticket` is not held and keeps §5's
 cold-start publish, because the ticket exists to sign in. A link that is not
 `experiences/start`, or carries a key `Game.launch` has no field for, is held
 and then published as `Linking.detectURL`, which on a signed-in profile is the
-path shown above not to join. That case and a desktop `roblox-player:` link carrying server codes
+path shown above not to join a place. It does open the app shell's own pages (§6.6).
+A place link with such a key and a desktop `roblox-player:` link carrying server codes
 through this path are **INFERRED**; only `--place-id` on a signed-in profile was
 run.
 
@@ -423,6 +424,26 @@ was lost. Signed-in launches with `--place-id 1818`, 12 pairs of them interleave
 
 Under `--app-bridge` there is no `initEngine_`, and the first sign-in
 is enough.
+
+### 6.6 Share links go through the app shell, and work after sign-in
+
+A share link is `roblox://navigation/share_links?code=…&type=…`, which is what
+`www.roblox.com/share` redirects to. The Lua app registers `roblox.*://navigation/…`
+patterns of its own, so `Linking.detectURL` reaches it although the same message
+launches no place (§6.4). Roblox 2.751.0.1608, 2027-01-01, a signed-in test account,
+one run each:
+
+| Link | Published | The app shell then showed |
+|---|---|---|
+| A made-up code, `type=Server` | into a running client | `ShareLinkInvalidModal`: "Invalid Link. This link doesn't exist." |
+| A game's public link, `type=ExperienceDetails` | into a running client | `GameDetail`, that game's page |
+| The made-up code | at start, after `DID_LOG_IN` | `ShareLinkInvalidModal` |
+| The game's link | at start, after `DID_LOG_IN` | `GameDetail` |
+
+**INFERRED:** that a real `type=Server` link joins its server. Nobody had one to try.
+
+The engine prints the whole link, code included, in its own log as a
+`DLIC seedless detect` warning. The log export cuts it with every other URL's query.
 
 ## 7. Verified, inferred, and not established
 

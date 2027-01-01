@@ -106,10 +106,14 @@ Every file on a release page can be verified before you install it; see
 Recommended.
 
 ```bash
-flatpak remote-add --if-not-exists cordial \
-    https://luohoa97.github.io/cordial/cordial.flatpakrepo
-flatpak install cordial io.github.luohoa97.Cordial
+flatpak install https://luohoa97.github.io/cordial/cordial.flatpakref
 ```
+
+Or download [that file](https://luohoa97.github.io/cordial/cordial.flatpakref) and open it with
+your software centre, such as GNOME Software or Discover (**INFERRED:** only the command was
+tried). Either way it adds the `cordial` remote, and
+[Flathub](https://flathub.org/) if you do not have it, because the GNOME runtime Cordial needs
+comes from there.
 
 Launch it from your application list, or with
 `flatpak run io.github.luohoa97.Cordial`.
@@ -352,6 +356,9 @@ You need:
   them there is no sound and everything else works. `libpipewire-0.3.so` is
   loaded at run time, never linked, so a build made with the headers still runs
   on a machine that only has the runtime library, or neither.
+- **gettext**, optional, for the launcher in your language.
+  `packaging/install-translations.sh target` puts the
+  [translations](translations.md) where a build in `target/` finds them.
 
 To build the Flatpak yourself, which produces what the remote serves, no
 submodules needed:
@@ -409,8 +416,8 @@ pacman repositories use OpenPGP keys, below.
 <details>
 <summary>Flatpak remote key</summary>
 
-The published `cordial.flatpakrepo` carries a GPG key, and the repository summary
-has a detached signature, so `flatpak install` checks the download was signed by
+The published `cordial.flatpakref` and `cordial.flatpakrepo` carry a GPG key, and the
+repository summary has a detached signature, so `flatpak install` checks the download was signed by
 it. Fingerprint:
 
 ```text
@@ -419,8 +426,12 @@ it. Fingerprint:
 
 **A remote added while it was unsigned stays unverified.** Flatpak recorded
 `gpg-verify=false` then, and a later signed definition does not change it. If you
-added the remote before the key existed, remove and re-add it
-(`flatpak remote-delete cordial`, then the `remote-add` above).
+added the remote before the key existed, remove it with `flatpak remote-delete cordial` and
+add it again:
+
+```bash
+flatpak remote-add cordial https://luohoa97.github.io/cordial/cordial.flatpakrepo
+```
 
 **INFERRED:** the fingerprint was read from the published file on 2026-09-30, not
 confirmed out of band. That day `summary.sig` was published and `ostree remote

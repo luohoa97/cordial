@@ -182,6 +182,8 @@ install -Dm644 packaging/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.
 install -Dm644 packaging/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.Frostbite.svg \
     "$appdir/usr/share/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.Frostbite.svg"
 
+packaging/install-translations.sh "$appdir/usr"
+
 licdir="$appdir/usr/share/licenses/cordial"
 install -Dm644 LICENSE "$licdir/LICENSE"
 install -Dm644 NOTICE "$licdir/NOTICE"

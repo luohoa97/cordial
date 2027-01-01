@@ -90,7 +90,7 @@ Why: [ADR-084](adr/ADR-084-the-logo-is-drawn-in-3d-with-the-players-character.md
 - The text is read, not fetched: Cordial makes no request to the page you paste. It rebuilds a `roblox://` link from the place ID, or from the code and type of a share link, and refuses anything else, including other sites, extra lines, spaces and anything over 2048 bytes. A refusal appears as a message over the launcher.
 - A `roblox-player:` link pasted with its sign-in ticket loses the ticket first.
 - You still sign in as the profile you selected. A link does not choose the account (browser clicks can: [Browser account routing](browser-account-routing.md)).
-- **INFERRED:** share links work. Cordial gives Roblox the same link that roblox.com does, but nobody has joined through one in Cordial yet. If one does nothing, open it in a browser or ask for the game page link. Share links to a profile or an item are refused.
+- A share link needs a signed-in profile. Cordial gives Roblox the same link that roblox.com does, and Roblox says so if the link no longer exists. A share link to a game's page opened that page in Cordial (android). **INFERRED:** one to a private server joins it, which nobody has tried yet. Share links to a profile or an item are refused.
 - Only the launcher can use this. Plugins have no way to reach it ([ADR-003](adr/ADR-003-plugin-isolation.md), [ADR-007](adr/ADR-007-host-resources-are-brokered.md)).
 - Whether a pasted private server link lands in that server rather than a public one is not checked here: it needs a signed-in account.
 

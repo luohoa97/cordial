@@ -27,7 +27,7 @@ Reading the code did not settle these: each needs a run, an account or hardware.
 - [Held mouse buttons across pointer locks](analysis/log-platform.md#pending-in-game-verification-held-mouse-buttons-across-toplevel-locks-2026-10-07): fix not yet checked in a game.
 - [Crash when relaunching right after a kill](analysis/log-startup.md#122-overlapping-home-tiles-are-a-decimal-comma-reaching-the-engine-2026-11-09): cause found and removed 2026-12-23, but only reproduced with the gap stretched.
 - [`teardown` can hang](analysis/log-startup.md#0a-what-2026-08-23-settled-and-what-it-retracted): bounded at 10 s since `a091a963`, but [one 47-minute hang](analysis/nvidia-support.md#reports-from-nvidia-users-of-cordial-itself) had no watchdog thread.
-- [AppImage web view](adr/ADR-032-appimage-build-base-moves-to-ubuntu-24-04.md): probably fails on a stock Ubuntu 24.04 or newer desktop (`INFERRED`; CI turns the restriction off), HTTPS can on a Fedora upgraded to 44, and signing in from a built image is untried.
+- [AppImage web view](adr/ADR-032-appimage-build-base-moves-to-ubuntu-24-04.md): web windows do not open on a stock Ubuntu 24.04 or newer desktop (nor the `.deb`'s on 24.04), and an AppArmor profile for that is undecided; HTTPS can on a Fedora upgraded to 44, and signing in from a built image is untried.
 - Older threads that were never re-checked (fullscreen content offset, wrong textures and fonts, Shift+F5, the client-integrity warning): [analysis/handover.md](analysis/handover.md#open-threads-with-what-is-actually-known).
 
 ## Left from the mocktail audit

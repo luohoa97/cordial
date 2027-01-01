@@ -325,9 +325,9 @@ fn a_private_server_code_is_never_shown() {
     let shown = |text: &str| describe_join(text, &deep_link::from_pasted(text).unwrap());
     assert_eq!(
         shown("https://www.roblox.com/games/920587237/x?privateServerLinkCode=12345"),
-        ("Place 920587237".into(), "Private server, from your link")
+        ("Place 920587237".into(), "Private server, from your link".into())
     );
-    assert_eq!(shown("roblox.com/share?code=12345&type=Server"), ("Private server".into(), "From your link"));
-    assert_eq!(shown("roblox.com/games/1818"), ("Place 1818".into(), "From your link"));
-    assert_eq!(shown("1818"), ("Place 1818".into(), "From its ID"));
+    assert_eq!(shown("roblox.com/share?code=12345&type=Server"), ("Private server".into(), "From your link".into()));
+    assert_eq!(shown("roblox.com/games/1818"), ("Place 1818".into(), "From your link".into()));
+    assert_eq!(shown("1818"), ("Place 1818".into(), "From its ID".into()));
 }

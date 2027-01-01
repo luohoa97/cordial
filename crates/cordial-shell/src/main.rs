@@ -128,6 +128,7 @@ fn main() -> libadwaita::glib::ExitCode {
     );
     tracing::info!(target: "cordial", "running on {}", diagnostics::machine());
 
+    cordial_shell::i18n::init();
     let app = application(instance);
     connect_application(&app);
     quit_on_signal(&app);

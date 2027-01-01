@@ -5,6 +5,7 @@ use super::start_game::{activate_roblox, LaunchLifecycle};
 use super::{browser_sign_in, Mode, DEFAULT_HEIGHT};
 use crate::settings;
 use crate::shell_config::{ServerChoice, ShellConfig};
+use cordial_shell::i18n::{fill, tr};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use libadwaita::{glib, gtk};
@@ -18,15 +19,15 @@ pub(super) fn primary_menu_button() -> gtk::MenuButton {
     // The trailing `::` gives the action an empty string target, meaning the
     // first page. Naming it with no target logs a type mismatch and does
     // nothing.
-    primary_menu.append(Some("_Settings"), Some("win.settings::"));
+    primary_menu.append(Some(&tr("_Settings")), Some("win.settings::"));
     // The one report screen. The About dialog and the launcher's X11 notice
     // open the same thing; see `report.rs`.
-    primary_menu.append(Some("_Report a Problem"), Some(crate::x11_notice::REPORT_ACTION));
-    primary_menu.append(Some("_About Cordial"), Some("win.about"));
+    primary_menu.append(Some(&tr("_Report a Problem")), Some(crate::x11_notice::REPORT_ACTION));
+    primary_menu.append(Some(&tr("_About Cordial")), Some("win.about"));
     gtk::MenuButton::builder()
         .child(&crate::landing::glyph(crate::landing::Glyph::Menu))
         .css_classes(["flat"])
-        .tooltip_text("Main Menu")
+        .tooltip_text(tr("Main Menu"))
         .menu_model(&primary_menu)
         .primary(true)
         .build()
@@ -262,7 +263,7 @@ fn join_action(
                 }
                 Err(why) => {
                     tracing::warn!(target: "launch", "join box refused: {why}");
-                    let toast = adw::Toast::new(&format!("Not joined: {why}."));
+                    let toast = adw::Toast::new(&fill(&tr("Not joined: {why}."), &[("why", &tr(&why.to_string()))]));
                     toast.set_use_markup(false);
                     toasts.add_toast(toast);
                 }

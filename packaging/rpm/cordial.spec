@@ -115,6 +115,7 @@ BuildRequires:  lld
 BuildRequires:  llvm
 %endif
 BuildRequires:  desktop-file-utils
+BuildRequires:  gettext
 BuildRequires:  libappstream-glib
 
 # Everything below is dlopen'd rather than linked, so rpm's automatic
@@ -271,6 +272,8 @@ install -Dpm 0644 packaging/io.github.luohoa97.Cordial.desktop \
     %{buildroot}%{_datadir}/applications/io.github.luohoa97.Cordial.desktop
 install -Dpm 0644 packaging/io.github.luohoa97.Cordial.metainfo.xml \
     %{buildroot}%{_datadir}/metainfo/io.github.luohoa97.Cordial.metainfo.xml
+packaging/install-translations.sh %{buildroot}%{_prefix}
+%find_lang %{name}
 
 # MIT requires its notice in "all copies or substantial portions" and
 # Apache-2.0 section 4(d) requires NOTICE to travel with derivative works. Both
@@ -361,7 +364,7 @@ appstream-util validate-relax --nonet \
 %cargo_test -f cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr -- -- --skip secrets::tests::a_session_survives_the_round_trip_through_the_service --skip secrets::tests::a_plaintext_store_is_adopted_and_destroyed --skip deep_link::tests::gio_reshapes_a_roblox_link_and_is_therefore_not_where_the_string_comes_from
 %endif
 
-%files
+%files -f %{name}.lang
 %license LICENSE
 %license libbadcpu-MIT.txt
 %license mcpelauncher-linker-MIT.txt

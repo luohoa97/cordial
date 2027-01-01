@@ -4,6 +4,7 @@
 //! does. Nothing sends it anywhere (ADR-083). Only the client that holds the
 //! profile writes it; the launcher reads it, or deletes the whole file.
 
+use crate::i18n::{fill, tr};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -119,11 +120,10 @@ fn clear_both(profile_dir: &Path, icons: &Path) -> io::Result<()> {
 /// `9000` as `2 h 30 min`.
 pub fn time_played(seconds: u64) -> String {
     match (seconds / 3600, seconds / 60 % 60) {
-        (0, 0) => "under a minute".into(),
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) if h < 10 => format!("{h} h {m} min"),
-        (h, _) => format!("{h} h"),
+        (0, 0) => tr("under a minute"),
+        (0, m) => fill(&tr("{m} min"), &[("m", &m)]),
+        (h, m) if m > 0 && h < 10 => fill(&tr("{h} h {m} min"), &[("h", &h), ("m", &m)]),
+        (h, _) => fill(&tr("{h} h"), &[("h", &h)]),
     }
 }
 

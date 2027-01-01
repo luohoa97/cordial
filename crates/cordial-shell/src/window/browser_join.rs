@@ -11,6 +11,7 @@ use super::browser_sign_in;
 use crate::browser_account::{self, LaunchTicket, Offer, ProfileMatch, Resolved};
 use crate::deep_link;
 use crate::shell_config::ShellConfig;
+use cordial_shell::i18n::{fill, tr};
 use cordial_shell::profile;
 use cordial_shell::secrets::Store;
 
@@ -27,7 +28,7 @@ pub struct PendingJoin {
 
 impl PendingJoin {
     pub(super) fn new() -> Self {
-        let banner = adw::Banner::builder().revealed(false).button_label("Discard").build();
+        let banner = adw::Banner::builder().revealed(false).button_label(tr("Discard")).build();
         let join = PendingJoin {
             url: Rc::default(),
             profile_match: Rc::default(),
@@ -147,7 +148,7 @@ impl PendingJoin {
                 Ok(Ok(profile_match)) => return Some(profile_match),
                 Ok(Err(profile::Error::Busy(..))) => in_use = true,
                 Ok(Err(e)) => {
-                    super::alert(window.upcast_ref(), "The account was not signed in", &e.to_string());
+                    super::alert(window.upcast_ref(), &tr("The account was not signed in"), &e.to_string());
                     return None;
                 }
                 Err(_) => return None,
@@ -179,7 +180,7 @@ impl PendingJoin {
             return;
         }
         let Some(request) = self.url.borrow().clone() else { return };
-        self.banner.set_title("Looking for a server… Press Play to start without it.");
+        self.banner.set_title(&tr("Looking for a server… Press Play to start without it."));
         let (join, window, config) = (self.clone(), window.downgrade(), config.clone());
         let chosen = config.borrow().profile.clone();
         glib::spawn_future_local(async move {
@@ -213,7 +214,7 @@ impl PendingJoin {
     fn say_any_server(&self) {
         let toasts = self.banner.ancestor(adw::ToastOverlay::static_type());
         let Some(toasts) = toasts.and_downcast::<adw::ToastOverlay>() else { return };
-        let toast = adw::Toast::new("Roblox picks the server: none was found.");
+        let toast = adw::Toast::new(&tr("Roblox picks the server: none was found."));
         // The window that says Roblox is starting covers it for the first seconds.
         toast.set_timeout(10);
         toasts.add_toast(toast);
@@ -224,7 +225,7 @@ impl PendingJoin {
 /// markup and this text came from a browser, so it is escaped.
 pub(super) fn banner_line(url: &str) -> String {
     let shown = glib::markup_escape_text(&deep_link::summarise(url));
-    format!("Roblox link waiting: {shown} — press Play to join")
+    fill(&tr("Roblox link waiting: {link} — press Play to join"), &[("link", &shown)])
 }
 
 /// The running shell, for what happens to it from outside, such as a second
@@ -261,7 +262,7 @@ impl Shell {
                 // Strip before sending anything: a timeout cannot tell us whether
                 // Roblox consumed the ticket, so even fallback must not reuse it.
                 self.join.queue(ticket.join_url.clone());
-                self.join.banner.set_title("Checking browser account…");
+                self.join.banner.set_title(&tr("Checking browser account…"));
                 let request = self.join.url.borrow().clone()?;
                 let join = self.join.clone();
                 let config = self.config.clone();
@@ -303,13 +304,13 @@ impl Shell {
                             }
                             tracing::debug!(target: "launch", "browser account matched; launching saved profile");
                             if window.activate_action("win.launch", None).is_err() {
-                                join.banner.set_title("Roblox link waiting — press Play to join");
+                                join.banner.set_title(&tr("Roblox link waiting — press Play to join"));
                                 window.present();
                             }
                         }
                         None if waiting => {
                             tracing::info!(target: "launch", "browser account routing needs a profile choice");
-                            join.banner.set_title("Roblox link waiting — choose a profile and press Play");
+                            join.banner.set_title(&tr("Roblox link waiting — choose a profile and press Play"));
                             window.present();
                         }
                         None => {}

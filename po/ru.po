@@ -1,0 +1,491 @@
+# Russian translation of Cordial's launcher.
+# AI-written, not checked by a native speaker. Corrections are welcome: see po/README.md.
+# This file is distributed under the same licence as Cordial, GPL-3.0-or-later.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Cordial\n"
+"Report-Msgid-Bugs-To: https://github.com/luohoa97/cordial/issues\n"
+"POT-Creation-Date: 2027-01-01 00:49-0500\n"
+"PO-Revision-Date: 2027-01-01 12:00+0000\n"
+"Last-Translator: AI-written, not checked by a native speaker\n"
+"Language-Team: none\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
+"n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#, rust-format
+msgid ""
+"The NVIDIA driver on this machine is {host}, but this Flatpak has no "
+"matching GL extension. Run `flatpak update`, or install {extension} (and the "
+"GL32 one). Flathub can be a day behind a new driver; until it catches up the "
+"game will run on another GPU or find none."
+msgstr ""
+"На этом компьютере установлен драйвер NVIDIA {host}, но подходящего "
+"расширения GL во Flatpak нет. Выполните `flatpak update` или установите "
+"{extension} (и такое же GL32). После выхода нового драйвера Flathub может "
+"отставать на день; до этого игра будет работать на другой видеокарте или не "
+"найдёт ни одной."
+
+msgid ""
+"This may be the NVIDIA driver: series 535 and 550 have been reported to "
+"crash Roblox's Vulkan renderer. A newer driver (580 or later) or Settings > "
+"Graphics > Renderer > OpenGL ES fixed it for people who reported it."
+msgstr ""
+"Возможно, дело в драйвере NVIDIA: есть сообщения, что с версиями 535 и 550 "
+"рендерер Vulkan в Roblox аварийно завершается. Тем, кто об этом сообщал, "
+"помог более новый драйвер (580 или новее) либо Настройки > Graphics > "
+"Renderer > OpenGL ES."
+
+msgid ""
+"The NVIDIA driver kept refusing to list the display's present modes. On "
+"laptops with two GPUs, running `vulkaninfo` once after boot has got past it."
+msgstr ""
+"Драйвер NVIDIA раз за разом отказывался сообщить режимы вывода (present "
+"modes) экрана. На ноутбуках с двумя видеокартами помогало один раз запустить "
+"`vulkaninfo` после загрузки системы."
+
+msgid ""
+"Roblox ran out of graphics memory. NVIDIA's proprietary driver is known to "
+"run out sooner than other drivers do, and lowering the quality level or "
+"using OpenGL ES may help."
+msgstr ""
+"Roblox не хватило видеопамяти. Известно, что с проприетарным драйвером "
+"NVIDIA она заканчивается раньше, чем с другими. Может помочь более низкое "
+"качество графики или OpenGL ES."
+
+msgid "under a minute"
+msgstr "меньше минуты"
+
+#, rust-format
+msgid "{m} min"
+msgstr "{m} мин"
+
+#, rust-format
+msgid "{h} h {m} min"
+msgstr "{h} ч {m} мин"
+
+#, rust-format
+msgid "{h} h"
+msgstr "{h} ч"
+
+#, rust-format
+msgid "Roblox stopped on its own, with exit code {code}."
+msgstr "Roblox завершил работу сам, код выхода: {code}."
+
+#, rust-format
+msgid "Roblox was stopped by the system ({status})."
+msgstr "Система остановила Roblox ({status})."
+
+msgid "This profile is pinned. If Roblox asked you to update, choose Latest."
+msgstr ""
+"Для этого профиля закреплена версия Roblox. Если Roblox просил обновиться, "
+"выберите Latest."
+
+msgid "Roblox stopped unexpectedly"
+msgstr "Roblox неожиданно завершил работу"
+
+msgid "Details"
+msgstr "Подробности"
+
+msgid "What Roblox printed before it stopped"
+msgstr "Что Roblox вывел перед завершением"
+
+msgid "Copy details"
+msgstr "Скопировать подробности"
+
+msgid "Copied"
+msgstr "Скопировано"
+
+msgid "Close"
+msgstr "Закрыть"
+
+msgid "Roblox stopped"
+msgstr "Roblox завершил работу"
+
+msgid "the private server code in that link is not one Cordial can pass on"
+msgstr "Cordial не может передать код приватного сервера из этой ссылки"
+
+msgid "that share link does not say it is for a game or a private server"
+msgstr "в этой ссылке не указано, что она ведёт в игру или на приватный сервер"
+
+msgid "the code in that share link is not one Cordial can pass on"
+msgstr "Cordial не может передать код из этой ссылки"
+
+msgid "that link has a value in it that Cordial cannot pass on"
+msgstr "в этой ссылке есть значение, которое Cordial не может передать"
+
+msgid "that is not a roblox.com game link, a roblox-player: link or a place ID"
+msgstr ""
+"это не ссылка на игру с roblox.com, не ссылка roblox-player: и не Place ID"
+
+msgid "that link has no usable place ID in it"
+msgstr "в этой ссылке нет подходящего Place ID"
+
+msgid "Not on this device"
+msgstr "Не для этого устройства"
+
+msgid "Private"
+msgstr "Закрытая"
+
+msgid "Restricted by Roblox"
+msgstr "Ограничено Roblox"
+
+msgid "Not available"
+msgstr "Недоступна"
+
+msgid "Home"
+msgstr "Главная"
+
+msgid "Open Roblox without joining a game"
+msgstr "Открыть Roblox, не заходя в игру"
+
+msgid "Roblox from CORDIAL_APK"
+msgstr "Roblox из CORDIAL_APK"
+
+msgid "No Quest build imported yet"
+msgstr "Сборка для Quest ещё не импортирована"
+
+#, rust-format
+msgid "Roblox {version} is not downloaded"
+msgstr "Roblox {version} не загружен"
+
+msgid "Roblox is not downloaded yet"
+msgstr "Roblox ещё не загружен"
+
+#, rust-format
+msgid "{roblox}  ·  newest build held back"
+msgstr "{roblox}  ·  новейшая сборка отложена"
+
+#, rust-format
+msgid "Roblox {version}  ·  updated {date}"
+msgstr "Roblox {version}  ·  обновлён {date}"
+
+msgid "Join"
+msgstr "Присоединиться"
+
+msgid "Play"
+msgstr "Играть"
+
+msgid "Search games or paste a link"
+msgstr "Игра или ссылка"
+
+msgid "Game name, link or place ID"
+msgstr "Название игры, ссылка или Place ID"
+
+msgid "Not signed in"
+msgstr "Вход не выполнен"
+
+msgid "No games played yet"
+msgstr "Пока ни одной игры"
+
+#, rust-format
+msgid "{time} played  ·  {n} game"
+msgid_plural "{time} played  ·  {n} games"
+msgstr[0] "Сыграно {time}  ·  {n} игра"
+msgstr[1] "Сыграно {time}  ·  {n} игры"
+msgstr[2] "Сыграно {time}  ·  {n} игр"
+
+msgid ""
+"Not searched: this looks like a link or a code. Paste a whole game link or a "
+"place ID"
+msgstr ""
+"Поиск не выполнен: это похоже на ссылку или код. Вставьте ссылку на игру "
+"целиком или Place ID"
+
+msgid "This profile's VPN check did not pass, so nothing was searched"
+msgstr "Проверка VPN для этого профиля не пройдена, поэтому поиск не выполнен"
+
+msgid "Roblox's search did not answer. A game link or place ID still works"
+msgstr ""
+"Поиск Roblox не ответил. Ссылка на игру или Place ID по-прежнему работают"
+
+msgid "No games found"
+msgstr "Игры не найдены"
+
+#, rust-format
+msgid "{n} not available"
+msgid_plural "{n} not available"
+msgstr[0] "{n} недоступна"
+msgstr[1] "{n} недоступны"
+msgstr[2] "{n} недоступно"
+
+msgid "Verified"
+msgstr "Проверено"
+
+#, rust-format
+msgid "{percent} liked"
+msgstr "нравится {percent}"
+
+#, rust-format
+msgid "{time} played"
+msgstr "сыграно {time}"
+
+#, rust-format
+msgid "Place {id}"
+msgstr "Place {id}"
+
+msgid "Private server, from your link"
+msgstr "Приватный сервер, по вашей ссылке"
+
+msgid "Private server"
+msgstr "Приватный сервер"
+
+msgid "From its ID"
+msgstr "По ID"
+
+msgid "From your link"
+msgstr "По вашей ссылке"
+
+msgid "Opens in the game it names"
+msgstr "Откроется игра, указанная в ссылке"
+
+msgid "Roblox link"
+msgstr "Ссылка Roblox"
+
+msgid "Games you played"
+msgstr "Игры, в которые вы играли"
+
+msgid "Jump back in"
+msgstr "Вернуться в игру"
+
+msgid "Last game you played"
+msgstr "Последняя игра"
+
+#, rust-format
+msgid "{n} playing now"
+msgstr "Сейчас играют: {n}"
+
+#, rust-format
+msgid "Updated {date}, after you last played"
+msgstr "Обновлена {date}, уже после вашей последней игры"
+
+#, rust-format
+msgid "Join {game}, {i} of {n}"
+msgstr "Присоединиться к {game}, {i} из {n}"
+
+msgid "Updated"
+msgstr "Обновлена"
+
+#, rust-format
+msgid "{n} playing"
+msgstr "Играют: {n}"
+
+msgid "today"
+msgstr "сегодня"
+
+msgid "yesterday"
+msgstr "вчера"
+
+#, rust-format
+msgid "{n} day ago"
+msgid_plural "{n} days ago"
+msgstr[0] "{n} день назад"
+msgstr[1] "{n} дня назад"
+msgstr[2] "{n} дней назад"
+
+#, rust-format
+msgid "{n} week ago"
+msgid_plural "{n} weeks ago"
+msgstr[0] "{n} неделю назад"
+msgstr[1] "{n} недели назад"
+msgstr[2] "{n} недель назад"
+
+#, rust-format
+msgid "{n} month ago"
+msgid_plural "{n} months ago"
+msgstr[0] "{n} месяц назад"
+msgstr[1] "{n} месяца назад"
+msgstr[2] "{n} месяцев назад"
+
+#, rust-format
+msgid "{n} year ago"
+msgid_plural "{n} years ago"
+msgstr[0] "{n} год назад"
+msgstr[1] "{n} года назад"
+msgstr[2] "{n} лет назад"
+
+#, rust-format
+msgid "{ms} ms"
+msgstr "{ms} мс"
+
+#, rust-format
+msgid "{fps} FPS"
+msgstr "{fps} FPS"
+
+#, rust-format
+msgid "Played {time}"
+msgstr "Сыграно {time}"
+
+#, rust-format
+msgid "about {ms} ms"
+msgstr "около {ms} мс"
+
+#, rust-format
+msgid "1% lows {fps}"
+msgstr "1% low: {fps}"
+
+msgid "Your games"
+msgstr "Ваши игры"
+
+msgid "Continue"
+msgstr "Продолжить"
+
+#, rust-format
+msgid "Join {game}"
+msgstr "Присоединиться к {game}"
+
+#, rust-format
+msgid "{profile} will be created when you launch"
+msgstr "Профиль {profile} будет создан при запуске"
+
+msgid "Opened in another window"
+msgstr "Открыт в другом окне"
+
+#, rust-format
+msgid "{profile} (opened in another window)"
+msgstr "{profile} (открыт в другом окне)"
+
+#, rust-format
+msgid "{profile} (unusable: {why})"
+msgstr "{profile} (не работает: {why})"
+
+msgid "No Profiles Yet"
+msgstr "Профилей пока нет"
+
+msgid "_New Profile…"
+msgstr "_Новый профиль…"
+
+msgid "_Delete Profile…"
+msgstr "_Удалить профиль…"
+
+#, rust-format
+msgid "Profile: {profile}"
+msgstr "Профиль: {profile}"
+
+#, rust-format
+msgid "Pinned to Roblox {version}"
+msgstr "Закреплена версия Roblox {version}"
+
+msgid "Switch Profile"
+msgstr "Сменить профиль"
+
+msgid ""
+"If Roblox updated recently, this Quest build may no longer be accepted. "
+"Update Roblox on your Quest from the Meta Horizon Store, then copy it again "
+"in Settings → VR → Get it from Your Quest."
+msgstr ""
+"Если Roblox недавно обновился, эта сборка для Quest может больше не "
+"приниматься. Обновите Roblox на Quest через Meta Horizon Store, а затем "
+"скопируйте его снова: Настройки → VR → Get it from Your Quest."
+
+msgid "_Settings"
+msgstr "_Настройки"
+
+msgid "_Report a Problem"
+msgstr "_Сообщить о проблеме"
+
+msgid "_About Cordial"
+msgstr "_О Cordial"
+
+msgid "Main Menu"
+msgstr "Главное меню"
+
+#, rust-format
+msgid "Not joined: {why}."
+msgstr "Не удалось присоединиться: {why}."
+
+msgid "Discard"
+msgstr "Отменить"
+
+msgid "The account was not signed in"
+msgstr "Не удалось войти в аккаунт"
+
+msgid "Looking for a server… Press Play to start without it."
+msgstr "Ищем сервер… Нажмите «Играть», чтобы не ждать."
+
+msgid "Roblox picks the server: none was found."
+msgstr "Сервер не найден, его выберет Roblox."
+
+#, rust-format
+msgid "Roblox link waiting: {link} — press Play to join"
+msgstr "Ссылка Roblox ожидает: {link} — нажмите «Играть», чтобы присоединиться"
+
+msgid "Checking browser account…"
+msgstr "Проверяем аккаунт из браузера…"
+
+msgid "Roblox link waiting — press Play to join"
+msgstr "Ссылка Roblox ожидает — нажмите «Играть», чтобы присоединиться"
+
+msgid "Roblox link waiting — choose a profile and press Play"
+msgstr "Ссылка Roblox ожидает — выберите профиль и нажмите «Играть»"
+
+#, rust-format
+msgid ""
+"Roblox is open on profile “{profile}”. Close that window first, then press "
+"Sign In."
+msgstr ""
+"Roblox уже открыт в профиле «{profile}». Сначала закройте то окно, затем "
+"нажмите «Войти»."
+
+#, rust-format
+msgid "It will be signed in on a new profile, “{profile}”."
+msgstr "Вход будет выполнен в новом профиле «{profile}»."
+
+#, rust-format
+msgid ""
+"It will be signed in on profile “{profile}”, where nobody is signed in now."
+msgstr "Вход будет выполнен в профиле «{profile}», где сейчас нет аккаунта."
+
+#, rust-format
+msgid ""
+"Your browser opened Roblox with this account. Only sign in if @{name} is "
+"your account and you pressed Play yourself."
+msgstr ""
+"Браузер открыл Roblox с этим аккаунтом. Входите, только если @{name} — ваш "
+"аккаунт и вы сами нажали кнопку запуска игры."
+
+#, rust-format
+msgid "Sign in as @{name}?"
+msgstr "Войти как @{name}?"
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "Sign In"
+msgstr "Войти"
+
+msgid "In your browser, press Play on any game to finish signing in"
+msgstr "Чтобы завершить вход, запустите любую игру в браузере"
+
+msgid "Nobody is signed in on this profile"
+msgstr "В этом профиле вход не выполнен"
+
+msgid "Sign In with Browser…"
+msgstr "Войти через браузер…"
+
+msgid ""
+"Sign in on roblox.com, open any game and press Play. Your browser then opens "
+"Cordial, which asks whether to sign that account in here."
+msgstr ""
+"Войдите на roblox.com, откройте любую игру и нажмите кнопку запуска. Браузер "
+"откроет Cordial, и тот спросит, войти ли здесь в этот аккаунт."
+
+msgid ""
+"Right now the website's Play button does not open Cordial. Report a Problem "
+"in the main menu shows what it opens and how to change that."
+msgstr ""
+"Сейчас кнопка запуска игры на сайте не открывает Cordial. Пункт «Сообщить о "
+"проблеме» в главном меню покажет, что она открывает и как это изменить."
+
+msgid "Sign in with your browser"
+msgstr "Вход через браузер"
+
+msgid "Open roblox.com"
+msgstr "Открыть roblox.com"
+
+msgid "Your browser could not be opened"
+msgstr "Не удалось открыть браузер"

@@ -12,6 +12,7 @@
 //!
 //! No Vulkan calls here: the unsafe ones that feed this are in `cordial-runtime`.
 
+use crate::i18n::{fill, noop, tr};
 use std::path::Path;
 
 /// NVIDIA's PCI vendor id, which is also what `VkPhysicalDeviceProperties.vendorID`
@@ -465,14 +466,26 @@ impl FlatpakGl {
     /// mismatch is `INFERRED`**: the mount layout was read from the runtime's
     /// metadata, not from an NVIDIA machine.
     pub fn advice(&self) -> Option<String> {
+        self.advice_in(str::to_owned)
+    }
+
+    /// The same in the user's language. [`Self::advice`] is for `--doctor`, which is not
+    /// translated.
+    pub fn translated_advice(&self) -> Option<String> {
+        self.advice_in(tr)
+    }
+
+    fn advice_in(&self, language: fn(&str) -> String) -> Option<String> {
         match self {
-            FlatpakGl::Missing { host } | FlatpakGl::Different { host, .. } => Some(format!(
-                "The NVIDIA driver on this machine is {host}, but this Flatpak has no matching \
-                 GL extension. Run `flatpak update`, or install {} (and the GL32 one). Flathub \
-                 can be a day behind a new driver; until it catches up the game will run on \
-                 another GPU or find none.",
-                extension_ref(host)
-            )),
+            FlatpakGl::Missing { host } | FlatpakGl::Different { host, .. } => {
+                let text = noop(
+                    "The NVIDIA driver on this machine is {host}, but this Flatpak has no matching \
+                     GL extension. Run `flatpak update`, or install {extension} (and the GL32 one). Flathub \
+                     can be a day behind a new driver; until it catches up the game will run on \
+                     another GPU or find none.",
+                );
+                Some(fill(&language(text), &[("host", host), ("extension", &extension_ref(host))]))
+            }
             _ => None,
         }
     }
@@ -519,22 +532,25 @@ pub fn crash_hint(output: &str) -> Option<String> {
     }
     if output.contains(ADVISORY_MARKER) {
         return Some(format!(
-            "This may be the NVIDIA driver: series 535 and 550 have been reported to crash \
-             Roblox's Vulkan renderer. A newer driver (580 or later) or Settings > Graphics > \
-             Renderer > OpenGL ES fixed it for people who reported it. {DOC_URL}"
+            "{} {DOC_URL}",
+            tr("This may be the NVIDIA driver: series 535 and 550 have been reported to crash \
+                 Roblox's Vulkan renderer. A newer driver (580 or later) or Settings > Graphics > \
+                 Renderer > OpenGL ES fixed it for people who reported it.",)
         ));
     }
     if output.contains(PRESENT_MODES_GAVE_UP_MARKER) || output.contains(PRESENT_MODES_ENGINE_ERROR) {
         return Some(format!(
-            "The NVIDIA driver kept refusing to list the display's present modes. On laptops \
-             with two GPUs, running `vulkaninfo` once after boot has got past it. {DOC_URL}"
+            "{} {DOC_URL}",
+            tr("The NVIDIA driver kept refusing to list the display's present modes. On laptops \
+                 with two GPUs, running `vulkaninfo` once after boot has got past it.",)
         ));
     }
     if output.contains("RBXCRASH: OutOfMemory") {
         return Some(format!(
-            "Roblox ran out of graphics memory. NVIDIA's proprietary driver is known to \
-             run out sooner than other drivers do, and lowering the quality level or using \
-             OpenGL ES may help. {DOC_URL}"
+            "{} {DOC_URL}",
+            tr("Roblox ran out of graphics memory. NVIDIA's proprietary driver is known to \
+                 run out sooner than other drivers do, and lowering the quality level or using \
+                 OpenGL ES may help.",)
         ));
     }
     None

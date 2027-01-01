@@ -10,6 +10,7 @@ pkgbase = cordial-git
 	makedepends = cargo
 	makedepends = clang
 	makedepends = cmake
+	makedepends = gettext
 	makedepends = git
 	makedepends = alsa-lib
 	makedepends = libpipewire

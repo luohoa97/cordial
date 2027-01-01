@@ -659,6 +659,12 @@ pub fn tick() {
         );
         return;
     }
+    // A page rather than a place, such as a share link: the app shell opens it,
+    // or says that it does not exist, and no launch is due.
+    if launched.is_none() && opens_a_page(&url) {
+        tracing::info!(target: "deeplink", "the link was handed to the app shell, which opens the page it names");
+        return;
+    }
     match (launched, cold_start_flag(lib)) {
         (Some(_), _) => tracing::info!(
             target: "deeplink",
@@ -675,6 +681,11 @@ pub fn tick() {
              link did not reach an experience. Signing in is required before a join can proceed"
         ),
     }
+}
+
+/// Whether the link is one of the app shell's `roblox://navigation/...` pages.
+fn opens_a_page(url: &JoinUrl) -> bool {
+    url.payload().to_ascii_lowercase().starts_with("navigation/")
 }
 
 /// The `Game.launch` payload a `roblox://experiences/start` link stands for, with
