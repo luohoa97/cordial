@@ -32,6 +32,7 @@ fn text<'a>(body: &'a Value, key: &str) -> &'a str {
 #[test]
 fn nothing_that_names_a_player_a_game_or_a_server_is_sent() {
     let private = [
+        " INFO window: a window 292439477",
         "[game 1]  INFO game: joining server 7f3e5d1a-1b2c of place 292439477",
         "[game 1]  INFO game: joined place 292439477 (universe 113491250) user_id=<user-id>",
         "[game 1]  INFO game: server 128.116.1.2:50123",
@@ -45,7 +46,6 @@ fn nothing_that_names_a_player_a_game_or_a_server_is_sent() {
         "[game 1]     rax 0x5365637265745077  rbx 0x0000000000000001",
         "[game 1] thread 'main' panicked at crates/x/src/y.rs:1:2:",
         "[game 1] SecretPanicMessage",
-        " INFO launch: join box: place 292439477",
         " INFO launch: could not remove /home/secretuser/x: gone",
     ];
     let log: String = private.iter().map(|l| format!("2026-12-29T15:29:39.526-05:00 {l}\n")).collect();
@@ -53,7 +53,42 @@ fn nothing_that_names_a_player_a_game_or_a_server_is_sent() {
     for secret in ["ecret", "292439477", "113491250", "128.116", "Chicago", "7f3e5d1a", "0x5365"] {
         assert!(!sent.contains(secret), "{secret} in {sent}");
     }
-    assert!(sent.contains("join box: place <number>") && sent.contains("panicked at crates/x/src/y.rs:1:2:"));
+    assert!(sent.contains("a window <number>") && sent.contains("panicked at crates/x/src/y.rs:1:2:"));
+}
+
+/// The lines of 0.37.8 that held one of these, and the ones of today, which an
+/// update must not mix up.
+#[test]
+fn no_server_place_device_profile_or_flag_value_is_sent() {
+    let private = [
+        " INFO launch: asking for server 7f3e5d1a-1b2c-4d5e-8f90-a1b2c3d4e5f6",
+        "DEBUG launch: join box: place 1818 with a private server code",
+        "[game 1]  INFO launch: Game.launch arrived: placeId 1818, carrying [placeId]",
+        "[game 1]  WARN launch: publishing a deep link to place 1818 failed: gone",
+        "[game 1]  WARN audio: output device 'bluez_output.AA_BB_CC_DD_EE_FF.1' is not in this PipeWire session (2 sink(s) present)",
+        "[game 1]  INFO audio: input device set to 'Sam's microphone'.",
+        "[game 1]  INFO audio: output sink -> bluez_output.AA_BB_CC_DD_EE_FF.1: 1 playback stream(s) re-linked.",
+        "[game 1]  INFO audio: microphone opened: 48000 Hz, 1 channel(s), source 'Sam's microphone'. 1 capture stream(s) now open.",
+        "[game 1]  INFO audio: opened 48000 Hz, 2 channel(s), PCM_FLOAT, 480 frames per burst, on Sam's speaker.",
+        "[game 1]  INFO flags: FStringX = Sam from user (overrides plugin:x=1818)",
+        " WARN launch: could not record the build \"sam\" last ran: gone",
+    ];
+    let public = [
+        " INFO launch: asking for a chosen server",
+        "DEBUG launch: join box: a place with a private server code",
+        "[game 1]  INFO launch: Game.launch arrived, carrying [placeId]",
+        "[game 1]  INFO audio: moved 1 playback stream(s) to the chosen device.",
+        "[game 1]  INFO audio: output device set to the chosen one.",
+        "[game 1]  INFO flags: FStringX is set by user, over plugin:x",
+    ];
+    let identity = Identity { profiles: vec!["sam".into()], ..Identity::default() };
+    let sent = Report::read(&session(&[&private[..], &public[..]].concat()), identity).unwrap().log;
+    for secret in ["7f3e5d1a", "1818", "AA_BB", "Sam", "sam"] {
+        assert!(!sent.contains(secret), "{secret} in {sent}");
+    }
+    for line in public {
+        assert!(sent.contains(line), "{line} not in {sent}");
+    }
 }
 
 #[test]

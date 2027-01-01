@@ -271,6 +271,16 @@ fn the_machine_owner_and_profile_names_are_not_in_paths() {
 }
 
 #[test]
+fn a_short_profile_name_goes_where_a_line_gives_one() {
+    let r = Redactor::new(Identity { profiles: vec!["al".into()], ..Identity::default() });
+    let line = "WARN launch: “al” and \"al\", --profile al --run 0; al is in several";
+    assert_eq!(
+        r.redact_line(line),
+        "WARN launch: “<profile>” and \"<profile>\", --profile <profile> --run 0; al is in several"
+    );
+}
+
+#[test]
 fn ordinary_diagnostics_survive_the_pass() {
     let r = redactor();
     let block = "Cordial   0.11.0 (0fdbb4425)\nInstall   rpm\nRoblox    2.736.1408 (fetched by Cordial)\n\

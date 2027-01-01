@@ -201,11 +201,13 @@ bool AlsaStream::open(uint32_t, bool, const char*, const char* target_node_name,
     // alsa-lib's own configured default, which on a machine running PipeWire is
     // usually its ALSA plugin, and on one that is not is the hardware.
     const char* device = (target_node_name && target_node_name[0]) ? target_node_name : "default";
+    // Its name stays out of the log, which goes into log reports (ADR-101).
+    const char* named = (target_node_name && target_node_name[0]) ? "the chosen" : "the default";
     int err = a->open(&pcm_, device, SND_PCM_STREAM_PLAYBACK, 0);
     if (err < 0) {
         cordial_logf(CORDIAL_LOG_INFO, "audio",
-            "could not open PCM \"%s\": %s; this backend is "
-            "unavailable for this run.", device, a->strerror(err));
+            "could not open %s PCM: %s; this backend is "
+            "unavailable for this run.", named, a->strerror(err));
         pcm_ = nullptr;
         return false;
     }
@@ -243,8 +245,8 @@ bool AlsaStream::open(uint32_t, bool, const char*, const char* target_node_name,
 
     if (!ok || rate_ == 0 || channels_ == 0 || period_ == 0) {
         cordial_logf(CORDIAL_LOG_ERROR, "audio",
-            "\"%s\" would not take float32 interleaved at any rate "
-            "this backend can offer.", device);
+            "%s PCM takes float32 interleaved at no rate "
+            "this backend can offer.", named);
         close();
         return false;
     }
@@ -264,8 +266,8 @@ bool AlsaStream::open(uint32_t, bool, const char*, const char* target_node_name,
 
     cordial_logf(CORDIAL_LOG_INFO, "audio",
         "opened %u Hz, %u channel(s), PCM_FLOAT, %u frames per "
-        "period, on \"%s\". Rate and channels are what the device granted, not what was "
-        "asked for.", rate_, channels_, period_, device);
+        "period, on %s PCM. Rate and channels are what the device granted, not what was "
+        "asked for.", rate_, channels_, period_, named);
     return true;
 }
 

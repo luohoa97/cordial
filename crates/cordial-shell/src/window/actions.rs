@@ -226,8 +226,8 @@ fn join_action(
 ) -> gtk::gio::SimpleAction {
     // Join what was pasted into the bar: parsed by `deep_link::from_pasted`,
     // queued and started through `win.launch`, the same path as a desktop link.
-    // The log names the place and whether a server code rode along, never the
-    // code or the pasted text. A named action so that
+    // The log says whether a server code rode along, never the place, the code
+    // or the pasted text: `launch` lines go into log reports (ADR-101). A named action so that
     // `CORDIAL_SHELL_PRESENT=join=...` can drive it; plugins cannot reach
     // window actions (ADR-003, ADR-007).
     let join_action = gtk::gio::SimpleAction::new("join", Some(glib::VariantTy::STRING));
@@ -241,9 +241,9 @@ fn join_action(
             match crate::deep_link::from_pasted(text) {
                 Ok(pasted) => {
                     match pasted.place_id {
-                        Some(place) => tracing::debug!(
+                        Some(_) => tracing::debug!(
                             target: "launch",
-                            "join box: place {place}{}",
+                            "join box: a place{}",
                             if pasted.private_server { " with a private server code" } else { "" }
                         ),
                         None => tracing::debug!(target: "launch", "join box: a Roblox link"),
