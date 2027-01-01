@@ -140,7 +140,7 @@ pub fn relocate(from: &Path, to: &Path) -> io::Result<Vec<String>> {
 /// Working folders, each named after the process filling it, which removes it unless it is killed.
 const WORKING: [&str; 3] = [".filing.", ".moving.", ".pulling."];
 
-/// The next download's folder, kept so that it can resume.
+/// The folder a download is written to, emptied when the next one starts.
 pub(crate) const FETCHING: &str = ".fetching";
 
 const LOCK: &str = ".store.lock";
