@@ -221,7 +221,30 @@ fn checked(installed: Option<&str>, latest: Option<u32>) -> Checked {
         // state and gets its own test below.
         entries_why: None,
         missing: false,
+        broken: None,
     }
+}
+
+/// A build on offer that does not work is not an update, and the user is told why (ADR-106).
+#[test]
+fn a_build_known_not_to_work_is_held_back_and_said_to_be() {
+    let update = checked(Some("2.738.0.1397"), Some(740));
+    assert!(update.update_available() && update.held_back().is_none());
+
+    let stays = Checked { broken: update.obtainable.clone(), ..update.clone() };
+    let held = Some(stays.clone());
+    let (text, settings) = banner_text(&held, Automatic::Background).unwrap();
+    assert!(text.contains("Staying on Roblox 2.738.0.1397") && text.contains("2.740.9999"), "{text}");
+    assert!(settings, "the button leads to where it can be chosen anyway");
+    assert_eq!(dressing(&held, Automatic::Background).0, HELD_ICON);
+    assert_eq!(action_label(&held), CHECK);
+
+    // A newer build that works is an update, whatever the one between is.
+    let past = Checked { broken: Some("2.739.0.1".into()), ..update };
+    assert!(past.update_available());
+    // Nothing to stay on: the only build there is can still be downloaded.
+    let first = Checked { missing: true, installed: None, ..stays };
+    assert!(first.offers_download() && first.held_back().is_none());
 }
 
 /// A press of Check must leave a sentence behind in every state, or nobody

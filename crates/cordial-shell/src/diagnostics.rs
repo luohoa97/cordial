@@ -374,6 +374,7 @@ mod roblox_version_tests {
             signer: runnable.then(|| "ab".repeat(32)),
             provenance: source.map(|source| cordial_update::store::Provenance { source, at: Some(1_791_081_816) }),
             version_code: None,
+            known_broken: false,
         }
     }
 

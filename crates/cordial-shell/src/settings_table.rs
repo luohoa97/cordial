@@ -136,6 +136,13 @@ pub const SETTINGS: &[Setting] = &[
         rosemary_cannot: None,
     },
     Setting {
+        key: "avoid_broken_builds",
+        applies: Applies::Shell,
+        why: "read by the shell when a check runs",
+        env: None,
+        rosemary_cannot: None,
+    },
+    Setting {
         key: "download_on",
         applies: Applies::Shell,
         why: "read by the shell when a download starts",

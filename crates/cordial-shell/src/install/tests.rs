@@ -47,6 +47,30 @@ fn an_entry_signed_by_a_certificate_no_longer_trusted_is_skipped_by_latest_and_r
     assert!(pick(&entries, Choice::Latest, &["AB".repeat(32)]).is_ok());
 }
 
+/// The whole of ADR-106 as a launch meets it: a list on disk moves Latest, and nothing else.
+#[test]
+fn a_listed_build_gives_way_to_the_last_one_that_loaded_until_the_list_is_gone() {
+    let root = scratch("listed").join("builds");
+    for version in ["2.740.0.5", "2.739.0.1", "2.738.0.1397"] {
+        kept(&root, version, true, true);
+    }
+    for version in ["2.740.0.5", "2.738.0.1397"] {
+        store::record_loaded_by(&root.join(version), "0.37.8").unwrap();
+    }
+    let runs = |choice| pick(&store::list_in(&root), choice, &trusted()).unwrap().lib_dir;
+    assert_eq!(runs(Choice::Latest), root.join("2.740.0.5"));
+
+    let list = root.join(".known-broken-builds.json");
+    std::fs::write(&list, r#"{"format":1,"builds":[{"roblox":"2.740.0.5"}]}"#).unwrap();
+    assert_eq!(runs(Choice::Latest), root.join("2.738.0.1397"));
+    assert_eq!(runs(Choice::Pinned("2.740.0.5")), root.join("2.740.0.5"), "a pin is the user's own choice");
+    assert!(store::remove_in(&root, "2.738.0.1397", &[]).is_err(), "it is what Latest runs");
+
+    cordial_update::broken::forget(&root);
+    assert!(!list.exists());
+    assert_eq!(runs(Choice::Latest), root.join("2.740.0.5"));
+}
+
 /// The decision a launch makes, over entries on disk: Latest is the newest
 /// build a launch may run, and a build that is newer but unchecked or
 /// without its archive does not take its place.

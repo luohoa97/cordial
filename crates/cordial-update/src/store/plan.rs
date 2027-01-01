@@ -10,8 +10,32 @@ use std::path::PathBuf;
 
 /// The newest entry a launch may run: complete, with a recorded signer. Ordered by [`compare`],
 /// not by the caller's order.
+///
+/// One known not to work gives way to [`last_good`], and runs if there is none: a list must never
+/// leave Latest with nothing (ADR-106).
 pub fn latest(entries: &[Entry]) -> Option<&Entry> {
+    let newest = newest_launchable(entries)?;
+    Some(last_good(entries).filter(|_| newest.known_broken).unwrap_or(newest))
+}
+
+/// The newest build, when [`latest`] passes over it for an older one.
+pub fn held_back(entries: &[Entry]) -> Option<&Entry> {
+    newest_launchable(entries).filter(|newest| latest(entries).is_some_and(|e| e.version != newest.version))
+}
+
+fn newest_launchable(entries: &[Entry]) -> Option<&Entry> {
     entries.iter().filter(|e| e.launchable()).max_by(|a, b| compare(&a.version, &b.version))
+}
+
+/// The newest launchable build that has loaded here.
+fn last_loaded<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Option<&'a Entry> {
+    let loaded = entries.into_iter().filter(|e| e.launchable() && e.loaded_by.is_some());
+    loaded.max_by(|a, b| compare(&a.version, &b.version))
+}
+
+/// [`last_loaded`] of those not known to be broken.
+fn last_good(entries: &[Entry]) -> Option<&Entry> {
+    last_loaded(entries.iter().filter(|e| !e.known_broken))
 }
 
 /// What a profile asks of the store.
@@ -110,14 +134,17 @@ pub fn resolve(choice: Choice<'_>, entries: &[Entry]) -> Resolved {
     }
 }
 
-/// Which builds a garbage collection removes. Kept: the newest, the newest launchable
-/// ([`latest`]), pinned, in use, and the `spare` newest of the rest; pins do not count against
-/// `spare`. Returns only valid version names from `entries`, so nothing outside the store.
+/// Which builds a garbage collection removes. Kept: the newest, the newest launchable, pinned,
+/// in use, and the `spare` newest of the rest; pins do not count against `spare`. Then also
+/// [`last_loaded`] and [`last_good`], after the count, so that the list of broken builds can keep
+/// a build and never cost one. Returns only valid version names from `entries`, so nothing outside
+/// the store.
 pub fn gc_plan(entries: &[Entry], pins: &[String], in_use: &[String], spare: usize) -> Vec<String> {
     let mut by_age: Vec<&Entry> = entries.iter().filter(|e| is_valid_version(&e.version)).collect();
     by_age.sort_by(|a, b| compare(&b.version, &a.version));
     let newest = by_age.first().map(|e| e.version.clone());
-    let runnable = latest(entries).map(|e| e.version.clone());
+    let runnable = newest_launchable(entries).map(|e| e.version.clone());
+    let loaded = [last_loaded(entries), last_good(entries)].map(|e| e.map(|e| e.version.clone()));
     let mut spared = 0usize;
     let mut doomed = Vec::new();
     for entry in by_age {
@@ -129,7 +156,9 @@ pub fn gc_plan(entries: &[Entry], pins: &[String], in_use: &[String], spare: usi
             spared += 1;
             continue;
         }
-        doomed.push(v.clone());
+        if !loaded.contains(&Some(v.clone())) {
+            doomed.push(v.clone());
+        }
     }
     doomed
 }

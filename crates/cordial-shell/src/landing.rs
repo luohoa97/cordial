@@ -920,6 +920,13 @@ fn roblox_line(config: &ShellConfig) -> String {
             None => "Roblox is not downloaded yet".into(),
         };
     };
+    // A pinned build is the user's own choice, and not held back.
+    if !vr
+        && dir.as_deref().and_then(profile::pinned_version).is_none()
+        && crate::install::held_back_version().is_some()
+    {
+        return format!("{}  ·  newest build held back", with_date(&entry.version, None));
+    }
     // When Cordial filed it, not when Roblox built it: every entry in the
     // archive is dated 1981.
     let filed = entry

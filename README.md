@@ -95,7 +95,8 @@ main menu. Both [check your system](docs/doctor.md) and say what to fix.
 
 **Privacy.** Cordial sends [one anonymous message a day](docs/usage-count.md) to count its users.
 You can turn it off at the bottom of **Settings → General**, and turn on
-[crash and performance reports](docs/log-reports.md) there to help find bugs.
+[crash and performance reports](docs/log-reports.md) there to help find bugs. It also gets
+[a list of broken Roblox builds](docs/install.md#builds-that-do-not-work-yet) from GitHub.
 
 ## How it works
 

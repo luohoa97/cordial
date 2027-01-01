@@ -206,6 +206,7 @@ mod tests {
             signer: Some("ab".repeat(32)),
             provenance: None,
             version_code: None,
+            known_broken: false,
         };
         let found = Found {
             dir: PathBuf::from("/s"),

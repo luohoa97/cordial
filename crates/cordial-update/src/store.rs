@@ -16,7 +16,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 mod plan;
-pub use plan::{gc_plan, latest, migration_plan, resolve, Choice, Legacy, Refusal, Resolved, Slot, Step};
+pub use plan::{gc_plan, held_back, latest, migration_plan, resolve, Choice, Legacy, Refusal, Resolved, Slot, Step};
 
 /// Where the entries live, under the cache root.
 pub const BUILDS: &str = "builds";
@@ -310,6 +310,8 @@ pub struct Entry {
     pub provenance: Option<Provenance>,
     /// The mirror's `versionCode`, when there was one. See [`VERSION_CODE`].
     pub version_code: Option<u64>,
+    /// Whether the list of builds that do not work with this Cordial names it ([`crate::broken`]).
+    pub known_broken: bool,
 }
 
 impl Entry {
@@ -342,6 +344,7 @@ pub fn list_in(root: &Path) -> Vec<Entry> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
+    let broken = crate::broken::kept(root);
     let mut found: Vec<Entry> = Vec::new();
     for entry in entries.flatten() {
         let dir = entry.path();
@@ -369,6 +372,7 @@ pub fn list_in(root: &Path) -> Vec<Entry> {
             signer: signer_of(&dir),
             provenance: provenance_of(&dir),
             version_code: version_code_of(&dir),
+            known_broken: broken.lists(version),
             dir,
         });
     }
@@ -701,7 +705,7 @@ pub fn gc_in(root: &Path, pins: &[String], spare: usize) -> Vec<String> {
     removed
 }
 
-/// Remove one entry the user asked to. Refuses the newest launchable one (Latest would have
+/// Remove one entry the user asked to. Refuses the one Latest launches (it would have
 /// nothing), anything in `protect` (pinned) and one in use.
 pub fn remove_in(root: &Path, version: &str, protect: &[String]) -> Result<(), String> {
     let Some(dir) = entry_dir_in(root, version) else {
@@ -710,7 +714,7 @@ pub fn remove_in(root: &Path, version: &str, protect: &[String]) -> Result<(), S
     let _lock = lock(root).map_err(|e| format!("could not lock the build store: {e}"))?;
     if latest(&list_in(root)).is_some_and(|e| e.version == version) {
         return Err(format!(
-            "Roblox {version} is the newest build, which profiles on Latest launch. Removing it would leave them nothing."
+            "Roblox {version} is the build profiles on Latest launch. Removing it would leave them nothing."
         ));
     }
     if protect.iter().any(|p| p == version) {

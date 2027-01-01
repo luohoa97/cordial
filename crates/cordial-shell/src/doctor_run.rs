@@ -102,6 +102,12 @@ fn roblox(offline: bool) -> Vec<Check> {
         return out;
     }
     match newest_online(Duration::from_secs(5)) {
+        Some(newest)
+            if cordial_update::version::is_newer(&newest, &installed)
+                && cordial_update::broken::kept(&store::root()).lists(&newest) =>
+        {
+            out.push(check(Level::Info, install::held_back_line(&installed, &newest), ""))
+        }
         Some(newest) if cordial_update::version::is_newer(&newest, &installed) => {
             out.push(check(Level::Info, format!("Roblox {newest} is available"), "Settings, Version installs it."))
         }
@@ -214,6 +220,7 @@ mod tests {
             signer: launchable.then(|| "ab".repeat(32)),
             provenance: Some(store::Provenance { source: store::Source::Mirror, at: Some(1_791_081_816) }),
             version_code: None,
+            known_broken: false,
         }
     }
 
