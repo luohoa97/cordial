@@ -49,6 +49,17 @@ fn written(tag: &str, bytes: &[u8]) -> PathBuf {
     path
 }
 
+/// /dev/null takes every write and cannot be synced, so this fails if the sync goes.
+#[test]
+fn an_engine_that_cannot_be_synced_is_not_put_in_place() {
+    let apk = written("unsynced", &good_apk());
+    let into = apk.parent().unwrap().join("lib");
+    std::fs::create_dir_all(&into).unwrap();
+    std::os::unix::fs::symlink("/dev/null", into.join("libroblox.so.partial")).unwrap();
+    assert!(matches!(extract(&apk, LIBRARY_IN_APK, &into), Err(Refusal::Io { .. })));
+    assert_eq!(std::fs::read_dir(&into).unwrap().count(), 0, "neither the engine nor the partial is left");
+}
+
 #[test]
 fn an_ordinary_archive_gives_up_the_engine() {
     // The control for every refusal below: the same shape of archive with
