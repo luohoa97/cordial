@@ -12,7 +12,7 @@ under **Marketplace**.
 | General | Appearance, input and sound, the session, and **Advanced**: a launch wrapper, environment variables and the reported device. Last are the [usage count](usage-count.md) and [crash and performance reports](log-reports.md) |
 | Graphics | Frame rate, frame spacing, render scale, frame pacing, renderer, graphics card, overlays |
 | Roblox | Which server you join, the saved sign-in and stored data |
-| Version | The game runtime, the builds kept for each, and updates |
+| Version | The game runtime, the builds kept for each, updates, and [Avoid builds known not to work](install.md#builds-that-do-not-work-yet) |
 | Plugins | Installed plugins, installing more, and developing one |
 | FastFlags | This profile's FastFlags |
 
