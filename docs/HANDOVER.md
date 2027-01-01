@@ -83,7 +83,7 @@ If it ever changes again:
 - `git grep io.github.luohoa97` finds the uses: the manifest, desktop, metainfo
   and icon file names (all of which must match the ID), `APP_ID` in
   `.github/workflows/flatpak.yml`, the `Icon=` URL in
-  `packaging/cordial.flatpakrepo`, the constants in the crates (one is what makes
+  `packaging/cordial.flatpakrepo` and `.flatpakref`, the constants in the crates (one is what makes
   the launcher single-instance), tests that `include_str!` those files, and the
   README's commands and paths.
 - **User data is the part that bites.** A Flatpak's data lives at

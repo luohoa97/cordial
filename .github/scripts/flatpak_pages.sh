@@ -48,12 +48,13 @@ add_repo pacman-repo arch pacman
 # but an OSTree repository is not worth betting on that.
 touch pages/.nojekyll
 
-cp packaging/cordial.flatpakrepo pages/cordial.flatpakrepo
+cp packaging/cordial.flatpakrepo packaging/cordial.flatpakref pages/
 if [ "$SIGNING" = true ]; then
   gpg --homedir "$GPG_HOME" --export "$GPG_KEY_ID" > pages/cordial.gpg
-  printf 'GPGKey=%s\n' "$(base64 -w0 < pages/cordial.gpg)" >> pages/cordial.flatpakrepo
+  printf 'GPGKey=%s\n' "$(base64 -w0 < pages/cordial.gpg)" |
+    tee -a pages/cordial.flatpakrepo >> pages/cordial.flatpakref
 else
   # An unsigned remote is the absence of the line. Never write an empty GPGKey=:
   # flatpak refuses the file with "Invalid gpg key" (ADR-104).
-  echo "no signing key; the .flatpakrepo is published without a GPGKey line"
+  echo "no signing key; the .flatpakrepo and .flatpakref are published without a GPGKey line"
 fi
