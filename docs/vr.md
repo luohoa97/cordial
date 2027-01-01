@@ -140,6 +140,7 @@ flatpak override --user io.github.luohoa97.Cordial \
 - **Sound** goes to the same audio output as the normal game. It has been checked with Cordial's own counters, and one user reports it sounding fine in a game ([#111](https://github.com/luohoa97/cordial/issues/111)). The microphone in VR has not been tried.
 - **Typing** with the [on-screen keyboard](#typing) has not been tried on a headset or in Roblox. It has been checked against Monado's simulated headset with a stand-in for the game. Typing on a real keyboard while in VR has not been checked.
 - **Controller vibration** can buzz on and on with WiVRn 26.9. That is a bug in WiVRn's headset app, fixed in WiVRn 26.11 (pull request #1131). Update WiVRn on the computer and its app on the headset.
+- **Quitting from the headset's own menu** closes Cordial, as closing its window does. Not tried on a headset.
 - **Leaving a game** from the Roblox menu brings the menu back on Monado. The in-game Leave button has been exercised only partly.
 - **Joining a second game** after leaving one crashes when the runtime is Monado with its default in-process compositor, inside the graphics driver. It has not been tried on WiVRn, whose compositor runs in its own process.
 - **Headsets whose lenses are angled apart**, such as the Valve Index, have not been tried. If you see a double image, start Cordial with `CORDIAL_XR_PARALLEL_VIEWS=0` and [report](#reporting-a-problem) whether it changes.

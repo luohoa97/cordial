@@ -475,6 +475,11 @@ fn observer(name: &str) -> Observer {
             })),
             quiet_success: true,
         },
+        "xrRequestExitSession" => after(Box::new(|_, r| {
+            if r == XR_SUCCESS {
+                frames::ENGINE_ASKED_TO_EXIT.store(true, Ordering::Relaxed);
+            }
+        })),
         "xrRequestDisplayRefreshRateFB" => Observer {
             before: None,
             after: Some(Box::new(|v, r| {
