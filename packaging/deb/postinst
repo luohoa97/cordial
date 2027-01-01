@@ -8,6 +8,11 @@ set -e
 
 case "$1" in
     configure)
+        # AppArmor also loads it at boot. Nothing here fails the install: Cordial runs
+        # without it, and says so where a web page then cannot open (ADR-108).
+        if [ -f /etc/apparmor.d/cordial ] && aa-enabled --quiet 2>/dev/null; then
+            apparmor_parser -r -T -W /etc/apparmor.d/cordial || true
+        fi
         cat <<'MSG'
 
 Cordial ships no Roblox build. On first run it offers to fetch one, and

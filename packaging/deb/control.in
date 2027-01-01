@@ -29,12 +29,15 @@ Homepage: https://github.com/luohoa97/cordial
 # reason those already are. Run `lintian` and `dpkg-shlibdeps -O` against a
 # built .deb before trusting this list unchanged across a dependency bump.
 #
+# libc6 has a version because the binaries need it. It also keeps the AppArmor profile,
+# which AppArmor 3 cannot read, off systems where Cordial could not start.
+#
 # No audio library is in Depends: PipeWire, PulseAudio and ALSA are each
 # dlopen'd and any one will do (ADR-023), so they are alternatives under
 # Recommends below.
 Depends: libgtk-4-1, libadwaita-1-0, libwebkitgtk-6.0-4,
  libglib2.0-0, libpango-1.0-0, libgraphene-1.0-0, libsoup-3.0-0,
- libgcc-s1, libstdc++6, libc6, libvulkan1, libwayland-client0,
+ libgcc-s1, libstdc++6, libc6 (>= 2.39), libvulkan1, libwayland-client0,
  libwayland-egl1, libxkbcommon0, libegl1, libgles2,
  hicolor-icon-theme
 # **No `deno` dependency, and that is not an oversight.** Plugins are Deno

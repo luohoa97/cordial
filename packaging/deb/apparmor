@@ -1,0 +1,76 @@
+# AppArmor profile for Cordial, installed as /etc/apparmor.d/cordial.
+#
+# This loosens a system restriction. Ubuntu 24.04 refuses user namespaces with
+# capabilities to programs that have no profile, and bubblewrap, which WebKitGTK
+# runs Roblox's web pages in, needs one. This gives one to the bubblewrap that Cordial
+# starts.
+#
+# It is no barrier to a program already running as the user: that can take the profile
+# with `aa-exec`, or join a namespace made under it, and has every capability there. No
+# rule here can prevent that. What a stock 24.04 already allows, and what was measured:
+# ADR-108.
+#
+# `allow all` is not used because it conflicts with the exec rules. Site changes go in
+# /etc/apparmor.d/local/cordial.
+
+abi <abi/4.0>,
+
+include <tunables/global>
+
+# Restricts nothing but user namespaces, which Cordial does not use itself.
+profile cordial /usr/bin/cordial-{run,shell} flags=(attach_disconnected,mediate_deleted) {
+  allow capability,
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow mount,
+  allow umount,
+  allow pivot_root,
+  allow dbus,
+
+  # Everything Cordial starts runs as it would from a terminal.
+  allow pux /**,
+  # `P`, not `p`, drops LD_PRELOAD and the like.
+  allow Px /usr/bin/bwrap -> cordial-bwrap,
+
+  include if exists <local/cordial>
+}
+
+# As in Ubuntu's bwrap-userns-restrict, which 26.04 applies to every bubblewrap.
+profile cordial-bwrap flags=(attach_disconnected,mediate_deleted) {
+  allow capability,
+  allow file rwlkm /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow userns,
+  allow mount,
+  allow umount,
+  allow pivot_root,
+  allow dbus,
+
+  # Stacked because bubblewrap sets no_new_privs, which allows no other transition.
+  allow pix /** -> &cordial-bwrap//&cordial-sandboxed,
+}
+
+# What bubblewrap starts: the web pages' processes, and plugins. Tighter than Ubuntu's:
+# no capabilities, no namespaces or mounts, and no sockets but Unix ones.
+profile cordial-sandboxed flags=(attach_disconnected,mediate_deleted) {
+  allow file rwlkm /{**,},
+  allow network unix,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow dbus,
+
+  allow pix /** -> &cordial-sandboxed,
+
+  audit deny capability,
+}
