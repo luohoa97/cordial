@@ -13,7 +13,8 @@ third option neither of those has an equivalent of.
    built, signed and published; see "Current status" below.
 2. **The AUR.** Arch's own community package repository, where
    `packaging/aur/cordial/PKGBUILD` already lives and already builds --
-   `release.yml`'s `arch` job runs `makepkg` against it on every push, and
+   `release.yml`'s `arch` job runs `makepkg` against it on every tag, twice a
+   day on main and on changes to the packaging or build inputs, and
    that is where the `.pkg.tar.zst` this document's repository packages
    comes from. Two people push it to the AUR by hand; see
    [`PUBLISHING.md`](../../packaging/aur/PUBLISHING.md).
