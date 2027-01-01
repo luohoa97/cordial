@@ -10,7 +10,7 @@ const SIGN_IN_REFUSED: &str = "Roblox's check did not let you through. You can t
 /// caution about the other way in applies.
 #[cfg(feature = "webview")]
 const NO_SANDBOX: &str = "Your system blocks the sandbox Roblox's web pages need, as Ubuntu 24.04 does. \
-     Cordial's Flatpak can open them. To sign in, you can try Quick Sign-in.";
+     Cordial's Flatpak or .deb can open them. To sign in, you can try Quick Sign-in.";
 
 /// Install what an `openWindow` message is handed to. Called from the GTK thread;
 /// the engine may publish from any, so each closure hops back.

@@ -18,7 +18,7 @@ abi <abi/4.0>,
 include <tunables/global>
 
 # Restricts nothing but user namespaces, which Cordial does not use itself.
-profile cordial /usr/bin/cordial-{run,shell} flags=(attach_disconnected,mediate_deleted) {
+profile cordial /usr/bin/cordial-{run,session,shell} flags=(attach_disconnected,mediate_deleted) {
   allow capability,
   allow file rwlkm /{**,},
   allow network,
