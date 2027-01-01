@@ -5,7 +5,7 @@
 
 Experimental, but playable: sign in, load a game, move around. Install it
 expecting rough edges. This page is current as of
-[0.37.8](releases/v0.37.8.md) (2026-12-30); what each version changed is on the
+[0.37.9](releases/v0.37.9.md) (2027-01-01); what each version changed is on the
 [releases page](https://github.com/luohoa97/cordial/releases).
 
 This page is about Cordial (android), the default backend. Cordial (rosemary),
@@ -67,7 +67,7 @@ rate** picks another target, up to 1000
 ## What is broken
 
 The bugs you are most likely to meet. The
-[0.37.8 notes](releases/v0.37.8.md#what-is-still-broken) start the full list, which
+[0.37.9 notes](releases/v0.37.9.md#what-is-still-broken) start the full list, which
 continues in the older notes they link.
 
 - **Roblox can crash while starting or when joining a game.** 0.37.1 removed one
