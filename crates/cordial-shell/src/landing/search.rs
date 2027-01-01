@@ -456,6 +456,7 @@ pub(super) fn describe_join(text: &str, pasted: &Pasted) -> (String, String) {
         (Some(id), true) => (place(id), tr("Private server, from your link")),
         (Some(id), false) if text.bytes().all(|b| b.is_ascii_digit()) => (place(id), tr("From its ID")),
         (Some(id), false) => (place(id), tr("From your link")),
-        (None, _) => (tr("Roblox link"), tr("Opens in the game it names")),
+        (None, true) => (tr("Private server"), tr("From your link")),
+        (None, false) => (tr("Roblox link"), tr("Opens in the game it names")),
     }
 }

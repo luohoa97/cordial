@@ -301,3 +301,48 @@ fn the_documented_start_link_joins_the_server_it_names() {
         assert!(matches!(from_pasted(&text), Err(Rejected::NotAGameLink(_))), "{text}");
     }
 }
+
+#[test]
+fn a_share_link_becomes_the_one_roblox_redirects_it_to() {
+    let code = "0123456789abcdef0123456789abcdef";
+    for (page, kind, private) in [
+        ("https://www.roblox.com/share?code=CODE&type=Server", "Server", true),
+        ("https://www.roblox.com/share-links?code=CODE&type=Server", "Server", true),
+        ("roblox.com/de/Share/?TYPE=server&stamp=17&Code=CODE#x", "Server", true),
+        ("https://www.roblox.com/share?code=CODE&type=ExperienceInvite", "ExperienceInvite", false),
+        (
+            "https://www.roblox.com/share?code=CODE&type=ExperienceDetails&stamp=1784206169036",
+            "ExperienceDetails",
+            false,
+        ),
+    ] {
+        let got = from_pasted(&page.replace("CODE", code)).unwrap_or_else(|e| panic!("{page:?}: {e}"));
+        assert_eq!(got.url, format!("roblox://navigation/share_links?code={code}&type={kind}"), "{page}");
+        assert_eq!((got.place_id, got.private_server), (None, private), "{page}");
+    }
+}
+
+#[test]
+fn a_share_link_that_is_not_to_a_game_or_has_an_odd_code_is_refused() {
+    let long = format!("share?type=Server&code={}", "a".repeat(MAX_LINK_CODE + 1));
+    for page in [
+        "share",
+        "share?code=S3CRET",
+        "share?type=Server",
+        "share?code=&type=Server",
+        "share?code=S3CRET&type=Profile",
+        "share?code=S3CRET&type=Server%26x%3D1",
+        "share?code=S3CRET%26placeId%3D1&type=Server",
+        "share?code=S3CRET?a=1&type=Server",
+        "share?code=S3CRET/../x&type=Server",
+        "share/S3CRET?code=S3CRET&type=Server",
+        "shared?code=S3CRET&type=Server",
+        &long,
+    ] {
+        match from_pasted(&format!("https://www.roblox.com/{page}")) {
+            Err(why @ Rejected::NotAGameLink(_)) => assert!(!why.to_string().contains("S3CRET"), "{why}"),
+            other => panic!("{page:?} was not refused: {other:?}"),
+        }
+    }
+    assert!(from_pasted("https://evil.example/share?code=S3CRET&type=Server").is_err());
+}

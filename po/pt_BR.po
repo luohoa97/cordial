@@ -107,6 +107,12 @@ msgstr "O Roblox fechou"
 msgid "the private server code in that link is not one Cordial can pass on"
 msgstr "o Cordial não consegue usar o código de servidor privado desse link"
 
+msgid "that share link does not say it is for a game or a private server"
+msgstr "esse link de compartilhamento não indica um jogo nem um servidor privado"
+
+msgid "the code in that share link is not one Cordial can pass on"
+msgstr "o Cordial não consegue usar o código desse link de compartilhamento"
+
 msgid "that link has a value in it that Cordial cannot pass on"
 msgstr "esse link tem um valor que o Cordial não consegue usar"
 
@@ -221,6 +227,9 @@ msgstr "Place {id}"
 
 msgid "Private server, from your link"
 msgstr "Servidor privado, do seu link"
+
+msgid "Private server"
+msgstr "Servidor privado"
 
 msgid "From its ID"
 msgstr "Pelo ID"

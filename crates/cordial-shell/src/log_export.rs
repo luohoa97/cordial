@@ -9,9 +9,9 @@
 //! everywhere.
 //!
 //! Removed, in this order per line: saved-session lines and chat channel text
-//! (`[FLog::...Chat...]`, and the same under `DFLog` and `SFLog`), replaced by a
-//! marker, as is what a profile's VPN check printed; ids and names already
-//! learned, ids in a `/users/` path, the home directory (`~`), `/home/<name>`
+//! (`[FLog::...Chat...]`, and the same under `DFLog` and `SFLog`) and share links
+//! (`ShareLink`), replaced by a marker, as is what a profile's VPN check printed;
+//! ids and names already learned, ids in a `/users/` path, the home directory (`~`), `/home/<name>`
 //! and profile names under `instances/`, often the account's; the
 //! value after any key naming a secret, a user id, a username or typed text
 //! (`text=`); every URL's query, fragment and `user:pass@`, since an
@@ -426,7 +426,7 @@ impl Redactor {
         if is_session_line(line) {
             return SESSION_MARKER.to_string();
         }
-        if let Some(prefix) = chat_prefix(line) {
+        if let Some(prefix) = withheld_prefix(line) {
             return format!("{prefix} (message withheld)");
         }
         if let Some((before, _)) = line.split_once(cordial_host_core::network::CHECK_OUTPUT) {
@@ -501,13 +501,15 @@ fn replace_after(text: &str, marker: &str, with: &str) -> String {
 }
 
 /// The line up to and including its channel, if that channel carries what
-/// people said, or `None`. Dynamic and synced channels print as `DFLog` and
+/// people said or a share link, or `None`. Dynamic and synced channels print as `DFLog` and
 /// `SFLog`. The earliest match wins, so a tag typed into a message is not kept.
-fn chat_prefix(line: &str) -> Option<&str> {
+fn withheld_prefix(line: &str) -> Option<&str> {
     line.match_indices('[').find_map(|(p, _)| {
         let tag = ["[FLog::", "[DFLog::", "[SFLog::"].into_iter().find(|t| line[p..].starts_with(t))?;
         let close = p + line[p..].find(']')?;
-        line[p + tag.len()..close].to_ascii_lowercase().contains("chat").then(|| &line[..=close])
+        let channel = line[p + tag.len()..close].to_ascii_lowercase();
+        // What a share link stands for can be the way into a private server.
+        (channel.contains("chat") || channel.contains("sharelink")).then(|| &line[..=close])
     })
 }
 

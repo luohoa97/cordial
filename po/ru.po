@@ -109,6 +109,12 @@ msgstr "Roblox завершил работу"
 msgid "the private server code in that link is not one Cordial can pass on"
 msgstr "Cordial не может передать код приватного сервера из этой ссылки"
 
+msgid "that share link does not say it is for a game or a private server"
+msgstr "в этой ссылке не указано, что она ведёт в игру или на приватный сервер"
+
+msgid "the code in that share link is not one Cordial can pass on"
+msgstr "Cordial не может передать код из этой ссылки"
+
 msgid "that link has a value in it that Cordial cannot pass on"
 msgstr "в этой ссылке есть значение, которое Cordial не может передать"
 
@@ -224,6 +230,9 @@ msgstr "Place {id}"
 
 msgid "Private server, from your link"
 msgstr "Приватный сервер, по вашей ссылке"
+
+msgid "Private server"
+msgstr "Приватный сервер"
 
 msgid "From its ID"
 msgstr "По ID"

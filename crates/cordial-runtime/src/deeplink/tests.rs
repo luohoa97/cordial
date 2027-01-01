@@ -415,3 +415,15 @@ fn the_translated_link_survives_the_payload_builder() {
     let payload = format!("{{\"url\":\"{}\"}}", escape_json(url.expose()));
     assert_eq!(payload, r#"{"url":"roblox://experiences/start?placeId=1818"}"#);
 }
+
+#[test]
+fn a_share_link_is_a_page_and_a_place_link_is_not() {
+    for (url, page) in [
+        ("roblox://navigation/share_links?code=ab&type=Server", true),
+        ("roblox:///navigation/home", true),
+        ("roblox://experiences/start?placeId=1818", false),
+        ("roblox://placeId=1818", false),
+    ] {
+        assert_eq!(opens_a_page(&validate(url).unwrap()), page, "{url}");
+    }
+}
