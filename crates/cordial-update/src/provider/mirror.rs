@@ -151,6 +151,10 @@ const ARCHIVE_TRANSFER: Duration = Duration::from_secs(900);
 /// enough for Wi-Fi to come back after a drop or a sleep.
 const RESUME_PAUSES: [u64; 7] = [2, 5, 10, 15, 28, 30, 30];
 
+/// No new try after this long. A host that accepts a request and never answers it holds each try
+/// for all of [`ARCHIVE_TRANSFER`].
+const RESUME_WITHIN: Duration = Duration::from_secs(240);
+
 #[derive(Debug, Default)]
 pub struct ApkPure;
 
@@ -449,9 +453,10 @@ fn receive(
             tracing::info!("download cut at {done} of {length} bytes ({cut}), continuing");
             let range = format!("bytes={done}-");
             let mut pauses = pauses.iter();
+            let since = std::time::Instant::now();
             (final_url, response) = loop {
                 match (get(&[("Range", &range), ("If-Range", value)]), pauses.next()) {
-                    (Err(Unreachable::Transport { why, .. }), Some(pause)) => {
+                    (Err(Unreachable::Transport { why, .. }), Some(pause)) if since.elapsed() < RESUME_WITHIN => {
                         tracing::info!("could not continue the download ({why}), trying again in {pause:?}");
                         wait(*pause, cancel)?;
                     }
