@@ -19,6 +19,7 @@
 
 pub mod apk;
 pub mod apk_signature;
+pub mod broken;
 pub mod cache;
 pub mod changelog;
 pub mod deno;

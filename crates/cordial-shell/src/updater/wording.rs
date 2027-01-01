@@ -48,6 +48,10 @@ pub(super) fn status_lines(checked: &Option<Checked>, automatic: Automatic) -> (
         );
     }
 
+    if let Some(line) = checked.held_back() {
+        return ("The newest build does not work yet".to_string(), line);
+    }
+
     if checked.missing {
         return (NOT_DOWNLOADED.to_string(), FETCH_EXPLAINS.to_string());
     }
@@ -102,8 +106,8 @@ fn plainly(why: &Unreachable) -> String {
 pub(super) fn check_outcome(checked: &Checked) -> (String, bool) {
     // An available update already shows itself: the button becomes Download and
     // the banner appears. A line repeating it would be a third thing saying one
-    // thing.
-    if checked.update_available() {
+    // thing. The banner has a build held back too.
+    if checked.update_available() || checked.held_back().is_some() {
         return (String::new(), false);
     }
 
@@ -139,7 +143,7 @@ pub(super) fn check_outcome(checked: &Checked) -> (String, bool) {
 pub(super) fn version_line(recorded: Option<String>, missing: bool) -> String {
     match recorded {
         None if missing => NOT_DOWNLOADED.to_string(),
-        Some(version) => format!("Roblox {version}, the newest build in Cordial's store."),
+        Some(version) => format!("Roblox {version}, the build profiles set to Latest run."),
         // Not "Cordial has fetched none": a chosen APK reaches this too, so no
         // cause is named.
         None => "Not known.".to_string(),

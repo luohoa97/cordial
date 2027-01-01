@@ -39,11 +39,15 @@ fn build_subtitle(latest: Option<&cordial_update::store::Entry>, overridden: boo
 }
 
 /// The build row and its imports. Returns the progress meter for the caller to
-/// put under the row, as a bar in an `AdwActionRow` fights the suffix buttons.
+/// put under the row, as a bar in an `AdwActionRow` fights the suffix buttons,
+/// and `refresh`, for a change to the store made elsewhere.
 /// Every action ends by calling `refresh`. A file or Sober's build is imported
 /// into the store, never followed (ADR-054); Import from Sober is offered only
 /// when Sober holds a build the store does not.
-pub(crate) fn build_build_row(window: &gtk::Window, on_changed: Rc<dyn Fn()>) -> (Vec<adw::ActionRow>, Rc<Meter>) {
+pub(crate) fn build_build_row(
+    window: &gtk::Window,
+    on_changed: Rc<dyn Fn()>,
+) -> (Vec<adw::ActionRow>, Rc<Meter>, Rc<dyn Fn()>) {
     let row = adw::ActionRow::builder().title("Roblox build").build();
 
     // Three rows, not three buttons on one: a row's suffixes are not given the
@@ -108,7 +112,7 @@ pub(crate) fn build_build_row(window: &gtk::Window, on_changed: Rc<dyn Fn()>) ->
     let import = importer([download, import_sober.clone(), import_file.clone()], &meter, &refresh, &busy);
     wire_imports(window, &import_sober, &import_file, import);
 
-    (vec![row, file_row, sober_row], meter)
+    (vec![row, file_row, sober_row], meter, refresh)
 }
 
 /// One handler for both meanings: `Some` while a download runs, holding the
@@ -583,6 +587,7 @@ mod tests {
             signer: Some("ab".repeat(32)),
             provenance: source.map(|source| cordial_update::store::Provenance { source, at: Some(1_791_081_816) }),
             version_code: None,
+            known_broken: false,
         }
     }
 

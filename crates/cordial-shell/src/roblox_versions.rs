@@ -28,11 +28,17 @@ use crate::shell_config::ShellConfig;
 /// sets server-side, whenever it chooses, and every pin ends there eventually.
 const SERVER_MINIMUM: &str = "A pinned build that stops joining games was retired by Roblox, not broken by Cordial.";
 
+/// Said of a build on the list of ADR-106.
+const KNOWN_BROKEN: &str = "Known not to work with this version of Cordial";
+
 /// The line under a version number. `loaded_by` is compared with this Cordial,
 /// as the record means this shim got it through `dlopen`. No record is worded
 /// as unknown, not a warning: older builds have none.
 pub fn describe(entry: &Entry, current: Option<&str>, this_cordial: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
+    if entry.known_broken {
+        parts.push(KNOWN_BROKEN.into());
+    }
     if current == Some(entry.version.as_str()) {
         parts.push("Latest".into());
     }
@@ -121,7 +127,7 @@ pub fn build_version_page(
     // The acquire rows redraw this page when an import lands, but exist before
     // it does, so they reach it through a cell filled in below.
     let redraw: Rc<RefCell<Option<Weak<View>>>> = Rc::new(RefCell::new(None));
-    let (acquire, acquire_meter) = crate::settings::build_build_row(
+    let (acquire, acquire_meter, refresh) = crate::settings::build_build_row(
         parent,
         Rc::new({
             let redraw = redraw.clone();
@@ -157,7 +163,7 @@ pub fn build_version_page(
     // What is kept and why, under the list once there is something in it.
     let note = adw::PreferencesGroup::builder()
         .description(
-            "Android keeps the newest build, the one before it, any build a profile is pinned to and any a client is running. Removing one does not touch Sober's files.",
+            "Android keeps the newest build, the one before it, the last one that loaded, any build a profile is pinned to and any a client is running. Removing one does not touch Sober's files.",
         )
         .visible(false)
         .build();
@@ -201,6 +207,8 @@ pub fn build_version_page(
         runtimes.add(&row);
     }
 
+    last.add(&avoid_broken_row(&view, refresh));
+
     // The one strong reference to the view: row handlers hold a `Weak`, so
     // without this it drops on return. The page's signal keeps it as long as
     // the page. The mirror is asked on first showing, as most openings of
@@ -208,6 +216,31 @@ pub fn build_version_page(
     let held = view.clone();
     page.connect_map(move |_| ask(&held));
     page
+}
+
+/// The switch for the list of builds known not to work (ADR-106). It belongs to the updates, and is
+/// made here because the rows above change with it.
+fn avoid_broken_row(view: &Rc<View>, refresh: Rc<dyn Fn()>) -> adw::SwitchRow {
+    let row = adw::SwitchRow::builder()
+        .name("avoid_broken_builds")
+        .title("Avoid builds known not to work")
+        .subtitle("Gets a short list from GitHub with each check, and stays on the last build that loaded.")
+        .active(view.config.borrow().avoid_broken_builds)
+        .build();
+    let weak = Rc::downgrade(view);
+    row.connect_active_notify(move |row| {
+        let Some(view) = weak.upgrade() else { return };
+        view.config.borrow_mut().avoid_broken_builds = row.is_active();
+        if let Err(e) = crate::shell_config::save(&view.config_path, &view.config.borrow()) {
+            tracing::warn!(target: "settings", "could not save the choice to avoid broken builds: {e}");
+        }
+        // Turned on, it waits for the next check, like the setting above it.
+        if !row.is_active() {
+            cordial_update::broken::forget(&store::root());
+            refresh();
+        }
+    });
+    row
 }
 
 /// Ask the mirror which versions exist, once, off the main thread.
@@ -321,9 +354,10 @@ fn populate(view: &Rc<View>) {
         .title("Latest")
         .subtitle(subtitle(
             pinned.is_none(),
-            &match &current {
-                Some(v) => format!("Roblox {v} now, and newer builds as they are downloaded"),
-                None => "The newest build Cordial has, and newer builds as they are downloaded".into(),
+            &match (&current, store::held_back(&entries)) {
+                (Some(v), Some(newest)) => crate::install::held_back_line(v, &newest.version),
+                (Some(v), None) => format!("Roblox {v} now, and newer builds as they are downloaded"),
+                (None, _) => "The newest build Cordial has, and newer builds as they are downloaded".into(),
             },
         ))
         .activatable(true)
@@ -505,8 +539,12 @@ fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
     }
 
     let busy = view.busy.borrow();
+    let broken = cordial_update::broken::kept(&store::root());
     for available in offered {
         let row = adw::ActionRow::builder().title(format!("Roblox {}", available.name)).build();
+        if broken.lists(&available.name) {
+            row.set_subtitle(KNOWN_BROKEN);
+        }
         let running = match &*busy {
             Some((name, cancel)) if *name == available.name => Some(cancel.clone()),
             _ => None,
@@ -650,6 +688,7 @@ mod tests {
             signer: None,
             provenance: None,
             version_code: None,
+            known_broken: false,
         }
     }
 

@@ -399,6 +399,9 @@ pub struct ShellConfig {
     /// `updater::update_settings` pairs them.
     pub automatic_updates: cordial_update::settings::Automatic,
     pub download_on: cordial_update::settings::DownloadOn,
+    /// Whether Latest passes over a Roblox build that Cordial's repository lists as not working
+    /// (ADR-106). No `#[serde(default)]` here, for the reason at `gamepad`.
+    pub avoid_broken_builds: bool,
     /// The graphics backend offered to the engine, in
     /// `cordial_runtime::graphics::Backend`'s words, passed as
     /// `CORDIAL_GRAPHICS` since it is settled before the first `dlopen`.
@@ -514,6 +517,7 @@ impl Default for ShellConfig {
             profile: DEFAULT_PROFILE.to_string(),
             automatic_updates: cordial_update::settings::Automatic::default(),
             download_on: cordial_update::settings::DownloadOn::default(),
+            avoid_broken_builds: true,
             gamemode: true,
             throttle: ThrottleWhen::default(),
             pointer_acceleration: PointerAcceleration::default(),
@@ -719,6 +723,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         frame_spacing: false,
         automatic_updates: cordial_update::settings::Automatic::Manual,
         download_on: cordial_update::settings::DownloadOn { metered: true },
+        avoid_broken_builds: false,
         graphics: "gles".into(),
         graphics_optimization_mode: GraphicsOptimization::MobileTier,
         gpu: Some("10de:2882@0000:01:00.0".into()),

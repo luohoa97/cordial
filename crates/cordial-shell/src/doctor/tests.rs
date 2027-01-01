@@ -562,6 +562,7 @@ fn vr_is_one_info_line_until_somebody_sets_it_up() {
         signer: None,
         provenance: None,
         version_code: None,
+        known_broken: false,
     };
     let set_up = Readiness {
         quest_build: Some(entry),

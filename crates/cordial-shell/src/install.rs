@@ -115,6 +115,17 @@ pub fn installed_version() -> Option<String> {
     store::latest(&store::list()).map(|e| e.version.clone())
 }
 
+/// The newest build in the store, while Latest passes over it because it is listed as not
+/// working (ADR-106).
+pub fn held_back_version() -> Option<String> {
+    store::held_back(&store::list()).map(|e| e.version.clone())
+}
+
+/// What the interface says while an older build is kept for that reason.
+pub fn held_back_line(here: &str, broken: &str) -> String {
+    format!("Staying on Roblox {here}, because Roblox {broken} is known not to work with this version of Cordial.")
+}
+
 /// The entry a profile would launch, for the launcher to name. Nothing is
 /// verified here: [`resolve`] does that, and may still refuse.
 pub fn selected(profile_dir: Option<&Path>) -> Option<Entry> {

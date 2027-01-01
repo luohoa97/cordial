@@ -44,6 +44,9 @@ const PACKAGE_ICON: &str = "package-x-generic-symbolic";
 /// Worn only when an update is actually waiting.
 const UPDATE_ICON: &str = "software-update-available-symbolic";
 
+/// Worn while an older build is kept because the newest does not work (ADR-106).
+const HELD_ICON: &str = "dialog-information-symbolic";
+
 /// How long after the window is up before the check starts, so a TLS handshake
 /// does not compete with the first paint.
 const AFTER_WINDOW: Duration = Duration::from_millis(250);
@@ -72,6 +75,8 @@ pub struct Checked {
     /// There is no build at all, which `installed` alone does not say: it is
     /// also `None` while `CORDIAL_APK` names the build for this run.
     missing: bool,
+    /// The newest build there is, here or on offer, if it is listed as not working (ADR-106).
+    broken: Option<String>,
 }
 
 /// See [`Checked::missing`].
@@ -100,9 +105,15 @@ impl Checked {
         // announced major when no source answered: a failed network is no
         // evidence of a build for this architecture.
         match (self.installed.as_deref(), self.obtainable.as_deref()) {
-            (Some(here), Some(there)) => version::is_newer(there, here),
+            (Some(here), Some(there)) => version::is_newer(there, here) && self.broken.as_deref() != Some(there),
             _ => false,
         }
+    }
+
+    /// What to say when Latest stays on an older build than it could have.
+    fn held_back(&self) -> Option<String> {
+        let (here, broken) = (self.installed.as_deref()?, self.broken.as_deref()?);
+        version::is_newer(broken, here).then(|| install::held_back_line(here, broken))
     }
 
     /// Whether the button downloads: for a newer build, and for the first one.
@@ -133,6 +144,9 @@ pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellCon
 
     let automatic = config.borrow().automatic_updates;
     dress(&button, &last.borrow(), automatic);
+    if !config.borrow().avoid_broken_builds {
+        cordial_update::broken::forget(&cordial_update::store::root());
+    }
 
     // Manual does no background request of any kind — that is the whole of what
     // the setting says — so nothing is started here and the button is a refresh
@@ -144,7 +158,8 @@ pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellCon
         let config = config.clone();
         let installing = installing.clone();
         glib::timeout_add_local_once(AFTER_WINDOW, move || {
-            check(move |checked| {
+            let avoid_broken = config.borrow().avoid_broken_builds;
+            check(avoid_broken, move |checked| {
                 let available = checked.update_available();
                 // Asked for even when only one branch can act, so the settings
                 // decide what is said.
@@ -241,6 +256,11 @@ pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellCon
 fn dressing(last: &Option<Checked>, automatic: Automatic) -> (&'static str, &'static str, bool) {
     match last {
         Some(checked) if checked.update_available() => (UPDATE_ICON, "Roblox has published a newer build", true),
+        Some(checked) if checked.held_back().is_some() => (
+            HELD_ICON,
+            "The newest Roblox build does not work with Cordial yet, so Cordial stays on an older one",
+            false,
+        ),
         Some(_) => (PACKAGE_ICON, "Roblox build", false),
         None if automatic == Automatic::Manual => (PACKAGE_ICON, "Check for a Roblox update", false),
         None => (PACKAGE_ICON, "Roblox build", false),
@@ -284,11 +304,16 @@ fn installed_version() -> Option<String> {
 }
 
 /// Ask the network and the cache off the GTK thread and hand the answer back on
-/// it.
-fn check(then: impl Fn(Checked) + 'static) {
+/// it. `avoid_broken` is the setting of that name.
+fn check(avoid_broken: bool, then: impl Fn(Checked) + 'static) {
     on_worker(
         move || {
             let metered = metered::current();
+            // First, because it decides which build is the installed one.
+            let store = cordial_update::store::root();
+            if avoid_broken {
+                cordial_update::broken::refresh(&store);
+            }
             let installed = installed_version();
             let release = changelog::latest().and_then(|r| changelog::notes(&r).map(|n| (r, n)));
             // The DevForum gives the announcement; the Creator Hub gives the
@@ -318,11 +343,14 @@ fn check(then: impl Fn(Checked) + 'static) {
             // The version list is small (about 100 kB); `metered` governs the
             // download, not this check.
             let obtainable = cordial_update::provider::newest_obtainable();
+            let listed = cordial_update::broken::kept(&store);
+            let broken = obtainable.clone().filter(|v| listed.lists(v)).or_else(install::held_back_version);
             // Whole here, because the window says it plainly: see `wording::plainly`.
             if let Err(why) = &release {
                 tracing::warn!(target: "update", "the DevForum did not answer: {why}");
             }
-            Checked { metered, installed, obtainable, release, entries, entries_why, missing: nothing_installed() }
+            let missing = nothing_installed();
+            Checked { metered, installed, obtainable, release, entries, entries_why, missing, broken }
         },
         then,
     )

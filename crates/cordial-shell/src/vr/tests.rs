@@ -157,6 +157,7 @@ fn readiness_names_each_missing_piece_and_the_wivrn_server() {
         signer: None,
         provenance: None,
         version_code: None,
+        known_broken: false,
     };
     let stopped = Readiness::gather_in(Some(WIVRN_FLATPAK), &p, Some(entry.clone()), || false);
     assert_eq!(stopped.wivrn_server, Some(false));
@@ -199,6 +200,7 @@ fn inside_the_flatpak_the_users_config_and_the_socket_are_read_and_the_choice_is
         signer: None,
         provenance: None,
         version_code: None,
+        known_broken: false,
     };
     let r = Readiness::gather_in(None, &p, Some(entry), || true);
     assert!(matches!(r.runtime, Chosen::System(_)), "{:?}", r.runtime);

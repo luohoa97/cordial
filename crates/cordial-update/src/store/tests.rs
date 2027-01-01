@@ -288,6 +288,7 @@ fn fake(version: &str, complete: bool, signed: bool) -> Entry {
         signer: signed.then(|| "ab".repeat(32)),
         provenance: None,
         version_code: None,
+        known_broken: false,
     }
 }
 
@@ -397,6 +398,56 @@ fn gc_keeps_the_newest_launchable_build_behind_newer_ones_that_cannot_launch() {
 #[test]
 fn gc_with_one_build_removes_nothing() {
     assert!(gc_plan(&store_of(&["2.742.0.9"]), &[], &[], 0).is_empty());
+}
+
+/// A launchable build, as it is after a launch got it through `dlopen`.
+fn loaded(version: &str, known_broken: bool) -> Entry {
+    Entry { loaded_by: Some("0.37.8".into()), known_broken, ..fake(version, true, true) }
+}
+
+#[test]
+fn latest_stays_on_the_last_build_that_loaded_when_the_newest_is_known_broken() {
+    let version = |e: Option<&Entry>| e.map(|e| e.version.clone());
+    let (broken, good) = (loaded("2.740.0.5", true), loaded("2.738.0.1397", false));
+    let never_loaded = fake("2.739.0.1", true, true);
+    let all = [broken.clone(), never_loaded.clone(), good.clone()];
+    assert_eq!(version(latest(&all)).as_deref(), Some("2.738.0.1397"));
+    assert_eq!(version(held_back(&all)).as_deref(), Some("2.740.0.5"));
+    // A pin is the user's own choice.
+    assert_eq!(resolve(Choice::Pinned("2.740.0.5"), &all), Resolved::Entry("2.740.0.5".into()));
+
+    // With nothing that is known to load, or with every build listed, the newest runs as before.
+    for all in
+        [vec![broken.clone()], vec![broken.clone(), never_loaded], vec![broken.clone(), loaded("2.738.0.1", true)]]
+    {
+        assert_eq!(version(latest(&all)).as_deref(), Some("2.740.0.5"));
+        assert_eq!(held_back(&all), None);
+    }
+    // A newer build that is not listed ends it.
+    let all = [fake("2.741.0.1", true, true), broken, good];
+    assert_eq!(version(latest(&all)).as_deref(), Some("2.741.0.1"));
+    assert_eq!(held_back(&all), None);
+}
+
+#[test]
+fn gc_keeps_the_last_build_that_loaded_and_a_list_never_costs_one() {
+    let all = |broken: [bool; 4]| {
+        let [a, b, c, d] = broken;
+        [
+            Entry { known_broken: a, ..fake("2.742.0.9", true, true) },
+            Entry { known_broken: b, ..fake("2.740.0.5", true, true) },
+            loaded("2.738.0.1397", c),
+            loaded("2.734.0.917", d),
+        ]
+    };
+    let without = gc_plan(&all([false; 4]), &[], &[], SPARE);
+    assert_eq!(without, ["2.734.0.917"]);
+    assert!(gc_plan(&all([true, true, true, false]), &[], &[], SPARE).is_empty(), "the one Latest stays on");
+    for bits in 0..16 {
+        let broken = [1, 2, 4, 8].map(|bit| bits & bit != 0);
+        let doomed = gc_plan(&all(broken), &[], &[], SPARE);
+        assert!(doomed.iter().all(|v| without.contains(v)), "{broken:?} removes {doomed:?}");
+    }
 }
 
 fn legacy() -> Legacy {

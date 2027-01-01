@@ -22,6 +22,9 @@ pub(super) fn banner_text(last: &Option<Checked>, automatic: Automatic) -> Optio
         if checked.update_available() {
             return Some(("A newer Roblox build is available.".to_string(), false));
         }
+        if let Some(line) = checked.held_back() {
+            return Some((line, true));
+        }
         // Roblox published something this architecture has no build of. Said,
         // or release notes for a version the user cannot have look like Cordial
         // is broken. Not without a build, when "the newest one there is" is not
@@ -55,7 +58,7 @@ fn dress_banner(banner: &adw::Banner, last: &Option<Checked>, automatic: Automat
         Some((text, actionable)) => {
             banner.set_title(&text);
             // A button only where there is somewhere to send them: a waiting
-            // update has Download below.
+            // update has Download below. A build held back can be chosen there.
             banner.set_button_label(if actionable { Some("Settings") } else { None });
             banner.set_revealed(true);
         }
@@ -117,6 +120,7 @@ pub(super) fn present_with(
         installing,
         running: Rc::default(),
         automatic,
+        avoid_broken: config.borrow().avoid_broken_builds,
         job,
     });
     // Setup and the Version page install without this window, so what the last
@@ -169,6 +173,7 @@ struct UpdateWindow {
     /// cancel also reported a background install that did not exist.
     running: Rc<RefCell<Option<std::sync::Arc<cordial_update::provider::Cancel>>>>,
     automatic: Automatic,
+    avoid_broken: bool,
     job: fn() -> DownloadJob,
 }
 
@@ -216,7 +221,7 @@ impl UpdateWindow {
         // and the wrong thing to leave sitting under the next check.
         self.meter.widget().set_visible(false);
         let ui = self.clone();
-        check(move |checked| {
+        check(self.avoid_broken, move |checked| {
             *ui.last.borrow_mut() = Some(checked);
             ui.paint(&ui.last.borrow());
             // After `paint`, which owns this label and would overwrite it.
