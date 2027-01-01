@@ -310,15 +310,11 @@ accelerated drawing.
 Arch, Fedora and Ubuntu containers without WebKitGTK or bubblewrap, and a
 release waits for it. It fails on v0.36.2, and on an image with only the TLS
 module removed, only the bundle back in its old place, or only the old
-`/usr/libexec` condition. CI turns Ubuntu's namespace restriction off, so a
-stock Ubuntu desktop is still untested.
+`/usr/libexec` condition. CI turns Ubuntu's namespace restriction off for it; what
+happens with the restriction on is in the next section.
 
 Still limited:
 
-- **Ubuntu 24.04 and newer probably still refuse the namespace** (`INFERRED`).
-  AppArmor restricts unprivileged user namespaces there by default, and a bwrap
-  inside an AppImage has no profile. WebKitGTK's own sandbox needs one too. The
-  warning points at the Flatpak rather than at turning the restriction off.
 - A host with something mounted under `/usr/lib` cannot be overlaid either
   (measured with a tmpfs on `/usr/lib/modules`).
 - The bundled GnuTLS reads `/etc/ssl/certs/ca-certificates.crt`. Arch and
@@ -329,6 +325,44 @@ Still limited:
   `XDG_DATA_DIRS` already do. Nothing scrubs any of them.
 - Arch is now wrapped, so what Cordial starts there runs in a user namespace
   with `no_new_privs`, as it already did on Fedora and Debian.
+
+## Ubuntu's restriction ends the process (2026-12-31)
+
+An earlier version of this file inferred that Ubuntu 24.04 and newer refuse the
+namespace. They do, and the result was worse than a window that fails: WebKitGTK
+treats a failed bubblewrap as fatal, so the program that opened the page ends. In
+Cordial that is the game.
+
+Measured in virtual machines made from Ubuntu's own cloud images, with
+`kernel.apparmor_restrict_unprivileged_userns` at its default of 1. The v0.37.8
+AppDir opened a local page in its MiniBrowser, as in the section above. The
+`.deb` row is a program with no AppArmor profile using the distribution's
+WebKitGTK, which is what the package's is:
+
+| | restricted | restriction off |
+|---|---|---|
+| 24.04, AppImage, host without WebKitGTK | ends, `Failed to spawn child process` (2 of 2) | page loads (2 of 2) |
+| 24.04, AppImage, host with WebKitGTK, as the desktop has | ends, `Failed to fully launch dbus-proxy` | not run |
+| 24.04, `.deb` | ends, the same way | page loads |
+| 26.04, AppImage, with and without the host's WebKitGTK | ends, the same way | not run |
+| 26.04, `.deb` | page loads | not run |
+
+26.04 ships a profile for `/usr/bin/bwrap`, so one layer works. AppRun's namespace
+is that layer, and the profile refuses WebKitGTK's sandbox inside it.
+
+In the game itself, signed out, in a container on GitHub's Ubuntu 24.04 runner with
+the restriction on, one run each: clicking Terms ended 0.37.8 with SIGTRAP. The
+build with the check below stayed up and showed its message.
+
+Cordial now asks first (`crates/cordial-host-core/src/web_sandbox.rs`) and shows a
+message in place of the window, and `--doctor` warns. No page opens that did not
+before. Two ways to make them open were left alone:
+
+- `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` would run Roblox's pages, and
+  whatever they load, with the user's own access to their files.
+- An AppArmor profile that allows namespaces is what Ubuntu ships for its own
+  browsers, and would fix the `.deb`. It loosens a system setting for Cordial and
+  an AppImage cannot install one, so it is a decision of its own.
 
 ## What this does not do
 

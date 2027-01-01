@@ -514,6 +514,14 @@ fn a_shared_filesystem_gets_one_disk_line() {
 }
 
 #[test]
+fn a_refused_web_sandbox_is_a_warning_that_says_what_to_use() {
+    let refused = web_windows(true);
+    assert_eq!(refused.level, Level::Warn);
+    assert!(refused.fix.contains("Flatpak") && refused.fix.contains("Quick Sign-in"));
+    assert_eq!(web_windows(false).level, Level::Ok);
+}
+
+#[test]
 fn deno_is_never_worse_than_a_note() {
     // Whichever way this machine answers.
     assert!(matches!(deno().level, Level::Ok | Level::Info));

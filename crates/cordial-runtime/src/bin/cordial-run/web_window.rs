@@ -6,6 +6,12 @@
 const SIGN_IN_REFUSED: &str = "Roblox's check did not let you through. You can try Quick Sign-in on the login screen, \
      with a device where you are already signed in.";
 
+/// Said instead of opening a web window where that would end the game. The same
+/// caution about the other way in applies.
+#[cfg(feature = "webview")]
+const NO_SANDBOX: &str = "Your system blocks the sandbox Roblox's web pages need, as Ubuntu 24.04 does. \
+     Cordial's Flatpak can open them. To sign in, you can try Quick Sign-in.";
+
 /// Install what an `openWindow` message is handed to. Called from the GTK thread;
 /// the engine may publish from any, so each closure hops back.
 #[cfg(feature = "webview")]
@@ -19,6 +25,12 @@ pub(crate) fn install_webview_presenter() {
                 tracing::warn!(target: "webview", "there is no game window to open the web window over");
                 return;
             };
+            if cordial_host_core::web_sandbox::refused() {
+                tracing::warn!(target: "webview", "no web window opened: bubblewrap, which WebKitGTK needs, does not work here");
+                cordial_runtime::webview::report_window_closed();
+                host.notice(NO_SANDBOX);
+                return;
+            }
             // Read here and not in `on_open_window`: this is the looper thread, which may
             // read the engine's jar and wait for a Secret Service round trip.
             let cookies = cordial_runtime::webview::roblox_cookies(&cordial_runtime::profile::active());

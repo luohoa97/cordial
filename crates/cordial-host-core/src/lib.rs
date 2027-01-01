@@ -29,6 +29,7 @@ pub mod startup_watch;
 pub mod title_bar;
 pub mod version;
 pub mod vulkan_probe;
+pub mod web_sandbox;
 
 /// The status the client's teardown watchdog exits with. 124 is `timeout(1)`'s
 /// own "the command timed out", which is what this is, and no other exit path

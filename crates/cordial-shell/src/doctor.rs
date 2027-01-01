@@ -151,6 +151,7 @@ pub fn machine(inputs: &Inputs) -> Vec<Check> {
         out.push(gamemode(bus.as_ref()));
     }
     out.push(browser_handler(env.in_flatpak));
+    out.push(web_windows(crate::web_sandbox::refused()));
     out.push(deno());
     out.extend(disk());
     out.push(profile_locks(&profile::list(), profile::is_held));
@@ -991,6 +992,19 @@ fn default_in(text: &str, scheme: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The game opens Roblox's web pages, some sign-in checks among them, in WebKitGTK.
+pub fn web_windows(refused: bool) -> Check {
+    if !refused {
+        return check(Level::Ok, "nothing was found that stops Roblox's web windows opening", "");
+    }
+    check(
+        Level::Warn,
+        "Roblox's web windows cannot open, which some sign-in checks need",
+        "This system refuses the sandbox they run in, as Ubuntu 24.04 does by default. \
+         Use Cordial's Flatpak. To sign in without one, try Quick Sign-in.",
+    )
 }
 
 /// Plugins that run code are Deno programs. Info rather than a warning: most

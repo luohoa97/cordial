@@ -80,13 +80,14 @@ if [ -z "${CORDIAL_APPIMAGE_WRAPPED:-}" ] \
     done
 fi
 
-# Say so now: a window that fails to open is otherwise read as a Roblox or a
-# network problem.
+# Say so now, and tell Cordial, which would otherwise open a web window and be
+# ended by WebKitGTK (crates/cordial-host-core/src/web_sandbox.rs).
 if [ ! -x "$webkit_dir/WebKitNetworkProcess" ]; then
     echo "cordial: WebKitGTK's helpers are not at $webkit_dir," >&2
-    echo "  so sign-in and in-game web windows will fail. Putting them there needs" >&2
+    echo "  so sign-in and in-game web windows cannot open. Putting them there needs" >&2
     echo "  unprivileged user namespaces, which this system may not allow; Ubuntu" >&2
     echo "  24.04 restricts them by default. Use the Flatpak instead." >&2
+    export CORDIAL_NO_WEB_HELPERS=1
 fi
 
 # TLS for the web windows is a GIO module, loaded by directory rather than as

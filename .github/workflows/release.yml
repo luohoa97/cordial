@@ -281,17 +281,29 @@ jobs:
             echo "this host has a bwrap, which would hide a broken bundled one" >&2
             exit 1
           fi
-      - name: Allow unprivileged user namespaces
-        # The runner is Ubuntu, whose AppArmor restricts them. So this job says
-        # nothing about a stock Ubuntu desktop, where it is still in force.
-        run: |
-          f=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-          if [ -e "$f" ]; then echo 0 > "$f"; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cordial-appimage-${{ matrix.arch }}
           path: dist
+      - name: Know that no page can open where Ubuntu restricts user namespaces
+        # The runner is Ubuntu, so its kernel is a stock desktop's. Opening a page
+        # there ends Cordial (ADR-032), so it has to know before it tries.
+        run: |
+          echo 1 >/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          chmod +x dist/*.AppImage
+          install -d -o nobody /tmp/restricted
+          image=$(realpath dist/*.AppImage)
+          cd /tmp/restricted
+          as_nobody="setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/tmp/restricted"
+          $as_nobody "$image" --appimage-extract >/dev/null
+          $as_nobody squashfs-root/AppRun --doctor --offline | tee doctor || true
+          grep "web windows cannot open" doctor
+      - name: Allow unprivileged user namespaces
+        # For the page below, which cannot open with the restriction on.
+        run: |
+          f=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$f" ]; then echo 0 > "$f"; fi
       - name: Load a page in its web view
         run: python3 tools/appimage-web-check.py dist/*.AppImage
 
