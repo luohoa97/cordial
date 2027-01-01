@@ -8,6 +8,7 @@ use super::{alert, Mode};
 use crate::install::{self, NotFound};
 use crate::shell_config::ShellConfig;
 use crate::{crash, instructions, launch, multi_instance_warning, root_warning, settings};
+use cordial_shell::i18n::{fill, noop, tr};
 use cordial_shell::profile::Claim;
 use cordial_shell::secrets::Store;
 use cordial_shell::{freeze_recovery, profile};
@@ -143,8 +144,8 @@ fn starting_dialog_with(
 
     let title = gtk::Label::new(Some(&match (notice, joining) {
         (Some(notice), _) => notice.to_owned(),
-        (None, true) => format!("Starting Roblox on {profile}, joining the link"),
-        (None, false) => format!("Starting Roblox on {profile}"),
+        (None, true) => fill(&tr("Starting Roblox on {profile}, joining the link"), &[("profile", &profile)]),
+        (None, false) => fill(&tr("Starting Roblox on {profile}"), &[("profile", &profile)]),
     }));
     title.add_css_class("title-4");
     title.set_wrap(true);
@@ -312,7 +313,7 @@ fn launch_now_tracked(
                 return give_up(window, &message, 1);
             }
             window.present();
-            alert(window, "Roblox could not start", &message);
+            alert(window, &tr("Roblox could not start"), &message);
         }
         Outcome::ProfileBusy(name, holder) => {
             if crate::cli::playing() {
@@ -326,7 +327,7 @@ fn launch_now_tracked(
         Outcome::ProfileChanged => {
             window.present();
             join.banner()
-                .set_title("Roblox link waiting — the matched profile changed; choose a profile and press Play");
+                .set_title(&tr("Roblox link waiting — the matched profile changed; choose a profile and press Play"));
         }
         Outcome::NoBuild => {
             if crate::cli::playing() {
@@ -570,8 +571,10 @@ pub(super) fn start_attempt(
         crate::live_settings::register(instance.pid(), session, instance.launched_with.clone());
     }
 
-    let notice = (attempt.restarts > 0)
-        .then(|| freeze_recovery::status_line(attempt.restarts + 1, freeze_recovery::MAX_RESTARTS + 1));
+    let notice = (attempt.restarts > 0).then(|| {
+        let (n, of) = (attempt.restarts + 1, freeze_recovery::MAX_RESTARTS + 1);
+        fill(&tr(freeze_recovery::STATUS), &[("attempt", &n), ("of", &of)])
+    });
     let starting = starting_dialog_with(window, profile_name, url.is_some(), notice.as_deref());
 
     // `SIGCHLD` through `child_watch_add_local`, not a timer, and GLib must be
@@ -697,11 +700,11 @@ fn report_exit(
             let send_logs = send_logs.map(|(config, path)| {
                 let row = settings::send_logs_row(config, path);
                 let describe = |row: &adw::SwitchRow| {
-                    row.set_subtitle(if row.is_active() {
-                        "This crash will be reported the next time Cordial starts."
+                    row.set_subtitle(&tr(if row.is_active() {
+                        noop("This crash will be reported the next time Cordial starts.")
                     } else {
-                        "Turn on to report this crash the next time Cordial starts. Later sessions are reported too."
-                    });
+                        noop("Turn on to report this crash the next time Cordial starts. Later sessions are reported too.")
+                    }));
                 };
                 describe(&row);
                 row.connect_active_notify(describe);

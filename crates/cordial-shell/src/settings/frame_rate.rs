@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cordial_plugins::flag_document as fd;
+use cordial_shell::i18n::{fill, noop, tr};
 use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
@@ -17,7 +18,7 @@ pub(super) const FLAG: &str = "DFIntTaskSchedulerTargetFps";
 /// no entry for it and the reason below is looked up by this name instead.
 pub(super) const NAME: &str = "frame_rate";
 /// Why Cordial (rosemary) cannot honour it (ADR-071).
-pub(super) const ROSEMARY_CANNOT: &str = "Roblox's macOS client ignores it.";
+pub(super) const ROSEMARY_CANNOT: &str = noop("Roblox's macOS client ignores it.");
 
 /// Above 240 the client goes through Roblox's own setting instead of the flag (ADR-095).
 const RATES: [&str; 11] = ["30", "60", "90", "120", "144", "165", "180", "240", "360", "480", MOST];
@@ -26,7 +27,7 @@ const RATES: [&str; 11] = ["30", "60", "90", "120", "144", "165", "180", "240", 
 const MOST: &str = "1000";
 
 /// Automatic follows the display, unless Roblox's own setting saved a limit (ADR-095).
-const SUBTITLE: &str = "Automatic follows your display, or the limit set in Roblox.";
+const SUBTITLE: &str = noop("Automatic follows your display, or the limit set in Roblox.");
 
 /// The rate the user's file asks for, `None` when it leaves it to Cordial.
 fn read(path: &Path) -> Result<Option<String>, String> {
@@ -79,7 +80,7 @@ fn store(row: &adw::ComboRow, path: &Path, rate: Option<&str>) -> bool {
     let Err(e) = save(path, rate) else { return true };
     tracing::warn!(target: "settings", "could not save the frame rate to {}: {e}", path.display());
     if let Some(dialog) = row.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>() {
-        dialog.add_toast(crate::settings::plain_toast(&format!("Could not save: {e}")));
+        dialog.add_toast(crate::settings::plain_toast(&fill(&tr("Could not save: {why}"), &[("why", &e)])));
     }
     false
 }
@@ -93,15 +94,15 @@ async fn ask(parent: &adw::ComboRow, current: Option<&str>) -> Option<String> {
     if let Some(text) = spin.delegate().and_downcast::<gtk::Text>() {
         text.set_activates_default(true);
     }
-    spin.update_property(&[gtk::accessible::Property::Label("Frames a second")]);
+    spin.update_property(&[gtk::accessible::Property::Label(&tr("Frames a second"))]);
     let dialog = adw::AlertDialog::builder()
-        .heading("Custom frame rate")
-        .body(format!("The most frames a second Roblox draws, from 10 to {MOST}."))
+        .heading(tr("Custom frame rate"))
+        .body(fill(&tr("The most frames a second Roblox draws, from 10 to {most}."), &[("most", &MOST)]))
         .extra_child(&spin)
         .default_response("set")
         .close_response("cancel")
         .build();
-    dialog.add_responses(&[("cancel", "Cancel"), ("set", "Set")]);
+    dialog.add_responses(&[("cancel", &tr("Cancel")), ("set", &tr("Set"))]);
     dialog.set_response_appearance("set", adw::ResponseAppearance::Suggested);
     let answer = dialog.choose_future(Some(parent)).await;
     // A number still being typed is taken in only once the box is told to.
@@ -111,17 +112,17 @@ async fn ask(parent: &adw::ComboRow, current: Option<&str>) -> Option<String> {
 
 /// `greyed` answers whether the row is greyed out for the runtime right now.
 pub(super) fn build_row(profile_dir: Option<PathBuf>, greyed: impl Fn() -> bool + Clone + 'static) -> adw::ComboRow {
-    let row = adw::ComboRow::builder().name(NAME).title("Frame rate").subtitle(SUBTITLE).build();
+    let row = adw::ComboRow::builder().name(NAME).title(tr("Frame rate")).subtitle(tr(SUBTITLE)).build();
     let Some(path) = profile_dir.map(|dir| fd::path_in(&dir)) else {
         row.set_sensitive(false);
         return row;
     };
     row.add_suffix(&super::detail(
-        "The most frames a second Roblox draws. A running game follows a change within seconds. A limit above 240 applies at the \
+        &tr("The most frames a second Roblox draws. A running game follows a change within seconds. A limit above 240 applies at the \
          next launch.\n\nAbove your display's refresh rate you see no extra frames; the mouse may feel slightly quicker, for more heat and power.\n\nWith variable refresh rate (FreeSync, G-Sync) turned on, pick the \
          entry marked \"for VRR\", just under your screen's rate. It is listed for screens above 60 Hz.\n\nOn Automatic, \
          a limit set in Roblox's own settings is used instead of your display's rate, and a plugin such as FPS Flex \
-         can set a cap. Saved for this profile as the FastFlag DFIntTaskSchedulerTargetFps.",
+         can set a cap. Saved for this profile as the FastFlag DFIntTaskSchedulerTargetFps."),
     ));
 
     let rates = Rc::new(RefCell::new(Vec::new()));
@@ -135,21 +136,21 @@ pub(super) fn build_row(profile_dir: Option<PathBuf>, greyed: impl Fn() -> bool 
             // This runs each time the page is shown, and would undo the greying.
             if !greyed() {
                 row.set_sensitive(current.is_ok());
-                row.set_subtitle(match &current {
+                row.set_subtitle(&tr(match &current {
                     Ok(_) => SUBTITLE,
-                    Err(_) => "The flag list has an error. Fix it on the FastFlags page first.",
-                });
+                    Err(_) => noop("The flag list has an error. Fix it on the FastFlags page first."),
+                }));
             }
             let current = current.unwrap_or_default();
             let vrr = screen_vrr_rate(row);
             let offered = choices(current.as_deref(), vrr.as_deref());
             let selected = current.and_then(|c| offered.iter().position(|r| *r == c)).map_or(0, |i| i as u32 + 1);
-            let model = gtk::StringList::new(&["Automatic"]);
+            let model = super::translated(&[noop("Automatic")]);
             for rate in &offered {
-                let note = if vrr.as_ref() == Some(rate) { " (for VRR)" } else { "" };
-                model.append(&format!("{rate} fps{note}"));
+                let line = if vrr.as_ref() == Some(rate) { tr("{rate} fps (for VRR)") } else { tr("{rate} fps") };
+                model.append(&fill(&line, &[("rate", rate)]));
             }
-            model.append("Custom…");
+            model.append(&tr("Custom…"));
             filling.set(true);
             *rates.borrow_mut() = offered;
             row.set_model(Some(&model));

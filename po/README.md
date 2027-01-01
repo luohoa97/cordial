@@ -9,7 +9,7 @@ Edit the `msgstr` under the English `msgid`, by hand or with a program such as P
 
 - Keep every `{name}` as it is. Its place in the sentence may change.
 - Keep the names of things in Roblox (Place ID), programs, commands and settings that are still in
-  English (`Graphics`, `Latest`).
+  English (`FastFlags`, `Get it from your Quest`).
 - A `_` marks the letter that works with Alt in a menu.
 - An empty `msgstr` shows the English text.
 

@@ -18,15 +18,16 @@ relative to its own program, as it does for plugins. The language is the system'
 **A text without a translation is shown in English**, and CI does not ask for one. CI only refuses a
 file that does not compile or that lost a `{name}`.
 
-**Only some of it, to begin with:** the main page and its menus, browser sign-in and the crash page,
-in Russian and Brazilian Portuguese. What opens from them (Settings, the profile dialogs, Report a
-Problem, setting up Roblox) is still English, and so is the switch for log reports on the crash
-page, which is a row of Settings.
+**Only some of it, so far**, in Russian and Brazilian Portuguese: the main page and its menus,
+browser sign-in, the crash page, setting up Roblox, the profile dialogs, Report a Problem, and the
+General, Graphics, Roblox and Version pages of Settings. Still English: the FastFlags, Plugins and VR
+pages, the Rosemary and Android VR build lists, the update window, and errors, which are also logged.
 
 **These are AI-written translations, not checked by a native speaker.** The files and the user page
 say so and ask for corrections.
 
-**What maintainers read stays English**: logs, `--doctor`, and the details the crash page copies.
+**What maintainers read stays English**: logs, `--doctor`, the diagnostics and checks in Report a
+Problem, and the details the crash page copies.
 `i18n::tr` does nothing until the launcher calls `i18n::init`, so the client and the tests are never
 translated either, whatever is installed in `/usr/share/locale`.
 

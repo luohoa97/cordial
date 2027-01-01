@@ -13,10 +13,11 @@ use libadwaita::prelude::*;
 use crate::download_progress::Meter;
 use crate::install;
 use crate::shell_config::{ServerChoice, ShellConfig};
+use cordial_shell::i18n::{fill, noop, tr, trn};
 use cordial_shell::profile;
 use cordial_shell::secrets::{self, Choice};
 
-use super::{choose_file, detail, notice, offer_destructive, save_combo, suffix_button};
+use super::{choose_file, detail, notice, offer_destructive, save_combo, suffix_button, translated};
 
 /// The lines under "Roblox build": which build a profile on Latest runs and how
 /// it came to be in the store. `overridden` (`CORDIAL_APK`) replaces the store
@@ -24,16 +25,16 @@ use super::{choose_file, detail, notice, offer_destructive, save_combo, suffix_b
 fn build_subtitle(latest: Option<&cordial_update::store::Entry>, overridden: bool) -> String {
     let mut lines = Vec::new();
     if overridden {
-        lines.push("CORDIAL_APK names the build for this run. The store is not used while it is set.".to_string());
+        lines.push(tr("CORDIAL_APK names the build for this run. The store is not used while it is set."));
     }
     match latest {
         Some(entry) => {
-            lines.push(format!("Roblox {} runs on profiles set to Latest", entry.version));
+            lines.push(fill(&tr("Roblox {version} runs on profiles set to Latest"), &[("version", &entry.version)]));
             if let Some(p) = &entry.provenance {
                 lines.push(p.label());
             }
         }
-        None => lines.push("No build yet. Press Download Roblox.".to_string()),
+        None => lines.push(tr("No build yet. Press Download Roblox.")),
     }
     lines.join("\n")
 }
@@ -48,27 +49,25 @@ pub(crate) fn build_build_row(
     window: &gtk::Window,
     on_changed: Rc<dyn Fn()>,
 ) -> (Vec<adw::ActionRow>, Rc<Meter>, Rc<dyn Fn()>) {
-    let row = adw::ActionRow::builder().title("Roblox build").build();
+    let row = adw::ActionRow::builder().title(tr("Roblox build")).build();
 
     // Three rows, not three buttons on one: a row's suffixes are not given the
     // width they ask for before its title and subtitle are, and with three
     // buttons beside them the build's own line wrapped to one word a row.
-    let download = suffix_button(&row, "Download Roblox");
+    let download = suffix_button(&row, &tr("Download Roblox"));
 
     let file_row = adw::ActionRow::builder()
-        .title("Import from a file")
-        .subtitle("Copy an APK you already have into Cordial. It is checked like a download.")
+        .title(tr("Import from a file"))
+        .subtitle(tr("Copy an APK you already have into Cordial. It is checked like a download."))
         .build();
-    let import_file = suffix_button(&file_row, "Import…");
+    let import_file = suffix_button(&file_row, &tr("Import…"));
 
     let sober_row = adw::ActionRow::builder()
-        .title("Import from Sober")
-        .subtitle(
-            "Sober has a Roblox build Cordial does not. Copying it does not change Sober's files, \
-             and Cordial does not follow Sober's updates.",
-        )
+        .title(tr("Import from Sober"))
+        .subtitle(tr("Sober has a Roblox build Cordial does not. Copying it does not change Sober's files, \
+             and Cordial does not follow Sober's updates."))
         .build();
-    let import_sober = suffix_button(&sober_row, "Import…");
+    let import_sober = suffix_button(&sober_row, &tr("Import…"));
 
     let meter = Meter::new();
     meter.widget().set_margin_top(8);
@@ -133,7 +132,7 @@ fn wire_download(
         if let Some(cancel) = running.borrow().as_ref() {
             cancel.stop();
             button.set_sensitive(false);
-            button.set_label("Stopping...");
+            button.set_label(&tr("Stopping..."));
             return;
         }
         if busy.get() {
@@ -143,7 +142,7 @@ fn wire_download(
         let cancel = Arc::new(cordial_update::provider::Cancel::new());
         *running.borrow_mut() = Some(cancel.clone());
         meter.start();
-        button.set_label("Cancel");
+        button.set_label(&tr("Cancel"));
         import_sober.set_sensitive(false);
         import_file.set_sensitive(false);
 
@@ -167,7 +166,7 @@ fn wire_download(
                 *running.borrow_mut() = None;
                 busy.set(false);
                 button.set_sensitive(true);
-                button.set_label("Download Roblox");
+                button.set_label(&tr("Download Roblox"));
                 match outcome {
                     Ok(version) => meter_done.finish(&version),
                     // A stop is not a failure and must not be drawn as one;
@@ -240,7 +239,7 @@ fn wire_imports(window: &gtk::Window, import_sober: &gtk::Button, import_file: &
         let (import, window) = (import.clone(), window.clone());
         import_file.connect_clicked(move |_| {
             let import = import.clone();
-            choose_file(&window, "Choose the Roblox APK", false, move |path| {
+            choose_file(&window, &tr("Choose the Roblox APK"), false, move |path| {
                 import(Box::new(move || {
                     let found = cordial_update::provider::import::from_file(&path)?;
                     cordial_update::provider::import_and_tidy(
@@ -258,8 +257,11 @@ fn wire_imports(window: &gtk::Window, import_sober: &gtk::Button, import_file: &
 }
 
 /// The row's choices, in the order it shows them.
-const STORES: [(Choice, &str); 3] =
-    [(Choice::Automatic, "Automatic"), (Choice::Keyring, "Keyring only"), (Choice::File, "File only")];
+const STORES: [(Choice, &str); 3] = [
+    (Choice::Automatic, noop("Automatic")),
+    (Choice::Keyring, noop("Keyring only")),
+    (Choice::File, noop("File only")),
+];
 
 /// Where a sign-in goes under `requested`, the word `CORDIAL_SECRET_STORE` or
 /// the saved choice gives, when the keyring answers `keyring`. `encrypted` is whether
@@ -267,18 +269,18 @@ const STORES: [(Choice, &str); 3] =
 fn where_sign_in_is_kept(requested: &str, keyring: Result<(), String>, encrypted: bool) -> String {
     match (requested, keyring) {
         ("auto" | "keyring", Ok(())) if encrypted => {
-            "Kept in an encrypted file in each profile, with the key in the desktop keyring. A profile not \
-             started since moves there when it next is."
-                .to_string()
+            tr("Kept in an encrypted file in each profile, with the key in the desktop keyring. A profile not \
+                started since moves there when it next is.")
         }
-        ("auto", Err(why)) if encrypted => format!(
-            "Kept in a plain-text file in each profile, because {why}. Where it is already encrypted, \
-             you stay signed out until the keyring can be used."
+        ("auto", Err(why)) if encrypted => fill(
+            &tr("Kept in a plain-text file in each profile, because {why}. Where it is already encrypted, \
+                 you stay signed out until the keyring can be used."),
+            &[("why", &why)],
         ),
-        ("auto" | "keyring", Ok(())) => "Kept in the desktop keyring.".to_string(),
-        ("keyring", Err(why)) => format!("Not being saved, so you will be signed out: {why}."),
-        ("auto", Err(why)) => format!("Kept in a plain-text file in each profile, because {why}."),
-        _ => "Kept in a plain-text file in each profile.".to_string(),
+        ("auto" | "keyring", Ok(())) => tr("Kept in the desktop keyring."),
+        ("keyring", Err(why)) => fill(&tr("Not being saved, so you will be signed out: {why}."), &[("why", &why)]),
+        ("auto", Err(why)) => fill(&tr("Kept in a plain-text file in each profile, because {why}."), &[("why", &why)]),
+        _ => tr("Kept in a plain-text file in each profile."),
     }
 }
 
@@ -294,7 +296,15 @@ fn show_where_sign_in_is_kept(row: &adw::ComboRow) {
                 profile::list().iter().any(|name| profile::dir(name).is_ok_and(|dir| secrets::encrypted(&dir)));
             let line = where_sign_in_is_kept(&requested, keyring, encrypted);
             match overridden {
-                Some(v) => format!("{line} Set by CORDIAL_SECRET_STORE={v}, which overrides this."),
+                Some(v) => {
+                    format!(
+                        "{line} {}",
+                        fill(
+                            &tr("Set by {variable}, which overrides this."),
+                            &[("variable", &format!("CORDIAL_SECRET_STORE={v}"))]
+                        )
+                    )
+                }
                 None => line,
             }
         })
@@ -310,7 +320,7 @@ fn show_where_sign_in_is_kept(row: &adw::ComboRow) {
 fn change_sign_in_store(choice: Choice) -> Result<(), String> {
     let mut claims = Vec::new();
     for name in profile::list() {
-        claims.push(profile::acquire(&name).map_err(|e| format!("close Roblox first. {e}"))?);
+        claims.push(profile::acquire(&name).map_err(|e| fill(&tr("close Roblox first. {why}"), &[("why", &e)]))?);
     }
     let dirs: Vec<_> = claims.iter().map(|c| c.profile_dir().to_path_buf()).collect();
     secrets::change(choice, &dirs)
@@ -318,10 +328,10 @@ fn change_sign_in_store(choice: Choice) -> Result<(), String> {
 
 fn sign_in_row(window: &gtk::Window) -> adw::ComboRow {
     let row = adw::ComboRow::builder()
-        .title("Saved sign-in")
+        .title(tr("Saved sign-in"))
         // The subtitle quotes the keyring's own error.
         .use_markup(false)
-        .model(&gtk::StringList::new(&STORES.map(|(_, label)| label)))
+        .model(&translated(&STORES.map(|(_, label)| label)))
         .build();
     let saved = || STORES.iter().position(|(c, _)| *c == secrets::saved()).unwrap_or(0) as u32;
     row.set_selected(saved());
@@ -335,7 +345,7 @@ fn sign_in_row(window: &gtk::Window) -> adw::ComboRow {
         // Also how putting the row back after a failure does nothing.
         let Some(&(choice, _)) = STORES.get(selected as usize).filter(|_| selected != saved()) else { return };
         row.set_sensitive(false);
-        row.set_subtitle("Moving…");
+        row.set_subtitle(&tr("Moving…"));
         let row = row.clone();
         let window = window.clone();
         glib::spawn_future_local(async move {
@@ -343,13 +353,17 @@ fn sign_in_row(window: &gtk::Window) -> adw::ComboRow {
             let failed = match moved {
                 Ok(Ok(())) => None,
                 Ok(Err(why)) => Some(why),
-                Err(_) => Some("the move stopped unexpectedly".to_string()),
+                Err(_) => Some(tr("the move stopped unexpectedly")),
             };
             row.set_sensitive(true);
             row.set_selected(saved());
             show_where_sign_in_is_kept(&row);
             if let Some(why) = failed {
-                notice(&window, "The sign-in was not moved", &format!("It is still where it was: {why}"));
+                notice(
+                    &window,
+                    &tr("The sign-in was not moved"),
+                    &fill(&tr("It is still where it was: {why}"), &[("why", &why)]),
+                );
             }
         });
     });
@@ -366,20 +380,18 @@ pub(super) fn build_roblox_page(
     let page =
         adw::PreferencesPage::builder().title("Roblox").name("roblox").icon_name("applications-games-symbolic").build();
 
-    let servers = adw::PreferencesGroup::builder().title("Servers").build();
+    let servers = adw::PreferencesGroup::builder().title(tr("Servers")).build();
     let chosen = config.borrow().server;
     let server = adw::ComboRow::builder()
         .name("server")
-        .title("Server to join")
-        .subtitle("For games you start from the launcher.")
-        .model(&gtk::StringList::new(&ServerChoice::ALL.map(|(_, label)| label)))
+        .title(tr("Server to join"))
+        .subtitle(tr("For games you start from the launcher."))
+        .model(&translated(&ServerChoice::ALL.map(|(_, label)| label)))
         .selected(ServerChoice::ALL.iter().position(|(choice, _)| *choice == chosen).unwrap_or(0) as u32)
         .build();
-    server.add_suffix(&detail(
-        "Fewest players: the emptiest server Roblox lists. It can be far away.\n\n\
+    server.add_suffix(&detail(&tr("Fewest players: the emptiest server Roblox lists. It can be far away.\n\n\
          It does not change private server links, or games you open inside Roblox or from your \
-         browser. If no server is found, Roblox picks one as usual.",
-    ));
+         browser. If no server is found, Roblox picks one as usual.")));
     save_combo(&server, &config, config_path, |c, i| c.server = ServerChoice::ALL[i as usize].0);
     servers.add(&server);
     page.add(&servers);
@@ -387,11 +399,9 @@ pub(super) fn build_roblox_page(
     // ---- stored data --------------------------------------------------------
     // Here rather than in General because it is Roblox's data, not Cordial's.
     let data_group = adw::PreferencesGroup::builder()
-        .title("Stored data")
-        .description(
-            "Roblox keeps its downloaded assets, caches and local storage in this profile. \
-             Clearing it does not sign you out and does not touch your plugins.",
-        )
+        .title(tr("Stored data"))
+        .description(tr("Roblox keeps its downloaded assets, caches and local storage in this profile. \
+             Clearing it does not sign you out and does not touch your plugins."))
         .build();
 
     data_group.add(&sign_in_row(parent.as_ref()));
@@ -409,10 +419,10 @@ pub(super) fn build_roblox_page(
 
 fn stored_subtitle(profile_name: &str, bytes: u64) -> String {
     match bytes {
-        0 => format!("Nothing stored for the {profile_name} profile yet."),
-        _ => format!(
-            "{} for the {profile_name} profile. It is downloaded again as you use Roblox.",
-            cordial_shell::profile::human_bytes(bytes)
+        0 => fill(&tr("Nothing stored for the {profile} profile yet."), &[("profile", &profile_name)]),
+        _ => fill(
+            &tr("{size} for the {profile} profile. It is downloaded again as you use Roblox."),
+            &[("size", &cordial_shell::profile::human_bytes(bytes)), ("profile", &profile_name)],
         ),
     }
 }
@@ -420,13 +430,13 @@ fn stored_subtitle(profile_name: &str, bytes: u64) -> String {
 /// Deletes the profile's engine data, unless a client has the profile open.
 fn clear_data_row(window: &gtk::Window, profile_name: &str, profile_dir: Option<&Path>) -> adw::ActionRow {
     let clear_row = adw::ActionRow::builder()
-        .title("Clear Roblox's stored data")
+        .title(tr("Clear Roblox's stored data"))
         // A failed clear names the folder.
         .use_markup(false)
-        .subtitle("Counting…")
+        .subtitle(tr("Counting…"))
         .build();
 
-    let clear = suffix_button(&clear_row, "Clear");
+    let clear = suffix_button(&clear_row, &tr("Clear"));
     clear.add_css_class("destructive-action");
     // Nothing to clear is not a reason to draw a button that cannot work, the
     // same rule the plugin gear and the remove-dialog checkbox already follow.
@@ -453,25 +463,25 @@ fn clear_data_row(window: &gtk::Window, profile_name: &str, profile_dir: Option<
             if let Err(e) = cordial_shell::profile::acquire(&name) {
                 notice(
                     &window,
-                    "Roblox is open",
+                    &tr("Roblox is open"),
                     &format!(
-                        "Close the client using the {name} profile first, then clear its data.
-
-{e}"
+                        "{}\n\n{e}",
+                        fill(
+                            &tr("Close the client using the {profile} profile first, then clear its data."),
+                            &[("profile", &name)],
+                        )
                     ),
                 );
                 return;
             }
 
             let dialog = adw::AlertDialog::builder()
-                .heading("Clear Roblox's stored data?")
+                .heading(tr("Clear Roblox's stored data?"))
                 .body(
-                    "Its downloaded assets, caches and local storage for this profile are deleted, and downloaded again as you use Roblox.
-
-Your saved sign-in, your plugins and what you allowed them to do are untouched. A sign-in made inside Rosemary is deleted.",
+                    tr("Its downloaded assets, caches and local storage for this profile are deleted, and downloaded again as you use Roblox.\n\nYour saved sign-in, your plugins and what you allowed them to do are untouched. A sign-in made inside Rosemary is deleted."),
                 )
                 .build();
-            offer_destructive(&dialog, "clear", "Clear");
+            offer_destructive(&dialog, "clear", &tr("Clear"));
 
             let row = row.clone();
             let clear_btn = clear_btn.clone();
@@ -480,7 +490,7 @@ Your saved sign-in, your plugins and what you allowed them to do are untouched. 
                 if response != "clear" {
                     return;
                 }
-                row.set_subtitle("Clearing…");
+                row.set_subtitle(&tr("Clearing…"));
                 clear_btn.set_sensitive(false);
                 let (row, clear_btn, name) = (row.clone(), clear_btn.clone(), name.clone());
                 // Closing the window must not end the process halfway through.
@@ -489,16 +499,16 @@ Your saved sign-in, your plugins and what you allowed them to do are untouched. 
                     let profile = name.clone();
                     let cleared =
                         gtk::gio::spawn_blocking(move || cordial_shell::profile::clear_engine_data(&profile)).await;
-                    match cleared.unwrap_or_else(|_| Err("it stopped unexpectedly".to_string())) {
-                        Ok(freed) => row.set_subtitle(&format!(
-                            "Cleared {}. Nothing stored for the {name} profile now.",
-                            cordial_shell::profile::human_bytes(freed)
+                    match cleared.unwrap_or_else(|_| Err(tr("it stopped unexpectedly"))) {
+                        Ok(freed) => row.set_subtitle(&fill(
+                            &tr("Cleared {size}. Nothing stored for the {profile} profile now."),
+                            &[("size", &cordial_shell::profile::human_bytes(freed)), ("profile", &name)],
                         )),
                         // Said on the row rather than only to stderr: this is a
                         // destructive control and "did it work" is the only
                         // question the person pressing it has.
                         Err(e) => {
-                            row.set_subtitle(&format!("Could not clear it: {e}"));
+                            row.set_subtitle(&fill(&tr("Could not clear it: {why}"), &[("why", &e)]));
                             clear_btn.set_sensitive(true);
                         }
                     }
@@ -514,9 +524,15 @@ Your saved sign-in, your plugins and what you allowed them to do are untouched. 
 fn history_subtitle(games: &std::io::Result<usize>, none: &str) -> String {
     match games {
         Ok(0) => none.into(),
-        Ok(1) => "One game, with your time in it. It is only on this computer.".into(),
-        Ok(n) => format!("{n} games, with your time in each. It is only on this computer."),
-        Err(e) => format!("Could not read it: {e}"),
+        Ok(n) => fill(
+            &trn(
+                "One game, with your time in it. It is only on this computer.",
+                "{n} games, with your time in each. It is only on this computer.",
+                *n as u64,
+            ),
+            &[("n", n)],
+        ),
+        Err(e) => fill(&tr("Could not read it: {why}"), &[("why", e)]),
     }
 }
 
@@ -525,27 +541,28 @@ fn history_subtitle(games: &std::io::Result<usize>, none: &str) -> String {
 fn history_row(window: &gtk::Window, dir: PathBuf, profile: &str) -> adw::ActionRow {
     use cordial_shell::play_history;
 
-    let none = format!("Nothing played on the {profile} profile yet.");
+    let none = fill(&tr("Nothing played on the {profile} profile yet."), &[("profile", &profile)]);
     let games = play_history::load(&dir).map(|games| games.len());
-    let row = adw::ActionRow::builder().title("Clear play history").subtitle(history_subtitle(&games, &none)).build();
-    let clear = suffix_button(&row, "Clear");
+    let row =
+        adw::ActionRow::builder().title(tr("Clear play history")).subtitle(history_subtitle(&games, &none)).build();
+    let clear = suffix_button(&row, &tr("Clear"));
     // One that cannot be read is still there to clear.
     clear.set_sensitive(!matches!(games, Ok(0)));
     clear.add_css_class("destructive-action");
     let (window, shown) = (window.clone(), row.clone());
     clear.connect_clicked(move |clear| {
         let dialog = adw::AlertDialog::builder()
-            .heading("Clear play history?")
-            .body("The games you played on this profile, your time in them and how they ran are deleted. This cannot be undone.")
+            .heading(tr("Clear play history?"))
+            .body(tr("The games you played on this profile, your time in them and how they ran are deleted. This cannot be undone."))
             .build();
-        offer_destructive(&dialog, "clear", "Clear");
+        offer_destructive(&dialog, "clear", &tr("Clear"));
         let (dir, none, row, clear) = (dir.clone(), none.clone(), shown.clone(), clear.clone());
         dialog.connect_response(Some("clear"), move |_, _| match play_history::clear(&dir) {
             Ok(()) => {
                 row.set_subtitle(&none);
                 clear.set_sensitive(false);
             }
-            Err(e) => row.set_subtitle(&format!("Could not clear it: {e}")),
+            Err(e) => row.set_subtitle(&fill(&tr("Could not clear it: {why}"), &[("why", &e)])),
         });
         dialog.present(Some(&window));
     });

@@ -10,17 +10,21 @@ use libadwaita::gtk;
 use libadwaita::prelude::*;
 
 use crate::shell_config::{AppearanceScheme, LauncherLayout, ShellConfig, ThrottleWhen};
+use cordial_shell::i18n::{fill, noop, tr};
 
-use super::{detail, next_launch, persist, save_combo, save_switch, NEXT_LAUNCH};
+use super::{detail, next_launch, persist, save_combo, save_switch, translated, NEXT_LAUNCH};
+
+// The labels of `TitleBar::LABELS`, which are in a crate without translations.
+const _: [&str; 3] = [noop("Default"), noop("Compact"), noop("Hidden")];
 
 /// Without a played game Sidebar and Backdrop fall back to Shelf
 /// (`landing::others::at`), so choosing one would look like a dead setting.
 fn layout_subtitle(profile_dir: Option<&Path>) -> &'static str {
     let games = profile_dir.and_then(|dir| cordial_shell::play_history::load(dir).ok());
     if games.is_some_and(|games| !games.is_empty()) {
-        "How the launcher's window is arranged. A small window always has one column."
+        noop("How the launcher's window is arranged. A small window always has one column.")
     } else {
-        "Sidebar and Backdrop look like Shelf until you have played a game on this profile."
+        noop("Sidebar and Backdrop look like Shelf until you have played a game on this profile.")
     }
 }
 
@@ -34,14 +38,14 @@ fn refresh_launcher(row: &impl IsA<gtk::Widget>) {
 fn appearance_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
     // No group description: the one thing a user can act on, that System tracks
     // the desktop, is on the row below.
-    let group = adw::PreferencesGroup::builder().title("Appearance").build();
+    let group = adw::PreferencesGroup::builder().title(tr("Appearance")).build();
 
     // Order has to match AppearanceScheme::index/from_index.
-    let model = gtk::StringList::new(&["Light", "Dark", "System"]);
+    let model = translated(&[noop("Light"), noop("Dark"), noop("System")]);
     let row = adw::ComboRow::builder()
         .name("appearance")
-        .title("Theme")
-        .subtitle("System follows the desktop.")
+        .title(tr("Theme"))
+        .subtitle(tr("System follows the desktop."))
         .model(&model)
         .selected(config.borrow().appearance.index())
         .build();
@@ -56,18 +60,16 @@ fn appearance_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>
     let chosen = config.borrow().launcher_layout;
     let layout = adw::ComboRow::builder()
         .name("launcher_layout")
-        .title("Launcher layout")
-        .subtitle(layout_subtitle(cordial_shell::profile::dir(&config.borrow().profile).ok().as_deref()))
-        .model(&gtk::StringList::new(&names))
+        .title(tr("Launcher layout"))
+        .subtitle(tr(layout_subtitle(cordial_shell::profile::dir(&config.borrow().profile).ok().as_deref())))
+        .model(&translated(&names))
         .selected(LauncherLayout::ALL.iter().position(|(which, _)| *which == chosen).unwrap_or(0) as u32)
         .build();
-    layout.add_suffix(&detail(
-        "Shelf: the logo, with the games you played along the bottom.\n\n\
+    layout.add_suffix(&detail(&tr("Shelf: the logo, with the games you played along the bottom.\n\n\
          Sidebar: your games in a list, and the one you choose large. Play joins that game.\n\n\
          Backdrop: the last game you played fills the window. Play joins it again.\n\n\
          Player card: your character and your time played, beside your games.\n\n\
-         In Sidebar and Backdrop, Home opens Roblox without a game.",
-    ));
+         In Sidebar and Backdrop, Home opens Roblox without a game.")));
     save_combo(&layout, config, config_path, |c, i| {
         if let Some((which, _)) = LauncherLayout::ALL.get(i as usize) {
             c.launcher_layout = *which;
@@ -79,18 +81,18 @@ fn appearance_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>
 
     let logo = adw::SwitchRow::builder()
         .name("logo_3d")
-        .title("3D logo")
-        .subtitle("The launcher's logo is solid, and your Roblox character sits on it.")
+        .title(tr("3D logo"))
+        .subtitle(tr("The launcher's logo is solid, and your Roblox character sits on it."))
         .active(config.borrow().logo_3d)
         .build();
     logo.add_suffix(&detail(
-        "Needs a signed-in profile. The launcher asks Roblox for your character with your saved login and keeps a copy.\n\n\
+        &tr("Needs a signed-in profile. The launcher asks Roblox for your character with your saved login and keeps a copy.\n\n\
          The logo stays flat on a slow graphics card, in power saver mode, and when your desktop's animations are \
          off.\n\n\
          On Frostbite days (21 to 25 December and 1 April) it has winter colours and snow, and your character \
          rides in a sleigh on it.\n\n\
          In the other launcher layouts your character stands beside your games. Without 3D they have Roblox's \
-         picture of it.",
+         picture of it."),
     ));
     save_switch(&logo, config, config_path, |c, on| c.logo_3d = on);
     logo.connect_active_notify(refresh_launcher);
@@ -103,10 +105,10 @@ fn appearance_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>
 /// Hidden removes chrome without asking the compositor for fullscreen.
 fn title_bar_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::ComboRow {
     // Order has to match TitleBar::index/from_index.
-    let bar_model = gtk::StringList::new(crate::shell_config::TitleBar::LABELS);
+    let bar_model = translated(crate::shell_config::TitleBar::LABELS);
     let bar_row = adw::ComboRow::builder()
         .name("title_bar")
-        .title("Title bar")
+        .title(tr("Title bar"))
         .model(&bar_model)
         .selected(config.borrow().title_bar.index())
         .build();
@@ -124,23 +126,23 @@ fn title_bar_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -
             }
         });
     }
-    bar_row.set_subtitle("Hidden removes the title bar without fullscreen.");
+    bar_row.set_subtitle(&tr("Hidden removes the title bar without fullscreen."));
     bar_row.add_suffix(&detail(
-        "Hidden also removes the window controls. Use your desktop's window shortcuts to move or close the game. Where your desktop draws the title bar, as KDE Plasma does, Compact is the same as Default.",
+        &tr("Hidden also removes the window controls. Use your desktop's window shortcuts to move or close the game. Where your desktop draws the title bar, as KDE Plasma does, Compact is the same as Default."),
     ));
     bar_row
 }
 
 /// "Session": what Cordial does with the running client.
 fn session_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder().title("Session").build();
+    let group = adw::PreferencesGroup::builder().title(tr("Session")).build();
 
     let close_on_leave = adw::SwitchRow::builder()
         .name("close_on_leave")
-        .title("Quit when you leave a game")
+        .title(tr("Quit when you leave a game"))
         // The obvious worry is that it fires on a network blip; returning home
         // and disconnecting are different engine log lines.
-        .subtitle("Closes Roblox when you go back to its home screen. Being disconnected does not count.")
+        .subtitle(tr("Closes Roblox when you go back to its home screen. Being disconnected does not count."))
         .active(config.borrow().close_on_leave)
         .build();
     save_switch(&close_on_leave, config, config_path, |c, on| c.close_on_leave = on);
@@ -156,16 +158,16 @@ fn session_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -
 /// row, because the dialog's search does not look inside one. Text is saved on Enter or apply, and only when
 /// `launch_wrapper` accepts it, so the file never holds what Play would refuse.
 fn advanced_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder().title("Advanced").build();
+    let group = adw::PreferencesGroup::builder().title(tr("Advanced")).build();
     let wrapper = adw::EntryRow::builder()
         .name("launch_wrapper")
-        .title("Launch wrapper, for example prime-run or gamemoderun")
+        .title(tr("Launch wrapper, for example prime-run or gamemoderun"))
         .text(config.borrow().launch_wrapper.as_str())
         .show_apply_button(true)
         .build();
     let env = adw::EntryRow::builder()
         .name("launch_env")
-        .title("Environment variables, NAME=value separated by spaces")
+        .title(tr("Environment variables, NAME=value separated by spaces"))
         .text(config.borrow().launch_env.as_str())
         .show_apply_button(true)
         .build();
@@ -182,7 +184,8 @@ fn advanced_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) ->
             ..ShellConfig::default()
         })?;
         let vars: String = extras.env.iter().map(|(k, _)| format!("{k}=… ")).collect();
-        Ok(format!("Will run: {vars}{}cordial-run … {NEXT_LAUNCH}", extras.prefix()))
+        let command = format!("{vars}{}cordial-run …", extras.prefix());
+        Ok(format!("{} {}", fill(&tr("Will run: {command}"), &[("command", &command)]), tr(NEXT_LAUNCH)))
     };
     let show = {
         let group = group.downgrade();
@@ -232,20 +235,20 @@ fn advanced_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) ->
 
 fn throttle_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::ComboRow {
     // Order has to match ThrottleWhen::index/from_index.
-    let throttle_model = gtk::StringList::new(&["When hidden", "When not focused", "Never"]);
+    let throttle_model = translated(&[noop("When hidden"), noop("When not focused"), noop("Never")]);
     let throttle = adw::ComboRow::builder()
         .name("throttle")
-        .title("Slow down in the background")
-        .subtitle("Saves power. A slowed game draws about one frame a second.")
+        .title(tr("Slow down in the background"))
+        .subtitle(tr("Saves power. A slowed game draws about one frame a second."))
         .model(&throttle_model)
         .selected(config.borrow().throttle.index())
         .build();
     // The part a reader would get wrong: Roblox is told about lost focus
     // whichever option is chosen, "Never" included.
-    throttle.add_suffix(&detail(
+    throttle.add_suffix(&detail(&tr(
         "Hidden means minimised, on another workspace or fully covered.\n\nRoblox is told when the window \
          loses focus with every choice, Never included, so a game can still react to that.",
-    ));
+    )));
     save_combo(&throttle, config, config_path, |c, i| c.throttle = ThrottleWhen::from_index(i));
     throttle
 }
@@ -254,8 +257,8 @@ fn throttle_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) ->
 fn gamemode_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::SwitchRow {
     let row = adw::SwitchRow::builder()
         .name("gamemode")
-        .title("Feral GameMode")
-        .subtitle("Asks for full CPU speed while Roblox runs.")
+        .title(tr("Feral GameMode"))
+        .subtitle(tr("Asks for full CPU speed while Roblox runs."))
         .active(config.borrow().gamemode)
         .build();
     {
@@ -283,12 +286,16 @@ fn gamemode_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) ->
 fn no_gamemode(row: &adw::SwitchRow) {
     row.set_sensitive(false);
     row.set_active(false);
-    row.set_subtitle(&format!("Not available: GameMode is not installed.\n{}", crate::launch::gamemode_install_hint()));
+    row.set_subtitle(&format!(
+        "{}\n{}",
+        tr("Not available: GameMode is not installed."),
+        crate::launch::gamemode_install_hint()
+    ));
 }
 
 /// "Input and sound".
 fn input_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder().title("Input and sound").build();
+    let group = adw::PreferencesGroup::builder().title(tr("Input and sound")).build();
     group.add(&raw_mouse_row(config, config_path));
     group.add(&gamepad_row(config, config_path));
     group.add(&touchscreen_row(config, config_path));
@@ -302,15 +309,15 @@ fn raw_mouse_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -
     use crate::shell_config::PointerAcceleration;
     let raw = adw::SwitchRow::builder()
         .name("pointer_acceleration")
-        .title("Raw mouse input")
-        .subtitle("Turns the camera without your desktop's mouse acceleration and speed.")
+        .title(tr("Raw mouse input"))
+        .subtitle(tr("Turns the camera without your desktop's mouse acceleration and speed."))
         .active(config.borrow().pointer_acceleration == PointerAcceleration::UnlockedCursor)
         .build();
-    raw.add_suffix(&detail(
+    raw.add_suffix(&detail(&tr(
         "Cordial adds no acceleration of its own. Off, the camera follows your desktop's mouse \
          settings.\n\nThe cursor follows them either way. To have no acceleration there, turn it \
          off in your desktop's mouse settings.",
-    ));
+    )));
     save_switch(&raw, config, config_path, |c, on| {
         c.pointer_acceleration = if on { PointerAcceleration::UnlockedCursor } else { PointerAcceleration::Always }
     });
@@ -320,17 +327,17 @@ fn raw_mouse_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -
 fn gamepad_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::SwitchRow {
     let gamepad = adw::SwitchRow::builder()
         .name("gamepad")
-        .title("Controllers")
+        .title(tr("Controllers"))
         // Which integer selects any other brand of glyph is unestablished
         // (Sober #584, #1810).
-        .subtitle("Use connected controllers. Games show PlayStation or Xbox button prompts.")
+        .subtitle(tr("Use connected controllers. Games show PlayStation or Xbox button prompts."))
         .active(config.borrow().gamepad)
         .build();
-    gamepad.add_suffix(&detail(
+    gamepad.add_suffix(&detail(&tr(
         "PlayStation controllers get PlayStation prompts and all others get Xbox ones. On a \
          Switch controller, go by the button's position and not its letter.\n\nTurn this off if \
          something that is not a controller is taken for one.",
-    ));
+    )));
     save_switch(&gamepad, config, config_path, |c, on| c.gamepad = on);
     gamepad
 }
@@ -340,38 +347,34 @@ fn sound_delay_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>)
     let current = config.borrow().sound_delay;
     let row = adw::ComboRow::builder()
         .name("sound_delay")
-        .title("Audio latency")
-        .subtitle("Low and Lowest make sounds arrive sooner, but may crackle on a slower PC.")
-        .model(&gtk::StringList::new(&SoundDelay::ALL.map(|(_, label)| label)))
+        .title(tr("Audio latency"))
+        .subtitle(tr("Low and Lowest make sounds arrive sooner, but may crackle on a slower PC."))
+        .model(&translated(&SoundDelay::ALL.map(|(_, label)| label)))
         .selected(SoundDelay::ALL.iter().position(|(choice, _)| *choice == current).unwrap_or(0) as u32)
         .build();
     next_launch(&row);
-    row.add_suffix(&detail(
-        "Normal leaves it to your sound server. Low and Lowest ask it for shorter blocks of \
+    row.add_suffix(&detail(&tr("Normal leaves it to your sound server. Low and Lowest ask it for shorter blocks of \
          sound. If sound crackles, go back to Normal.\n\nYour sound server has the last word: \
-         if it is set up with a longer minimum, every choice sounds the same.",
-    ));
+         if it is set up with a longer minimum, every choice sounds the same.")));
     save_combo(&row, config, config_path, |c, i| c.sound_delay = SoundDelay::ALL[i as usize].0);
     row
 }
 
 fn device_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::ComboRow {
     // Order has to match GraphicsOptimization::index/from_index.
-    let device_model = gtk::StringList::new(&["Roblox app", "Windows PC", "Android tablet"]);
+    let device_model = translated(&[noop("Roblox app"), noop("Windows PC"), noop("Android tablet")]);
     let device = adw::ComboRow::builder()
         .name("graphics_optimization_mode")
-        .title("Reported device")
+        .title(tr("Reported device"))
         // Must not suggest that a different identity makes Roblox draw less:
         // nothing has shown that (`native/init_params.cpp`'s `device_identity`).
-        .subtitle("What Cordial tells Roblox it is running on.")
+        .subtitle(tr("What Cordial tells Roblox it is running on."))
         .model(&device_model)
         .selected(config.borrow().graphics_optimization_mode.index())
         .build();
     next_launch(&device);
-    device.add_suffix(&detail(
-        "Android tablet claims a mobile screen, and has been reported to break some \
-         features.\n\nNone of these has been measured to change the frame rate.",
-    ));
+    device.add_suffix(&detail(&tr("Android tablet claims a mobile screen, and has been reported to break some \
+         features.\n\nNone of these has been measured to change the frame rate.")));
     save_combo(&device, config, config_path, |c, i| {
         c.graphics_optimization_mode = crate::shell_config::GraphicsOptimization::from_index(i)
     });
@@ -410,18 +413,16 @@ fn touchscreen_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>)
     let current = config.borrow().touchscreen;
     let row = adw::ComboRow::builder()
         .name("touchscreen")
-        .title("Touchscreen")
-        .subtitle("Whether games are told there is one. Automatic says no beside a keyboard and mouse.")
-        .model(&gtk::StringList::new(&Touchscreen::ALL.map(|(_, label)| label)))
+        .title(tr("Touchscreen"))
+        .subtitle(tr("Whether games are told there is one. Automatic says no beside a keyboard and mouse."))
+        .model(&translated(&Touchscreen::ALL.map(|(_, label)| label)))
         .selected(Touchscreen::ALL.iter().position(|(choice, _)| *choice == current).unwrap_or(0) as u32)
         .build();
     next_launch(&row);
-    row.add_suffix(&detail(
-        "Some games show their phone layout when they know there is a touchscreen, even \
+    row.add_suffix(&detail(&tr("Some games show their phone layout when they know there is a touchscreen, even \
          while you play with a keyboard and mouse. Others need to know, or they show no \
          thumbstick when you play with your fingers.\n\nChoose Always to play by touch on a \
-         laptop. Taps reach the game with every choice.",
-    ));
+         laptop. Taps reach the game with every choice.")));
     save_combo(&row, config, config_path, |c, i| c.touchscreen = Touchscreen::ALL[i as usize].0);
     row
 }
@@ -432,19 +433,19 @@ fn usage_count_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf
     let counted = crate::usage::counted_here();
     let row = adw::SwitchRow::builder()
         .name("usage_count")
-        .title("Anonymous usage count")
-        .subtitle("One message a day, to count Cordial's users.")
+        .title(tr("Anonymous usage count"))
+        .subtitle(tr("One message a day, to count Cordial's users."))
         .active(counted && config.borrow().usage_count)
         .build();
     if counted {
-        row.add_suffix(&detail(
+        row.add_suffix(&detail(&tr(
             "Sends Cordial's version and basic system details to Aptabase, which also sees your region. Never your \
              account or games.",
-        ));
+        )));
         save_switch(&row, config, config_path, |config, on| config.usage_count = on);
     } else {
         row.set_sensitive(false);
-        row.set_subtitle("Never sent here: this copy runs from a checkout, or DO_NOT_TRACK is set.");
+        row.set_subtitle(&tr("Never sent here: this copy runs from a checkout, or DO_NOT_TRACK is set."));
     }
     group.add(&row);
 
@@ -458,24 +459,24 @@ pub(crate) fn send_logs_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<
     let counted = crate::usage::counted_here();
     let row = adw::SwitchRow::builder()
         .name("send_logs")
-        .title("Send crash and performance reports")
-        .subtitle("Helps find and fix crashes and slowdowns.")
+        .title(tr("Send crash and performance reports"))
+        .subtitle(tr("Helps find and fix crashes and slowdowns."))
         .active(counted && config.borrow().send_logs)
         .build();
     if counted {
-        row.add_suffix(&detail(
+        row.add_suffix(&detail(&tr(
             "At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, warnings, \
              performance, and your system and graphics card. Your account, the games you play and what you type are \
              left out.\n\nA copy of the last \
              report is kept in Cordial's state folder as last-log-report.txt.",
-        ));
+        )));
         save_switch(&row, config, config_path, |config, on| {
             config.send_logs = on;
             crate::log_report::note(on);
         });
     } else {
         row.set_sensitive(false);
-        row.set_subtitle("Never sent here: this copy runs from a checkout, or DO_NOT_TRACK is set.");
+        row.set_subtitle(&tr("Never sent here: this copy runs from a checkout, or DO_NOT_TRACK is set."));
     }
     row
 }
@@ -483,7 +484,7 @@ pub(crate) fn send_logs_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<
 /// "General": what most people come to change, with the rest folded away last.
 pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
-        .title("General")
+        .title(tr("General"))
         .name("general")
         .icon_name("preferences-other-symbolic")
         .build();

@@ -5,6 +5,7 @@ use super::browser_join::PendingJoin;
 use super::start_game::{start_attempt, Attempt, LaunchLifecycle, Outcome};
 use crate::install;
 use crate::launch;
+use cordial_shell::i18n::tr;
 use cordial_shell::{freeze_recovery, profile};
 use libadwaita::prelude::*;
 use libadwaita::{glib, gtk};
@@ -36,22 +37,22 @@ pub(super) fn after_freeze(
                 Outcome::Started => {}
                 Outcome::Failed(message) => {
                     window.present();
-                    alert(window, "Roblox could not start", &message);
+                    alert(window, &tr("Roblox could not start"), &message);
                 }
                 _ => {
                     window.present();
                     alert(
                         window,
-                        "Roblox could not restart",
-                        "The profile was still in use when Cordial tried to start it again. \
-                         Press Play to try once more.",
+                        &tr("Roblox could not restart"),
+                        &tr("The profile was still in use when Cordial tried to start it again. \
+                             Press Play to try once more."),
                     );
                 }
             }
         }
         freeze_recovery::Next::GiveUp => {
             window.present();
-            alert(window, freeze_recovery::GIVE_UP_HEADING, &freeze_recovery::give_up_body());
+            alert(window, &tr(freeze_recovery::GIVE_UP_HEADING), &freeze_recovery::give_up_body());
         }
     }
 }

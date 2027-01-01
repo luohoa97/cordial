@@ -15,6 +15,7 @@ use libadwaita::glib;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
 
+use cordial_shell::i18n::{fill, noop, tr};
 use cordial_shell::profile;
 use cordial_update::provider::{self, mirror, Available, Cancel};
 use cordial_update::store::{self, Entry};
@@ -26,10 +27,11 @@ use crate::shell_config::ShellConfig;
 /// Said above the choice, not after a failure, because the failure it pre-empts
 /// looks like Cordial breaking: Roblox refuses clients older than a minimum it
 /// sets server-side, whenever it chooses, and every pin ends there eventually.
-const SERVER_MINIMUM: &str = "A pinned build that stops joining games was retired by Roblox, not broken by Cordial.";
+const SERVER_MINIMUM: &str =
+    noop("A pinned build that stops joining games was retired by Roblox, not broken by Cordial.");
 
 /// Said of a build on the list of ADR-106.
-const KNOWN_BROKEN: &str = "Known not to work with this version of Cordial";
+const KNOWN_BROKEN: &str = noop("Known not to work with this version of Cordial");
 
 /// The line under a version number. `loaded_by` is compared with this Cordial,
 /// as the record means this shim got it through `dlopen`. No record is worded
@@ -37,18 +39,18 @@ const KNOWN_BROKEN: &str = "Known not to work with this version of Cordial";
 pub fn describe(entry: &Entry, current: Option<&str>, this_cordial: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
     if entry.known_broken {
-        parts.push(KNOWN_BROKEN.into());
+        parts.push(tr(KNOWN_BROKEN));
     }
     if current == Some(entry.version.as_str()) {
-        parts.push("Latest".into());
+        parts.push(tr("Latest"));
     }
     match entry.loaded_by.as_deref() {
-        Some(v) if v == this_cordial => parts.push("Loaded by this Cordial".into()),
-        Some(v) => parts.push(format!("Last loaded by Cordial {v}")),
-        None => parts.push("Not loaded by Cordial yet".into()),
+        Some(v) if v == this_cordial => parts.push(tr("Loaded by this Cordial")),
+        Some(v) => parts.push(fill(&tr("Last loaded by Cordial {version}"), &[("version", &v)])),
+        None => parts.push(tr("Not loaded by Cordial yet")),
     }
     if !entry.complete {
-        parts.push("kept without its APK, so it cannot be chosen".into());
+        parts.push(tr("kept without its APK, so it cannot be chosen"));
     }
     parts.push(profile::human_bytes(entry.bytes));
     parts.join(" · ")
@@ -57,9 +59,9 @@ pub fn describe(entry: &Entry, current: Option<&str>, this_cordial: &str) -> Str
 /// Why a remove button is greyed out, or `None` when it is not.
 pub fn removal_blocked(version: &str, current: Option<&str>, pinned_anywhere: &[String]) -> Option<&'static str> {
     if current == Some(version) {
-        Some("Latest cannot be removed")
+        Some(noop("Latest cannot be removed"))
     } else if pinned_anywhere.iter().any(|p| p == version) {
-        Some("A profile is pinned to this build")
+        Some(noop("A profile is pinned to this build"))
     } else {
         None
     }
@@ -68,7 +70,7 @@ pub fn removal_blocked(version: &str, current: Option<&str>, pinned_anywhere: &[
 /// The row's subtitle, led by the fact that matters most when it is true.
 fn subtitle(active: bool, detail: &str) -> String {
     if active {
-        format!("Active — used on launch · {detail}")
+        format!("{} · {detail}", tr("Active — used on launch"))
     } else {
         detail.to_string()
     }
@@ -141,7 +143,7 @@ pub fn build_version_page(
     let config_for_runtimes = config.clone();
     let config_path_for_runtimes = config_path.clone();
     let page = adw::PreferencesPage::builder()
-        .title("Version")
+        .title(tr("Version"))
         // The name `open_on_start` addresses it by: `settings=version`.
         .name("version")
         // Checked on disk: `symbolic/actions/` in Adwaita.
@@ -156,14 +158,14 @@ pub fn build_version_page(
 
     let android = adw::ExpanderRow::builder().title("Android").build();
     let runtimes = adw::PreferencesGroup::builder()
-        .title("Runtimes")
-        .description("Press a runtime to see its builds. Each keeps its own.")
+        .title(tr("Runtimes"))
+        .description(tr("Press a runtime to see its builds. Each keeps its own."))
         .build();
     runtimes.add(&android);
     // What is kept and why, under the list once there is something in it.
     let note = adw::PreferencesGroup::builder()
         .description(
-            "Android keeps the newest build, the one before it, the last one that loaded, any build a profile is pinned to and any a client is running. Removing one does not touch Sober's files.",
+            tr("Android keeps the newest build, the one before it, the last one that loaded, any build a profile is pinned to and any a client is running. Removing one does not touch Sober's files."),
         )
         .visible(false)
         .build();
@@ -223,8 +225,8 @@ pub fn build_version_page(
 fn avoid_broken_row(view: &Rc<View>, refresh: Rc<dyn Fn()>) -> adw::SwitchRow {
     let row = adw::SwitchRow::builder()
         .name("avoid_broken_builds")
-        .title("Avoid builds known not to work")
-        .subtitle("Gets a short list from GitHub with each check, and stays on the last build that loaded.")
+        .title(tr("Avoid builds known not to work"))
+        .subtitle(tr("Gets a short list from GitHub with each check, and stays on the last build that loaded."))
         .active(view.config.borrow().avoid_broken_builds)
         .build();
     let weak = Rc::downgrade(view);
@@ -320,18 +322,21 @@ fn populate(view: &Rc<View>) {
     // pin keeps the list: Latest is then the way back from it.
     let nothing_kept = entries.is_empty() && pinned.is_none();
     view.android.set_subtitle(&match pinned.as_ref().or(current.as_ref()) {
-        Some(version) => format!("Roblox {version}, used by the {profile_name} profile"),
-        None => "Roblox is not downloaded yet".to_string(),
+        Some(version) => fill(
+            &tr("Roblox {version}, used by the {profile} profile"),
+            &[("version", version), ("profile", &profile_name)],
+        ),
+        None => tr("Roblox is not downloaded yet"),
     });
     let list = Rows(view);
     if !nothing_kept {
-        list.add(&adw::ActionRow::builder().title("Server minimum").subtitle(SERVER_MINIMUM).build());
+        list.add(&adw::ActionRow::builder().title(tr("Server minimum")).subtitle(tr(SERVER_MINIMUM)).build());
     }
 
     let profile_dir = match profile_dir {
         Ok(dir) => dir,
         Err(e) => {
-            let row = adw::ActionRow::builder().title("This profile cannot hold a pin").subtitle(e).build();
+            let row = adw::ActionRow::builder().title(tr("This profile cannot hold a pin")).subtitle(e).build();
             list.add(&row);
             return;
         }
@@ -347,23 +352,25 @@ fn populate(view: &Rc<View>) {
         .as_deref()
         .and_then(|t| profile::downgrade_warning(profile::last_roblox_version(&profile_dir).as_deref(), t))
     {
-        show_status(&status, "Older than this profile last ran", &warning);
+        show_status(&status, &tr("Older than this profile last ran"), &warning);
     }
 
     let follow = adw::ActionRow::builder()
-        .title("Latest")
+        .title(tr("Latest"))
         .subtitle(subtitle(
             pinned.is_none(),
             &match (&current, store::held_back(&entries)) {
                 (Some(v), Some(newest)) => crate::install::held_back_line(v, &newest.version),
-                (Some(v), None) => format!("Roblox {v} now, and newer builds as they are downloaded"),
-                (None, _) => "The newest build Cordial has, and newer builds as they are downloaded".into(),
+                (Some(v), None) => {
+                    fill(&tr("Roblox {version} now, and newer builds as they are downloaded"), &[("version", v)])
+                }
+                (None, _) => tr("The newest build Cordial has, and newer builds as they are downloaded"),
             },
         ))
         .activatable(true)
         .build();
     follow.add_prefix(&tick(pinned.is_none()));
-    let play = icon_button("media-playback-start-symbolic", "Use Latest and launch");
+    let play = icon_button("media-playback-start-symbolic", &tr("Use Latest and launch"));
     follow.add_suffix(&play);
     if !nothing_kept {
         list.add(&follow);
@@ -373,9 +380,9 @@ fn populate(view: &Rc<View>) {
     if let Some(pin) = pinned.as_deref().filter(|p| !entries.iter().any(|e| e.version == *p)) {
         let row = adw::ActionRow::builder()
             .title(format!("Roblox {pin}"))
-            .subtitle(
+            .subtitle(tr(
                 "Pinned, but Cordial no longer has this build. This profile will not launch until you choose another.",
-            )
+            ))
             .build();
         row.add_prefix(&tick(true));
         list.add(&row);
@@ -392,14 +399,14 @@ fn populate(view: &Rc<View>) {
             .build();
         row.add_prefix(&tick(active));
 
-        let play = icon_button("media-playback-start-symbolic", "Use this build and launch");
+        let play = icon_button("media-playback-start-symbolic", &tr("Use this build and launch"));
         play.set_sensitive(entry.complete);
         row.add_suffix(&play);
 
-        let remove = icon_button("user-trash-symbolic", "Remove this build");
+        let remove = icon_button("user-trash-symbolic", &tr("Remove this build"));
         if let Some(why) = removal_blocked(&entry.version, current.as_deref(), &pinned_anywhere) {
             remove.set_sensitive(false);
-            remove.set_tooltip_text(Some(why));
+            remove.set_tooltip_text(Some(&tr(why)));
         }
         let version = entry.version.clone();
         let (root, pinned_anywhere) = (root.clone(), pinned_anywhere.clone());
@@ -408,7 +415,7 @@ fn populate(view: &Rc<View>) {
             Ok(()) => repopulate_soon(&weak_for_remove),
             Err(e) => {
                 tracing::warn!(target: "update", "Roblox {version} was not removed: {e}");
-                show_status(&status_for_remove, "The build was not removed", &e)
+                show_status(&status_for_remove, &tr("The build was not removed"), &e)
             }
         });
         row.add_suffix(&remove);
@@ -426,8 +433,8 @@ fn populate(view: &Rc<View>) {
     // The last row, the same on every runtime's list: it opens the mirror's
     // versions as plain rows in a dialog.
     let more = adw::ActionRow::builder()
-        .title("Download a build…")
-        .subtitle("Signature-checked before Cordial keeps it; it becomes this profile's build.")
+        .title(tr("Download a build…"))
+        .subtitle(tr("Signature-checked before Cordial keeps it; it becomes this profile's build."))
         .activatable(true)
         .build();
     more.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
@@ -461,8 +468,12 @@ fn open_download_dialog(view: &Rc<View>, from: &adw::ActionRow) {
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&adw::HeaderBar::new());
     toolbar.set_content(Some(&page));
-    let dialog =
-        adw::Dialog::builder().title("Download a build").content_width(480).content_height(560).child(&toolbar).build();
+    let dialog = adw::Dialog::builder()
+        .title(tr("Download a build"))
+        .content_width(480)
+        .content_height(560)
+        .child(&toolbar)
+        .build();
     let weak = Rc::downgrade(view);
     dialog.connect_closed(move |_| {
         if let Some(view) = weak.upgrade() {
@@ -494,7 +505,7 @@ impl Rows<'_> {
 
 fn failed_listing_row(why: &str) -> adw::ActionRow {
     // `why` quotes the mirror's address, and an `&` in markup blanks the subtitle.
-    adw::ActionRow::builder().title("Could not list versions to download").subtitle(why).use_markup(false).build()
+    adw::ActionRow::builder().title(tr("Could not list versions to download")).subtitle(why).use_markup(false).build()
 }
 
 fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
@@ -507,7 +518,7 @@ fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
     let offer = view.offer.borrow();
     let listed = match &*offer {
         Offer::NotAsked | Offer::Asking => {
-            let row = adw::ActionRow::builder().title("Asking APKPure which versions it has…").build();
+            let row = adw::ActionRow::builder().title(tr("Asking APKPure which versions it has…")).build();
             let spinner = gtk::Spinner::new();
             spinner.start();
             row.add_suffix(&spinner);
@@ -516,7 +527,7 @@ fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
         }
         Offer::Failed(why) => {
             let row = failed_listing_row(why);
-            let retry = icon_button("view-refresh-symbolic", "Ask again");
+            let retry = icon_button("view-refresh-symbolic", &tr("Ask again"));
             retry.connect_clicked(move |_| {
                 if let Some(view) = weak.upgrade() {
                     *view.offer.borrow_mut() = Offer::NotAsked;
@@ -533,7 +544,7 @@ fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
 
     let offered = downloadable(listed, entries);
     if offered.is_empty() {
-        let row = adw::ActionRow::builder().title("Every version APKPure lists is already kept").build();
+        let row = adw::ActionRow::builder().title(tr("Every version APKPure lists is already kept")).build();
         rows.append(&row);
         return;
     }
@@ -543,13 +554,13 @@ fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
     for available in offered {
         let row = adw::ActionRow::builder().title(format!("Roblox {}", available.name)).build();
         if broken.lists(&available.name) {
-            row.set_subtitle(KNOWN_BROKEN);
+            row.set_subtitle(&tr(KNOWN_BROKEN));
         }
         let running = match &*busy {
             Some((name, cancel)) if *name == available.name => Some(cancel.clone()),
             _ => None,
         };
-        let download = download_button("Download this build and use it", running.clone(), busy.is_some());
+        let download = download_button(&tr("Download this build and use it"), running.clone(), busy.is_some());
         if running.is_none() {
             let (available, profile_dir, weak) = (available.clone(), profile_dir.to_path_buf(), weak.clone());
             download.connect_clicked(move |button| {
@@ -640,7 +651,7 @@ fn connect_use(
                 }
                 Err(e) => {
                     tracing::warn!(target: "settings", "could not save the Roblox version choice: {e}");
-                    show_status(&status, "The choice was not saved", &e);
+                    show_status(&status, &tr("The choice was not saved"), &e);
                     false
                 }
             }

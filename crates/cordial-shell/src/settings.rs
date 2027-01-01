@@ -13,6 +13,7 @@ use libadwaita::gtk;
 use libadwaita::prelude::*;
 
 use crate::shell_config::{self, ShellConfig};
+use cordial_shell::i18n::{noop, tr};
 use cordial_shell::settings_table::{setting, Applies};
 
 mod fastflags;
@@ -42,10 +43,10 @@ pub(crate) fn next_launch(row: &impl IsA<adw::ActionRow>) {
     let key = row.widget_name();
     debug_assert_eq!(setting(&key).map(|s| s.applies), Some(Applies::NextLaunch), "{key} is not a next-launch setting");
     let base = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
-    row.set_subtitle(&if base.is_empty() { NEXT_LAUNCH.to_string() } else { format!("{base} {NEXT_LAUNCH}") });
+    row.set_subtitle(&if base.is_empty() { tr(NEXT_LAUNCH) } else { format!("{base} {}", tr(NEXT_LAUNCH)) });
 }
 
-const NEXT_LAUNCH: &str = "Applies at next launch.";
+const NEXT_LAUNCH: &str = noop("Applies at next launch.");
 
 /// The small `i` button for what would make a subtitle too tall. Keep the
 /// sentence that decides the choice on the row. Only for a sensitive row: GTK
@@ -72,8 +73,17 @@ fn detail(text: &str) -> gtk::MenuButton {
         // Flat, or every row grows a raised button and the page reads as a
         // toolbar. This is the styling GNOME's own inline help buttons use.
         .css_classes(["flat"])
-        .tooltip_text("Details")
+        .tooltip_text(tr("Details"))
         .build()
+}
+
+/// The choices of a list. Each label is marked with [`noop`] where it is written.
+pub(crate) fn translated(labels: &[&str]) -> gtk::StringList {
+    let list = gtk::StringList::new(&[]);
+    for label in labels {
+        list.append(&tr(label));
+    }
+    list
 }
 
 /// Save, and report a failure rather than swallowing it, or the user finds out
@@ -129,7 +139,7 @@ pub(crate) fn suffix_button(row: &impl IsA<adw::ActionRow>, label: &str) -> gtk:
 
 /// Offer `cancel` or a destructive `id`. Cancel is the default and what Escape means.
 pub(crate) fn offer_destructive(dialog: &adw::AlertDialog, id: &str, label: &str) {
-    dialog.add_responses(&[("cancel", "Cancel"), (id, label)]);
+    dialog.add_responses(&[("cancel", &tr("Cancel")), (id, label)]);
     dialog.set_response_appearance(id, adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
@@ -138,7 +148,7 @@ pub(crate) fn offer_destructive(dialog: &adw::AlertDialog, id: &str, label: &str
 /// A dialog with nothing to decide.
 fn notice(parent: &impl IsA<gtk::Widget>, heading: &str, body: &str) {
     let alert = adw::AlertDialog::new(Some(heading), Some(body));
-    alert.add_response("ok", "OK");
+    alert.add_response("ok", &tr("OK"));
     alert.present(Some(parent));
 }
 
@@ -208,7 +218,7 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
                     }
                 };
                 row.set_sensitive(false);
-                row.set_subtitle(format!("{reason} {original}").trim());
+                row.set_subtitle(format!("{} {original}", tr(reason)).trim());
             // SAFETY: only this function sets the data under `KEY`, always a `(String, bool)`.
             } else if let Some((original, sensitive)) = unsafe { row.steal_data::<(String, bool)>(KEY) } {
                 row.set_sensitive(sensitive);
@@ -240,7 +250,7 @@ pub fn build_preferences_window(
     config_path: Rc<PathBuf>,
 ) -> adw::PreferencesDialog {
     let window = adw::PreferencesDialog::builder()
-        .title("Settings")
+        .title(tr("Settings"))
         .search_enabled(true)
         .content_width(CONTENT_WIDTH)
         .content_height(CONTENT_HEIGHT)

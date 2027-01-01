@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use cordial_shell::i18n::noop;
 use cordial_shell::settings_table::{setting, SETTINGS};
 pub use cordial_shell::title_bar::TitleBar;
 
@@ -160,10 +161,10 @@ pub enum LauncherLayout {
 impl LauncherLayout {
     /// In the order the row shows them.
     pub const ALL: [(LauncherLayout, &'static str); 4] = [
-        (LauncherLayout::Shelf, "Shelf"),
-        (LauncherLayout::Sidebar, "Sidebar"),
-        (LauncherLayout::Backdrop, "Backdrop"),
-        (LauncherLayout::PlayerCard, "Player card"),
+        (LauncherLayout::Shelf, noop("Shelf")),
+        (LauncherLayout::Sidebar, noop("Sidebar")),
+        (LauncherLayout::Backdrop, noop("Backdrop")),
+        (LauncherLayout::PlayerCard, noop("Player card")),
     ];
 }
 
@@ -182,8 +183,11 @@ pub enum Touchscreen {
 
 impl Touchscreen {
     /// In the order the row shows them.
-    pub const ALL: [(Touchscreen, &'static str); 3] =
-        [(Touchscreen::Never, "Never"), (Touchscreen::Automatic, "Automatic"), (Touchscreen::Always, "Always")];
+    pub const ALL: [(Touchscreen, &'static str); 3] = [
+        (Touchscreen::Never, noop("Never")),
+        (Touchscreen::Automatic, noop("Automatic")),
+        (Touchscreen::Always, noop("Always")),
+    ];
 
     /// The word the client parses out of `CORDIAL_TOUCHSCREEN`, or `None` for
     /// Automatic, which is what the client does without it.
@@ -209,7 +213,7 @@ pub enum ServerChoice {
 impl ServerChoice {
     /// In the order the row shows them.
     pub const ALL: [(ServerChoice, &'static str); 2] =
-        [(ServerChoice::Roblox, "Roblox decides"), (ServerChoice::FewestPlayers, "Fewest players")];
+        [(ServerChoice::Roblox, noop("Roblox decides")), (ServerChoice::FewestPlayers, noop("Fewest players"))];
 }
 
 /// How short a block of sound Cordial asks the sound server for (ADR-097).
@@ -226,7 +230,7 @@ pub enum SoundDelay {
 impl SoundDelay {
     /// In the order the row shows them.
     pub const ALL: [(SoundDelay, &'static str); 3] =
-        [(SoundDelay::Normal, "Normal"), (SoundDelay::Low, "Low"), (SoundDelay::Lowest, "Lowest")];
+        [(SoundDelay::Normal, noop("Normal")), (SoundDelay::Low, noop("Low")), (SoundDelay::Lowest, noop("Lowest"))];
 
     /// `CORDIAL_AUDIO_LATENCY`, in frames, or `None` for Normal, which is what
     /// the client does without it.
