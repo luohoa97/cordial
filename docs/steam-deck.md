@@ -8,7 +8,7 @@
 
 ## Set it up in Desktop Mode
 
-Do this part first. Cordial's launcher cannot be used with a controller, and signing in is easier on the desktop.
+Do this part first: signing in and the first download should be easier on the desktop.
 
 <!-- steps -->
 
@@ -48,7 +48,7 @@ and **Launch Options** to:
 run io.github.luohoa97.Cordial --play --fullscreen
 ```
 
-`--play` starts Roblox without the launcher, which you could not control there. To go straight to one game, put `--place-id` and the number from the game's web address after it. The other options are in [Start a game from the command line](partydeck.md#start-a-game-from-the-command-line).
+`--play` starts Roblox without the launcher. **INFERRED:** the launcher does not read a controller, though the touchscreen and the trackpads may work in it. To go straight to one game, put `--place-id` and the number from the game's web address after it. The other options are in [Start a game from the command line](partydeck.md#start-a-game-from-the-command-line).
 
 ### Start it
 
