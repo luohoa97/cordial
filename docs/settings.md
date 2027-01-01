@@ -10,7 +10,7 @@ under **Marketplace**.
 | Tab | What is on it |
 |---|---|
 | General | Appearance, input and sound, the session, and **Advanced**: a launch wrapper, environment variables and the reported device. Last are the [usage count](usage-count.md) and [crash and performance reports](log-reports.md) |
-| Graphics | Frame rate, frame spacing, render scale, frame pacing, renderer, graphics card, overlays |
+| Graphics | Frame rate, lower CPU use, frame spacing, render scale, frame pacing, renderer, graphics card, overlays |
 | Roblox | Which server you join, the saved sign-in and stored data |
 | Version | The game runtime, the builds kept for each, and updates |
 | Plugins | Installed plugins, installing more, and developing one |
@@ -92,6 +92,14 @@ early so they leave evenly spaced. It can add about 2 ms of input delay at 60 fp
 change applies at the next launch. It works in Cordial (android) with Vulkan, and a
 `CORDIAL_FRAME_SPACING` you set yourself wins over the switch. More:
 [Even frames](fastflags.md#even-frames).
+
+## Lower CPU use
+
+**Settings → Graphics → Lower CPU use**, off by default, saved about 12% CPU in one test on
+one computer. A higher frame rate has not been shown. It sets the FastFlag
+`FFlagTaskSchedulerDetachArbiters4` to `False`; off leaves Roblox's own value. A change,
+on or off, takes effect the second time you start the game: the engine builds its scheduler
+from the flag cache the previous start left.
 
 ## Graphics card
 

@@ -424,7 +424,7 @@ fn a_setting_rosemary_cannot_honour_has_a_row_that_greys_out_and_comes_back() {
 
     // A row with no name of its own answers with its type's, `AdwSwitchRow`.
     for name in all.iter().map(|r| r.widget_name()).filter(|n| !n.starts_with("Adw")) {
-        let known = setting(&name).is_some() || name == frame_rate::NAME;
+        let known = setting(&name).is_some() || name == frame_rate::NAME || name == lower_cpu::NAME;
         assert!(known, "a row is named {name}, which is not a setting");
     }
     // As a row that is dead for a reason of its own.
@@ -433,7 +433,7 @@ fn a_setting_rosemary_cannot_honour_has_a_row_that_greys_out_and_comes_back() {
     let greyed: Vec<_> = SETTINGS
         .iter()
         .map(|s| s.key)
-        .chain([frame_rate::NAME])
+        .chain([frame_rate::NAME, lower_cpu::NAME])
         .filter_map(|key| Some((key, rosemary_cannot(key)?)))
         .collect();
     for &(key, reason) in &greyed {

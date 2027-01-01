@@ -19,6 +19,7 @@ mod fastflags;
 mod flag_list;
 mod flag_presets;
 mod frame_rate;
+mod lower_cpu;
 mod general;
 mod graphics;
 mod page_names;
@@ -174,6 +175,9 @@ pub(crate) const CONTENT_HEIGHT: i32 = 720;
 fn rosemary_cannot(name: &str) -> Option<&'static str> {
     if name == frame_rate::NAME {
         return Some(frame_rate::ROSEMARY_CANNOT);
+    }
+    if name == lower_cpu::NAME {
+        return Some(lower_cpu::ROSEMARY_CANNOT);
     }
     setting(name).and_then(|s| s.rosemary_cannot)
 }

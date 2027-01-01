@@ -27,7 +27,9 @@ pub(super) fn build_graphics_page(config: Rc<RefCell<ShellConfig>>, config_path:
         let config = config.clone();
         move || crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary")
     };
-    group.add(&super::frame_rate::build_row(cordial_shell::profile::dir(&config.borrow().profile).ok(), greyed));
+    let profile_dir = cordial_shell::profile::dir(&config.borrow().profile).ok();
+    group.add(&super::frame_rate::build_row(profile_dir.clone(), greyed.clone()));
+    group.add(&super::lower_cpu::build_row(profile_dir, greyed));
     group.add(&frame_spacing_row(&config, &config_path));
     group.add(&render_scale_row(&config, &config_path));
     group.add(&present_mode_row(&config, &config_path));
