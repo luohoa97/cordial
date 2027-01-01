@@ -20,6 +20,23 @@ The text is split into words the way a shell splits a line (spaces separate, `'s
 - Your variables are applied last, so they can replace ones Cordial sets for a Settings switch, such as `MANGOHUD_CONFIG`.
 - A wrapper has to be inside the sandbox in the Flatpak build, where the host's `prime-run` is not visible. Use variables there instead, for example `__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia`.
 
+## More processor time for the game
+
+If games stutter while something else keeps the processor busy, such as a compile or a video export, put this in **Launch wrapper**:
+
+```bash
+systemd-run --user --scope --quiet --expand-environment=no -p CPUWeight=300 --
+```
+
+It needs no root. Another wrapper goes after the `--`. Where processor time runs short, the game then gets up to three times the share of any other program (100 is the usual share). Running the other program under `nice` does not do this: a desktop that gives each app its own systemd scope, as KDE and GNOME do, shares the time between the apps first, whatever their `nice` values.
+
+- **It helps** when other programs of yours use every core, most of all on a processor with few cores. It changes nothing when there is time to spare.
+- **It hurts** those other programs while the game is busy: the compile or export takes longer, and a recorder or voice chat can stutter. Use a smaller number if it does, or clear the row.
+- It does nothing against programs that run as system services, such as Docker.
+- It needs systemd, and does not work in the Flatpak build, which has no `systemd-run` inside the sandbox. With a systemd older than 254, leave out `--expand-environment=no`.
+
+Measured with a stand-in for a game's busiest thread (4 ms of work, 180 times a second) on one core, with two `nice 19` loops in another scope: 124 frames a second without it, 173 with 300 and 178 with 1000. With 2 ms of work it kept 180 either way. Not yet tried with Roblox itself.
+
 ## Variables that are refused
 
 These are set by Cordial for correctness, so a setting that names one is rejected, in the row and again at launch if `shell.json` was edited by hand:
