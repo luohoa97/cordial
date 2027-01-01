@@ -85,6 +85,13 @@ msgstr ""
 "Для этого профиля закреплена версия Roblox. Если Roblox просил обновиться, "
 "выберите Latest."
 
+msgid ""
+"Cordial could not unpack Roblox: the disk is full. Free some space, then "
+"press Play again."
+msgstr ""
+"Cordial не удалось распаковать Roblox: диск заполнен. Освободите место и "
+"снова нажмите «Играть»."
+
 msgid "Roblox stopped unexpectedly"
 msgstr "Roblox неожиданно завершил работу"
 

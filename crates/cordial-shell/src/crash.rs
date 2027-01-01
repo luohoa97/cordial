@@ -77,7 +77,11 @@ fn description(
     pinned_hint: Option<&str>,
 ) -> String {
     let mut text = describe(status);
+    let disk_full = output
+        .contains(cordial_shell::UNPACK_DISK_FULL_MARKER)
+        .then(|| tr("Cordial could not unpack Roblox: the disk is full. Free some space, then press Play again."));
     let extra = [
+        disk_full,
         cordial_shell::nvidia::crash_hint(output),
         cordial_shell::nvidia::flatpak_gl_here().translated_advice(),
         cordial_shell::vr::crash_hint(command_line),
@@ -270,6 +274,15 @@ mod tests {
     fn a_signal_with_an_x11_line_is_still_a_crash() {
         let status = ExitStatus::from_raw(libc::SIGSEGV);
         assert!(is_crash(&status, "X connection to :1 broken (explicit kill or server shutdown)."));
+    }
+
+    #[test]
+    fn a_full_disk_is_named_on_the_page_itself() {
+        let status = ExitStatus::from_raw(1 << 8);
+        let output = format!("ERROR assets: {}: 0 MB free", cordial_shell::UNPACK_DISK_FULL_MARKER);
+        let said = description(&status, &output, "cordial-run", None);
+        assert!(said.contains("the disk is full. Free some space"), "{said}");
+        assert!(!description(&status, "", "cordial-run", None).contains("disk"));
     }
 
     /// Only a pinned profile, and only for an exit soon after the start.

@@ -4,7 +4,7 @@
 ///
 /// `df` rather than a crate for `statvfs`, because this is a diagnostic. `None` is
 /// "unknown" and must never be reported as "full".
-fn free_bytes(path: &std::path::Path) -> Option<u64> {
+pub(crate) fn free_bytes(path: &std::path::Path) -> Option<u64> {
     let mut probe = path.to_path_buf();
     while !probe.exists() {
         probe = probe.parent()?.to_path_buf();

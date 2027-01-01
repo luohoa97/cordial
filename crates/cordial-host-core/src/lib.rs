@@ -41,6 +41,10 @@ pub const TEARDOWN_TIMEOUT_EXIT: i32 = 124;
 /// before it calls the exit harmless, since `timeout` itself also exits 124.
 pub const TEARDOWN_TIMEOUT_MARKER: &str = "shutdown sequence has not returned";
 
+/// What `cordial-run` says when it stops because Roblox's files did not fit on the disk.
+/// The crash page looks for it.
+pub const UNPACK_DISK_FULL_MARKER: &str = "could not unpack Roblox's files, the disk is full";
+
 /// Whether `path` is a file that `execvp` would start.
 pub fn is_program(path: &std::path::Path) -> bool {
     use std::os::unix::fs::PermissionsExt;

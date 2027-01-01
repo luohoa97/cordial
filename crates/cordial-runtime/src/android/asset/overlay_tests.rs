@@ -480,6 +480,21 @@ fn an_interrupted_extraction_is_not_mistaken_for_a_finished_one() {
 }
 
 #[test]
+fn a_full_disk_is_reported_as_one_and_leaves_no_temporary() {
+    let dir = scratch("extract-full");
+    let out = dir.join("assets");
+    let apk = fake_apk(&dir, "base.apk", b"apk-v1");
+    std::fs::create_dir_all(&out).unwrap();
+    // Every write to /dev/full fails as on a full disk.
+    let temporary = out.join(format!("a.cordial-{}", std::process::id()));
+    std::os::unix::fs::symlink("/dev/full", &temporary).unwrap();
+
+    let e = extract_archive_to(&out, &apk, archive_of(&apk_with(&[("assets/a.txt", b"a")]))).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::StorageFull, "{e}");
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "neither the file nor its temporary");
+}
+
+#[test]
 fn an_entry_that_escapes_the_destination_is_not_written() {
     // `enclosed_name` is the whole zip-slip defence and it is easy to
     // delete by accident while editing the loop around it.
