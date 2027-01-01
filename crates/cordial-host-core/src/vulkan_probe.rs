@@ -154,18 +154,23 @@ pub enum Failure {
 /// No if the user set `vk_require_etc2` to anything, or set
 /// `CORDIAL_NO_GPU_ETC2`, `CORDIAL_NO_ETC_EMULATION` or
 /// `CORDIAL_FORCE_ETC_EMULATION` to something other than `0`, so that each
-/// control keeps working.
+/// control keeps working. `CORDIAL_FORCE_ETC_BC` counts too unless
+/// `CORDIAL_NO_ETC_BC` overrides it: only `etc_emulation` makes BC, and it has
+/// nothing to do once the driver reports ETC2.
 pub fn should_enable_radv_gpu_etc2(
     vk_require_etc2: Option<&str>,
     no_gpu_etc2: Option<&str>,
     no_etc_emu: Option<&str>,
     force_etc_emu: Option<&str>,
+    force_etc_bc: Option<&str>,
+    no_etc_bc: Option<&str>,
 ) -> bool {
     let active = |v: Option<&str>| v.is_some_and(|s| !s.trim().is_empty() && s.trim() != "0");
     vk_require_etc2.is_none_or(|s| s.trim().is_empty())
         && !active(no_gpu_etc2)
         && !active(no_etc_emu)
         && !active(force_etc_emu)
+        && (!active(force_etc_bc) || active(no_etc_bc))
 }
 
 /// Read the process environment once to decide [`should_enable_radv_gpu_etc2`].
@@ -176,6 +181,8 @@ pub fn radv_gpu_etc2_wanted() -> bool {
         get("CORDIAL_NO_GPU_ETC2").as_deref(),
         get("CORDIAL_NO_ETC_EMULATION").as_deref(),
         get("CORDIAL_FORCE_ETC_EMULATION").as_deref(),
+        get("CORDIAL_FORCE_ETC_BC").as_deref(),
+        get("CORDIAL_NO_ETC_BC").as_deref(),
     )
 }
 
@@ -707,11 +714,15 @@ mod tests {
 
     #[test]
     fn radv_gpu_etc2_respects_user_and_test_switches() {
-        assert!(should_enable_radv_gpu_etc2(None, None, None, None));
-        assert!(should_enable_radv_gpu_etc2(Some(""), Some("0"), Some("0"), Some("0")));
-        assert!(!should_enable_radv_gpu_etc2(Some("false"), None, None, None));
-        assert!(!should_enable_radv_gpu_etc2(None, Some("1"), None, None));
-        assert!(!should_enable_radv_gpu_etc2(None, None, Some("1"), None));
-        assert!(!should_enable_radv_gpu_etc2(None, None, None, Some("1")));
+        assert!(should_enable_radv_gpu_etc2(None, None, None, None, None, None));
+        assert!(should_enable_radv_gpu_etc2(Some(""), Some("0"), Some("0"), Some("0"), None, None));
+        assert!(!should_enable_radv_gpu_etc2(Some("false"), None, None, None, None, None));
+        assert!(!should_enable_radv_gpu_etc2(None, Some("1"), None, None, None, None));
+        assert!(!should_enable_radv_gpu_etc2(None, None, Some("1"), None, None, None));
+        assert!(!should_enable_radv_gpu_etc2(None, None, None, Some("1"), None, None));
+        // BC is Cordial's own conversion, so asking for it turns the driver's off.
+        assert!(!should_enable_radv_gpu_etc2(None, None, None, None, Some("1"), None));
+        assert!(should_enable_radv_gpu_etc2(None, None, None, None, Some("0"), None));
+        assert!(should_enable_radv_gpu_etc2(None, None, None, None, Some("1"), Some("1")));
     }
 }

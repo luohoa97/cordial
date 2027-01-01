@@ -135,9 +135,11 @@ To go back to RGBA8, delete the file the log names,
 `~/.local/share/cordial/video-memory-ran-out` (in the Flatpak,
 `~/.var/app/io.github.luohoa97.Cordial/data/cordial/video-memory-ran-out`), or set
 `CORDIAL_NO_ETC_BC=1`. This applies only where Cordial converts the textures
-itself, so not where the driver does (AMD, Intel). With a refusal made on
-purpose, Roblox stopped with `RBXCRASH: OutOfMemoryGraphics`. No real card has
-run out under it.
+itself, so not where the driver does (AMD, Intel). On AMD,
+`CORDIAL_FORCE_ETC_BC=1 cordial` makes Cordial do it, which takes
+[less video memory](adr/ADR-049-etc2-is-emulated-where-the-driver-lacks-it.md#bc-on-amd-is-one-switch-and-not-the-default-2027-01-01-issue-724).
+With a refusal made on purpose, Roblox stopped with
+`RBXCRASH: OutOfMemoryGraphics`. No real card has run out under it.
 
 `RBXCRASH: OutOfMemoryGraphics`, some minutes into a big place. It is reported for
 NVIDIA's proprietary driver on every version up to the newest checked. The Sober

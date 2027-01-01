@@ -247,7 +247,8 @@ env:
                                      memory, and on a card that has run out of
                                      it before. Same ADR
   CORDIAL_FORCE_ETC_BC=1             re-encode as BC1/BC3 whatever the video
-                                     memory; CORDIAL_NO_ETC_BC wins if both set
+                                     memory, on AMD instead of the driver's own
+                                     decoding; CORDIAL_NO_ETC_BC wins if both set
   CORDIAL_NO_GPU_ETC2=1             do not set vk_require_etc2=true for Mesa
                                      RADV GPU-side ETC2 compute decoding
   CORDIAL_KEEP_RELAXED_PRECISION=1   on NVIDIA driver 32.x (Nintendo Switch), pass
