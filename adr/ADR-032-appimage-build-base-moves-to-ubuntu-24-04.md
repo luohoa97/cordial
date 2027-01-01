@@ -363,7 +363,8 @@ before. Two ways to make them open were left alone:
   whatever they load, with the user's own access to their files.
 - An AppArmor profile that allows namespaces is what Ubuntu ships for its own
   browsers, and would fix the `.deb`. It loosens a system setting for Cordial and
-  an AppImage cannot install one, so it is a decision of its own.
+  an AppImage cannot install one, so it is a decision of its own. Taken for the
+  `.deb` in [ADR-108](/adr/ADR-108-an-apparmor-profile-in-the-deb).
 
 ## What this does not do
 

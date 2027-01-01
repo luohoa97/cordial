@@ -188,7 +188,7 @@ from before this was added: download the new version by hand once.
 ./appimageupdatetool-x86_64.AppImage Cordial-<version>-x86_64.AppImage
 ```
 
-**On Ubuntu 24.04 and newer, use the Flatpak.** The AppImage's web windows, some
+**On Ubuntu 24.04 and newer, use the `.deb` or the Flatpak.** The AppImage's web windows, some
 sign-in checks among them, need unprivileged user namespaces, which Ubuntu
 restricts by default. Where they are refused Cordial tells you instead of opening
 one, and `--doctor` has a line about it. HTTPS also needs
@@ -208,8 +208,29 @@ installs with no repository:
 sudo apt install ./cordial_*_amd64.deb     # or _arm64.deb
 ```
 
-On Ubuntu 24.04, Roblox's web windows do not open in this package either, for the
-same reason as [the AppImage's](#appimage). On 26.04 they can.
+<Warning>
+
+**The package loosens an Ubuntu security restriction.** Ubuntu 24.04 blocks user
+namespaces, because they have been used in attacks on the kernel. The sandbox around
+Roblox's web pages needs one, so the package installs an AppArmor profile,
+`/etc/apparmor.d/cordial`, that allows it. **Any program already running as you can use this
+profile to get user namespaces**, even while Cordial is closed. A stock Ubuntu 24.04 has
+other profiles that allow the same, so this matters most if you have removed those.
+
+</Warning>
+
+Cordial 0.37.8 and older does not have the profile.
+
+To keep the restriction, run this. Roblox's web windows, some sign-in checks among
+them, then do not open, and Cordial says so:
+
+```bash
+sudo ln -s /etc/apparmor.d/cordial /etc/apparmor.d/disable/
+sudo apparmor_parser -R /etc/apparmor.d/cordial
+```
+
+Removing Cordial unloads the profile, and `sudo apt purge cordial` deletes it too.
+Background: [ADR-108](/adr/ADR-108-an-apparmor-profile-in-the-deb).
 
 Cordial's own apt repository keeps you current through `apt upgrade`. It is
 Cordial's repository, not a package in Debian or Ubuntu
