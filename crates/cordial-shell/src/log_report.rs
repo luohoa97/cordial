@@ -320,7 +320,10 @@ impl Report {
             if let Some((before, _)) = bare.split_once(" launcher, log filter") {
                 version = before.split_once("Cordial ").map(|(_, v)| v.to_string());
             }
-            if matches!(level, "WARN" | "ERROR") || bare.starts_with(CRASHED) || bare.contains(" panicked at ") {
+            // A stub alone is not a problem: most are survived.
+            let fatal = last_words(bare) && !bare.starts_with("[stub] ");
+            let crashed = bare.starts_with(CRASHED) || crashed_thread(bare) || bare.contains(" panicked at ");
+            if matches!(level, "WARN" | "ERROR") || fatal || crashed {
                 match problems.iter_mut().find(|(known, _)| known == bare) {
                     Some((_, times)) => *times += 1,
                     None => problems.push((bare.to_string(), 1)),
@@ -403,6 +406,81 @@ impl Report {
 /// How a crash report begins (ADR-078).
 const CRASHED: &str = "*** Cordial crashed: ";
 
+/// What glibc prints before it aborts over damaged memory, whole lines. Of glibc
+/// 2.44, and a few that older ones have.
+const GLIBC: &[&str] = &[
+    "break adjusted to free malloc space",
+    "corrupted double-linked list",
+    "corrupted double-linked list (not small)",
+    "corrupted size vs. prev_size",
+    "corrupted size vs. prev_size in fastbins",
+    "corrupted size vs. prev_size while consolidating",
+    "double free or corruption (!prev)",
+    "double free or corruption (fasttop)",
+    "double free or corruption (out)",
+    "double free or corruption (top)",
+    "free(): chunks in smallbin corrupted",
+    "free(): corrupted unsorted chunks",
+    "free(): double free detected in tcache 2",
+    "free(): invalid next size (fast)",
+    "free(): invalid next size (normal)",
+    "free(): invalid pointer",
+    "free(): invalid size",
+    "free(): too many chunks detected in tcache",
+    "free(): unaligned chunk detected in tcache 2",
+    "invalid fastbin entry (free)",
+    "malloc(): corrupted top size",
+    "malloc(): corrupted unsorted chunks",
+    "malloc(): corrupted unsorted chunks 2",
+    "malloc(): invalid next size (unsorted)",
+    "malloc(): invalid next->prev_inuse (unsorted)",
+    "malloc(): invalid size (unsorted)",
+    "malloc(): largebin double linked list corrupted (bk)",
+    "malloc(): largebin double linked list corrupted (nextsize)",
+    "malloc(): memory corruption",
+    "malloc(): memory corruption (fast)",
+    "malloc(): mismatching next->prev_size (unsorted)",
+    "malloc(): smallbin double linked list corrupted",
+    "malloc(): unaligned fastbin chunk detected",
+    "malloc(): unaligned fastbin chunk detected 2",
+    "malloc(): unaligned fastbin chunk detected 3",
+    "malloc(): unaligned tcache chunk detected",
+    "malloc(): unsorted double linked list corrupted",
+    "malloc_consolidate(): invalid chunk size",
+    "malloc_consolidate(): unaligned fastbin chunk detected",
+    "mremap_chunk(): invalid pointer",
+    "munmap_chunk(): invalid pointer",
+    "realloc(): invalid next size",
+    "realloc(): invalid old size",
+    "realloc(): invalid pointer",
+    "tcache_thread_shutdown(): unaligned tcache chunk detected",
+    "*** buffer overflow detected ***: terminated",
+    "*** stack smashing detected ***: terminated",
+];
+
+/// Whether `line` is the thread of a crash report, `thread 1234 "RBX Worker"`.
+fn crashed_thread(line: &str) -> bool {
+    let Some((id, name)) = line.strip_prefix("thread ").and_then(|rest| rest.split_once(' ')) else { return false };
+    // A thread's name is at most 15 bytes.
+    let name = name.strip_prefix('"').and_then(|n| n.strip_suffix('"'));
+    is_number(id) && name.is_some_and(|n| n.len() <= 15)
+}
+
+/// Whether `line` says why the client is about to stop itself: glibc's message, or
+/// the first line of one of Cordial's. Roblox wrote the lines after that one.
+fn last_words(line: &str) -> bool {
+    let exception = line.strip_prefix("*** uncaught C++ exception on thread ").and_then(|l| l.strip_suffix(" ***"));
+    let stub = line.strip_prefix("[stub] ");
+    GLIBC.contains(&line)
+        || ["*** Roblox assertion failed ***", "*** Roblox fatal assertion ***"].contains(&line)
+        || exception.is_some_and(is_number)
+        || stub.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
 struct Crash {
     signal: String,
     at: Option<String>,
@@ -450,10 +528,13 @@ fn line_kept(line: &str) -> Option<(&str, &str, &'static str)> {
     }
     // Lines without a level come from anywhere, macOS Roblox's own output
     // included. Of a crash report (ADR-078) the registers stay out, as they can
-    // hold typed text, and of a panic its message, which is on the next line.
+    // hold typed text, and of a panic its message, which is on the next line, as
+    // is what an assertion or an exception says.
     let place = !trimmed.contains(' ') && trimmed.contains("+0x");
     let crash = trimmed.starts_with(CRASHED)
         || trimmed.starts_with("*** end of crash report")
+        || crashed_thread(trimmed)
+        || last_words(trimmed)
         || trimmed.strip_prefix("at ").is_some_and(|at| at.starts_with("0x") || at.contains("+0x"));
     let panic = trimmed.starts_with("thread '") && trimmed.contains(" panicked at ");
     let toolkit = ["Gdk-", "Gsk-"].iter().any(|t| trimmed.contains(t)) && trimmed.contains(" **: ");
