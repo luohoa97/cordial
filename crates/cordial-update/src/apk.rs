@@ -184,7 +184,8 @@ pub fn holds_with(apk: &Path, wanted: &str, limits: Limits) -> Result<bool, Refu
 
 /// Take one named entry out of `apk` into `into`, after [`inspect`] passes the whole archive.
 /// Written to a `.partial` sibling and renamed, or an interrupted write leaves a truncated
-/// engine that passes `is_file` and gets loaded.
+/// engine that passes `is_file` and gets loaded. Synced first, because a rename can reach the
+/// disk before the bytes do and a power cut would leave the same.
 pub fn extract(apk: &Path, wanted: &str, into: &Path) -> Result<PathBuf, Refusal> {
     extract_with(apk, wanted, into, Limits::default())
 }
@@ -227,7 +228,9 @@ pub fn extract_with(apk: &Path, wanted: &str, into: &Path, limits: Limits) -> Re
         .open(&partial)
         .map_err(|e| Refusal::Io { path: partial.display().to_string(), why: e.to_string() })?;
 
-    let copied = copy_capped(&mut entry, &mut out, limits.max_total_bytes);
+    let copied = copy_capped(&mut entry, &mut out, limits.max_total_bytes).and_then(|_| {
+        out.sync_all().map_err(|e| Refusal::Io { path: partial.display().to_string(), why: e.to_string() })
+    });
     drop(out);
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&partial);
