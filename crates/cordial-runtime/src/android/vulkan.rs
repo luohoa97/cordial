@@ -95,23 +95,24 @@ unsafe extern "C" {
 use std::ffi::c_int;
 const RTLD_NOW: c_int = 2;
 
-fn load_host() -> Option<HostVulkan> {
+/// Whether Cordial is keeping the host loader from the engine on purpose, which
+/// is not the same as the host having none.
+pub fn withheld() -> bool {
     // `CORDIAL_NO_VULKAN=1` behaves as a host with no Vulkan loader, so Roblox
     // falls back to GLES. Separate from the Graphics setting as a control that
     // does not go through `crate::graphics`.
-    if std::env::var_os("CORDIAL_NO_VULKAN").is_some() {
-        return None;
-    }
+    std::env::var_os("CORDIAL_NO_VULKAN").is_some()
+        // The Graphics setting (and the plugin layer under Automatic): `GlEs`
+        // withholds the loader, and the engine picks its own GLES path.
+        || !crate::graphics::choice().backend.offers_vulkan()
+        // A compositor with no dma-buf global cannot be presented to by a
+        // hardware device, and the engine mishandles the failure (issue #63).
+        // See `wl_dmabuf`.
+        || super::wl_dmabuf::withhold_vulkan()
+}
 
-    // The Graphics setting (and the plugin layer under Automatic): `GlEs`
-    // withholds the loader, and the engine picks its own GLES path.
-    if !crate::graphics::choice().backend.offers_vulkan() {
-        return None;
-    }
-
-    // A compositor with no dma-buf global cannot be presented to by a hardware
-    // device, and the engine mishandles the failure (issue #63). See `wl_dmabuf`.
-    if super::wl_dmabuf::withhold_vulkan() {
+fn load_host() -> Option<HostVulkan> {
+    if withheld() {
         return None;
     }
 
