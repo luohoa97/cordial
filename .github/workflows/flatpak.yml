@@ -68,7 +68,7 @@ concurrency:
 env:
   APP_ID: io.github.luohoa97.Cordial
   MANIFEST: packaging/io.github.luohoa97.Cordial.yml
-  # Must name the same tree as Url in packaging/cordial.flatpakrepo;
+  # Must name the same tree as Url in packaging/cordial.flatpakrepo and .flatpakref;
   # packaging/flatpak-stable.sh reads the live `stable` back from it. Not
   # derived from github.repository: the URL a user's flatpak remembers must not
   # change when the repository is renamed or forked.
@@ -320,6 +320,7 @@ jobs:
             packaging/banner.svg
             packaging/cordial.repo
             packaging/cordial.flatpakrepo
+            packaging/cordial.flatpakref
             packaging/flatpak-stable.sh
             .github/scripts/flatpak_pages.sh
           sparse-checkout-cone-mode: false

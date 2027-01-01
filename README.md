@@ -42,9 +42,10 @@ Pick what Play starts in **Settings → Version → Game runtime**:
 avoids most problems reported with the other packages.
 
 ```bash
-flatpak remote-add --if-not-exists cordial https://luohoa97.github.io/cordial/cordial.flatpakrepo
-flatpak install cordial io.github.luohoa97.Cordial
+flatpak install https://luohoa97.github.io/cordial/cordial.flatpakref
 ```
+
+Or download [that file](https://luohoa97.github.io/cordial/cordial.flatpakref) and open it with your software centre.
 
 | Other ways | |
 |---|---|

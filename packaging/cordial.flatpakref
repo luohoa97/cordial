@@ -1,0 +1,19 @@
+# One file that installs Cordial: a software centre opens it, and
+# `flatpak install <its URL>` takes it. Published beside cordial.flatpakrepo by
+# .github/scripts/flatpak_pages.sh, which appends the GPGKey line to both.
+#
+# RuntimeRepo is what the .flatpakrepo cannot say: it adds Flathub, where the
+# GNOME runtime is, on a system that does not have it.
+
+[Flatpak Ref]
+Version=1
+Title=Cordial
+Name=io.github.luohoa97.Cordial
+Branch=stable
+Url=https://luohoa97.github.io/cordial/repo/
+SuggestRemoteName=cordial
+RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+IsRuntime=false
+Homepage=https://luohoa97.github.io/cordial/
+Icon=https://raw.githubusercontent.com/luohoa97/cordial/main/packaging/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.svg
+Comment=Run Roblox on Linux natively

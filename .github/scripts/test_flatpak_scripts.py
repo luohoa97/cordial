@@ -18,7 +18,15 @@ case "$name $*" in
   "flatpak build-bundle"*) : > "$3" ;;
 esac
 """
-BASE = [".nojekyll", "cordial.flatpakrepo", "cordial.repo", "cordial.svg", "favicon.svg", "repo/summary"]
+BASE = [
+    ".nojekyll",
+    "cordial.flatpakref",
+    "cordial.flatpakrepo",
+    "cordial.repo",
+    "cordial.svg",
+    "favicon.svg",
+    "repo/summary",
+]
 SITE = ["css/a.css", "index.html"]
 REPOS = ["apt/Release", "arch/cordial.db", "rpm/repodata/repomd.xml"]
 
@@ -43,6 +51,7 @@ class Scripts(unittest.TestCase):
         ):
             self.write(path, path)
         self.write("packaging/cordial.flatpakrepo", "[Flatpak Repo]\n")
+        self.write("packaging/cordial.flatpakref", "[Flatpak Ref]\n")
 
     def write(self, path, text):
         file = self.root / path
@@ -73,20 +82,22 @@ class Scripts(unittest.TestCase):
         pages = self.root / "pages"
         return sorted(str(f.relative_to(pages)) for f in pages.rglob("*") if f.is_file())
 
-    def definition(self):
-        return (self.root / "pages/cordial.flatpakrepo").read_text()
+    def definitions(self):
+        return [(self.root / f"pages/cordial.{kind}").read_text() for kind in ("flatpakrepo", "flatpakref")]
 
     def test_signed_pages(self):
         _, calls = self.run_script("flatpak_pages.sh")
         self.assertEqual(self.tree(), sorted(BASE + SITE + REPOS + ["cordial.gpg"]))
         key = base64.b64encode(b"public key\n").decode()
-        self.assertEqual(self.definition(), f"[Flatpak Repo]\nGPGKey={key}\n")
+        self.assertEqual(
+            self.definitions(), [f"[Flatpak Repo]\nGPGKey={key}\n", f"[Flatpak Ref]\nGPGKey={key}\n"]
+        )
         self.assertEqual(calls, ["gpg --homedir /gpghome --export KEYID"])
 
     def test_unsigned_pages_have_no_gpgkey_line_at_all(self):
         _, calls = self.run_script("flatpak_pages.sh", signed=False)
         self.assertEqual(self.tree(), sorted(BASE + SITE + REPOS))
-        self.assertNotIn("GPGKey", self.definition())
+        self.assertEqual(self.definitions(), ["[Flatpak Repo]\n", "[Flatpak Ref]\n"])
         self.assertEqual(calls, [])
 
     def test_missing_and_empty_folders_are_left_out(self):
