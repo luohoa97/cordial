@@ -4,8 +4,8 @@
     client_report.py RESULTS_DIR RUN_URL
 
 client.yml runs this after a daily run whose client failed, never for a failed
-download. One issue stays open at a time and gets one comment per Roblox
-version, however many days that version keeps failing. RESULTS_DIR has one
+download. One issue stays open at a time, and a client is named in it once per
+Roblox version, however many days it keeps failing. RESULTS_DIR has one
 directory for each client that failed, named after it: `roblox`, the version,
 beside what tools/signed-out-client.py left, `steps.txt` and `client.log`.
 Nothing is reported if it is empty or missing.
@@ -57,17 +57,22 @@ def main(results, run_url):
         print("no client failed")
         return
     version = read(failed[0] / "roblox").strip()
-    body = report(version, failed, run_url)
     # By title and author, so that nobody else's issue is ever commented on. Not
     # with `--author`, which finds nothing for an app.
     found = json.loads(gh("issue", "list", "--state", "open", "--limit", "1000",
                           "--json", "number,title,author,body,comments"))
     issue = next((i for i in found if i["title"] == TITLE and i["author"]["login"] == BOT), None)
     if issue is None:
+        body = report(version, failed, run_url)
         print(gh("issue", "create", "--title", TITLE, "--body-file", "-", stdin=body).strip())
-    elif any(f"Roblox {version} failed" in text for text in [issue["body"], *(c["body"] for c in issue["comments"])]):
+        return
+    said = [text for text in [issue["body"], *(c["body"] for c in issue["comments"])]
+            if f"Roblox {version} failed" in text]
+    new = [result for result in failed if not any(f"**{result.name}**" in text for text in said)]
+    if not new:
         print(f"#{issue['number']} already has Roblox {version}")
     else:
+        body = report(version, new, run_url)
         print(gh("issue", "comment", str(issue["number"]), "--body-file", "-", stdin=body).strip())
 
 

@@ -57,9 +57,27 @@ class Report(unittest.TestCase):
         self.assertEqual(args[:3], ("issue", "comment", "7"))
 
     def test_a_version_already_there_is_not_repeated(self):
-        said = "Roblox 2.750.0.1 failed the daily"
+        said = "Roblox 2.750.0.1 failed the daily\n\nFailed with: **Cordial 0.37.8 on x86_64**, **main on aarch64**."
         self.assertEqual(self.run_with([self.issue(body=said)]), [])
         self.assertEqual(self.run_with([self.issue(comments=["other", said])]), [])
+
+    def test_another_client_failing_on_that_version_is_added_alone(self):
+        said = "Roblox 2.750.0.1 failed the daily\n\nFailed with: **main on aarch64**."
+        [(args, body)] = self.run_with([self.issue(body=said)])
+        self.assertEqual(args[:3], ("issue", "comment", "7"))
+        self.assertIn("Failed with: **Cordial 0.37.8 on x86_64**.", body)
+
+    def test_one_client_failing_alone_opens_an_issue(self):
+        [(args, body)] = self.run_with([], failed=("main on x86_64",))
+        self.assertEqual(args[:2], ("issue", "create"))
+        self.assertIn("Failed with: **main on x86_64**.", body)
+
+    def test_the_workflow_puts_the_directories_where_this_looks(self):
+        # download-artifact drops a lone artifact's own directory, so each holds one.
+        workflow = (pathlib.Path(__file__).parents[1] / "workflows/client.yml").read_text()
+        self.assertIn("RESULT: /var/tmp/client/results/${{", workflow)
+        self.assertIn("path: /var/tmp/client/results\n", workflow)
+        self.assertIn("path: results\n          merge-multiple: true\n", workflow)
 
     def test_a_client_that_left_no_log_is_still_reported(self):
         with tempfile.TemporaryDirectory() as d:
