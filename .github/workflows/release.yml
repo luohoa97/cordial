@@ -392,6 +392,11 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ./dist/*.deb
+      - name: cordial-session, which starts Rosemary's plugins, takes the profile
+        run: |
+          timeout 90 cordial-session --profile-dir "$(mktemp -d)" -- sh -c 'cat "/proc/$PPID/attr/current"' >label
+          cat label
+          grep -F 'cordial (enforce)' label
       - name: Web windows can open with the profile, and not without (ADR-108)
         run: |
           doctor() { cordial --doctor --offline >doctor || true; grep "web windows" doctor; }

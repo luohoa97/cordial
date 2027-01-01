@@ -26,7 +26,7 @@ Who gets what when nobody is trying to get round it:
 
 | Profile | Runs under it | User namespaces |
 |---|---|---|
-| `cordial` | `/usr/bin/cordial-run` and `cordial-shell` | refused |
+| `cordial` | `/usr/bin/cordial-run`, `cordial-session` and `cordial-shell` | refused |
 | `cordial-bwrap` | `/usr/bin/bwrap`, only when one of those starts it | allowed |
 | `cordial-sandboxed` | what that bubblewrap starts: pages and plugins | refused |
 
@@ -36,6 +36,10 @@ bubblewrap on the system.
 
 The launcher is covered because `--doctor` runs there and asks the same question
 as the game.
+
+`cordial-session` is covered because it starts the plugins of a game run through Rosemary.
+Where its bubblewrap is refused, they run with no operating system sandbox, only Deno's
+permissions and the broker.
 
 **What another program can take, and why no rule stops it.** All of these worked on 24.04 from
 an ordinary program:
@@ -121,7 +125,9 @@ without the profile, and the third, with it, stopped drawing at the landing page
 known.
 
 `release.yml` checks each x86-64 `.deb` on a stock Ubuntu 24.04 runner: `--doctor` has to say
-that web windows can open with the profile and cannot without, and a purge has to unload it.
+that web windows can open with the profile and cannot without, and a purge has to unload it. It also checks that
+`cordial-session` runs under `cordial`. A plugin started by it on such a system has not been
+measured.
 
 ## Alternatives
 

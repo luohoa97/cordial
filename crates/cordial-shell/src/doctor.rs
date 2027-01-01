@@ -1003,7 +1003,7 @@ pub fn web_windows(refused: bool) -> Check {
         Level::Warn,
         "Roblox's web windows cannot open, which some sign-in checks need",
         "This system refuses the sandbox they run in, as Ubuntu 24.04 does by default. \
-         Use Cordial's Flatpak. To sign in without one, try Quick Sign-in.",
+         Use Cordial's Flatpak or .deb. To sign in without either, try Quick Sign-in.",
     )
 }
 
