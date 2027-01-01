@@ -85,6 +85,8 @@ the passthroughs are traced.
 
 - `CORDIAL_NO_GPU_ETC2=1` leaves `vk_require_etc2` unset; use this to compare
   RADV's driver emulation with Cordial's CPU fallback.
+- `CORDIAL_FORCE_ETC_BC=1` leaves it unset too, because only Cordial makes BC.
+  `CORDIAL_NO_ETC_BC=1` wins over it.
 - `CORDIAL_NO_ETC_EMULATION=1` turns it off; the engine then sees `ETC1 0
   ETC2 0` on NVIDIA again.
 - `CORDIAL_FORCE_ETC_EMULATION=1` turns it on for a driver that has ETC2
@@ -163,9 +165,9 @@ run this code.
 
 **AMD keeps RADV's own emulation by default.** It holds both the ETC2 data
 and a decoded copy, so BC would save more there, but it decodes on the GPU and
-the 2026-12-19 stutter measurements found the CPU path stutters more. On a
-2 to 4 GB AMD card, `CORDIAL_NO_GPU_ETC2=1` selects the BC path. Whether that
-is the better trade on such a card has not been measured.
+the 2026-12-19 stutter measurements found the CPU path stutters more.
+`CORDIAL_FORCE_ETC_BC=1` selects the BC path instead, see
+[below](#bc-on-amd-is-one-switch-and-not-the-default-2027-01-01-issue-724).
 
 ## The decoder paints from a palette (2026-12-27, issue #531)
 
@@ -221,6 +223,47 @@ No card has run out under this code. In a signed-out client on an RX 6800 XT
 with `CORDIAL_NO_GPU_ETC2=1` and one allocation refused on purpose (the 40th of
 video memory, 2026-12-27), Roblox stopped with `RBXCRASH: OutOfMemoryGraphics`;
 the card was already written by then, and the next start used BC.
+
+## BC on AMD is one switch, and not the default (2027-01-01, issue #724)
+
+`CORDIAL_FORCE_ETC_BC=1` did nothing on AMD by itself: RADV had been asked for
+ETC2, so Cordial had nothing to convert. It now also leaves `vk_require_etc2`
+unset. Cards that read ETC2 natively (Stoney, Vega 10, Raven and Raven 2 in
+Mesa's `has_etc_support`) are unaffected either way.
+
+What RADV 26.3.3 asks for per 1024x1024 texture with all its mips: 6208 KiB for
+emulated ETC2 RGB against 704 KiB for BC1, and 6912 against 1408 KiB with alpha
+(BC3). RGBA8 alone is 5504 KiB.
+
+In-game on an RX 6800 XT and Ryzen 5 7600, same build, alternating order, peak
+video and system memory of the client's GPU allocations together (on an
+integrated GPU they are the same memory):
+
+| | Pairs | Driver, MiB | BC, MiB |
+|---|---|---|---|
+| The Mystery of Duvall Drive, 2 cores | 3 | 885, 879, 888 | 545, 519, 538 |
+| The same, all cores | 2 | 876, 855 | 533, 533 |
+| Phantom Forces menu, 2 cores | 2 | 351, 335 | 277, 261 |
+
+"2 cores" is the client held to two cores and four threads, with
+`override_vram_size=3072` so that RADV reports a 3 GiB card. On it, Duvall Drive
+ran at 196, 178 and 195 fps with the driver and 182, 178 and 186 with BC, p99 9.2
+to 9.6 against 9.0 to 9.2 ms. Converting 300 to 420 Mtexels took 0.8 to 1.0 s in
+all, 0.4 s with all cores. Frames over 50 ms in a whole run, nearly all while
+loading: 14, 10 and 13 against 15, 19 and 16, so BC may add a few. Five of the
+seven BC runs had at least one that was mostly conversion, 50 to 101 ms long;
+no driver run did. Another Roblox client was running throughout, in both arms.
+
+**The default stays with the driver.** This shows the memory saving, not that a
+small AMD machine is better off. The simulation has a fast card, fast memory and
+fast cores. It does not show what conversion costs a slow processor that shares
+power and memory bandwidth with its GPU, what the driver's own decoding costs a
+slow GPU, or what happens when memory really runs out, since nothing enforces the
+3 GiB. No integrated GPU, Steam Deck or small card has run it.
+
+A default chosen by size would also need more than the 7 GiB line. RADV reports
+two thirds of video plus shared memory as video memory on an integrated GPU, so
+one with 32 GB of RAM lands above that line (`INFERRED` from Mesa's source).
 
 ## Failure behaviour
 
