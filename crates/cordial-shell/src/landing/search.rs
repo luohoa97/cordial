@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::time::Duration;
 
+use cordial_shell::i18n::{fill, tr, trn};
 use cordial_shell::play_history;
 use libadwaita as adw;
 use libadwaita::gtk;
@@ -31,17 +32,18 @@ impl Page {
         self.imp().edit.set(edit);
         let text = p.entry.text();
         let text = text.trim();
-        p.go_label.set_text(if text.is_empty() { "Play" } else { "Join" });
+        p.go_label.set_text(&if text.is_empty() { tr("Play") } else { tr("Join") });
+        self.end_text_before_button();
         if text.is_empty() {
             self.clear_rows();
         } else if let Ok(pasted) = deep_link::from_pasted(text) {
             let (name, about) = describe_join(text, &pasted);
             self.clear_rows();
-            let content = row_content(Some(glyph(Glyph::Link).upcast()), &name, &dim(about), None);
+            let content = row_content(Some(glyph(Glyph::Link).upcast()), &name, &dim(&about), None);
             self.add_row(&p.rows, &content, Some(text.to_owned()), name);
             self.select(Some(0));
         } else if is_link(text) {
-            self.say("Not searched: this looks like a link or a code. Paste a whole game link or a place ID");
+            self.say(&tr("Not searched: this looks like a link or a code. Paste a whole game link or a place ID"));
         } else {
             // What the last search found stays, dimmed, until this one answers.
             // Played games that match are there at once, on top.
@@ -99,16 +101,16 @@ impl Page {
                 Ok(games) => game_search::merge(played, games),
                 Err(failed) => {
                     page.show_games(&played, selected.as_deref());
-                    return page.note(match failed {
-                        Failed::Vpn => "This profile's VPN check did not pass, so nothing was searched",
+                    return page.note(&match failed {
+                        Failed::Vpn => tr("This profile's VPN check did not pass, so nothing was searched"),
                         Failed::Busy(_) | Failed::Checking | Failed::NoAnswer => {
-                            "Roblox's search did not answer. A game link or place ID still works"
+                            tr("Roblox's search did not answer. A game link or place ID still works")
                         }
                     });
                 }
             };
             if games.is_empty() {
-                return page.say("No games found");
+                return page.say(&tr("No games found"));
             }
             page.show_games(&games, selected.as_deref());
             let weak = glib::SendWeakRef::from(page.downgrade());
@@ -182,7 +184,7 @@ impl Page {
         let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_top(4).build();
         games.iter().for_each(|game| self.add_game(&list, game, false));
         let more = gtk::Expander::builder()
-            .label(format!("{} not available", games.len()))
+            .label(fill(&trn("{n} not available", "{n} not available", games.len() as u64), &[("n", &games.len())]))
             .child(&list)
             .css_classes(["landing-more"])
             .build();
@@ -218,18 +220,22 @@ impl Page {
             badge.set_content_width(12);
             badge.set_content_height(12);
             badge.set_accessible_role(gtk::AccessibleRole::Img);
-            badge.update_property(&[gtk::accessible::Property::Label("Verified")]);
+            badge.update_property(&[gtk::accessible::Property::Label(&tr("Verified"))]);
             about.append(&badge);
         }
         if let Some(liked) = game.liked {
             let dot = if game.creator.is_empty() { "" } else { "·  " };
-            about.append(&short(&format!("{dot}{liked}% liked")));
+            about.append(&short(&format!(
+                "{dot}{}",
+                fill(&tr("{percent} liked"), &[("percent", &format!("{liked}%"))])
+            )));
         }
         if let Some(seconds) = self.seconds_played(game.universe) {
             let dot = if about.first_child().is_none() { "" } else { "·  " };
-            about.append(&short(&format!("{dot}{} played", play_history::time_played(seconds))));
+            let played = fill(&tr("{time} played"), &[("time", &play_history::time_played(seconds))]);
+            about.append(&short(&format!("{dot}{played}")));
         }
-        let side = game.unavailable.map(str::to_owned).or_else(|| game.players.map(played::playing));
+        let side = game.unavailable.map(tr).or_else(|| game.players.map(played::playing));
         row_content(icon, &game.name, &about, side.as_deref())
     }
 
@@ -444,11 +450,12 @@ pub(super) fn is_link(text: &str) -> bool {
 
 /// What a pasted link is, in two lines. Never the link itself: it may carry a
 /// private server's code, which is all it takes to get in.
-pub(super) fn describe_join(text: &str, pasted: &Pasted) -> (String, &'static str) {
+pub(super) fn describe_join(text: &str, pasted: &Pasted) -> (String, String) {
+    let place = |place: u64| fill(&tr("Place {id}"), &[("id", &place)]);
     match (pasted.place_id, pasted.private_server) {
-        (Some(place), true) => (format!("Place {place}"), "Private server, from your link"),
-        (Some(place), false) if text.bytes().all(|b| b.is_ascii_digit()) => (format!("Place {place}"), "From its ID"),
-        (Some(place), false) => (format!("Place {place}"), "From your link"),
-        (None, _) => ("Roblox link".into(), "Opens in the game it names"),
+        (Some(id), true) => (place(id), tr("Private server, from your link")),
+        (Some(id), false) if text.bytes().all(|b| b.is_ascii_digit()) => (place(id), tr("From its ID")),
+        (Some(id), false) => (place(id), tr("From your link")),
+        (None, _) => (tr("Roblox link"), tr("Opens in the game it names")),
     }
 }

@@ -352,6 +352,9 @@ You need:
   them there is no sound and everything else works. `libpipewire-0.3.so` is
   loaded at run time, never linked, so a build made with the headers still runs
   on a machine that only has the runtime library, or neither.
+- **gettext**, optional, for the launcher in your language.
+  `packaging/install-translations.sh target` puts the
+  [translations](translations.md) where a build in `target/` finds them.
 
 To build the Flatpak yourself, which produces what the remote serves, no
 submodules needed:

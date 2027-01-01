@@ -7,6 +7,7 @@
 //! memory, and `launch::redact` replaces `[cookies]` and `[identity]` lines at
 //! capture.
 
+use cordial_shell::i18n::{fill, noop, tr};
 use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
@@ -47,8 +48,8 @@ pub fn is_crash(status: &std::process::ExitStatus, output: &str) -> bool {
 /// `Display`.
 pub fn describe(status: &std::process::ExitStatus) -> String {
     match status.code() {
-        Some(code) => format!("Roblox stopped on its own, with exit code {code}."),
-        None => format!("Roblox was stopped by the system ({status})."),
+        Some(code) => fill(&tr("Roblox stopped on its own, with exit code {code}."), &[("code", &code)]),
+        None => fill(&tr("Roblox was stopped by the system ({status})."), &[("status", status)]),
     }
 }
 
@@ -63,7 +64,7 @@ pub const PINNED_HINT_WINDOW: std::time::Duration = std::time::Duration::from_se
 /// and Cordial cannot see it, so this says what to try and not what happened.
 pub fn pinned_hint(pinned: bool, ran_for: std::time::Duration) -> Option<&'static str> {
     (pinned && ran_for < PINNED_HINT_WINDOW)
-        .then_some("This profile is pinned. If Roblox asked you to update, choose Latest.")
+        .then_some(noop("This profile is pinned. If Roblox asked you to update, choose Latest."))
 }
 
 /// The line under the title, with an NVIDIA hint only when the client reported
@@ -78,9 +79,9 @@ fn description(
     let mut text = describe(status);
     let extra = [
         cordial_shell::nvidia::crash_hint(output),
-        cordial_shell::nvidia::flatpak_gl_here().advice(),
+        cordial_shell::nvidia::flatpak_gl_here().translated_advice(),
         cordial_shell::vr::crash_hint(command_line),
-        pinned_hint.map(str::to_string),
+        pinned_hint.map(tr),
     ];
     for hint in extra.into_iter().flatten() {
         text.push_str("\n\n");
@@ -101,13 +102,14 @@ pub fn present(
 ) {
     let status_page = adw::StatusPage::builder()
         .icon_name("dialog-error-symbolic")
-        .title("Roblox stopped unexpectedly")
+        .title(tr("Roblox stopped unexpectedly"))
         .description(description(status, output, command_line, pinned_hint))
         .build();
 
     let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
     body.set_halign(gtk::Align::Fill);
 
+    // In English, like the output itself: this is what gets pasted into a report.
     let detail = if output.trim().is_empty() {
         // Say so: an empty box looks like the page failed to load.
         format!("Roblox printed nothing before it stopped.\n\nIt was started with:\n{command_line}")
@@ -145,7 +147,7 @@ pub fn present(
     scroller.set_height_request(260);
 
     let expander =
-        adw::ExpanderRow::builder().title("Details").subtitle("What Roblox printed before it stopped").build();
+        adw::ExpanderRow::builder().title(tr("Details")).subtitle(tr("What Roblox printed before it stopped")).build();
     expander.add_row(&scroller);
 
     // The group is what supplies the card. An `AdwExpanderRow` outside a
@@ -165,7 +167,7 @@ pub fn present(
 
     // Copies exactly what the expander shows, never more: `launch::redact` runs
     // at capture so that nothing unseen ends up in a paste.
-    let copy = gtk::Button::with_label("Copy details");
+    let copy = gtk::Button::with_label(&tr("Copy details"));
     copy.add_css_class("pill");
     {
         let detail = detail.clone();
@@ -175,12 +177,12 @@ pub fn present(
             // Feedback, because a clipboard write is invisible and the second
             // press of a button that appeared to do nothing is how people end
             // up with the wrong thing pasted.
-            copy_for_label.set_label("Copied");
+            copy_for_label.set_label(&tr("Copied"));
         });
     }
     buttons.append(&copy);
 
-    let close = gtk::Button::with_label("Close");
+    let close = gtk::Button::with_label(&tr("Close"));
     close.add_css_class("pill");
     close.add_css_class("suggested-action");
     buttons.append(&close);
@@ -196,7 +198,7 @@ pub fn present(
     let window = adw::Window::builder()
         .transient_for(parent.as_ref())
         .modal(true)
-        .title("Roblox stopped")
+        .title(tr("Roblox stopped"))
         .default_width(680)
         // Tall enough that the expander can open without the buttons falling
         // below the fold -- `instructions.rs` records paying for exactly that

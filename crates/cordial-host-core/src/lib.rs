@@ -10,7 +10,8 @@
 // `profile/holder.rs` signals its holder with `kill`,
 // `network.rs` kills a VPN check that hangs, `vulkan_probe.rs` asks the Vulkan
 // loader through `dlopen`, `startup_watch.rs` signals a stuck main thread for
-// its backtrace, and `branding.rs` calls `localtime_r`.
+// its backtrace, and `branding.rs` calls `localtime_r`
+// and `i18n.rs` the C library's gettext.
 #![allow(unsafe_code)]
 
 pub mod branding;
@@ -19,6 +20,7 @@ mod build_remote;
 // the loader all ask it, so it is here and not in any one of them.
 pub mod gamescope;
 pub mod gpu;
+pub mod i18n;
 pub mod network;
 pub mod nvidia;
 pub mod play_history;

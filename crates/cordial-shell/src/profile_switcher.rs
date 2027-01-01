@@ -21,6 +21,7 @@ use libadwaita::prelude::*;
 use crate::settings::persist;
 use crate::shell_config::ShellConfig;
 use crate::window::browser_sign_in;
+use cordial_shell::i18n::{fill, tr};
 use cordial_shell::profile;
 
 /// The most characters a profile name may give the row. Names can be 64 long,
@@ -94,11 +95,11 @@ fn offered() -> Vec<String> {
 /// creates it.
 fn subtitle(name: &str, availability: Option<&Availability>) -> String {
     match availability {
-        None => format!("{name} will be created when you launch"),
+        None => fill(&tr("{profile} will be created when you launch"), &[("profile", &name)]),
         Some(Availability::Free) => String::new(),
         // "Opened", not "Open", which reads as an instruction. The button stays
         // live: its dialog offers to close the other client.
-        Some(Availability::Running) => "Opened in another window".into(),
+        Some(Availability::Running) => tr("Opened in another window"),
         Some(Availability::Unusable(message)) => message.clone(),
     }
 }
@@ -137,9 +138,10 @@ fn item_text(name: &str, availability: &Availability) -> (String, bool) {
     let shown = shorten(name, MENU_TEXT_CHARS);
     match availability {
         Availability::Free => (shown, true),
-        Availability::Running => (format!("{shown} (opened in another window)"), true),
+        Availability::Running => (fill(&tr("{profile} (opened in another window)"), &[("profile", &shown)]), true),
         Availability::Unusable(message) => {
-            (format!("{shown} (unusable: {})", shorten(message, MENU_TEXT_CHARS)), false)
+            let why = shorten(message, MENU_TEXT_CHARS);
+            (fill(&tr("{profile} (unusable: {why})"), &[("profile", &shown), ("why", &why)]), false)
         }
     }
 }
@@ -195,7 +197,7 @@ impl Switcher {
         if names.is_empty() {
             // A disabled item rather than an empty section, which would draw a
             // menu that opens onto nothing but its own two actions.
-            let none = gio::MenuItem::new(Some("No Profiles Yet"), Some("profile.none"));
+            let none = gio::MenuItem::new(Some(&tr("No Profiles Yet")), Some("profile.none"));
             profiles.append_item(&none);
         }
         for name in &names {
@@ -212,10 +214,10 @@ impl Switcher {
 
         let actions = gio::Menu::new();
         if crate::browser_account::enabled() {
-            actions.append(Some(browser_sign_in::START), Some(browser_sign_in::ACTION));
+            actions.append(Some(&tr(browser_sign_in::START)), Some(browser_sign_in::ACTION));
         }
-        actions.append(Some("_New Profile…"), Some("profile.new"));
-        actions.append(Some("_Delete Profile…"), Some("profile.delete"));
+        actions.append(Some(&tr("_New Profile…")), Some("profile.new"));
+        actions.append(Some(&tr("_Delete Profile…")), Some("profile.delete"));
         self.menu.append_section(None, &actions);
     }
 
@@ -237,7 +239,10 @@ impl Switcher {
         self.label.set_text(&name);
         // The visible label is the bare name, which says nothing about what it
         // names to somebody who cannot see where the button sits.
-        self.button.update_property(&[gtk::accessible::Property::Label(&format!("Profile: {name}"))]);
+        self.button.update_property(&[gtk::accessible::Property::Label(&fill(
+            &tr("Profile: {profile}"),
+            &[("profile", &name)],
+        ))]);
     }
 }
 
@@ -246,8 +251,8 @@ impl Switcher {
 fn with_pin(base: String, pin: Option<&str>) -> String {
     match (pin, base.is_empty()) {
         (None, _) => base,
-        (Some(v), true) => format!("Pinned to Roblox {v}"),
-        (Some(v), false) => format!("{base}. Pinned to Roblox {v}"),
+        (Some(v), true) => fill(&tr("Pinned to Roblox {version}"), &[("version", &v)]),
+        (Some(_), false) => format!("{base}. {}", with_pin(String::new(), pin)),
     }
 }
 
@@ -276,7 +281,7 @@ pub fn build(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> Choo
     let button = gtk::MenuButton::builder()
         .child(&label)
         .always_show_arrow(true)
-        .tooltip_text("Switch Profile")
+        .tooltip_text(tr("Switch Profile"))
         .menu_model(&menu)
         .build();
 

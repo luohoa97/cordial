@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use cordial_shell::i18n::{fill, tr, trn};
 use cordial_shell::play_history::{self, Played};
 use libadwaita as adw;
 use libadwaita::gtk;
@@ -188,9 +189,9 @@ impl Shelf {
     pub fn new() -> Shelf {
         let shelf: Shelf = glib::Object::builder().property("orientation", gtk::Orientation::Vertical).build();
         shelf.add_css_class("landing-shelf");
-        shelf.update_property(&[gtk::accessible::Property::Label("Games you played")]);
+        shelf.update_property(&[gtk::accessible::Property::Label(&tr("Games you played"))]);
         let title = gtk::Label::builder()
-            .label("Jump back in")
+            .label(tr("Jump back in"))
             .xalign(0.0)
             .css_classes(["landing-shelf-title", "dim-label"])
             .build();
@@ -226,7 +227,7 @@ impl Shelf {
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list", "landing-last"])
             .build();
-        list.update_property(&[gtk::accessible::Property::Label("Last game you played")]);
+        list.update_property(&[gtk::accessible::Property::Label(&tr("Last game you played"))]);
         list.append(&row);
         let _ = shelf.imp().last.set(Last { list, row, art });
         let _ = shelf.imp().others.set(Others::new());
@@ -501,7 +502,7 @@ impl Shelf {
         let now = self.imp().now.borrow();
         match now.get(&game.universe).map(|details| &details.name).filter(|name| !name.is_empty()) {
             Some(name) => name.clone(),
-            None if game.name.is_empty() => format!("Place {}", game.place),
+            None if game.name.is_empty() => fill(&tr("Place {id}"), &[("id", &game.place)]),
             None => game.name.clone(),
         }
     }
@@ -521,22 +522,26 @@ impl Shelf {
             let stats = in_short(&card.game, days);
             card.name.set_label(&title);
             card.stats.set_label(&stats);
-            let playing = details.and_then(|details| details.playing).map(playing);
+            let players = details.and_then(|details| details.playing);
+            let playing = players.map(playing);
             card.playing.set_label(playing.as_deref().unwrap_or_default());
             card.playing.set_visible(playing.is_some());
             let updated = details.and_then(|details| updated_since(&card.game, details));
             card.updated.set_visible(updated.is_some());
 
             let mut known = known(&card.game, days);
-            known.extend(playing.map(|playing| format!("{playing} now")));
-            known.extend(updated.map(|on| format!("Updated {on}, after you last played")));
+            known.extend(players.map(|n| fill(&tr("{n} playing now"), &[("n", &game_search::grouped(n))])));
+            known.extend(updated.map(|on| fill(&tr("Updated {date}, after you last played"), &[("date", &on)])));
             let made_by = Some(card.game.creator.as_str()).filter(|creator| !creator.is_empty());
             let tooltip: Vec<&str> =
                 [title.as_str()].into_iter().chain(made_by).chain(known.iter().map(String::as_str)).collect();
             let tooltip = tooltip.join("\n");
             card.button.set_tooltip_text(Some(&tooltip));
             card.button.update_property(&[
-                gtk::accessible::Property::Label(&format!("Join {title}, {} of {}", i + 1, cards.len())),
+                gtk::accessible::Property::Label(&fill(
+                    &tr("Join {game}, {i} of {n}"),
+                    &[("game", &title), ("i", &(i + 1)), ("n", &cards.len())],
+                )),
                 gtk::accessible::Property::Description(&known.join(", ")),
             ]);
             self.others().tell(
@@ -597,7 +602,7 @@ impl Shelf {
                 .css_classes(["landing-card-badge"])
                 .build()
         };
-        let (playing, updated) = (badge("", gtk::Align::End), badge("Updated", gtk::Align::Start));
+        let (playing, updated) = (badge("", gtk::Align::End), badge(&tr("Updated"), gtk::Align::Start));
         let (frame, art) = frame(WIDE.0, WIDE.1);
         frame.add_css_class("landing-card-art");
         frame.add_overlay(&playing);
@@ -638,7 +643,7 @@ pub fn has_focus_inside(widget: &impl IsA<gtk::Widget>) -> bool {
 }
 
 pub fn playing(players: u64) -> String {
-    format!("{} playing", game_search::grouped(players))
+    fill(&tr("{n} playing"), &[("n", &game_search::grouped(players))])
 }
 
 /// The day Roblox dates the game's last update, if that is after the last
@@ -660,14 +665,15 @@ fn days_since(then: u64) -> Option<i32> {
 }
 
 fn ago(days: i32) -> String {
-    match days {
-        ..=0 => "today".into(),
-        1 => "yesterday".into(),
-        2..=13 => format!("{days} days ago"),
-        14..=59 => format!("{} weeks ago", days / 7),
-        60..=729 => format!("{} months ago", days / 30),
-        _ => format!("{} years ago", days / 365),
-    }
+    let (n, text) = match days {
+        ..=0 => return tr("today"),
+        1 => return tr("yesterday"),
+        2..=13 => (days, trn("{n} day ago", "{n} days ago", days as u64)),
+        14..=59 => (days / 7, trn("{n} week ago", "{n} weeks ago", days as u64 / 7)),
+        60..=729 => (days / 30, trn("{n} month ago", "{n} months ago", days as u64 / 30)),
+        _ => (days / 365, trn("{n} year ago", "{n} years ago", days as u64 / 365)),
+    };
+    fill(&text, &[("n", &n)])
 }
 
 fn dotted<'a>(parts: impl Iterator<Item = &'a str>) -> String {
@@ -690,18 +696,21 @@ fn time_of(game: &Played) -> String {
 
 /// How the last session ran, as far as that is known.
 fn ran(game: &Played) -> String {
-    let (ping, fps) = (game.ping_ms.map(|ms| format!("{ms} ms")), game.fps.map(|fps| format!("{fps} FPS")));
+    let ping = game.ping_ms.map(|ms| fill(&tr("{ms} ms"), &[("ms", &ms)]));
+    let fps = game.fps.map(|fps| fill(&tr("{fps} FPS"), &[("fps", &fps)]));
     dotted([ping, fps].iter().flatten().map(String::as_str))
 }
 
 /// The time played in every session together, then where the last one was and how
 /// it ran. What is not known is left out.
 fn known(game: &Played, days: Option<i32>) -> Vec<String> {
-    let played = (game.seconds > 0).then(|| format!("Played {}", play_history::time_played(game.seconds)));
+    let played =
+        (game.seconds > 0).then(|| fill(&tr("Played {time}"), &[("time", &play_history::time_played(game.seconds))]));
+    let fps = game.fps.map(|fps| fill(&tr("{fps} FPS"), &[("fps", &fps)]));
     [
         [played, days.map(ago)],
-        [game.server.clone(), game.ping_ms.map(|ms| format!("about {ms} ms"))],
-        [game.fps.map(|fps| format!("{fps} FPS")), game.low_fps.map(|fps| format!("1% lows {fps}"))],
+        [game.server.clone(), game.ping_ms.map(|ms| fill(&tr("about {ms} ms"), &[("ms", &ms)]))],
+        [fps, game.low_fps.map(|fps| fill(&tr("1% lows {fps}"), &[("fps", &fps)]))],
     ]
     .into_iter()
     .map(|parts| parts.into_iter().flatten().collect::<Vec<_>>().join("  ·  "))

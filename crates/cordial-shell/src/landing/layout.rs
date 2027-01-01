@@ -30,7 +30,7 @@ const APART: (f64, f64) = (12.0, 10.0);
 /// Play and Join are never narrower than this, with the bar closed.
 const LEAST_BUTTONS: (f64, f64) = (130.0, 112.0);
 /// And Play not than this in the open bar.
-const OPEN_GO: f64 = 108.0;
+pub const OPEN_GO: f64 = 108.0;
 const FIELD_HEIGHT: f64 = 62.0;
 
 /// From the name to the lines under it, and from those to the buttons.

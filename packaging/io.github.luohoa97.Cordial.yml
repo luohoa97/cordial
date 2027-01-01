@@ -23,6 +23,9 @@ sdk-extensions:
 # The shell, not the loader: it finds a Roblox build, explains itself when there is none, and
 # launches `cordial-run` beside itself.
 command: cordial-shell
+# The translations stay in the app. Split off they are a second ref, `Cordial.Locale`, which a
+# single-file bundle does not carry and packaging/flatpak-stable.sh does not publish (ADR-107).
+separate-locales: false
 
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
@@ -257,6 +260,7 @@ modules:
       # centre lists the remote and finds nothing in it. See the file.
       - install -Dm644 packaging/io.github.luohoa97.Cordial.metainfo.xml
           /app/share/metainfo/io.github.luohoa97.Cordial.metainfo.xml
+      - packaging/install-translations.sh /app
       # Licence and attribution. MIT requires its notice in "all copies or
       # substantial portions", and Apache-2.0 section 4(d) requires the NOTICE
       # file to travel with derivative works — both apply to a binary build, not

@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use cordial_shell::branding;
 use cordial_shell::character;
+use cordial_shell::i18n::{fill, tr};
 use cordial_shell::play_history::{self, Played};
 use cordial_shell::profile;
 use cordial_update::store;
@@ -40,7 +41,7 @@ mod player;
 mod search;
 mod style;
 
-use layout::{Layout, Rect, Wants};
+use layout::{Layout, Rect, Wants, OPEN_GO};
 use parts::{join_and_play, name_lines, player_panel, search_field, search_results, Parts};
 use player::all_played;
 use search::is_link;
@@ -478,8 +479,8 @@ impl Page {
 
         let (panel, scene, who, who_name, who_played) = player_panel();
         let home = gtk::Button::builder()
-            .label("Home")
-            .tooltip_text("Open Roblox without joining a game")
+            .label(tr("Home"))
+            .tooltip_text(tr("Open Roblox without joining a game"))
             .css_classes(["landing-home"])
             .build();
         // What the profile has to say changes what Play does, so it is there too.
@@ -853,6 +854,7 @@ impl Page {
         p.home.set_can_focus(!open);
         p.home.update_state(&[gtk::accessible::State::Hidden(open)]);
         self.describe_play();
+        self.end_text_before_button();
         if open {
             self.add_css_class("open");
         } else {
@@ -864,6 +866,13 @@ impl Page {
             motion.set_value_to(if open { 1.0 } else { 0.0 });
             motion.play();
         }
+    }
+
+    /// The button lies over the end of the bar, and its word can be a long one.
+    fn end_text_before_button(&self) {
+        let p = self.parts();
+        let button = p.go.measure(gtk::Orientation::Horizontal, -1).1.max(OPEN_GO as i32);
+        p.entry.set_margin_end(button + 22);
     }
 
     /// Play, or join the selected row. An empty bar is not a refusal: Return
@@ -907,7 +916,7 @@ fn roblox_line(config: &ShellConfig) -> String {
             };
         }
         if crate::install::override_apk().is_some() {
-            return "Roblox from CORDIAL_APK".into();
+            return tr("Roblox from CORDIAL_APK");
         }
     }
     let dir: Option<PathBuf> = profile::dir(&config.profile).ok();
@@ -915,9 +924,9 @@ fn roblox_line(config: &ShellConfig) -> String {
     let Some(entry) = entry else {
         // A pin to a build that is gone is not an empty store.
         return match dir.as_deref().and_then(profile::pinned_version) {
-            _ if vr => "No Quest build imported yet".into(),
-            Some(pin) => format!("Roblox {pin} is not downloaded"),
-            None => "Roblox is not downloaded yet".into(),
+            _ if vr => tr("No Quest build imported yet"),
+            Some(pin) => fill(&tr("Roblox {version} is not downloaded"), &[("version", &pin)]),
+            None => tr("Roblox is not downloaded yet"),
         };
     };
     // A pinned build is the user's own choice, and not held back.
@@ -925,7 +934,8 @@ fn roblox_line(config: &ShellConfig) -> String {
         && dir.as_deref().and_then(profile::pinned_version).is_none()
         && crate::install::held_back_version().is_some()
     {
-        return format!("{}  ·  newest build held back", with_date(&entry.version, None));
+        let roblox = with_date(&entry.version, None);
+        return fill(&tr("{roblox}  ·  newest build held back"), &[("roblox", &roblox)]);
     }
     // When Cordial filed it, not when Roblox built it: every entry in the
     // archive is dated 1981.
@@ -941,7 +951,7 @@ fn roblox_line(config: &ShellConfig) -> String {
 fn with_date(version: &str, date: Option<&str>) -> String {
     let short = version.split('.').take(2).collect::<Vec<_>>().join(".");
     match date {
-        Some(date) => format!("Roblox {short}  ·  updated {date}"),
+        Some(date) => fill(&tr("Roblox {version}  ·  updated {date}"), &[("version", &short), ("date", &date)]),
         None => format!("Roblox {short}"),
     }
 }
