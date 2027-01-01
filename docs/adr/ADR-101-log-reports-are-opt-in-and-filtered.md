@@ -25,7 +25,10 @@ ten hitches a minute and the thread lists of long ones, and the health line has 
 the shape of a crash report's, without its registers and addresses, of a panic's location,
 or of a GDK or GSK warning. So do glibc's fixed messages about damaged memory, matched whole,
 and the first line of Cordial's report on a Roblox assertion, an uncaught C++ exception or a
-stubbed symbol, without what Roblox wrote below it. An address can hold six characters of whatever was in memory.
+stubbed symbol, without what Roblox wrote below it. GDK and Xlib exit with status 1 when the
+display fails, and their messages about that go too. Xlib's `X connection to ... broken` does
+not, as it names the display and with it perhaps a computer. Of Roblox for macOS no line goes,
+so Cordial says how far it got. An address can hold six characters of whatever was in memory.
 
 **A detail is left out where the line is written.** The filter cannot know a server's id, a
 short place id, a sound device's name or a flag's value by its shape. So a line under a listed
@@ -68,6 +71,8 @@ with lines left out of the middle only if it still does not fit. Of 18 real logs
 - A crash inside a system library is named by the nearest Roblox address on the stack,
   `crash: SIGSEGV in libc.so.6, from libroblox.so+0x1234`, because the library's own offset
   differs between distributions. That address can be a leftover (ADR-078).
+- The session id is made from the log. A report is sent again when the answer to it was lost,
+  so two with the same id are one session counted twice.
 - The stack trace is the log: paste it into `base64 -d | gunzip`.
 - Aptabase allows an account 10,000 a month and refuses the rest.
 - The app key is public, so anybody can send false ones or use up the allowance. Treat what

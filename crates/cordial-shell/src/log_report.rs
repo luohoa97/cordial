@@ -176,7 +176,7 @@ fn send_due(selected: &str) -> Result<usize, String> {
                 return Err("a profile's VPN is not up".into());
             }
         }
-        let body = report.body(&Machine::here(), &glib::uuid_string_random());
+        let body = report.body(&Machine::here(), &report.id());
         write_copy(&logs.with_file_name("last-log-report.txt"), &body, &report.log)?;
         // Before sending, so that a count that cannot be written means no report
         // rather than one too many at every start.
@@ -363,6 +363,14 @@ impl Report {
         !["no problems", "warnings"].contains(&self.kind.as_str())
     }
 
+    /// From the text, and not by chance: a report that arrived although its answer
+    /// was lost is sent again, and is then the same one twice.
+    fn id(&self) -> String {
+        let hash = ring::digest::digest(&ring::digest::SHA256, self.log.as_bytes());
+        let hex: String = hash.as_ref()[..16].iter().map(|b| format!("{b:02x}")).collect();
+        format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+    }
+
     /// Everything that is sent. Adding to it means changing
     /// `docs/log-reports.md`, which lists it, and ADR-101.
     fn body(&self, machine: &Machine, id: &str) -> Value {
@@ -466,12 +474,52 @@ fn crashed_thread(line: &str) -> bool {
     is_number(id) && name.is_some_and(|n| n.len() <= 15)
 }
 
-/// Whether `line` says why the client is about to stop itself: glibc's message, or
-/// the first line of one of Cordial's. Roblox wrote the lines after that one.
+/// Whether `line` is what GDK prints before it exits with status 1 because the
+/// display is gone, `Gdk-Message: 12:34:56.789: Error 71 (Protocol error)
+/// dispatching to Wayland display.` The error's name can be translated.
+fn display_lost(line: &str) -> bool {
+    let Some((clock, what)) = line.strip_prefix("Gdk-Message: ").and_then(|rest| rest.split_once(": ")) else {
+        return false;
+    };
+    let name = |text: &str| text.len() <= 80 && !text.contains([':', '/', '"']);
+    let number = |text: &str| text.split_once(" (").is_some_and(|(n, text)| is_number(n) && name(text));
+    clock.bytes().all(|b| b.is_ascii_digit() || b":.".contains(&b))
+        && (what == "Lost connection to Wayland compositor."
+            || what.strip_prefix("Error reading events from display: ").is_some_and(name)
+            || what.strip_prefix("Error flushing display: ").is_some_and(name)
+            || what
+                .strip_prefix("Error ")
+                .and_then(|w| w.strip_suffix(") dispatching to Wayland display."))
+                .is_some_and(number))
+}
+
+/// How Xlib's report on a failed request begins, after which it exits with
+/// status 1, and the lines under it. They hold request names and numbers.
+const X_ERROR: &str = "X Error of failed request:  ";
+const X_ERROR_DETAILS: &[&str] = &[
+    "Major opcode of failed request:  ",
+    "Minor opcode of failed request:  ",
+    "Value in failed request:  ",
+    "Resource id in failed request:  ",
+    "AtomID in failed request:  ",
+    "Serial number of failed request:  ",
+    "Current serial number in output stream:  ",
+];
+
+fn x_error(line: &str) -> bool {
+    let rest = [X_ERROR].iter().chain(X_ERROR_DETAILS).find_map(|start| line.strip_prefix(start));
+    rest.is_some_and(|rest| rest.len() <= 100)
+}
+
+/// Whether `line` says why the client is about to stop itself: glibc's message,
+/// GDK's or Xlib's, or the first line of one of Cordial's. Roblox wrote the lines
+/// after that one.
 fn last_words(line: &str) -> bool {
     let exception = line.strip_prefix("*** uncaught C++ exception on thread ").and_then(|l| l.strip_suffix(" ***"));
     let stub = line.strip_prefix("[stub] ");
     GLIBC.contains(&line)
+        || display_lost(line)
+        || (line.starts_with(X_ERROR) && x_error(line))
         || ["*** Roblox assertion failed ***", "*** Roblox fatal assertion ***"].contains(&line)
         || exception.is_some_and(is_number)
         || stub.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
@@ -537,6 +585,7 @@ fn line_kept(line: &str) -> Option<(&str, &str, &'static str)> {
         || trimmed.starts_with("*** end of crash report")
         || crashed_thread(trimmed)
         || last_words(trimmed)
+        || x_error(trimmed)
         || trimmed.strip_prefix("at ").is_some_and(|at| at.starts_with("0x") || at.contains("+0x"));
     let panic = trimmed.starts_with("thread '") && trimmed.contains(" panicked at ");
     let toolkit = ["Gdk-", "Gsk-"].iter().any(|t| trimmed.contains(t)) && trimmed.contains(" **: ");

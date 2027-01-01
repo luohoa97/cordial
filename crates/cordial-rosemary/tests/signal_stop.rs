@@ -1,6 +1,6 @@
 //! The binary against a stand-in `rosemary`: a signal has to end what the
 //! client left behind and save the game, not only this process, and leave a
-//! browser the game opened alone.
+//! browser the game opened alone. A failed start has to say how far it got.
 
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
@@ -19,6 +19,45 @@ fn a_signal_sweeps_the_prefix_and_saves_the_game() {
     for server_name in ["rosemary", ".rosemary-wrapped"] {
         a_signal_ends(server_name);
     }
+}
+
+#[test]
+fn a_failed_start_says_how_far_it_got() {
+    let dir = std::env::temp_dir().join(format!("cordial-rose-fail-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("rosemary");
+    let run = |script: &str| {
+        std::fs::write(&fake, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_cordial-rosemary"))
+            .arg("--app")
+            .arg(&dir)
+            .arg("--profile-dir")
+            .arg(&dir)
+            .arg("--session-dir")
+            .arg(dir.join("session"))
+            .env(cordial_rosemary::ROSEMARY_ENV, &fake)
+            .env("CORDIAL_GAMEMODE", "0")
+            .env_remove("CORDIAL_DEV_CONTROL")
+            .env_remove("CORDIAL_LOG")
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let silent = run("exit 1");
+    let spoke = run("echo one; echo two >&2; exit 1");
+    let killed = run("kill -SEGV $$");
+    let fine = run("exit 0");
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let says = |(code, err): &(Option<i32>, String), what: &str| {
+        assert!(*code == Some(1) && err.contains("WARN launch: Rosemary ended after ") && err.contains(what), "{err}");
+    };
+    says(&silent, "with exit status: 1: it printed nothing");
+    says(&spoke, "with exit status: 1: it printed 2 line(s) and joined no game");
+    says(&killed, "with signal: 11 (SIGSEGV)");
+    assert!(fine.0 == Some(0) && !fine.1.contains("Rosemary ended"), "{}", fine.1);
 }
 
 fn a_signal_ends(server_name: &str) {
