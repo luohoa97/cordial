@@ -3,7 +3,10 @@
 # drawing used to show only when somebody ran it. Why, and what this does not
 # cover: ADR-094.
 #
-# Once a day it also joins a game signed in, if the ROBLOX_CI_COOKIE secret is
+# Once a day it runs on aarch64 too, and tries the released Cordial as well as
+# main: people have the release, and main can be fine while it is broken.
+#
+# The same run also joins a game signed in, if the ROBLOX_CI_COOKIE secret is
 # set to a throwaway account's `.ROBLOSECURITY`. That never runs for a pull
 # request, and keeps no log, picture or artifact.
 #
@@ -46,12 +49,13 @@ permissions:
 
 jobs:
   signed-out:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["x86_64","aarch64"]' || '["x86_64"]') }}
+    runs-on: &runner ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30
     container: registry.fedoraproject.org/fedora:44
-    outputs:
-      version: ${{ steps.roblox.outputs.version }}
-      client: ${{ steps.start.outcome }}
     env: &env
       # All five as in test.yml, whose compiler cache this reads.
       CARGO_INCREMENTAL: 0
@@ -86,8 +90,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache
-          key: test-sccache-x86_64-${{ github.sha }}
-          restore-keys: test-sccache-x86_64-
+          key: test-sccache-${{ matrix.arch }}-${{ github.sha }}
+          restore-keys: test-sccache-${{ matrix.arch }}-
       - name: Which Roblox build is the newest?
         id: newest
         if: github.event_name == 'schedule'
@@ -102,7 +106,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tested-roblox
-          key: tested-roblox-${{ steps.newest.outputs.version }}
+          key: tested-roblox-${{ matrix.arch }}-${{ steps.newest.outputs.version }}
       - &build
         name: cargo build
         if: steps.tested.outputs.cache-hit != 'true'
@@ -125,32 +129,77 @@ jobs:
             echo "::warning title=Roblox was not tested::It could not be downloaded, so this run says nothing about the change."
             [ "$GITHUB_EVENT_NAME" != schedule ]
           fi
-      - name: Start it, signed out
+      - &start
+        name: Start it, signed out
         id: start
         if: steps.roblox.outputs.version != ''
         env:
           VERSION: ${{ steps.roblox.outputs.version }}
+          # The report names a failure after this directory.
+          RESULT: /var/tmp/client/results/${{ env.RELEASE || 'main' }} on ${{ matrix.arch }}
         shell: bash
         run: |
           set -o pipefail
-          install -d -o nobody -g nobody /var/tmp/client/result
+          install -d -o nobody -g nobody "$RESULT"
+          echo "$VERSION" >"$RESULT/roblox"
           setpriv --reuid=nobody --regid=nobody --clear-groups env HOME=/var/tmp/client \
             tools/signed-out-client.py --client target/debug/cordial-run \
-            --build "/var/tmp/client/.local/share/cordial/builds/$VERSION" --out /var/tmp/client/result |
-            tee /var/tmp/client/result/steps.txt
-      - name: Keep the log and the pictures
+            --build "/var/tmp/client/.local/share/cordial/builds/$VERSION" --out "$RESULT" |
+            tee "$RESULT/steps.txt"
+      - &keep
+        name: Keep the log and the pictures
         if: failure() && steps.roblox.outputs.version != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signed-out-client
-          path: /var/tmp/client/result
+          name: ${{ env.RELEASE || 'main' }} on ${{ matrix.arch }}
+          path: /var/tmp/client/results
           retention-days: 7
       - name: Remember that this version passed
         if: github.event_name == 'schedule' && steps.start.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tested-roblox
-          key: tested-roblox-${{ steps.newest.outputs.version }}
+          key: tested-roblox-${{ matrix.arch }}-${{ steps.newest.outputs.version }}
+
+  # What people have installed. It builds nothing, so it does not look up whether
+  # this version has passed before.
+  released:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: *runner
+    timeout-minutes: 20
+    container: registry.fedoraproject.org/fedora:44
+    steps:
+      - name: Install the released Cordial, Weston and a software OpenGL
+        # Tried twice, as in test.yml.
+        run: |
+          latest=$(curl -fsSLI --retry 3 -o /dev/null -w '%{url_effective}' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest")
+          tag=${latest##*/}
+          echo "RELEASE=Cordial ${tag#v}" | tee -a "$GITHUB_ENV" "$GITHUB_STEP_SUMMARY"
+          set -- \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/cordial-${tag#v}-1.fc44.$(uname -m).rpm" \
+            git dbus-daemon python3 \
+            weston /usr/bin/weston-screenshooter mesa-dri-drivers mesa-libEGL libglvnd-gles
+          for limit in 4m 4m; do
+            timeout "$limit" dnf install -y --downloadonly --setopt=install_weak_deps=False "$@" && break
+            dnf clean metadata
+          done
+          dnf install -y --setopt=install_weak_deps=False "$@"
+      # For the test script, which is main's: when Roblox moves a button, the fix
+      # has to reach this job without a release.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Named for the download step, which asks whether a version has passed before.
+      - name: Put the release where a build would be
+        id: tested
+        run: mkdir target && ln -s /usr/bin target/debug
+      - *download
+      - *start
+      - *keep
 
   # A job condition cannot read a secret, so this one says whether there is one.
   has-account:
@@ -173,6 +222,10 @@ jobs:
   join:
     needs: has-account
     if: needs.has-account.outputs.set == 'true'
+    # For the shared steps, which ask.
+    strategy:
+      matrix:
+        arch: [x86_64]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: registry.fedoraproject.org/fedora:44
@@ -199,10 +252,10 @@ jobs:
             tools/signed-out-client.py --client target/debug/cordial-run \
             --build "/var/tmp/client/.local/share/cordial/builds/$VERSION" --join "$PLACE"
 
-  # Its own job, so that the one that runs Roblox cannot write to the issues.
+  # Its own job, so that the ones that run Roblox cannot write to the issues.
   report:
-    needs: signed-out
-    if: always() && github.event_name == 'schedule' && needs.signed-out.outputs.client == 'failure'
+    needs: [signed-out, released]
+    if: always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -212,13 +265,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # One directory for each client that failed, and none if only a download did.
+      # Each artifact holds its own directory, and they are merged: the action makes
+      # one per artifact only when there are several.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: signed-out-client
-          path: result
+          path: results
+          merge-multiple: true
       - name: Open an issue, or add this version to the open one
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.signed-out.outputs.version }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: .github/scripts/client_report.py "$VERSION" result "$RUN"
+        run: .github/scripts/client_report.py results "$RUN"
