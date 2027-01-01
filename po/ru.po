@@ -1665,3 +1665,15 @@ msgstr "Включите, чтобы отправить отчёт об этом
 
 msgid "X11 support is buggy. If something goes wrong, try Wayland, or click to report a problem."
 msgstr "Поддержка X11 работает с ошибками. Если что-то пойдёт не так, попробуйте Wayland или нажмите, чтобы сообщить о проблеме."
+
+msgid "Roblox did not start"
+msgstr "Roblox не запустился"
+
+msgid "Cordial could not download Roblox's settings, so it did not start Roblox. Check your internet connection, then try again."
+msgstr "Cordial не смог загрузить настройки Roblox и поэтому не запустил Roblox. Проверьте подключение к интернету и попробуйте снова."
+
+msgid "Try again"
+msgstr "Повторить"
+
+msgid "The profile is in use. Press Play to try once more."
+msgstr "Профиль занят. Нажмите «Играть», чтобы попробовать ещё раз."

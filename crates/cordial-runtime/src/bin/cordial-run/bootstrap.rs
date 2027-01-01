@@ -57,6 +57,9 @@ pub(crate) fn install(opt: &Options, lib: linker::Library, dirs: &EngineDirs) ->
         // One call, because the document and its source come from the same read.
         let (settings_body, settings_source) =
             cordial_runtime::client_settings::load_reporting(opt.client_settings.as_deref());
+        if settings_body.is_none() && opt.client_settings.is_none() {
+            stop_without_settings(&settings_source);
+        }
         let plan = BootstrapPlan {
             settings_native: native(INIT_SETTINGS),
             post_native: native(POST_SETTINGS),
@@ -78,6 +81,14 @@ pub(crate) fn install(opt: &Options, lib: linker::Library, dirs: &EngineDirs) ->
         tracing::info!(target: "startup", "bootstrapTheApp NOT installed (CORDIAL_NO_BOOTSTRAP)");
     }
     bootstrap_installed
+}
+
+/// The engine crashes on an empty settings document, so stop before it starts and
+/// let the launcher say why (ADR-109).
+fn stop_without_settings(source: &cordial_runtime::client_settings::Source) -> ! {
+    tracing::error!(target: "flags", "{} ({source})", cordial_host_core::SETTINGS_UNAVAILABLE_MARKER);
+    crate::shutdown::note_not_started();
+    crate::shutdown::shut_down()
 }
 
 /// Whether the settings and flags have been, or will be, delivered by

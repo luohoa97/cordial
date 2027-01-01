@@ -639,7 +639,25 @@ pub(super) fn start_attempt(
         // takes, so signal deaths keep their signal for `crash::is_crash`.
         let status = std::process::ExitStatus::from_raw(wait_status);
         let exit = Exit { client: "client", clean_note: "; no crash page", pinned, started_at };
-        report_exit(&window, &lifecycle, remaining_clients, status, &instance, exit);
+        // The same launch again, with the link it carried.
+        let try_again = {
+            let (window, join, lifecycle) = (window.clone(), join.clone(), lifecycle.clone());
+            let (profile, build, (url, store, vr)) = (profile_again.clone(), build_again.clone(), relaunch.clone());
+            move || {
+                let carried = Attempt { restarts: 0, carried: Some((url, store)) };
+                match start_attempt(&window, &join, &lifecycle, &profile, build, vr, carried) {
+                    Outcome::Started => {}
+                    Outcome::Failed(message) => alert(&window, noop("Roblox could not start"), &message, &[]),
+                    _ => alert(
+                        &window,
+                        noop("Roblox could not start"),
+                        noop("The profile is in use. Press Play to try once more."),
+                        &[],
+                    ),
+                }
+            }
+        };
+        report_exit(&window, &lifecycle, remaining_clients, status, &instance, exit, try_again);
     });
 
     Outcome::Started
@@ -676,6 +694,7 @@ fn report_exit(
     status: std::process::ExitStatus,
     instance: &launch::Instance,
     exit: Exit,
+    try_again: impl FnOnce() + 'static,
 ) {
     let Exit { client, clean_note, pinned, started_at } = exit;
     // The reaped status can arrive before the reader thread records Xlib's last
@@ -717,6 +736,7 @@ fn report_exit(
                 &output,
                 crash::pinned_hint(pinned, started_at.elapsed()),
                 send_logs.as_ref(),
+                try_again,
             );
         }
         ExitPresentation::Close => {
@@ -830,7 +850,8 @@ fn start_rosemary(
             return;
         }
         let exit = Exit { client: "macOS client", clean_note: "", pinned: false, started_at };
-        report_exit(&window, &lifecycle, remaining_clients, status, &instance, exit);
+        // Rosemary fetches no settings, so its page offers no retry.
+        report_exit(&window, &lifecycle, remaining_clients, status, &instance, exit, || {});
     });
     Outcome::Started
 }
