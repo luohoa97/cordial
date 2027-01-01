@@ -87,6 +87,21 @@ pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
     // After the APK is registered (so the CA bundle can be extracted) and before
     // anything asks the engine to resolve a path.
     if opt.apk.is_some() {
+        // Without these files Roblox has no certificates and no way to say so. Any
+        // other failure goes on, with the warning `asset_folder` logs.
+        let assets = assets_root();
+        if let Err(e) = cordial_runtime::android::asset::extract_to(&assets)
+            && matches!(e.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded)
+        {
+            let free = crate::disk::free_bytes(&assets).map_or("unknown".into(), |b| (b / 1_048_576).to_string());
+            tracing::error!(
+                target: "assets",
+                "{}: {free} MB free at {} ({e})",
+                cordial_host_core::UNPACK_DISK_FULL_MARKER,
+                assets.display()
+            );
+            return Err(ExitCode::FAILURE);
+        }
         let _ = asset_folder(&opt.apk);
         // Before the engine reads an asset: it caches the bytes, so an overlay
         // registered later cannot change them (ADR-010). A data-only plugin has no

@@ -271,25 +271,31 @@ impl Manager {
 ///
 /// **Known gap:** a file in the old APK but not the new one is not removed, and
 /// the filesystem route would still serve it.
-pub fn extract_to(dir: &Path) -> Result<PathBuf, String> {
-    let manager = MANAGER.get().ok_or("no APK is set")?;
+pub fn extract_to(dir: &Path) -> std::io::Result<PathBuf> {
+    let manager = MANAGER.get().ok_or_else(|| std::io::Error::other("no APK is set"))?;
     if cordial_update::cache::is_current(dir, &manager.apk) {
         return Ok(dir.to_path_buf());
     }
-    let zip = manager.archive().ok_or_else(|| format!("cannot read {}", manager.apk.display()))?;
+    let zip =
+        manager.archive().ok_or_else(|| std::io::Error::other(format!("cannot read {}", manager.apk.display())))?;
     extract_archive_to(dir, &manager.apk, zip)
+}
+
+/// `e` with `what` in front, and still the same kind: a launch stops on a full disk.
+fn named(what: impl std::fmt::Display, e: std::io::Error) -> std::io::Error {
+    std::io::Error::new(e.kind(), format!("{what}: {e}"))
 }
 
 /// The half of [`extract_to`] that needs no `MANAGER`, which is set at most once
 /// per process, so tests can use an archive built in memory.
-fn extract_archive_to<R: Read + Seek>(dir: &Path, apk: &Path, mut zip: zip::ZipArchive<R>) -> Result<PathBuf, String> {
+fn extract_archive_to<R: Read + Seek>(dir: &Path, apk: &Path, mut zip: zip::ZipArchive<R>) -> std::io::Result<PathBuf> {
     // Without this line a slow first launch after an update is unexplained.
     tracing::info!(target: "assets", "{} is not extracted from {}; extracting", dir.display(), apk.display());
 
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::create_dir_all(dir).map_err(|e| named(dir.display(), e))?;
     let mut written = 0usize;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        let mut entry = zip.by_index(i).map_err(std::io::Error::other)?;
         let Some(name) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
             // `enclosed_name` is None for entries that escape the destination
             // (`../`, absolute paths). Skipping them is the whole defence
@@ -308,10 +314,10 @@ fn extract_archive_to<R: Read + Seek>(dir: &Path, apk: &Path, mut zip: zip::ZipA
         // once the APK has changed, an existing file with the right name is
         // the *wrong* file, and keeping it is the whole failure.
         if let Some(parent) = out.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            std::fs::create_dir_all(parent).map_err(|e| named(parent.display(), e))?;
         }
         let mut bytes = Vec::with_capacity(entry.size() as usize);
-        entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        entry.read_to_end(&mut bytes)?;
         write_atomically(&out, &bytes)?;
         written += 1;
     }
@@ -320,7 +326,7 @@ fn extract_archive_to<R: Read + Seek>(dir: &Path, apk: &Path, mut zip: zip::ZipA
     // that is merely unstamped, which the check at the top of this function
     // treats as "extract again" -- the recoverable direction.
     cordial_update::cache::write_stamp(dir, apk)
-        .map_err(|e| format!("extracted {written} assets but could not stamp {}: {e}", dir.display()))?;
+        .map_err(|e| named(format_args!("extracted {written} assets but could not stamp {}", dir.display()), e))?;
     tracing::debug!(target: "assets", "extracted {written} files into {}", dir.display());
     Ok(dir.to_path_buf())
 }
@@ -328,16 +334,12 @@ fn extract_archive_to<R: Read + Seek>(dir: &Path, apk: &Path, mut zip: zip::ZipA
 /// Write `bytes` to `out` through a temporary in the same directory, so the
 /// rename is atomic. The temporary carries the pid, because the cache is shared
 /// between processes (profiles are locked, the cache is not).
-fn write_atomically(out: &Path, bytes: &[u8]) -> Result<(), String> {
+fn write_atomically(out: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = out.with_extension(format!("cordial-{}", std::process::id()));
-    std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    match std::fs::rename(&tmp, out) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(format!("{}: {e}", out.display()))
-        }
-    }
+    std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, out)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        named(out.display(), e)
+    })
 }
 
 // ------------------------------------------------------------------- the API
