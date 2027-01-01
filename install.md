@@ -212,7 +212,7 @@ sudo apt install ./cordial_*_amd64.deb     # or _arm64.deb
 
 **The package loosens an Ubuntu security restriction.** Ubuntu 24.04 blocks user
 namespaces, because they have been used in attacks on the kernel. The sandbox around
-Roblox's web pages needs one, so the package installs an AppArmor profile,
+Roblox's web pages and around plugins needs one, so the package installs an AppArmor profile,
 `/etc/apparmor.d/cordial`, that allows it. **Any program already running as you can use this
 profile to get user namespaces**, even while Cordial is closed. A stock Ubuntu 24.04 has
 other profiles that allow the same, so this matters most if you have removed those.
