@@ -57,13 +57,32 @@ fn fetch_and_decompress(url: &str) -> Result<String, String> {
 fn fresh(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     let age = SystemTime::now().duration_since(meta.modified().ok()?).ok()?;
-    (age < MAX_AGE).then(|| std::fs::read_to_string(path).ok())?
+    (age < MAX_AGE).then(|| cached(path))?
 }
 
-/// Looks like a settings document rather than the CDN's well-formed JSON error
-/// body, which if cached would read as a flag problem for hours.
+/// The cached document whatever its age, or `None` if the engine could not use it:
+/// an empty one crashes every launch until it is refetched
+/// (`docs/analysis/flag-init.md`).
+fn cached(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok().filter(|body| plausible(body))
+}
+
+/// Keep `body` for the next launch, best effort. Renamed into place, so a full disk
+/// leaves the old copy and not half of the new one.
+fn save(path: &Path, body: &str) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(e) = crate::roblox_theme::write_beside(path, body).and_then(|new| std::fs::rename(new, path)) {
+        let _ = std::fs::remove_file(path.with_extension("cordial-new"));
+        tracing::warn!(target: "flags", "client settings: {} was not saved: {e}", path.display());
+    }
+}
+
+/// A whole settings document, rather than part of one or the CDN's well-formed JSON
+/// error body, which if cached would read as a flag problem for hours.
 fn plausible(body: &str) -> bool {
-    body.contains("\"applicationSettings\"")
+    serde_json::from_str::<serde_json::Value>(body).is_ok_and(|doc| doc["applicationSettings"].is_object())
 }
 
 /// Where the document handed to the engine came from, or why there is none, so a
@@ -151,22 +170,19 @@ fn load_base(explicit: Option<&str>) -> (Option<String>, Source) {
         return match fetch_and_decompress(ENGINE_URL) {
             // As in `fetch()`, never cache an error body.
             Ok(body) if plausible(&body) => {
-                if let Some(parent) = cache.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = std::fs::write(&cache, &body);
+                save(&cache, &body);
                 (Some(body), Source::EngineDocumentFetched)
             }
             Ok(_) => {
                 let why = format!("{ENGINE_URL} answered with something that is not a settings document");
-                match std::fs::read_to_string(&cache) {
-                    Ok(body) => (Some(body), Source::EngineDocumentStale),
-                    Err(_) => (None, Source::Nothing(why)),
+                match cached(&cache) {
+                    Some(body) => (Some(body), Source::EngineDocumentStale),
+                    None => (None, Source::Nothing(why)),
                 }
             }
-            Err(why) => match std::fs::read_to_string(&cache) {
-                Ok(body) => (Some(body), Source::EngineDocumentStale),
-                Err(_) => (None, Source::Nothing(why)),
+            Err(why) => match cached(&cache) {
+                Some(body) => (Some(body), Source::EngineDocumentStale),
+                None => (None, Source::Nothing(why)),
             },
         };
     }
@@ -179,16 +195,13 @@ fn load_base(explicit: Option<&str>) -> (Option<String>, Source) {
     }
     match fetch() {
         Ok(body) => {
-            if let Some(parent) = cache.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::write(&cache, &body);
+            save(&cache, &body);
             (Some(body), Source::Fetched)
         }
         // A stale copy beats nothing when the network is down.
-        Err(why) => match std::fs::read_to_string(&cache) {
-            Ok(body) => (Some(body), Source::StaleCache),
-            Err(_) => (None, Source::Nothing(why)),
+        Err(why) => match cached(&cache) {
+            Some(body) => (Some(body), Source::StaleCache),
+            None => (None, Source::Nothing(why)),
         },
     }
 }
@@ -522,6 +535,41 @@ mod tests {
         let err = r#"{"errors":[{"code":1,"message":"The application name is invalid."}]}"#;
         assert!(!plausible(err));
         assert!(plausible(r#"{"applicationSettings":{"FFlagX":"True"}}"#));
+    }
+
+    /// What a full disk leaves of a plain write. Used, it crashes the engine.
+    #[test]
+    fn an_empty_or_cut_cache_counts_as_missing() {
+        let dir = std::env::temp_dir().join(format!("cordial-cs-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("enginesettings.json");
+        let whole = r#"{"applicationSettings":{"FFlagX":"True"}}"#;
+        for (body, usable) in [(whole, true), ("", false), (&whole[..30], false)] {
+            std::fs::write(&cache, body).unwrap();
+            assert_eq!(fresh(&cache).is_some(), usable, "{body:?}");
+            assert_eq!(cached(&cache).is_some(), usable, "{body:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_that_fails_keeps_the_old_copy() {
+        let dir = std::env::temp_dir().join(format!("cordial-cs-save-{}", std::process::id()));
+        let cache = dir.join("cordial/enginesettings.json");
+        let (old, new) = (r#"{"applicationSettings":{"A":"1"}}"#, r#"{"applicationSettings":{"A":"2"}}"#);
+        save(&cache, old);
+        assert_eq!(fresh(&cache).as_deref(), Some(old));
+
+        // A directory where the new copy goes, which stops root as well.
+        let blocker = cache.with_extension("cordial-new");
+        std::fs::create_dir(&blocker).unwrap();
+        save(&cache, new);
+        assert_eq!(fresh(&cache).as_deref(), Some(old));
+
+        std::fs::remove_dir(&blocker).unwrap();
+        save(&cache, new);
+        assert_eq!(fresh(&cache).as_deref(), Some(new));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
