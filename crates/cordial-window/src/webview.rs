@@ -109,9 +109,9 @@ pub fn close_current() -> bool {
     let dialog = CURRENT_DIALOG.with_borrow(Option::clone);
     match dialog {
         Some(dialog) => {
-            let accepted = dialog.close();
+            let accepted = close_dialog(&dialog);
             if !accepted {
-                tracing::warn!(target: "webview", "close_current: the open dialog did not accept the close request");
+                tracing::warn!(target: "webview", "close_current: the open dialog did not accept the close request, or is gone");
             }
             accepted
         }
@@ -120,6 +120,13 @@ pub fn close_current() -> bool {
             false
         }
     }
+}
+
+/// Close `dialog`, unless the window it was in is gone. libadwaita before 1.6.4
+/// keeps the address of a dialog's own window after GTK has freed it, and a second
+/// close reads that (#795).
+fn close_dialog(dialog: &adw::Dialog) -> bool {
+    dialog.root().is_some() && dialog.close()
 }
 
 /// A one-word JS type name for the rejection log. Never the value, which may be
@@ -291,10 +298,41 @@ fn present_with_size(dialog: &adw::Dialog, host: &Host) {
             dialog.present(None::<&gtk4::Widget>);
         }
     }
+    if let Some(window) = dialog.parent().and_downcast::<gtk4::Window>() {
+        report_closed_with(dialog, &window);
+    }
     let window = dialog.root().and_downcast::<gtk4::Window>();
     if let Some(window) = window.filter(|w| w.default_width() <= 0 || w.default_height() <= 0) {
         window.set_default_size(dialog.content_width(), dialog.content_height());
     }
+}
+
+/// Send `closed` for a dialog whose own `window` closes, where libadwaita does not.
+/// Before 1.6.4 it sends it only for a dialog drawn inside another window, and the
+/// AppImage carries 1.5.0. Without it nothing tells Roblox that the page is gone, and
+/// [`close_current`] closes it again (#795).
+fn report_closed_with(dialog: &adw::Dialog, window: &gtk4::Window) {
+    let sent = std::rc::Rc::new(std::cell::Cell::new(false));
+    dialog.connect_closed({
+        let sent = sent.clone();
+        move |_| sent.set(true)
+    });
+    let weak = dialog.downgrade();
+    let send = move || {
+        if let Some(dialog) = weak.upgrade().filter(|_| !sent.get()) {
+            dialog.emit_by_name::<()>("closed", &[]);
+        }
+    };
+    // After libadwaita's own handler, which ends the signal if the dialog may not close.
+    window.connect_close_request({
+        let send = send.clone();
+        move |_| {
+            send();
+            glib::Propagation::Proceed
+        }
+    });
+    // A window destroyed without being asked to close.
+    window.connect_unrealize(move |_| send());
 }
 
 /// Give GTK the font resolution it takes for granted, 96, where the desktop
@@ -627,7 +665,7 @@ fn offer_reload(view: &webkit6::WebView, toolbar: &adw::ToolbarView, dialog: &ad
             let dialog = dialog.clone();
             move |_| {
                 if let Some(dialog) = dialog.upgrade() {
-                    dialog.close();
+                    close_dialog(&dialog);
                 }
             }
         });
