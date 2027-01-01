@@ -82,13 +82,15 @@ Why: [ADR-084](adr/ADR-084-the-logo-is-drawn-in-3d-with-the-players-character.md
 |---|---|
 | `https://www.roblox.com/games/<placeId>/<name>`, with or without `www`, a regional subdomain such as `de.roblox.com`, a language in the path, or a query string | That place |
 | The same with `?privateServerLinkCode=<code>` | That private server |
+| `https://www.roblox.com/share?code=<code>&type=Server` | That private server |
+| The same with `type=ExperienceInvite` or `type=ExperienceDetails` | What the invite or game link leads to, which can be the game's page |
 | A bare place ID, such as `1818` | That place |
 | A `roblox-player:` or `roblox://` link | What the link says |
 
-- The text is read, not fetched: Cordial makes no request to the page you paste. It rebuilds a `roblox://experiences/start?placeId=...` link from the place ID and the private server code and refuses anything else, including other sites, extra lines, spaces and anything over 2048 bytes. A refusal appears as a message over the launcher.
+- The text is read, not fetched: Cordial makes no request to the page you paste. It rebuilds a `roblox://` link from the place ID, or from the code and type of a share link, and refuses anything else, including other sites, extra lines, spaces and anything over 2048 bytes. A refusal appears as a message over the launcher.
 - A `roblox-player:` link pasted with its sign-in ticket loses the ticket first.
 - You still sign in as the profile you selected. A link does not choose the account (browser clicks can: [Browser account routing](browser-account-routing.md)).
-- Roblox share links (`roblox.com/share?code=...`) are not read yet. Open one in a browser, or paste the game page link instead.
+- **INFERRED:** share links work. Cordial gives Roblox the same link that roblox.com does, but nobody has joined through one in Cordial yet. If one does nothing, open it in a browser or ask for the game page link. Share links to a profile or an item are refused.
 - Only the launcher can use this. Plugins have no way to reach it ([ADR-003](adr/ADR-003-plugin-isolation.md), [ADR-007](adr/ADR-007-host-resources-are-brokered.md)).
 - Whether a pasted private server link lands in that server rather than a public one is not checked here: it needs a signed-in account.
 

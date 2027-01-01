@@ -245,7 +245,12 @@ fn chat_channels_and_session_narration_are_replaced_whole() {
 #[test]
 fn chat_on_dynamic_and_synced_channels_is_withheld_too() {
     let r = redactor();
-    for channel in ["[DFLog::TextChatFiltering]", "[DFLog::FilterAndTranslateChatMessage]", "[SFLog::Chat]"] {
+    for channel in [
+        "[DFLog::TextChatFiltering]",
+        "[DFLog::FilterAndTranslateChatMessage]",
+        "[SFLog::Chat]",
+        "[FLog::ShareLinkHandler]",
+    ] {
         let line = format!("12:00:00.000 {channel} my address is 1 Main St");
         assert_eq!(r.redact_line(&line), format!("12:00:00.000 {channel} (message withheld)"));
     }

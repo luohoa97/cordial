@@ -90,7 +90,8 @@ pub struct Pasted {
     /// The link to hand the launch path, already through [`accept`].
     pub url: String,
     /// The place the link names, when this parsed it. `None` for an existing
-    /// `roblox-player:` or `roblox:` link, whose payload belongs to the client.
+    /// `roblox-player:` or `roblox:` link, whose payload belongs to the client,
+    /// and for a share link, whose place only Roblox knows.
     pub place_id: Option<u64>,
     /// Whether a private-server code is riding on it. The code itself is a
     /// capability and is never shown, so this is all a log line may say.
@@ -99,7 +100,8 @@ pub struct Pasted {
 
 /// Turn what somebody pasted into a join the client accepts, or say why not.
 /// Parsed, never fetched: a `roblox.com/games/<placeId>/...` URL becomes
-/// `roblox://experiences/start?placeId=<id>[&linkCode=<code>]`.
+/// `roblox://experiences/start?placeId=<id>[&linkCode=<code>]`, and a share
+/// link the one in [`share_link`].
 ///
 /// Every value in that output is rebuilt from a number or a short run of
 /// `[A-Za-z0-9_-]`, so a paste cannot add a parameter or argument, and the
@@ -150,6 +152,12 @@ pub fn from_pasted(text: &str) -> Result<Pasted, Rejected> {
     if first.is_some_and(is_locale) {
         first = segments.next();
     }
+    if first.is_some_and(|s| s.eq_ignore_ascii_case("share") || s.eq_ignore_ascii_case("share-links")) {
+        return match segments.next() {
+            None => share_link(query),
+            Some(_) => Err(Rejected::NotAGameLink(NOT_A_GAME)),
+        };
+    }
     if !first.is_some_and(|s| s.eq_ignore_ascii_case("games")) {
         return Err(Rejected::NotAGameLink(NOT_A_GAME));
     }
@@ -166,12 +174,7 @@ pub fn from_pasted(text: &str) -> Result<Pasted, Rejected> {
         .map(|(_, value)| value);
     let code = match code {
         None => None,
-        Some(c)
-            if (1..=MAX_LINK_CODE).contains(&c.len())
-                && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
-        {
-            Some(c)
-        }
+        Some(c) if is_code(c) => Some(c),
         Some(_) => {
             return Err(Rejected::NotAGameLink("the private server code in that link is not one Cordial can pass on"))
         }
@@ -204,11 +207,38 @@ fn start_link(query: &str) -> Result<Pasted, Rejected> {
     Ok(Pasted { url: accept(&url)?, place_id: Some(place), private_server })
 }
 
+/// The share links that lead to a game, as Roblox spells them. Others go to a
+/// profile or an item, which are not something to join.
+const SHARE_TYPES: [&str; 3] = ["Server", "ExperienceInvite", "ExperienceDetails"];
+
+/// `/share?code=<code>&type=<type>`, as the link roblox.com itself redirects it
+/// to. The engine asks Roblox what the code stands for.
+fn share_link(query: &str) -> Result<Pasted, Rejected> {
+    let value = |name: &str| {
+        let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+        pairs.find(|(key, _)| key.eq_ignore_ascii_case(name)).map_or("", |(_, value)| value)
+    };
+    let Some(kind) = SHARE_TYPES.into_iter().find(|kind| kind.eq_ignore_ascii_case(value("type"))) else {
+        return Err(Rejected::NotAGameLink("that share link does not say it is for a game or a private server"));
+    };
+    let code = value("code");
+    if !is_code(code) {
+        return Err(Rejected::NotAGameLink("the code in that share link is not one Cordial can pass on"));
+    }
+    let url = format!("roblox://navigation/share_links?code={code}&type={kind}");
+    Ok(Pasted { url: accept(&url)?, place_id: None, private_server: kind == "Server" })
+}
+
 const NOT_A_GAME: &str = "that is not a roblox.com game link, a roblox-player: link or a place ID";
 
 /// Private server link codes are a long run of digits in practice; the cap is a
 /// bound on what is willing to be put in an argument, not Roblox's format.
 const MAX_LINK_CODE: usize = 128;
+
+fn is_code(code: &str) -> bool {
+    (1..=MAX_LINK_CODE).contains(&code.len())
+        && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
 
 fn parse_place(digits: &str) -> Result<u64, Rejected> {
     digits
