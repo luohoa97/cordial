@@ -256,6 +256,7 @@ fn fetched(
                 request.call().map_err(|e| Unreachable::Transport { url: url.clone(), why: e.to_string() })?;
             Ok((url.clone(), response))
         },
+        &[Duration::from_millis(1); 2],
         &crate::provider::Cancel::new(),
         &dest,
         &mut |_| {},
@@ -314,6 +315,45 @@ fn a_stalled_server_ends_in_an_error() {
     assert!(matches!(outcome, Err(Unreachable::Transport { .. })), "{outcome:?}");
     assert!(got.is_none());
     assert_eq!(requests.len(), 2, "one that brought bytes, one that brought none");
+}
+
+/// What a network that is not back yet looks like: no answer at all.
+fn nothing() -> Reply {
+    Reply { head: String::new(), body: Vec::new(), pause: Duration::ZERO }
+}
+
+#[test]
+fn a_network_that_comes_back_late_does_not_cost_the_download() {
+    let file = archive(0);
+    let served = file.clone();
+    let (outcome, got, requests) = fetched("late", move |i, request| match i {
+        0 => reply("200 OK", "ETag: \"a\"\r\n", served.len(), &served[..1000], 1),
+        1 | 2 => nothing(),
+        _ => rest_of(&served, request, "\"a\"", 1),
+    });
+    outcome.expect("continued once the network was back");
+    assert_eq!(got.unwrap(), file);
+    assert_eq!(requests.len(), 4, "{requests:?}");
+    assert!(requests[1..].iter().all(|r| r.contains("range: bytes=1000-")), "{requests:?}");
+}
+
+#[test]
+fn a_network_that_stays_away_ends_in_an_error() {
+    let file = archive(0);
+    let (outcome, got, requests) = fetched("away", move |i, _| match i {
+        0 => reply("200 OK", "ETag: \"a\"\r\n", file.len(), &file[..1000], 1),
+        _ => nothing(),
+    });
+    assert!(matches!(outcome, Err(Unreachable::Transport { .. })), "{outcome:?}");
+    assert!(got.is_none());
+    assert_eq!(requests.len(), 4, "the download, its continuation and one more try after each pause");
+}
+
+#[test]
+fn stop_is_heard_while_waiting_for_the_network() {
+    let cancel = crate::provider::Cancel::new();
+    cancel.stop();
+    assert!(matches!(wait(Duration::from_secs(3600), &cancel), Err(Unreachable::Cancelled)));
 }
 
 #[test]

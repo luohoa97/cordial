@@ -147,6 +147,14 @@ const CONNECT: Duration = Duration::from_secs(10);
 const METADATA_TRANSFER: Duration = Duration::from_secs(60);
 const ARCHIVE_TRANSFER: Duration = Duration::from_secs(900);
 
+/// The seconds to wait before each new try at continuing a cut download: two minutes in all,
+/// enough for Wi-Fi to come back after a drop or a sleep.
+const RESUME_PAUSES: [u64; 7] = [2, 5, 10, 15, 28, 30, 30];
+
+/// No new try after this long. A host that accepts a request and never answers it holds each try
+/// for all of [`ARCHIVE_TRANSFER`].
+const RESUME_WITHIN: Duration = Duration::from_secs(240);
+
 #[derive(Debug, Default)]
 pub struct ApkPure;
 
@@ -357,17 +365,20 @@ fn download(
 ) -> Result<(), Unreachable> {
     let agent = url_policy::agent(CONNECT, ARCHIVE_TRANSFER);
     let allowed = mirror.download_allowed();
-    receive(&mut |headers| url_policy::walk(&agent, url, &allowed, headers), cancel, dest, progress)
+    let pauses = RESUME_PAUSES.map(Duration::from_secs);
+    receive(&mut |headers| url_policy::walk(&agent, url, &allowed, headers), &pauses, cancel, dest, progress)
 }
 
 /// Write what `get` answers with to `dest`, capping the bytes that arrive, since
 /// `Content-Length` is only the sender's claim.
 ///
 /// The agent's time limit covers the whole body, so a response cut short after bringing bytes is
-/// continued with `Range`; one that brings nothing ends the download. `get` is a parameter
-/// because the tests' server is plain http, which [`url_policy`] refuses.
+/// continued with `Range`; one that brings nothing ends the download. A `Range` request that
+/// nothing answers is made again after each of `pauses`. `get` is a parameter because the tests'
+/// server is plain http, which [`url_policy`] refuses.
 fn receive(
     get: &mut Get,
+    pauses: &[Duration],
     cancel: &super::Cancel,
     dest: &Path,
     progress: &mut dyn FnMut(Progress),
@@ -441,7 +452,17 @@ fn receive(
             };
             tracing::info!("download cut at {done} of {length} bytes ({cut}), continuing");
             let range = format!("bytes={done}-");
-            (final_url, response) = get(&[("Range", &range), ("If-Range", value)])?;
+            let mut pauses = pauses.iter();
+            let since = std::time::Instant::now();
+            (final_url, response) = loop {
+                match (get(&[("Range", &range), ("If-Range", value)]), pauses.next()) {
+                    (Err(Unreachable::Transport { why, .. }), Some(pause)) if since.elapsed() < RESUME_WITHIN => {
+                        tracing::info!("could not continue the download ({why}), trying again in {pause:?}");
+                        wait(*pause, cancel)?;
+                    }
+                    (answer, _) => break answer?,
+                }
+            };
             match response.status().as_u16() {
                 206 if header(&response, "content-range")
                     == Some(format!("bytes {done}-{}/{length}", length.saturating_sub(1)))
@@ -499,6 +520,19 @@ fn receive(
         let _ = std::fs::remove_file(&temporary);
     }
     outcome
+}
+
+/// Sleep for `pause`, or until `cancel`.
+fn wait(pause: Duration, cancel: &super::Cancel) -> Result<(), Unreachable> {
+    let until = std::time::Instant::now() + pause;
+    loop {
+        cancel.check()?;
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(Duration::from_millis(200)));
+    }
 }
 
 impl Provider for ApkPure {
