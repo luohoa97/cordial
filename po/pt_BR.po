@@ -1666,3 +1666,6 @@ msgstr "Tentar novamente"
 
 msgid "The profile is in use. Press Play to try once more."
 msgstr "O perfil está em uso. Pressione Jogar para tentar mais uma vez."
+
+msgid "The graphics card ran out of memory. Try a lower graphics quality or Render scale, and close other programs that use the graphics card."
+msgstr "A placa de vídeo ficou sem memória. Tente reduzir a qualidade gráfica ou a Escala de renderização e feche outros programas que usam a placa de vídeo."
