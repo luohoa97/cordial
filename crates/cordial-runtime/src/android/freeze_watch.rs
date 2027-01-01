@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use cordial_host_core::startup_watch::{cpu_ticks, thread_stack};
 
-use super::frame_pacing::{self, IDLE_GAP_US};
+use super::frame_pacing;
 
 const STEP: Duration = Duration::from_secs(1);
 
@@ -209,10 +209,12 @@ fn log_threads() {
 }
 
 /// Whether to sample: the present at `last` is old, and was not sampled already.
-/// Not after an interval as long as the idle throttle's, whose next one is the
-/// throttle again and no hitch.
+/// A frame is a hitch only from twice the interval before it, so there is nothing
+/// to sample until then. That leaves out the idle throttle, whose gaps are alike,
+/// but not a freeze that follows one.
 fn sample_due(last: u64, sampled: u64, now: u64, previous_us: u32) -> bool {
-    last != 0 && last != sampled && now.saturating_sub(last) >= SAMPLE_AFTER_NS && previous_us < IDLE_GAP_US
+    let late = SAMPLE_AFTER_NS.max(u64::from(previous_us) * 2_000);
+    last != 0 && last != sampled && now.saturating_sub(last) >= late
 }
 
 /// Sample the threads if the frame being waited for is late. Whether the sample
@@ -486,7 +488,9 @@ mod tests {
         assert!(!sample_due(1, 0, late - 1, 16_000), "not late yet");
         assert!(!sample_due(1, 1, late, 16_000), "sampled already");
         assert!(!sample_due(0, 0, late, 16_000), "nothing presented yet");
-        assert!(!sample_due(1, 0, late, IDLE_GAP_US), "the idle throttle");
+        let second = 1_000_000_000;
+        assert!(!sample_due(1, 0, 1 + second * 11 / 10, 1_000_000), "the idle throttle");
+        assert!(sample_due(1, 0, 1 + second * 2, 1_000_000), "a freeze after it");
 
         *SAMPLE.lock().unwrap() = Some((7, "threads".into()));
         assert_eq!(take_sample(8), None);

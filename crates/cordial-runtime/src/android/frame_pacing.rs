@@ -51,7 +51,7 @@ struct Hitches {
 }
 
 /// The engine's idle throttle presents once a second, which is not a stutter.
-pub(super) const IDLE_GAP_US: u32 = 500_000;
+const IDLE_GAP_US: u32 = 500_000;
 
 impl Hitches {
     const fn new() -> Self {
