@@ -61,10 +61,32 @@ copy in `~/.local/share/cordial/builds/` (in the Flatpak,
 
 Each profile runs the newest build in the store (**Latest**) or one version you
 pinned on **Settings → Version**. The store keeps the newest build, the one
-before it, any build a profile is pinned to and any a client is running; an
-update removes the rest. **Settings → Version** lists what is kept, where each
+before it, the last one that loaded, any build a profile is pinned to and any a
+client is running; an update removes the rest. **Settings → Version** lists what is kept, where each
 build came from, how much disk it takes and which profiles use it, and removes a
 build that nothing needs.
+
+### Builds that do not work yet
+
+A new Roblox build can need something Cordial does not have yet. Cordial's developers
+list such builds in
+[a file on GitHub](https://github.com/luohoa97/cordial/blob/main/known-broken-builds.json),
+which Cordial gets each time it checks for a new build. While the newest build is listed,
+Cordial does not download it by itself, and **Latest** stays on the last build that
+loaded for you. The launcher and **Settings → Version** say so.
+
+- **To run the listed build anyway**, choose it on **Settings → Version**. A build you
+  chose yourself is never changed.
+- **To turn this off**, use **Avoid builds known not to work**, also there. Cordial then
+  does not ask for the file.
+- It only helps until Roblox stops accepting the older build, which Cordial cannot see
+  coming or prevent.
+
+The file only names versions, so it cannot make Cordial download or run anything.
+GitHub sees your IP address and Cordial's version. Why it works this way:
+[ADR-106](/adr/ADR-106-a-list-of-builds-known-not-to-work).
+
+### Where the files go
 
 The engine and the game's assets are unpacked next to the build they came from,
 and there is nothing to configure for either.
