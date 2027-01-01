@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Say in an issue that the newest Roblox build fails the signed-out test.
 
-    client_report.py VERSION RESULT_DIR RUN_URL
+    client_report.py RESULTS_DIR RUN_URL
 
 client.yml runs this after a daily run whose client failed, never for a failed
 download. One issue stays open at a time and gets one comment per Roblox
-version, however many days that version keeps failing. RESULT_DIR is what
-tools/signed-out-client.py left: `steps.txt` and `client.log`.
+version, however many days that version keeps failing. RESULTS_DIR has one
+directory for each client that failed, named after it: `roblox`, the version,
+beside what tools/signed-out-client.py left, `steps.txt` and `client.log`.
+Nothing is reported if it is empty or missing.
 """
 
 import json
@@ -18,6 +20,8 @@ import sys
 TITLE = "The newest Roblox build fails the daily test"
 BOT = "app/github-actions"
 LOG_LINES = 60
+# Four of these fit in an issue, which holds 65,536 characters.
+LOG_CHARS = 12000
 
 
 def gh(*args, stdin=None):
@@ -28,23 +32,32 @@ def read(path):
     return path.read_text(errors="replace") if path.exists() else ""
 
 
-def report(version, result, run_url):
+def section(result):
     log = read(result / "client.log")
     missing = sorted(set(re.findall(r'cannot locate symbol "?([\w.@$]+)', log)))
     # Four backticks, so that nothing in the log can end the block early.
-    parts = [
-        f"Roblox {version} failed the daily signed-out test: [run, with the full log and pictures]({run_url}).",
-        "````text\n" + read(result / "steps.txt").strip() + "\n````",
-    ]
+    parts = [f"### {result.name}", "````text\n" + read(result / "steps.txt").strip() + "\n````"]
     if missing:
         parts.append("**Missing symbols:** " + ", ".join(f"`{name}`" for name in missing))
     tail = "\n".join(log.splitlines()[-LOG_LINES:])
-    parts.append(f"<details><summary>End of Cordial's log</summary>\n\n````text\n{tail[-20000:]}\n````\n\n</details>")
+    parts.append(f"<details><summary>End of Cordial's log</summary>\n\n````text\n{tail[-LOG_CHARS:]}\n````\n\n</details>")
     return "\n\n".join(parts)
 
 
-def main(version, result, run_url):
-    body = report(version, pathlib.Path(result), run_url)
+def report(version, failed, run_url):
+    return "\n\n".join([
+        f"Roblox {version} failed the daily signed-out test: [run, with the full log and pictures]({run_url}).",
+        "Failed with: " + ", ".join(f"**{result.name}**" for result in failed) + ".",
+        *map(section, failed)])
+
+
+def main(results, run_url):
+    failed = sorted(path.parent for path in pathlib.Path(results).glob("*/roblox"))
+    if not failed:
+        print("no client failed")
+        return
+    version = read(failed[0] / "roblox").strip()
+    body = report(version, failed, run_url)
     # By title and author, so that nobody else's issue is ever commented on. Not
     # with `--author`, which finds nothing for an app.
     found = json.loads(gh("issue", "list", "--state", "open", "--limit", "1000",
@@ -59,6 +72,6 @@ def main(version, result, run_url):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 3:
         sys.exit(__doc__)
     main(*sys.argv[1:])

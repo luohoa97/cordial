@@ -17,7 +17,7 @@ LOG = 'linker: cannot locate symbol "newthing" referenced by "libroblox.so"\n' *
 
 
 class Report(unittest.TestCase):
-    def run_with(self, issues):
+    def run_with(self, issues, failed=("Cordial 0.37.8 on x86_64", "main on aarch64")):
         """What `gh` was asked to write, given the open issues."""
         writes = []
 
@@ -28,9 +28,13 @@ class Report(unittest.TestCase):
             return "https://example.invalid/1\n"
 
         with tempfile.TemporaryDirectory() as d, mock.patch.object(cr, "gh", gh), redirect_stdout(io.StringIO()):
-            pathlib.Path(d, "client.log").write_text(LOG)
-            pathlib.Path(d, "steps.txt").write_text("FAILED: waited 120 s for the landing page\n")
-            cr.main("2.750.0.1", d, "https://example.invalid/run")
+            for name in failed:
+                result = pathlib.Path(d, name)
+                result.mkdir()
+                (result / "roblox").write_text("2.750.0.1\n")
+                (result / "client.log").write_text(LOG)
+                (result / "steps.txt").write_text("FAILED: waited 120 s for the landing page\n")
+            cr.main(d, "https://example.invalid/run")
         return writes
 
     def issue(self, title=cr.TITLE, body="", comments=(), author=cr.BOT):
@@ -40,9 +44,13 @@ class Report(unittest.TestCase):
     def test_the_first_failure_opens_an_issue_with_what_is_needed(self):
         [(args, body)] = self.run_with([self.issue(title="Something else"), self.issue(author="somebody")])
         self.assertEqual(args[:2], ("issue", "create"))
-        for wanted in ("Roblox 2.750.0.1 failed", "https://example.invalid/run", "waited 120 s", "last line"):
+        for wanted in ("Roblox 2.750.0.1 failed", "https://example.invalid/run", "waited 120 s", "last line",
+                       "Failed with: **Cordial 0.37.8 on x86_64**, **main on aarch64**."):
             self.assertIn(wanted, body)
-        self.assertEqual(body.count("`newthing`"), 1)
+        self.assertEqual(body.count("`newthing`"), 2)
+
+    def test_a_run_where_only_the_download_failed_says_nothing(self):
+        self.assertEqual(self.run_with([], failed=()), [])
 
     def test_another_version_is_a_comment_on_the_open_issue(self):
         [(args, _)] = self.run_with([self.issue(body="Roblox 2.749.0.9 failed the daily")])
@@ -55,7 +63,7 @@ class Report(unittest.TestCase):
 
     def test_a_client_that_left_no_log_is_still_reported(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertIn("Roblox 1.2 failed", cr.report("1.2", pathlib.Path(d), "url"))
+            self.assertIn("Roblox 1.2 failed", cr.report("1.2", [pathlib.Path(d)], "url"))
 
 
 if __name__ == "__main__":
