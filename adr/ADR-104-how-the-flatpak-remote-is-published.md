@@ -8,7 +8,8 @@ title: "ADR-104: The Flatpak remote is built per architecture and published by o
 ## Context
 
 `flatpak.yml` publishes an OSTree remote on GitHub Pages, beside the web page:
-`/` is `site/`, `/cordial.flatpakrepo` the remote definition, `/repo/` the
+`/` is `site/`, `/cordial.flatpakrepo` the remote definition,
+`/cordial.flatpakref` the same remote with the app and its runtime's, `/repo/` the
 repository, and `/apt/`, `/rpm/` and `/arch/` the native package repositories.
 The OSTree repository is under `/repo/` because a browser at the root has to get
 a web page.
@@ -86,8 +87,8 @@ its own repository and `merge` copies both into a third with
 ### Unsigned without a key, and never an empty `GPGKey=`
 
 Without the signing secret the repository is published unsigned, and
-`cordial.flatpakrepo` gets no `GPGKey` line. It used to get `GPGKey=` with an
-empty value, on the belief that this is how the file says "unsigned". flatpak
+`cordial.flatpakrepo` and `cordial.flatpakref` get no `GPGKey` line. The first used
+to get `GPGKey=` with an empty value, on the belief that this is how the file says "unsigned". flatpak
 1.18.0 refuses that with `error: Invalid gpg key`, and accepts the omitted line
 with `gpg-verify=false`. It was found only after a green run produced the file
 and somebody added it. A key without `FLATPAK_GPG_KEY_ID` fails the job.
