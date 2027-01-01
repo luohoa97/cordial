@@ -11,7 +11,7 @@ use super::browser_sign_in;
 use crate::browser_account::{self, LaunchTicket, Offer, ProfileMatch, Resolved};
 use crate::deep_link;
 use crate::shell_config::ShellConfig;
-use cordial_shell::i18n::{fill, tr};
+use cordial_shell::i18n::{fill, noop, tr};
 use cordial_shell::profile;
 use cordial_shell::secrets::Store;
 
@@ -148,7 +148,7 @@ impl PendingJoin {
                 Ok(Ok(profile_match)) => return Some(profile_match),
                 Ok(Err(profile::Error::Busy(..))) => in_use = true,
                 Ok(Err(e)) => {
-                    super::alert(window.upcast_ref(), &tr("The account was not signed in"), &e.to_string());
+                    super::alert(window.upcast_ref(), noop("The account was not signed in"), &e.to_string(), &[]);
                     return None;
                 }
                 Err(_) => return None,

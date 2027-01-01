@@ -10,8 +10,9 @@ use libadwaita::gtk;
 use libadwaita::prelude::*;
 
 use crate::shell_config::ShellConfig;
+use cordial_shell::i18n::{noop, tr};
 
-use super::{apply_runtime_support, next_launch};
+use super::{apply_runtime_support, next_launch, translated};
 
 pub(super) fn build_page(
     parent: &gtk::Window,
@@ -38,26 +39,26 @@ fn runtime_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -
     // A runtime is listed only when it can run here.
     let mut choices: Vec<(Option<&'static str>, &'static str)> = vec![(None, "Android")];
     if crate::launch::rosemary_launchable() {
-        choices.push((Some("rosemary"), "Rosemary (experimental)"));
+        choices.push((Some("rosemary"), noop("Rosemary (experimental)")));
     }
     if cordial_shell::vr::HOST_SUPPORTED {
         choices.push((Some(crate::runtime_versions::ANDROID_VR_ID), "Android VR"));
     }
-    let runtime_model = gtk::StringList::new(&choices.iter().map(|(_, label)| *label).collect::<Vec<_>>());
+    let runtime_model = translated(&choices.iter().map(|(_, label)| *label).collect::<Vec<_>>());
     let stored = config.borrow().game_runtime.clone();
     let selected = choices.iter().position(|(value, _)| *value == stored.as_deref()).unwrap_or(0) as u32;
     // What Cordial (rosemary) cannot do is said where it is chosen: it declares
     // every live setting unsupported (ADR-066).
-    const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Settings Rosemary cannot use yet are greyed out with the reason. Shaders, plugins and quit when you leave a game apply to it.";
-    const VR_NOTE: &str = "Play starts Roblox's Quest build in an OpenXR session. Import that build below first. Text entry, haptics and leaving a game are not finished; use an alt account.";
+    const ROSEMARY_LIMITS: &str = noop("Experimental, and off unless you choose it. Settings Rosemary cannot use yet are greyed out with the reason. Shaders, plugins and quit when you leave a game apply to it.");
+    const VR_NOTE: &str = noop("Play starts Roblox's Quest build in an OpenXR session. Import that build below first. Text entry, haptics and leaving a game are not finished; use an alt account.");
     let subtitle_for = |value: Option<&str>| match value {
-        Some("rosemary") => ROSEMARY_LIMITS,
-        Some(_) => VR_NOTE,
-        None => "",
+        Some("rosemary") => tr(ROSEMARY_LIMITS),
+        Some(_) => tr(VR_NOTE),
+        None => String::new(),
     };
     let runtime_row = adw::ComboRow::builder()
         .name("game_runtime")
-        .title("Game runtime")
+        .title(tr("Game runtime"))
         .subtitle(subtitle_for(choices.get(selected as usize).and_then(|c| c.0)))
         .model(&runtime_model)
         .selected(selected)
@@ -68,7 +69,7 @@ fn runtime_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -
         let config_path = config_path.clone();
         runtime_row.connect_selected_notify(move |row| {
             let value = choices.get(row.selected() as usize).and_then(|c| c.0);
-            row.set_subtitle(subtitle_for(value));
+            row.set_subtitle(&subtitle_for(value));
             next_launch(row);
             if let Some(dialog) = row.ancestor(adw::PreferencesDialog::static_type()) {
                 apply_runtime_support(&dialog, value);
@@ -86,7 +87,7 @@ fn runtime_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -
     if let Some(reason) = &rosemary_unavailable {
         runtime_group.add(
             &adw::ActionRow::builder()
-                .title("Rosemary (experimental)")
+                .title(tr("Rosemary (experimental)"))
                 .subtitle(reason.as_str())
                 .sensitive(false)
                 .build(),

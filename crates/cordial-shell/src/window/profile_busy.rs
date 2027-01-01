@@ -5,6 +5,7 @@ use super::browser_join::PendingJoin;
 use super::start_game::{activate_roblox, LaunchLifecycle};
 use super::{alert, Mode};
 use crate::shell_config::ShellConfig;
+use cordial_shell::i18n::{fill, noop, tr, trn};
 use cordial_shell::profile;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -33,12 +34,15 @@ pub(super) fn profile_busy(
 
     // `AlertDialog` draws inside the parent: a separate toplevel gave focus to
     // whatever was behind on dismissal.
-    let dialog = adw::AlertDialog::builder().heading(format!("Profile {name} is already in use")).body(body).build();
+    let dialog = adw::AlertDialog::builder()
+        .heading(fill(&tr("Profile {profile} is already in use"), &[("profile", &name)]))
+        .body(body)
+        .build();
     // "Cancel", not "Close", beside "Close It and Launch".
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response("profile", "Choose a Profile");
+    dialog.add_response("cancel", &tr("Cancel"));
+    dialog.add_response("profile", &tr("Choose a Profile"));
     if ours.is_some() {
-        dialog.add_response("stop", "Close It and Launch");
+        dialog.add_response("stop", &tr("Close It and Launch"));
         dialog.set_response_appearance("stop", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("stop"));
     } else {
@@ -85,15 +89,39 @@ pub(super) fn profile_busy(
 pub(super) fn busy_body(holder: Option<&profile::Holder>) -> String {
     // Short on purpose: the buttons say what can be done.
     match holder {
-        Some(h) if h.is_cordial() => {
-            let started = h.running_for_text().map(|t| format!(", up {t}")).unwrap_or_default();
-            format!("Another Cordial client has it open (process {}{started}).", h.pid)
-        }
+        Some(h) if h.is_cordial() => match h.running_for {
+            Some(up) => fill(
+                &tr("Another Cordial client has it open (process {pid}, up {time})."),
+                &[("pid", &h.pid), ("time", &up_text(up))],
+            ),
+            None => fill(&tr("Another Cordial client has it open (process {pid})."), &[("pid", &h.pid)]),
+        },
         // Kept longer than the others, because this is the one case Cordial
         // will not act on and the user has to go and find the process itself.
-        Some(h) => format!("Process {} has it open, and it is not a Cordial client:\n\n{}", h.pid, h.command),
-        None => "Something else has it open, and Cordial cannot tell what.".to_string(),
+        Some(h) => format!(
+            "{}\n\n{}",
+            fill(&tr("Process {pid} has it open, and it is not a Cordial client:"), &[("pid", &h.pid)]),
+            h.command
+        ),
+        None => tr("Something else has it open, and Cordial cannot tell what."),
     }
+}
+
+/// [`profile::Holder::running_for_text`] in the user's language. That one is also logged.
+fn up_text(up: Duration) -> String {
+    let secs = up.as_secs();
+    let (text, n) = match secs {
+        0..=90 => (trn("{n} second", "{n} seconds", secs), secs),
+        91..=5400 => {
+            let n = (secs + 30) / 60;
+            (trn("{n} minute", "{n} minutes", n), n)
+        }
+        _ => {
+            let n = (secs + 1800) / 3600;
+            (trn("{n} hour", "{n} hours", n), n)
+        }
+    };
+    fill(&text, &[("n", &n)])
 }
 
 /// Stop the client holding a profile, then launch once it is gone. Waits on
@@ -117,12 +145,12 @@ fn close_then_launch(
         return;
     }
     if let Err(message) = holder.ask_to_stop() {
-        alert(&window, "Could not close the other client", &message);
+        alert(&window, noop("Could not close the other client"), &message, &[]);
         return;
     }
     // One toast for the whole wait, reworded as it goes on: a second one would
     // queue behind it and never be seen.
-    let toast = adw::Toast::builder().title("Closing the other Roblox client…").timeout(0).build();
+    let toast = adw::Toast::builder().title(tr("Closing the other Roblox client…")).timeout(0).build();
     toast.set_use_markup(false);
     lifecycle.closing.replace(Some((name.to_owned(), toast.clone())));
     toasts.add_toast(toast.clone());
@@ -157,8 +185,9 @@ fn close_then_launch(
                         waited.get().as_secs()
                     );
                     toast.set_title(&format!(
-                        "Still closing the other Roblox client (process {}). {diagnosis}",
-                        holder.pid
+                        "{} {}",
+                        fill(&tr("Still closing the other Roblox client (process {pid})."), &[("pid", &holder.pid)]),
+                        describe_stuck(started_cpu, holder.cpu_ticks(), holder.wchan().as_deref(), tr)
                     ));
                 }
                 Escalation::Kill => {
@@ -170,10 +199,13 @@ fn close_then_launch(
                     );
                     if let Err(message) = holder.force_stop() {
                         lifecycle.done_closing();
-                        alert(&window, "Could not close the other client", &message);
+                        alert(&window, noop("Could not close the other client"), &message, &[]);
                         return glib::ControlFlow::Break;
                     }
-                    toast.set_title(&format!("Process {} did not respond; closing it and continuing.", holder.pid));
+                    toast.set_title(&fill(
+                        &tr("Process {pid} did not respond; closing it and continuing."),
+                        &[("pid", &holder.pid)],
+                    ));
                 }
                 Escalation::GiveUp => {
                     // Surviving `SIGKILL` means uninterruptible I/O in the
@@ -181,14 +213,14 @@ fn close_then_launch(
                     lifecycle.done_closing();
                     alert(
                         &window,
-                        "The other client will not close",
-                        &format!(
-                            "Process {} did not stop even after being forced to close. This is \
-                             unusual — it is likely stuck waiting on the kernel rather than on \
-                             Roblox. Wait a moment and press Play again, or investigate the \
-                             process yourself (its pid is {}).",
-                            holder.pid, holder.pid
+                        noop("The other client will not close"),
+                        noop(
+                            "Process {pid} did not stop even after being forced to close. This is \
+                                 unusual — it is likely stuck waiting on the kernel rather than on \
+                                 Roblox. Wait a moment and press Play again, or investigate the \
+                                 process yourself (its pid is {pid}).",
                         ),
+                        &[("pid", &holder.pid)],
                     );
                     return glib::ControlFlow::Break;
                 }
@@ -245,18 +277,25 @@ pub(super) fn escalation_for(elapsed: Duration) -> Escalation {
 /// samples and the main thread's wait channel: CPU use separates "wait" from
 /// "stuck".
 pub(super) fn stuck_diagnosis(before: Option<u64>, after: Option<u64>, wchan: Option<&str>) -> String {
+    describe_stuck(before, after, wchan, str::to_owned)
+}
+
+/// [`stuck_diagnosis`] with its texts put through `say`: as they are for the log, [`tr`] for the user.
+fn describe_stuck(before: Option<u64>, after: Option<u64>, wchan: Option<&str>, say: fn(&str) -> String) -> String {
     let activity = match (before, after) {
-        (Some(b), Some(a)) if a > b => {
+        (Some(b), Some(a)) if a > b => noop(
             "It has used CPU time since being asked to close, so it is doing something rather \
-             than stuck."
-                .to_string()
-        }
-        (Some(_), Some(_)) => "It has used no CPU time since being asked to close.".to_string(),
-        _ => "Its CPU use could not be read.".to_string(),
+                 than stuck.",
+        ),
+        (Some(_), Some(_)) => noop("It has used no CPU time since being asked to close."),
+        _ => noop("Its CPU use could not be read."),
     };
     match wchan {
-        Some(w) => format!("{activity} The kernel reports it waiting in {w}."),
-        None => activity,
+        Some(w) => {
+            let waiting = fill(&say(noop("The kernel reports it waiting in {place}.")), &[("place", &w)]);
+            format!("{} {waiting}", say(activity))
+        }
+        None => say(activity),
     }
 }
 

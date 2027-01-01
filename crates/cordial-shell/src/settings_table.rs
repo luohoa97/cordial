@@ -3,6 +3,8 @@
 //! library so the runtime's tests can check their list against it. To add one,
 //! see "Adding a setting" in CONTRIBUTING.md.
 
+use crate::i18n::noop;
+
 /// When a change to a `shell.json` key reaches the thing it configures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Applies {
@@ -63,7 +65,7 @@ pub const SETTINGS: &[Setting] = &[
         applies: Applies::Live,
         why: "the header bar is revealed, hidden or restyled on the game window in place; the window keeps its size, so the canvas takes the difference",
         env: Some("CORDIAL_TITLE_BAR"),
-        rosemary_cannot: Some("Rosemary draws its own window."),
+        rosemary_cannot: Some(noop("Rosemary draws its own window.")),
     },
     Setting {
         key: "roblox",
@@ -105,28 +107,28 @@ pub const SETTINGS: &[Setting] = &[
         applies: Applies::NextLaunch,
         why: "the engine is told about the touchscreen once, while it starts",
         env: Some("CORDIAL_TOUCHSCREEN"),
-        rosemary_cannot: Some("Only the Android client is told about one."),
+        rosemary_cannot: Some(noop("Only the Android client is told about one.")),
     },
     Setting {
         key: "sound_delay",
         applies: Applies::NextLaunch,
         why: "Roblox sizes its own sound buffer from the block it is given when it opens its stream",
         env: Some("CORDIAL_AUDIO_LATENCY"),
-        rosemary_cannot: Some("Rosemary plays sound its own way."),
+        rosemary_cannot: Some(noop("Rosemary plays sound its own way.")),
     },
     Setting {
         key: "render_scale",
         applies: Applies::NextLaunch,
         why: "Roblox reads its interface density once, while it starts, and the two have to move together",
         env: Some("CORDIAL_RENDER_SCALE"),
-        rosemary_cannot: Some("Rosemary draws at its own size."),
+        rosemary_cannot: Some(noop("Rosemary draws at its own size.")),
     },
     Setting {
         key: "frame_spacing",
         applies: Applies::NextLaunch,
         why: "the client reads it at its first present",
         env: Some("CORDIAL_FRAME_SPACING"),
-        rosemary_cannot: Some("Only the Android client takes it."),
+        rosemary_cannot: Some(noop("Only the Android client takes it.")),
     },
     Setting {
         key: "automatic_updates",
@@ -154,7 +156,7 @@ pub const SETTINGS: &[Setting] = &[
         applies: Applies::NextLaunch,
         why: "the backend is settled before the engine's first dlopen of libvulkan",
         env: Some("CORDIAL_GRAPHICS"),
-        rosemary_cannot: Some("Rosemary translates Metal itself, so there is no backend to choose."),
+        rosemary_cannot: Some(noop("Rosemary translates Metal itself, so there is no backend to choose.")),
     },
     Setting {
         key: "graphics_optimization_mode",
@@ -162,28 +164,28 @@ pub const SETTINGS: &[Setting] = &[
         why: "the device profile is read during engine initialisation",
         // Not for a VR launch, so written out in `launch.rs`.
         env: None,
-        rosemary_cannot: Some("Tunes the Android phone build."),
+        rosemary_cannot: Some(noop("Tunes the Android phone build.")),
     },
     Setting {
         key: "gpu",
         applies: Applies::NextLaunch,
         why: "the card is settled before Vulkan or OpenGL ES starts",
         env: Some("CORDIAL_GPU"),
-        rosemary_cannot: Some("Only the Android client takes it so far."),
+        rosemary_cannot: Some(noop("Only the Android client takes it so far.")),
     },
     Setting {
         key: "present_mode",
         applies: Applies::NextLaunch,
         why: "a field of the swapchain, and Cordial never rebuilds a swapchain: the engine does, when the extent it reads changes, and nothing in Cordial can ask for one at the same size",
         env: Some("CORDIAL_PRESENT_MODE"),
-        rosemary_cannot: Some("Handled inside Rosemary."),
+        rosemary_cannot: Some(noop("Handled inside Rosemary.")),
     },
     Setting {
         key: "gamepad",
         applies: Applies::Live,
         why: "the pump polls it each tick; switching off sends the engine a disconnect for every announced pad, the same call an unplugged one gets",
         env: Some("CORDIAL_GAMEPAD"),
-        rosemary_cannot: Some("Rosemary passes every connected controller to Roblox itself; this switch is for the Android client's experimental support."),
+        rosemary_cannot: Some(noop("Rosemary passes every connected controller to Roblox itself; this switch is for the Android client's experimental support.")),
     },
     Setting {
         key: "close_on_leave",

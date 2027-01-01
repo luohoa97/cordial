@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Cordial\n"
 "Report-Msgid-Bugs-To: https://github.com/luohoa97/cordial/issues\n"
-"POT-Creation-Date: 2027-01-01 01:22-0500\n"
+"POT-Creation-Date: 2027-01-01 03:34-0500\n"
 "PO-Revision-Date: 2027-01-01 12:00+0000\n"
 "Last-Translator: AI-written, not checked by a native speaker\n"
 "Language-Team: none\n"
@@ -14,48 +14,20 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
-"n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
 #, rust-format
-msgid ""
-"The NVIDIA driver on this machine is {host}, but this Flatpak has no "
-"matching GL extension. Run `flatpak update`, or install {extension} (and the "
-"GL32 one). Flathub can be a day behind a new driver; until it catches up the "
-"game will run on another GPU or find none."
-msgstr ""
-"На этом компьютере установлен драйвер NVIDIA {host}, но подходящего "
-"расширения GL во Flatpak нет. Выполните `flatpak update` или установите "
-"{extension} (и такое же GL32). После выхода нового драйвера Flathub может "
-"отставать на день; до этого игра будет работать на другой видеокарте или не "
-"найдёт ни одной."
+msgid "The NVIDIA driver on this machine is {host}, but this Flatpak has no matching GL extension. Run `flatpak update`, or install {extension} (and the GL32 one). Flathub can be a day behind a new driver; until it catches up the game will run on another GPU or find none."
+msgstr "На этом компьютере установлен драйвер NVIDIA {host}, но подходящего расширения GL во Flatpak нет. Выполните `flatpak update` или установите {extension} (и такое же GL32). После выхода нового драйвера Flathub может отставать на день; до этого игра будет работать на другой видеокарте или не найдёт ни одной."
 
-msgid ""
-"This may be the NVIDIA driver: series 535 and 550 have been reported to "
-"crash Roblox's Vulkan renderer. A newer driver (580 or later) or Settings > "
-"Graphics > Renderer > OpenGL ES fixed it for people who reported it."
-msgstr ""
-"Возможно, дело в драйвере NVIDIA: есть сообщения, что с версиями 535 и 550 "
-"рендерер Vulkan в Roblox аварийно завершается. Тем, кто об этом сообщал, "
-"помог более новый драйвер (580 или новее) либо Настройки > Graphics > "
-"Renderer > OpenGL ES."
+msgid "This may be the NVIDIA driver: series 535 and 550 have been reported to crash Roblox's Vulkan renderer. A newer driver (580 or later) or Settings > Graphics > Renderer > OpenGL ES fixed it for people who reported it."
+msgstr "Возможно, дело в драйвере NVIDIA: есть сообщения, что с версиями 535 и 550 рендерер Vulkan в Roblox аварийно завершается. Тем, кто об этом сообщал, помог более новый драйвер (580 или новее) либо Настройки > Графика > Рендерер > OpenGL ES."
 
-msgid ""
-"The NVIDIA driver kept refusing to list the display's present modes. On "
-"laptops with two GPUs, running `vulkaninfo` once after boot has got past it."
-msgstr ""
-"Драйвер NVIDIA раз за разом отказывался сообщить режимы вывода (present "
-"modes) экрана. На ноутбуках с двумя видеокартами помогало один раз запустить "
-"`vulkaninfo` после загрузки системы."
+msgid "The NVIDIA driver kept refusing to list the display's present modes. On laptops with two GPUs, running `vulkaninfo` once after boot has got past it."
+msgstr "Драйвер NVIDIA раз за разом отказывался сообщить режимы вывода (present modes) экрана. На ноутбуках с двумя видеокартами помогало один раз запустить `vulkaninfo` после загрузки системы."
 
-msgid ""
-"Roblox ran out of graphics memory. NVIDIA's proprietary driver is known to "
-"run out sooner than other drivers do, and lowering the quality level or "
-"using OpenGL ES may help."
-msgstr ""
-"Roblox не хватило видеопамяти. Известно, что с проприетарным драйвером "
-"NVIDIA она заканчивается раньше, чем с другими. Может помочь более низкое "
-"качество графики или OpenGL ES."
+msgid "Roblox ran out of graphics memory. NVIDIA's proprietary driver is known to run out sooner than other drivers do, and lowering the quality level or using OpenGL ES may help."
+msgstr "Roblox не хватило видеопамяти. Известно, что с проприетарным драйвером NVIDIA она заканчивается раньше, чем с другими. Может помочь более низкое качество графики или OpenGL ES."
 
 msgid "under a minute"
 msgstr "меньше минуты"
@@ -73,6 +45,10 @@ msgid "{h} h"
 msgstr "{h} ч"
 
 #, rust-format
+msgid "This profile last ran Roblox {version}. An older build may not understand what a newer one saved. Cordial has not measured what happens; Settings, Roblox, Stored data clears it."
+msgstr "В этом профиле в последний раз работал Roblox {version}. Более старая сборка может не понять то, что сохранила более новая. Что при этом происходит, в Cordial не проверяли. Очистить данные можно здесь: Настройки, Roblox, Сохранённые данные."
+
+#, rust-format
 msgid "Roblox stopped on its own, with exit code {code}."
 msgstr "Roblox завершил работу сам, код выхода: {code}."
 
@@ -81,9 +57,7 @@ msgid "Roblox was stopped by the system ({status})."
 msgstr "Система остановила Roblox ({status})."
 
 msgid "This profile is pinned. If Roblox asked you to update, choose Latest."
-msgstr ""
-"Для этого профиля закреплена версия Roblox. Если Roblox просил обновиться, "
-"выберите Latest."
+msgstr "Для этого профиля закреплена версия Roblox. Если Roblox просил обновиться, выберите «Последняя»."
 
 msgid ""
 "Cordial could not unpack Roblox: the disk is full. Free some space, then "
@@ -116,21 +90,90 @@ msgstr "Roblox завершил работу"
 msgid "the private server code in that link is not one Cordial can pass on"
 msgstr "Cordial не может передать код приватного сервера из этой ссылки"
 
+msgid "that link has a value in it that Cordial cannot pass on"
+msgstr "в этой ссылке есть значение, которое Cordial не может передать"
+
 msgid "that share link does not say it is for a game or a private server"
 msgstr "в этой ссылке не указано, что она ведёт в игру или на приватный сервер"
 
 msgid "the code in that share link is not one Cordial can pass on"
 msgstr "Cordial не может передать код из этой ссылки"
 
-msgid "that link has a value in it that Cordial cannot pass on"
-msgstr "в этой ссылке есть значение, которое Cordial не может передать"
-
 msgid "that is not a roblox.com game link, a roblox-player: link or a place ID"
-msgstr ""
-"это не ссылка на игру с roblox.com, не ссылка roblox-player: и не Place ID"
+msgstr "это не ссылка на игру с roblox.com, не ссылка roblox-player: и не Place ID"
 
 msgid "that link has no usable place ID in it"
 msgstr "в этой ссылке нет подходящего Place ID"
+
+msgid "a moment"
+msgstr "несколько секунд"
+
+#, rust-format
+msgid "{n} seconds"
+msgstr "{n} секунд"
+
+msgid "about a minute"
+msgstr "около минуты"
+
+#, rust-format
+msgid "about {n} minute"
+msgid_plural "about {n} minutes"
+msgstr[0] "около {n} минуты"
+msgstr[1] "около {n} минут"
+msgstr[2] "около {n} минут"
+
+msgid "Starting…"
+msgstr "Запуск…"
+
+msgid "Looking for the latest build…"
+msgstr "Ищем последнюю сборку…"
+
+#, rust-format
+msgid "{percent}% — {done} of {total}, {left} to go"
+msgstr "{percent}% — {done} из {total}, осталось {left}"
+
+#, rust-format
+msgid "{speed} MB/s, {time} remaining"
+msgstr "{speed} MB/s, осталось: {time}"
+
+#, rust-format
+msgid "{size} downloaded"
+msgstr "Загружено {size}"
+
+msgid "Checking it was signed by Roblox…"
+msgstr "Проверяем, что сборка подписана Roblox…"
+
+#, rust-format
+msgid "Installed Roblox {version}"
+msgstr "Roblox {version} установлен"
+
+msgid "Download stopped."
+msgstr "Загрузка остановлена."
+
+msgid "Starting the Roblox download…"
+msgstr "Начинаем загрузку Roblox…"
+
+#, rust-format
+msgid "Downloading Roblox: {percent}% of {total}"
+msgstr "Загрузка Roblox: {percent}% из {total}"
+
+#, rust-format
+msgid "Downloading Roblox: {size} so far"
+msgstr "Загрузка Roblox: получено {size}"
+
+msgid "Stop the download"
+msgstr "Остановить загрузку"
+
+#, rust-format
+msgid "Roblox got stuck starting. Restarting it ({attempt} of {of})."
+msgstr "Roblox завис при запуске. Перезапускаем ({attempt} из {of})."
+
+msgid "Roblox keeps getting stuck starting"
+msgstr "Roblox постоянно зависает при запуске"
+
+#, rust-format
+msgid "Roblox got stuck while starting {n} times in a row, and Cordial stopped it each time. This is a known problem on some starts (issue 92 on Cordial's GitHub) and Cordial does not yet know how to prevent it. Pressing Play again usually works. To stop Cordial restarting a stuck start on its own, set CORDIAL_NO_FREEZE_RESTART=1."
+msgstr "Roblox завис при запуске несколько раз подряд (попыток: {n}), и каждый раз Cordial его останавливал. Это известная проблема некоторых запусков (issue 92 в GitHub проекта Cordial), и Cordial пока не умеет её предотвращать. Обычно помогает ещё раз нажать «Играть». Чтобы Cordial не перезапускал зависший Roblox сам, задайте CORDIAL_NO_FREEZE_RESTART=1."
 
 msgid "Not on this device"
 msgstr "Не для этого устройства"
@@ -143,6 +186,46 @@ msgstr "Ограничено Roblox"
 
 msgid "Not available"
 msgstr "Недоступна"
+
+msgid "CORDIAL_APK names the build for this run, so a download would not be used."
+msgstr "Сборку для этого запуска задаёт CORDIAL_APK, поэтому загруженная не использовалась бы."
+
+msgid "Cordial downloads Roblox for you and keeps its own copy."
+msgstr "Cordial загрузит Roblox за вас и будет хранить собственную копию."
+
+msgid "It checks Roblox's signing certificate before using it."
+msgstr "Перед использованием проверяется сертификат подписи Roblox."
+
+#, rust-format
+msgid "Sober's Roblox {version} is on this computer. Copy it into Cordial instead of downloading ({size}; Cordial does not change Sober's files and does not follow its updates)."
+msgstr "На этом компьютере есть Roblox {version} из Sober. Его можно скопировать в Cordial, а не загружать ({size}; Cordial не меняет файлы Sober и не следит за его обновлениями)."
+
+msgid "Download Roblox"
+msgstr "Загрузить Roblox"
+
+msgid "Copy Sober's build"
+msgstr "Скопировать сборку из Sober"
+
+msgid "Stopping..."
+msgstr "Останавливаем..."
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "Copying..."
+msgstr "Копируем..."
+
+msgid "No Roblox build found"
+msgstr "Сборка Roblox не найдена"
+
+msgid "No macOS Roblox build found"
+msgstr "Сборка Roblox для macOS не найдена"
+
+msgid "Rosemary runs Roblox's macOS build. Cordial downloads it and keeps its own copy."
+msgstr "Rosemary запускает сборку Roblox для macOS. Cordial загрузит её и будет хранить собственную копию."
+
+msgid "Set up Roblox"
+msgstr "Установка Roblox"
 
 msgid "Home"
 msgstr "Главная"
@@ -196,19 +279,14 @@ msgstr[0] "Сыграно {time}  ·  {n} игра"
 msgstr[1] "Сыграно {time}  ·  {n} игры"
 msgstr[2] "Сыграно {time}  ·  {n} игр"
 
-msgid ""
-"Not searched: this looks like a link or a code. Paste a whole game link or a "
-"place ID"
-msgstr ""
-"Поиск не выполнен: это похоже на ссылку или код. Вставьте ссылку на игру "
-"целиком или Place ID"
+msgid "Not searched: this looks like a link or a code. Paste a whole game link or a place ID"
+msgstr "Поиск не выполнен: это похоже на ссылку или код. Вставьте ссылку на игру целиком или Place ID"
 
 msgid "This profile's VPN check did not pass, so nothing was searched"
 msgstr "Проверка VPN для этого профиля не пройдена, поэтому поиск не выполнен"
 
 msgid "Roblox's search did not answer. A game link or place ID still works"
-msgstr ""
-"Поиск Roblox не ответил. Ссылка на игру или Place ID по-прежнему работают"
+msgstr "Поиск Roblox не ответил. Ссылка на игру или Place ID по-прежнему работают"
 
 msgid "No games found"
 msgstr "Игры не найдены"
@@ -238,20 +316,32 @@ msgstr "Place {id}"
 msgid "Private server, from your link"
 msgstr "Приватный сервер, по вашей ссылке"
 
-msgid "Private server"
-msgstr "Приватный сервер"
-
 msgid "From its ID"
 msgstr "По ID"
 
 msgid "From your link"
 msgstr "По вашей ссылке"
 
+msgid "Private server"
+msgstr "Приватный сервер"
+
 msgid "Opens in the game it names"
 msgstr "Откроется игра, указанная в ссылке"
 
 msgid "Roblox link"
 msgstr "Ссылка Roblox"
+
+msgid "Warning"
+msgstr "Предупреждение"
+
+msgid ""
+"Multi-instancing can get you banned on Roblox. It is not a supported feature and may lead to account ban waves.\n"
+"\n"
+"Maintainers and contributors are not responsible if your account gets banned."
+msgstr "За запуск нескольких копий Roblox одновременно вас могут забанить. Эта возможность не поддерживается и может привести к волнам банов аккаунтов.\n\nРазработчики и участники проекта не несут ответственности, если ваш аккаунт забанят."
+
+msgid "Accept"
+msgstr "Принять"
 
 msgid "Games you played"
 msgstr "Игры, в которые вы играли"
@@ -359,18 +449,11 @@ msgstr "Не удалось добавить: {why}"
 msgid "Remove {game} from history?"
 msgstr "Удалить {game} из истории?"
 
-msgid ""
-"Your time in it on this profile and how it ran are deleted. This cannot be "
-"undone."
-msgstr ""
-"Время, проведённое в этой игре с этим профилем, и данные о том, как она "
-"работала, будут удалены. Отменить это нельзя."
+msgid "Your time in it on this profile and how it ran are deleted. This cannot be undone."
+msgstr "Время, проведённое в этой игре с этим профилем, и данные о том, как она работала, будут удалены. Отменить это нельзя."
 
 msgid "Remove"
 msgstr "Удалить"
-
-msgid "Cancel"
-msgstr "Отмена"
 
 #, rust-format
 msgid "Not removed: {why}"
@@ -385,6 +468,10 @@ msgstr "Продолжить"
 #, rust-format
 msgid "Join {game}"
 msgstr "Присоединиться к {game}"
+
+#, rust-format
+msgid "{name} is not a usable profile name; use letters, digits, - and _"
+msgstr "{name} не подходит как имя профиля; используйте латинские буквы, цифры, - и _"
 
 #, rust-format
 msgid "{profile} will be created when you launch"
@@ -422,17 +509,965 @@ msgid "Switch Profile"
 msgstr "Сменить профиль"
 
 #, rust-format
+msgid "This deletes profile {name}: its saved sign-in, including the copy in your desktop keyring, its settings, FastFlags and plugin grants, and Roblox's data for it. It cannot be undone."
+msgstr "Профиль {name} будет удалён: сохранённый вход, включая копию в связке ключей, настройки, FastFlags, разрешения плагинов и данные Roblox этого профиля. Отменить это нельзя."
+
+#, rust-format
+msgid "This deletes profile {name}: its saved sign-in, including the copy in your desktop keyring, its settings, FastFlags and plugin grants, and Roblox's data for it ({size}). It cannot be undone."
+msgstr "Профиль {name} будет удалён: сохранённый вход, включая копию в связке ключей, настройки, FastFlags, разрешения плагинов и данные Roblox этого профиля ({size}). Отменить это нельзя."
+
+#, rust-format
+msgid "Delete profile {name}?"
+msgstr "Удалить профиль {name}?"
+
+msgid "Delete"
+msgstr "Удалить"
+
+msgid "Profile deleted, but not its keyring entry"
+msgstr "Профиль удалён, но его запись в связке ключей осталась"
+
+#, rust-format
+msgid "The desktop keyring was not available ({why}), so a sign-in kept there for this profile could not be erased. Remove it in your keyring application (Seahorse, KeePassXC) under \"Cordial\"."
+msgstr "Связка ключей была недоступна ({why}), поэтому сохранённый в ней вход этого профиля удалить не удалось. Удалите его в программе для управления ключами (Seahorse, KeePassXC), раздел \"Cordial\"."
+
+msgid "Cordial could not delete that profile"
+msgstr "Cordial не удалось удалить этот профиль"
+
+msgid "Name"
+msgstr "Имя"
+
+msgid "New profile"
+msgstr "Новый профиль"
+
+msgid "A profile is one account's Roblox storage: its own session, settings, flag overrides and plugin grants. Creating one does not sign you in — Cordial selects a directory and never sees a password."
+msgstr "Профиль — это хранилище Roblox для одного аккаунта: свой вход, настройки, переопределения флагов и разрешения плагинов. Создание профиля не выполняет вход: Cordial лишь выбирает папку и никогда не видит пароль."
+
+msgid "Create"
+msgstr "Создать"
+
+msgid "That profile already exists; this will switch to it."
+msgstr "Такой профиль уже есть; он будет выбран."
+
+msgid "Cordial could not open that profile"
+msgstr "Cordial не удалось открыть этот профиль"
+
+msgid "Unofficial build: this goes to the repository it was built from."
+msgstr "Неофициальная сборка: отчёт попадёт в репозиторий, из которого она собрана."
+
+msgid "Unofficial build: mention that when you report it. The diagnostics say so."
+msgstr "Неофициальная сборка: укажите это в отчёте. В диагностике это тоже сказано."
+
+msgid "A .zip to attach to the issue: the diagnostics, this session's launcher output, the last client run and the engine's newest logs. Cookies, tickets, link queries, user ids, names and typed text are removed first."
+msgstr "Файл .zip, который нужно приложить к issue: диагностика, вывод лаунчера за этот сеанс, последний запуск клиента и свежие логи движка. Cookie, тикеты, параметры ссылок, ID пользователей, имена и введённый текст перед этим удаляются."
+
+msgid "Save logs"
+msgstr "Сохранить логи"
+
+msgid "Saved. Drag the .zip into the issue."
+msgstr "Сохранено. Перетащите .zip в issue."
+
+msgid "The logs could not be saved."
+msgstr "Не удалось сохранить логи."
+
+msgid "The logs could not be collected."
+msgstr "Не удалось собрать логи."
+
+msgid "Report a Problem"
+msgstr "Сообщить о проблеме"
+
+msgid "Collecting…"
+msgstr "Собираем…"
+
+msgid "Diagnostics"
+msgstr "Диагностика"
+
+msgid "Paste this into a GitHub issue, and attach the logs."
+msgstr "Вставьте это в issue на GitHub и приложите логи."
+
+msgid "Copy diagnostics"
+msgstr "Скопировать диагностику"
+
+msgid "Copy"
+msgstr "Копировать"
+
+msgid "Save to a file"
+msgstr "Сохранить в файл"
+
+msgid "Save…"
+msgstr "Сохранить…"
+
+msgid "Save diagnostics"
+msgstr "Сохранить диагностику"
+
+msgid "Save logs…"
+msgstr "Сохранить логи…"
+
+msgid "Record a detailed log"
+msgstr "Записывать подробный лог"
+
+msgid "For a problem you can make happen again: turn this on, start Roblox, make it happen, then save the logs. It turns off when Cordial closes."
+msgstr "Если проблему можно повторить: включите это, запустите Roblox, повторите её, затем сохраните логи. Выключится при закрытии Cordial."
+
+msgid "Checking…"
+msgstr "Проверяем…"
+
+msgid "This machine"
+msgstr "Этот компьютер"
+
+msgid "The checks could not be run."
+msgstr "Не удалось выполнить проверки."
+
+msgid "Bugs and feature requests"
+msgstr "Ошибки и предложения"
+
+msgid "Open an issue"
+msgstr "Создать issue"
+
+msgid "Save the logs first and attach them."
+msgstr "Сначала сохраните логи и приложите их."
+
+msgid "Attach the logs?"
+msgstr "Приложить логи?"
+
+msgid "A report is much easier to act on with the logs. Cordial can save them as a .zip now, with cookies, tickets, user ids, names and typed text removed, so you can drag it into the form."
+msgstr "С логами разобраться в проблеме намного проще. Cordial может сейчас сохранить их в .zip, удалив cookie, тикеты, ID пользователей, имена и введённый текст, чтобы вы перетащили файл в форму."
+
+msgid "Open Without Logs"
+msgstr "Открыть без логов"
+
+msgid "Save Logs and Open"
+msgstr "Сохранить логи и открыть"
+
+msgid "A pinned build that stops joining games was retired by Roblox, not broken by Cordial."
+msgstr "Если с закреплённой сборкой перестало пускать в игры, её отключил Roblox, а не сломал Cordial."
+
+msgid "Known not to work with this version of Cordial"
+msgstr "Известно, что не работает с этой версией Cordial"
+
+msgid "Latest"
+msgstr "Последняя"
+
+msgid "Loaded by this Cordial"
+msgstr "Загружалась в этой версии Cordial"
+
+#, rust-format
+msgid "Last loaded by Cordial {version}"
+msgstr "Последний раз загружалась в Cordial {version}"
+
+msgid "Not loaded by Cordial yet"
+msgstr "Ещё не загружалась в Cordial"
+
+msgid "kept without its APK, so it cannot be chosen"
+msgstr "хранится без APK, поэтому её нельзя выбрать"
+
+msgid "Latest cannot be removed"
+msgstr "Последнюю сборку нельзя удалить"
+
+msgid "A profile is pinned to this build"
+msgstr "Эта сборка закреплена за профилем"
+
+msgid "Active — used on launch"
+msgstr "Активна — используется при запуске"
+
+msgid "Version"
+msgstr "Версия"
+
+msgid "Runtimes"
+msgstr "Среды запуска"
+
+msgid "Press a runtime to see its builds. Each keeps its own."
+msgstr "Нажмите на среду запуска, чтобы увидеть её сборки. У каждой они свои."
+
+msgid "Android keeps the newest build, the one before it, the last one that loaded, any build a profile is pinned to and any a client is running. Removing one does not touch Sober's files."
+msgstr "Для Android хранятся новейшая сборка, предыдущая, последняя успешно загрузившаяся, а также все закреплённые за профилями и запущенные сейчас. Удаление сборки не затрагивает файлы Sober."
+
+msgid "Avoid builds known not to work"
+msgstr "Избегать неработающих сборок"
+
+msgid "Gets a short list from GitHub with each check, and stays on the last build that loaded."
+msgstr "При каждой проверке получает с GitHub короткий список и остаётся на последней загрузившейся сборке."
+
+#, rust-format
+msgid "Roblox {version}, used by the {profile} profile"
+msgstr "Roblox {version}, используется в профиле {profile}"
+
+msgid "Server minimum"
+msgstr "Требования серверов"
+
+msgid "This profile cannot hold a pin"
+msgstr "За этим профилем нельзя закрепить сборку"
+
+msgid "Older than this profile last ran"
+msgstr "Старее, чем последняя запущенная в этом профиле"
+
+#, rust-format
+msgid "Roblox {version} now, and newer builds as they are downloaded"
+msgstr "Сейчас Roblox {version}, затем более новые сборки по мере загрузки"
+
+msgid "The newest build Cordial has, and newer builds as they are downloaded"
+msgstr "Новейшая сборка в Cordial, затем более новые по мере загрузки"
+
+msgid "Use Latest and launch"
+msgstr "Выбрать последнюю и запустить"
+
+msgid "Pinned, but Cordial no longer has this build. This profile will not launch until you choose another."
+msgstr "Закреплена, но этой сборки в Cordial больше нет. Профиль не запустится, пока вы не выберете другую."
+
+msgid "Use this build and launch"
+msgstr "Выбрать эту сборку и запустить"
+
+msgid "Remove this build"
+msgstr "Удалить эту сборку"
+
+msgid "The build was not removed"
+msgstr "Сборка не удалена"
+
+msgid "Download a build…"
+msgstr "Загрузить сборку…"
+
+msgid "Signature-checked before Cordial keeps it; it becomes this profile's build."
+msgstr "Cordial проверит подпись, прежде чем сохранить её; сборка станет выбранной для этого профиля."
+
+msgid "Download a build"
+msgstr "Загрузить сборку"
+
+msgid "Could not list versions to download"
+msgstr "Не удалось получить список версий для загрузки"
+
+msgid "Asking APKPure which versions it has…"
+msgstr "Спрашиваем у APKPure, какие версии у него есть…"
+
+msgid "Ask again"
+msgstr "Спросить ещё раз"
+
+msgid "Every version APKPure lists is already kept"
+msgstr "Все версии из списка APKPure уже сохранены"
+
+msgid "Download this build and use it"
+msgstr "Загрузить эту сборку и использовать её"
+
+msgid "The choice was not saved"
+msgstr "Выбор не сохранён"
+
+msgid "Running as root"
+msgstr "Запуск от имени root"
+
+msgid ""
+"Roblox will have no sound, and the engine stops when an experience starts if it cannot open an audio device.\n"
+"\n"
+"Your sign-in is also saved to a plain file instead of the keyring, so anything that can read your files can take the account.\n"
+"\n"
+"This happens because root usually has no desktop session for PipeWire and the keyring to live in. If you can run Cordial as an ordinary user, do that instead."
+msgstr "В Roblox не будет звука, а если движок не сможет открыть аудиоустройство, он остановится при входе в игру.\n\nКроме того, ваш вход будет сохранён в обычный файл, а не в связку ключей, и любая программа, которая может читать ваши файлы, сможет забрать аккаунт.\n\nТак происходит потому, что у root обычно нет графического сеанса, в котором работают PipeWire и связка ключей. Если можете запускать Cordial от имени обычного пользователя, делайте так."
+
+msgid "Launch Anyway"
+msgstr "Всё равно запустить"
+
+msgid "Applies at next launch."
+msgstr "Применится при следующем запуске."
+
+msgid "OK"
+msgstr "ОК"
+
+msgid "Settings"
+msgstr "Настройки"
+
+msgid "Roblox's macOS client ignores it."
+msgstr "Клиент Roblox для macOS это игнорирует."
+
+msgid "Automatic follows your display, or the limit set in Roblox."
+msgstr "«Автоматически» — по частоте экрана или по лимиту, заданному в Roblox."
+
+#, rust-format
+msgid "Could not save: {why}"
+msgstr "Не удалось сохранить: {why}"
+
+msgid "Frames a second"
+msgstr "Кадров в секунду"
+
+msgid "Custom frame rate"
+msgstr "Своя частота кадров"
+
+#, rust-format
+msgid "The most frames a second Roblox draws, from 10 to {most}."
+msgstr "Наибольшее число кадров в секунду в Roblox, от 10 до {most}."
+
+msgid "Set"
+msgstr "Задать"
+
+msgid "Frame rate"
+msgstr "Частота кадров"
+
+msgid ""
+"The most frames a second Roblox draws. A running game follows a change within seconds. A limit above 240 applies at the next launch.\n"
+"\n"
+"Above your display's refresh rate you see no extra frames; the mouse may feel slightly quicker, for more heat and power.\n"
+"\n"
+"With variable refresh rate (FreeSync, G-Sync) turned on, pick the entry marked \"for VRR\", just under your screen's rate. It is listed for screens above 60 Hz.\n"
+"\n"
+"On Automatic, a limit set in Roblox's own settings is used instead of your display's rate, and a plugin such as FPS Flex can set a cap. Saved for this profile as the FastFlag DFIntTaskSchedulerTargetFps."
+msgstr "Наибольшее число кадров в секунду в Roblox. Запущенная игра подхватывает изменение за несколько секунд. Лимит выше 240 применится при следующем запуске.\n\nКадров сверх частоты обновления экрана вы не увидите; мышь может ощущаться чуть отзывчивее ценой нагрева и расхода энергии.\n\nЕсли включена переменная частота обновления (FreeSync, G-Sync), выберите пункт с пометкой «для VRR», чуть ниже частоты вашего экрана. Он есть для экранов с частотой выше 60 Гц.\n\nВ режиме «Автоматически» лимит из настроек самого Roblox используется вместо частоты экрана, а плагин, например FPS Flex, может задать ограничение. Сохраняется для этого профиля как FastFlag DFIntTaskSchedulerTargetFps."
+
+msgid "The flag list has an error. Fix it on the FastFlags page first."
+msgstr "В списке флагов ошибка. Сначала исправьте её на странице FastFlags."
+
+msgid "Automatic"
+msgstr "Автоматически"
+
+#, rust-format
+msgid "{rate} fps"
+msgstr "{rate} fps"
+
+#, rust-format
+msgid "{rate} fps (for VRR)"
+msgstr "{rate} fps (для VRR)"
+
+msgid "Custom…"
+msgstr "Другая…"
+
+msgid "Compact"
+msgstr "Компактный"
+
+msgid "Default"
+msgstr "Обычный"
+
+msgid "Hidden"
+msgstr "Скрыт"
+
+msgid "How the launcher's window is arranged. A small window always has one column."
+msgstr "Расположение элементов в окне лаунчера. В маленьком окне всегда один столбец."
+
+msgid "Sidebar and Backdrop look like Shelf until you have played a game on this profile."
+msgstr "«Боковая панель» и «Фон» выглядят как «Полка», пока вы не сыграете в какую-нибудь игру с этим профилем."
+
+msgid "Appearance"
+msgstr "Внешний вид"
+
+msgid "Dark"
+msgstr "Тёмная"
+
+msgid "Light"
+msgstr "Светлая"
+
+msgid "System"
+msgstr "Системная"
+
+msgid "Theme"
+msgstr "Тема"
+
+msgid "System follows the desktop."
+msgstr "«Системная» — как в рабочем столе."
+
+msgid "Launcher layout"
+msgstr "Вид лаунчера"
+
+msgid ""
+"Shelf: the logo, with the games you played along the bottom.\n"
+"\n"
+"Sidebar: your games in a list, and the one you choose large. Play joins that game.\n"
+"\n"
+"Backdrop: the last game you played fills the window. Play joins it again.\n"
+"\n"
+"Player card: your character and your time played, beside your games.\n"
+"\n"
+"In Sidebar and Backdrop, Home opens Roblox without a game."
+msgstr "«Полка»: логотип, а внизу — игры, в которые вы играли.\n\n«Боковая панель»: игры списком, выбранная — крупно. Кнопка «Играть» открывает её.\n\n«Фон»: последняя игра занимает всё окно. Кнопка «Играть» снова открывает её.\n\n«Карточка игрока»: ваш персонаж и время в играх рядом со списком игр.\n\nВ видах «Боковая панель» и «Фон» кнопка «Главная» открывает Roblox без игры."
+
+msgid "3D logo"
+msgstr "Объёмный логотип"
+
+msgid "The launcher's logo is solid, and your Roblox character sits on it."
+msgstr "Логотип в лаунчере объёмный, и на нём сидит ваш персонаж Roblox."
+
+msgid ""
+"Needs a signed-in profile. The launcher asks Roblox for your character with your saved login and keeps a copy.\n"
+"\n"
+"The logo stays flat on a slow graphics card, in power saver mode, and when your desktop's animations are off.\n"
+"\n"
+"On Frostbite days (21 to 25 December and 1 April) it has winter colours and snow, and your character rides in a sleigh on it.\n"
+"\n"
+"In the other launcher layouts your character stands beside your games. Without 3D they have Roblox's picture of it."
+msgstr "Нужен профиль с выполненным входом. Лаунчер запрашивает вашего персонажа у Roblox с помощью сохранённого входа и хранит копию.\n\nЛоготип остаётся плоским на медленной видеокарте, в режиме энергосбережения и при выключенной анимации рабочего стола.\n\nВ дни Frostbite (с 21 по 25 декабря и 1 апреля) у него зимние цвета и снег, а персонаж едет на нём в санях.\n\nВ других видах лаунчера персонаж стоит рядом с вашими играми. Без 3D вместо него показывается картинка от Roblox."
+
+msgid "Title bar"
+msgstr "Заголовок окна"
+
+msgid "Hidden removes the title bar without fullscreen."
+msgstr "«Скрыт» убирает заголовок без перехода в полноэкранный режим."
+
+msgid "Hidden also removes the window controls. Use your desktop's window shortcuts to move or close the game. Where your desktop draws the title bar, as KDE Plasma does, Compact is the same as Default."
+msgstr "«Скрыт» убирает и кнопки управления окном. Перемещайте и закрывайте игру сочетаниями клавиш рабочего стола. Если заголовок рисует сам рабочий стол, как в KDE Plasma, «Компактный» не отличается от «Обычного»."
+
+msgid "Session"
+msgstr "Сеанс"
+
+msgid "Quit when you leave a game"
+msgstr "Закрывать Roblox при выходе из игры"
+
+msgid "Closes Roblox when you go back to its home screen. Being disconnected does not count."
+msgstr "Roblox закроется, когда вы вернётесь на его главный экран. Разрыв соединения не считается."
+
+msgid "Advanced"
+msgstr "Дополнительно"
+
+msgid "Launch wrapper, for example prime-run or gamemoderun"
+msgstr "Программа-обёртка для запуска, например prime-run или gamemoderun"
+
+msgid "Environment variables, NAME=value separated by spaces"
+msgstr "Переменные окружения, ИМЯ=значение через пробел"
+
+#, rust-format
+msgid "Will run: {command}"
+msgstr "Будет запущено: {command}"
+
+msgid "Never"
+msgstr "Никогда"
+
+msgid "When hidden"
+msgstr "Когда окно скрыто"
+
+msgid "When not focused"
+msgstr "Когда окно не в фокусе"
+
+msgid "Slow down in the background"
+msgstr "Замедлять в фоне"
+
+msgid "Saves power. A slowed game draws about one frame a second."
+msgstr "Экономит энергию. Замедленная игра рисует примерно один кадр в секунду."
+
+msgid ""
+"Hidden means minimised, on another workspace or fully covered.\n"
+"\n"
+"Roblox is told when the window loses focus with every choice, Never included, so a game can still react to that."
+msgstr "«Скрыто» — значит свёрнуто, находится на другом рабочем столе или полностью перекрыто.\n\nRoblox узнаёт о потере фокуса при любом выборе, даже «Никогда», поэтому игра всё равно может на это отреагировать."
+
+msgid "Feral GameMode"
+msgstr "Feral GameMode"
+
+msgid "Asks for full CPU speed while Roblox runs."
+msgstr "Запрашивает полную скорость процессора, пока работает Roblox."
+
+msgid "Not available: GameMode is not installed."
+msgstr "Недоступно: GameMode не установлен."
+
+msgid "Input and sound"
+msgstr "Управление и звук"
+
+msgid "Raw mouse input"
+msgstr "Прямой ввод мыши"
+
+msgid "Turns the camera without your desktop's mouse acceleration and speed."
+msgstr "Камера поворачивается без ускорения и скорости мыши, заданных в рабочем столе."
+
+msgid ""
+"Cordial adds no acceleration of its own. Off, the camera follows your desktop's mouse settings.\n"
+"\n"
+"The cursor follows them either way. To have no acceleration there, turn it off in your desktop's mouse settings."
+msgstr "Cordial не добавляет своего ускорения. Если выключить, камера следует настройкам мыши рабочего стола.\n\nКурсор следует им в любом случае. Чтобы убрать ускорение и там, выключите его в настройках мыши рабочего стола."
+
+msgid "Controllers"
+msgstr "Геймпады"
+
+msgid "Use connected controllers. Games show PlayStation or Xbox button prompts."
+msgstr "Использовать подключённые геймпады. В играх видны подсказки с кнопками PlayStation или Xbox."
+
+msgid ""
+"PlayStation controllers get PlayStation prompts and all others get Xbox ones. On a Switch controller, go by the button's position and not its letter.\n"
+"\n"
+"Turn this off if something that is not a controller is taken for one."
+msgstr "Для геймпадов PlayStation показываются подсказки PlayStation, для всех остальных — Xbox. На геймпаде Switch ориентируйтесь на расположение кнопки, а не на букву.\n\nВыключите, если за геймпад принимается какое-то другое устройство."
+
+msgid "Audio latency"
+msgstr "Задержка звука"
+
+msgid "Low and Lowest make sounds arrive sooner, but may crackle on a slower PC."
+msgstr "При значениях «Низкая» и «Минимальная» звук приходит раньше, но на слабом компьютере может потрескивать."
+
+msgid ""
+"Normal leaves it to your sound server. Low and Lowest ask it for shorter blocks of sound. If sound crackles, go back to Normal.\n"
+"\n"
+"Your sound server has the last word: if it is set up with a longer minimum, every choice sounds the same."
+msgstr "«Обычная» оставляет выбор звуковому серверу. «Низкая» и «Минимальная» запрашивают у него более короткие блоки звука. Если звук трещит, вернитесь к «Обычной».\n\nПоследнее слово за звуковым сервером: если в нём задан больший минимум, разницы между вариантами не будет."
+
+msgid "Android tablet"
+msgstr "Планшет Android"
+
+msgid "Roblox app"
+msgstr "Приложение Roblox"
+
+msgid "Windows PC"
+msgstr "ПК с Windows"
+
+msgid "Reported device"
+msgstr "Тип устройства"
+
+msgid "What Cordial tells Roblox it is running on."
+msgstr "На каком устройстве Roblox работает, по словам Cordial."
+
+msgid ""
+"Android tablet claims a mobile screen, and has been reported to break some features.\n"
+"\n"
+"None of these has been measured to change the frame rate."
+msgstr "«Планшет Android» сообщает о мобильном экране; есть сведения, что при этом ломаются некоторые функции.\n\nНи для одного варианта не измерено влияние на частоту кадров."
+
+msgid "Touchscreen"
+msgstr "Сенсорный экран"
+
+msgid "Whether games are told there is one. Automatic says no beside a keyboard and mouse."
+msgstr "Сообщать ли играм, что он есть. «Автоматически» — нет, если есть клавиатура и мышь."
+
+msgid ""
+"Some games show their phone layout when they know there is a touchscreen, even while you play with a keyboard and mouse. Others need to know, or they show no thumbstick when you play with your fingers.\n"
+"\n"
+"Choose Always to play by touch on a laptop. Taps reach the game with every choice."
+msgstr "Некоторые игры, узнав о сенсорном экране, показывают интерфейс для телефона, даже если вы играете с клавиатурой и мышью. Другим нужно о нём знать, иначе при игре пальцами не появится виртуальный стик.\n\nВыберите «Всегда», чтобы играть касаниями на ноутбуке. Касания доходят до игры при любом выборе."
+
+msgid "Anonymous usage count"
+msgstr "Анонимный подсчёт пользователей"
+
+msgid "One message a day, to count Cordial's users."
+msgstr "Одно сообщение в день, чтобы посчитать пользователей Cordial."
+
+msgid "Sends Cordial's version and basic system details to Aptabase, which also sees your region. Never your account or games."
+msgstr "Отправляет версию Cordial и основные сведения о системе в Aptabase, которому также виден ваш регион. Данные аккаунта и игр не отправляются никогда."
+
+msgid "Never sent here: this copy runs from a checkout, or DO_NOT_TRACK is set."
+msgstr "Здесь не отправляется: эта копия запущена из исходного кода либо задана переменная DO_NOT_TRACK."
+
+msgid "Send crash and performance reports"
+msgstr "Отправлять отчёты о сбоях и производительности"
+
+msgid "Helps find and fix crashes and slowdowns."
+msgstr "Помогает находить и исправлять сбои и замедления."
+
+msgid ""
+"At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, warnings, performance, and your system and graphics card. Your account, the games you play and what you type are left out.\n"
+"\n"
+"A copy of the last report is kept in Cordial's state folder as last-log-report.txt."
+msgstr "Не более 11 коротких отчётов в день отправляются в Aptabase при запуске Cordial: сбои, зависания, предупреждения, производительность, а также сведения о системе и видеокарте. Ваш аккаунт, игры, в которые вы играете, и введённый текст в них не попадают.\n\nКопия последнего отчёта хранится в папке состояния Cordial под именем last-log-report.txt."
+
+msgid "General"
+msgstr "Общие"
+
+msgid "Graphics"
+msgstr "Графика"
+
+msgid "Overlays"
+msgstr "Оверлеи"
+
+msgid "Smooth Frames (frame spacing)"
+msgstr "Плавные кадры (равные интервалы)"
+
+msgid "Evens out frames. Can add about 2 ms of input delay at 60 fps."
+msgstr "Выравнивает кадры. Может добавить около 2 мс задержки ввода при 60 fps."
+
+msgid "Render scale"
+msgstr "Масштаб рендеринга"
+
+msgid "Lower is faster, higher is sharper."
+msgstr "Меньше — быстрее, больше — чётче."
+
+msgid ""
+"100% draws the game at your screen's own resolution. 50% draws a quarter of the pixels and 200% four times as many, which needs a fast graphics card and a lot of its memory. Buttons and text keep their size.\n"
+"\n"
+"Once this and your screen's scale multiply to 200% or more, Roblox draws the 3D world with 80% of the pixels.\n"
+"\n"
+"This works on Wayland. On X11 it does nothing."
+msgstr "При 100% игра рисуется в разрешении вашего экрана. При 50% пикселей вчетверо меньше, а при 200% — вчетверо больше, и для этого нужна быстрая видеокарта с большим объёмом памяти. Размер кнопок и текста не меняется.\n\nЕсли произведение этого значения и масштаба экрана достигает 200%, Roblox рисует трёхмерный мир с 80% пикселей.\n\nРаботает в Wayland. В X11 не действует."
+
+msgid "FIFO (saves power)"
+msgstr "FIFO (экономит энергию)"
+
+msgid "Immediate (can tear)"
+msgstr "Сразу (возможны разрывы)"
+
+msgid "Frame pacing"
+msgstr "Вывод кадров"
+
+msgid "Automatic keeps the mouse responsive. FIFO can feel floatier."
+msgstr "«Автоматически» сохраняет отзывчивость мыши. С FIFO управление может казаться вязким."
+
+msgid "Renderer"
+msgstr "Рендерер"
+
+msgid "Automatic lets Roblox choose."
+msgstr "«Автоматически» — выбирает Roblox."
+
+msgid "Graphics card"
+msgstr "Видеокарта"
+
+msgid "Automatic leaves it to your system."
+msgstr "«Автоматически» — выбирает система."
+
+msgid ""
+"Roblox is shown only the card you choose. A variable you set yourself, such as DRI_PRIME or __NV_PRIME_RENDER_OFFLOAD, wins over this. If the card is gone, Automatic is used.\n"
+"\n"
+"VR uses the card your headset's software picks."
+msgstr "Roblox видит только выбранную карту. Переменная, которую вы задали сами, например DRI_PRIME или __NV_PRIME_RENDER_OFFLOAD, важнее этой настройки. Если карты больше нет, действует «Автоматически».\n\nVR использует карту, которую выбирает программа шлема."
+
+msgid "Your chosen card (not found)"
+msgstr "Выбранная видеокарта (не найдена)"
+
+msgid "MangoHUD overlay"
+msgstr "Оверлей MangoHUD"
+
+msgid "Frame rate, frame times and CPU/GPU load, drawn over the game."
+msgstr "Частота и время кадров, нагрузка на процессор и видеокарту поверх игры."
+
+msgid "Not available: MangoHUD's Vulkan layer is not installed."
+msgstr "Недоступно: слой Vulkan от MangoHUD не установлен."
+
+#, rust-format
+msgid ""
+"Drawn by MangoHUD's Vulkan layer, which this machine has at\n"
+"{path}\n"
+"\n"
+"What the overlay shows and where it sits is MangoHUD's own configuration, not Cordial's."
+msgstr "Рисуется слоем Vulkan от MangoHUD, который на этом компьютере находится здесь:\n{path}\n\nЧто показывает оверлей и где он расположен, задаётся в настройках MangoHUD, а не Cordial."
+
+msgid "Shaders (vkBasalt)"
+msgstr "Шейдеры (vkBasalt)"
+
+msgid "Sharpening and anti-aliasing, drawn over the game by vkBasalt's Vulkan layer."
+msgstr "Повышение резкости и сглаживание поверх игры с помощью слоя Vulkan от vkBasalt."
+
+msgid "Not available: vkBasalt's Vulkan layer is not installed."
+msgstr "Недоступно: слой Vulkan от vkBasalt не установлен."
+
+#, rust-format
+msgid ""
+"Its own settings live at\n"
+"{path}\n"
+"written the first time this switch is turned on, and never overwritten once it exists."
+msgstr "Его настройки находятся здесь:\n{path}\nФайл создаётся при первом включении и после этого не перезаписывается."
+
+#, rust-format
+msgid "Its config could not be located: {why}"
+msgstr "Не удалось найти его файл настроек: {why}"
+
+#, rust-format
+msgid ""
+"Drawn by vkBasalt's Vulkan layer, which this machine has at\n"
+"{path}\n"
+"\n"
+"{settings}\n"
+"\n"
+"The effects, sharpening strength and toggle key are vkBasalt's own configuration, not Cordial's."
+msgstr "Рисуется слоем Vulkan от vkBasalt, который на этом компьютере находится здесь:\n{path}\n\n{settings}\n\nЭффекты, сила резкости и клавиша переключения задаются в настройках vkBasalt, а не Cordial."
+
+msgid "CORDIAL_APK names the build for this run. The store is not used while it is set."
+msgstr "Сборку для этого запуска задаёт CORDIAL_APK. Пока переменная задана, хранилище не используется."
+
+#, rust-format
+msgid "Roblox {version} runs on profiles set to Latest"
+msgstr "Roblox {version} запускается в профилях, где выбрана «Последняя»"
+
+msgid "No build yet. Press Download Roblox."
+msgstr "Сборки пока нет. Нажмите «Загрузить Roblox»."
+
+msgid "Roblox build"
+msgstr "Сборка Roblox"
+
+msgid "Import from a file"
+msgstr "Импортировать из файла"
+
+msgid "Copy an APK you already have into Cordial. It is checked like a download."
+msgstr "Скопировать в Cordial APK, который у вас уже есть. Он проверяется так же, как загруженный."
+
+msgid "Import…"
+msgstr "Импорт…"
+
+msgid "Import from Sober"
+msgstr "Импортировать из Sober"
+
+msgid "Sober has a Roblox build Cordial does not. Copying it does not change Sober's files, and Cordial does not follow Sober's updates."
+msgstr "В Sober есть сборка Roblox, которой нет в Cordial. Копирование не меняет файлы Sober, и Cordial не следит за обновлениями Sober."
+
+msgid "Choose the Roblox APK"
+msgstr "Выберите APK Roblox"
+
+msgid "Keyring only"
+msgstr "Только связка ключей"
+
+msgid "File only"
+msgstr "Только файл"
+
+msgid "Kept in an encrypted file in each profile, with the key in the desktop keyring. A profile not started since moves there when it next is."
+msgstr "Хранится в зашифрованном файле в каждом профиле, а ключ — в связке ключей. Если профиль с тех пор не запускали, вход переместится туда при следующем запуске."
+
+#, rust-format
+msgid "Kept in a plain-text file in each profile, because {why}. Where it is already encrypted, you stay signed out until the keyring can be used."
+msgstr "Хранится в незашифрованном файле в каждом профиле, причина: {why}. Если вход уже зашифрован, он будет недоступен, пока связка ключей не заработает."
+
+msgid "Kept in the desktop keyring."
+msgstr "Хранится в связке ключей."
+
+#, rust-format
+msgid "Not being saved, so you will be signed out: {why}."
+msgstr "Не сохраняется, поэтому вход придётся выполнять заново: {why}."
+
+#, rust-format
+msgid "Kept in a plain-text file in each profile, because {why}."
+msgstr "Хранится в незашифрованном файле в каждом профиле, причина: {why}."
+
+msgid "Kept in a plain-text file in each profile."
+msgstr "Хранится в незашифрованном файле в каждом профиле."
+
+#, rust-format
+msgid "Set by {variable}, which overrides this."
+msgstr "Задано через {variable}, что важнее этой настройки."
+
+#, rust-format
+msgid "close Roblox first. {why}"
+msgstr "сначала закройте Roblox. {why}"
+
+msgid "Saved sign-in"
+msgstr "Сохранённый вход"
+
+msgid "Moving…"
+msgstr "Перемещаем…"
+
+msgid "the move stopped unexpectedly"
+msgstr "перемещение неожиданно прервалось"
+
+msgid "The sign-in was not moved"
+msgstr "Вход не перемещён"
+
+#, rust-format
+msgid "It is still where it was: {why}"
+msgstr "Он остался там же: {why}"
+
+msgid "Servers"
+msgstr "Серверы"
+
+msgid "Server to join"
+msgstr "Выбор сервера"
+
+msgid "For games you start from the launcher."
+msgstr "Для игр, которые вы запускаете из лаунчера."
+
+msgid ""
+"Fewest players: the emptiest server Roblox lists. It can be far away.\n"
+"\n"
+"It does not change private server links, or games you open inside Roblox or from your browser. If no server is found, Roblox picks one as usual."
+msgstr "«Меньше всего игроков»: самый пустой сервер из списка Roblox. Он может быть далеко.\n\nНе влияет на ссылки на приватные серверы и на игры, открытые внутри Roblox или из браузера. Если сервер не найден, его, как обычно, выберет Roblox."
+
+msgid "Stored data"
+msgstr "Сохранённые данные"
+
+msgid "Roblox keeps its downloaded assets, caches and local storage in this profile. Clearing it does not sign you out and does not touch your plugins."
+msgstr "В этом профиле Roblox хранит загруженные ресурсы, кэш и локальные данные. Их очистка не отменяет вход и не затрагивает плагины."
+
+#, rust-format
+msgid "Nothing stored for the {profile} profile yet."
+msgstr "В профиле {profile} пока ничего не сохранено."
+
+#, rust-format
+msgid "{size} for the {profile} profile. It is downloaded again as you use Roblox."
+msgstr "{size} в профиле {profile}. Данные загрузятся снова, когда вы будете пользоваться Roblox."
+
+msgid "Clear Roblox's stored data"
+msgstr "Очистить сохранённые данные Roblox"
+
+msgid "Counting…"
+msgstr "Подсчитываем…"
+
+msgid "Clear"
+msgstr "Очистить"
+
+msgid "Roblox is open"
+msgstr "Roblox открыт"
+
+#, rust-format
+msgid "Close the client using the {profile} profile first, then clear its data."
+msgstr "Сначала закройте клиент, который использует профиль {profile}, затем очистите его данные."
+
+msgid "Clear Roblox's stored data?"
+msgstr "Очистить сохранённые данные Roblox?"
+
+msgid ""
+"Its downloaded assets, caches and local storage for this profile are deleted, and downloaded again as you use Roblox.\n"
+"\n"
+"Your saved sign-in, your plugins and what you allowed them to do are untouched. A sign-in made inside Rosemary is deleted."
+msgstr "Загруженные ресурсы, кэш и локальные данные этого профиля будут удалены и загрузятся снова, когда вы будете пользоваться Roblox.\n\nСохранённый вход, плагины и выданные им разрешения останутся. Вход, выполненный внутри Rosemary, будет удалён."
+
+msgid "Clearing…"
+msgstr "Очищаем…"
+
+msgid "it stopped unexpectedly"
+msgstr "процесс неожиданно прервался"
+
+#, rust-format
+msgid "Cleared {size}. Nothing stored for the {profile} profile now."
+msgstr "Очищено {size}. В профиле {profile} теперь ничего не сохранено."
+
+#, rust-format
+msgid "Could not clear it: {why}"
+msgstr "Не удалось очистить: {why}"
+
+#, rust-format
+msgid "One game, with your time in it. It is only on this computer."
+msgid_plural "{n} games, with your time in each. It is only on this computer."
+msgstr[0] "{n} игра и время в ней. Данные хранятся только на этом компьютере."
+msgstr[1] "{n} игры и время в каждой. Данные хранятся только на этом компьютере."
+msgstr[2] "{n} игр и время в каждой. Данные хранятся только на этом компьютере."
+
+#, rust-format
+msgid "Could not read it: {why}"
+msgstr "Не удалось прочитать: {why}"
+
+#, rust-format
+msgid "Nothing played on the {profile} profile yet."
+msgstr "В профиле {profile} пока не сыграно ни в одну игру."
+
+msgid "Clear play history"
+msgstr "Очистить историю игр"
+
+msgid "Clear play history?"
+msgstr "Очистить историю игр?"
+
+msgid "The games you played on this profile, your time in them and how they ran are deleted. This cannot be undone."
+msgstr "Список игр этого профиля, время в них и данные о том, как они работали, будут удалены. Отменить это нельзя."
+
+msgid "Rosemary (experimental)"
+msgstr "Rosemary (эксперимент)"
+
+msgid "Experimental, and off unless you choose it. Settings Rosemary cannot use yet are greyed out with the reason. Shaders, plugins and quit when you leave a game apply to it."
+msgstr "Экспериментальная возможность, выключена, пока вы её не выберете. Настройки, которые Rosemary пока не поддерживает, неактивны, с указанием причины. Шейдеры, плагины и закрытие при выходе из игры работают."
+
+msgid "Play starts Roblox's Quest build in an OpenXR session. Import that build below first. Text entry, haptics and leaving a game are not finished; use an alt account."
+msgstr "Кнопка «Играть» запускает сборку Roblox для Quest в сеансе OpenXR. Сначала импортируйте эту сборку ниже. Ввод текста, вибрация и выход из игры ещё не доделаны; используйте запасной аккаунт."
+
+msgid "Game runtime"
+msgstr "Среда запуска"
+
+msgid "Rosemary draws its own window."
+msgstr "Rosemary рисует собственное окно."
+
+msgid "Only the Android client is told about one."
+msgstr "О нём сообщается только клиенту для Android."
+
+msgid "Rosemary plays sound its own way."
+msgstr "Rosemary воспроизводит звук по-своему."
+
+msgid "Rosemary draws at its own size."
+msgstr "Rosemary рисует в собственном размере."
+
+msgid "Only the Android client takes it."
+msgstr "Действует только для клиента Android."
+
+msgid "Rosemary translates Metal itself, so there is no backend to choose."
+msgstr "Rosemary сам преобразует Metal, поэтому выбирать рендерер не из чего."
+
+msgid "Tunes the Android phone build."
+msgstr "Относится к сборке для телефонов Android."
+
+msgid "Only the Android client takes it so far."
+msgstr "Пока действует только для клиента Android."
+
+msgid "Handled inside Rosemary."
+msgstr "Этим управляет сам Rosemary."
+
+msgid "Rosemary passes every connected controller to Roblox itself; this switch is for the Android client's experimental support."
+msgstr "Rosemary сам передаёт в Roblox все подключённые геймпады; этот переключатель относится к экспериментальной поддержке в клиенте Android."
+
+msgid "Shelf"
+msgstr "Полка"
+
+msgid "Sidebar"
+msgstr "Боковая панель"
+
+msgid "Backdrop"
+msgstr "Фон"
+
+msgid "Player card"
+msgstr "Карточка игрока"
+
+msgid "Always"
+msgstr "Всегда"
+
+msgid "Fewest players"
+msgstr "Меньше всего игроков"
+
+msgid "Roblox decides"
+msgstr "Выбирает Roblox"
+
+msgid "Low"
+msgstr "Низкая"
+
+msgid "Lowest"
+msgstr "Минимальная"
+
+msgid "Normal"
+msgstr "Обычная"
+
+#, rust-format
 msgid "Join this game in Cordial on the {profile} profile"
 msgstr "Войти в эту игру в Cordial с профилем {profile}"
 
+msgid "Download automatically"
+msgstr "Загружать автоматически"
+
+msgid "Ask first"
+msgstr "Сначала спросить"
+
+msgid "Only when I check"
+msgstr "Только когда я проверяю"
+
+msgid "Cordial cannot tell whether this connection is metered"
+msgstr "Cordial не может определить, лимитное ли это подключение"
+
+msgid "This connection is metered"
+msgstr "Это лимитное подключение"
+
+msgid "This connection is not metered"
+msgstr "Это безлимитное подключение"
+
+msgid "This connection looks metered, such as a phone hotspot"
+msgstr "Похоже, это лимитное подключение, например раздача с телефона"
+
+msgid "This connection is probably not metered, but that is a guess"
+msgstr "Вероятно, это безлимитное подключение, но это лишь догадка"
+
+msgid "Updates"
+msgstr "Обновления"
+
+msgid "Updates are off for this run"
+msgstr "Для этого запуска обновления отключены"
+
+msgid "Roblox updates"
+msgstr "Обновления Roblox"
+
+msgid "Download on metered connection"
+msgstr "Загружать через лимитное подключение"
+
+msgid "Asking NetworkManager about this connection…"
+msgstr "Узнаём у NetworkManager об этом подключении…"
+
+msgid "Download source"
+msgstr "Источник загрузки"
+
+msgid "Ask first opens the changelog. Only when I check waits for the header-bar button."
+msgstr "«Сначала спросить» открывает список изменений. «Только когда я проверяю» ждёт нажатия кнопки в заголовке окна."
+
+msgid "Builds come from APKPure, and install only if Roblox's signing certificate signed them."
+msgstr "Сборки берутся с APKPure и устанавливаются, только если подписаны сертификатом Roblox."
+
+msgid "Automatic downloads wait unless this is on."
+msgstr "Пока это выключено, автоматические загрузки ждут."
+
+msgid "Automatic downloads go ahead either way."
+msgstr "Автоматические загрузки идут в любом случае."
+
+#, rust-format
 msgid ""
-"If Roblox updated recently, this Quest build may no longer be accepted. "
-"Update Roblox on your Quest from the Meta Horizon Store, then copy it again "
-"in Settings → VR → Get it from Your Quest."
-msgstr ""
-"Если Roblox недавно обновился, эта сборка для Quest может больше не "
-"приниматься. Обновите Roblox на Quest через Meta Horizon Store, а затем "
-"скопируйте его снова: Настройки → VR → Get it from Your Quest."
+"{variable} points Cordial at a build you chose:\n"
+"{url}\n"
+"This window does not fetch it; it shows what is installed and where a build comes from."
+msgstr "{variable} указывает Cordial на выбранную вами сборку:\n{url}\nЭто окно её не загружает; оно показывает, что установлено и откуда берётся сборка."
+
+msgid "If Roblox updated recently, this Quest build may no longer be accepted. Update Roblox on your Quest from the Meta Horizon Store, then copy it again in Settings → VR → Get it from Your Quest."
+msgstr "Если Roblox недавно обновился, эта сборка для Quest может больше не приниматься. Обновите Roblox на Quest через Meta Horizon Store, а затем скопируйте его снова: Настройки → VR → Get it from Your Quest."
 
 msgid "_Settings"
 msgstr "_Настройки"
@@ -476,29 +1511,20 @@ msgid "Roblox link waiting — choose a profile and press Play"
 msgstr "Ссылка Roblox ожидает — выберите профиль и нажмите «Играть»"
 
 #, rust-format
-msgid ""
-"Roblox is open on profile “{profile}”. Close that window first, then press "
-"Sign In."
-msgstr ""
-"Roblox уже открыт в профиле «{profile}». Сначала закройте то окно, затем "
-"нажмите «Войти»."
+msgid "Roblox is open on profile “{profile}”. Close that window first, then press Sign In."
+msgstr "Roblox уже открыт в профиле «{profile}». Сначала закройте то окно, затем нажмите «Войти»."
 
 #, rust-format
 msgid "It will be signed in on a new profile, “{profile}”."
 msgstr "Вход будет выполнен в новом профиле «{profile}»."
 
 #, rust-format
-msgid ""
-"It will be signed in on profile “{profile}”, where nobody is signed in now."
+msgid "It will be signed in on profile “{profile}”, where nobody is signed in now."
 msgstr "Вход будет выполнен в профиле «{profile}», где сейчас нет аккаунта."
 
 #, rust-format
-msgid ""
-"Your browser opened Roblox with this account. Only sign in if @{name} is "
-"your account and you pressed Play yourself."
-msgstr ""
-"Браузер открыл Roblox с этим аккаунтом. Входите, только если @{name} — ваш "
-"аккаунт и вы сами нажали кнопку запуска игры."
+msgid "Your browser opened Roblox with this account. Only sign in if @{name} is your account and you pressed Play yourself."
+msgstr "Браузер открыл Roblox с этим аккаунтом. Входите, только если @{name} — ваш аккаунт и вы сами нажали кнопку запуска игры."
 
 #, rust-format
 msgid "Sign in as @{name}?"
@@ -516,19 +1542,11 @@ msgstr "В этом профиле вход не выполнен"
 msgid "Sign In with Browser…"
 msgstr "Войти через браузер…"
 
-msgid ""
-"Sign in on roblox.com, open any game and press Play. Your browser then opens "
-"Cordial, which asks whether to sign that account in here."
-msgstr ""
-"Войдите на roblox.com, откройте любую игру и нажмите кнопку запуска. Браузер "
-"откроет Cordial, и тот спросит, войти ли здесь в этот аккаунт."
+msgid "Sign in on roblox.com, open any game and press Play. Your browser then opens Cordial, which asks whether to sign that account in here."
+msgstr "Войдите на roblox.com, откройте любую игру и нажмите кнопку запуска. Браузер откроет Cordial, и тот спросит, войти ли здесь в этот аккаунт."
 
-msgid ""
-"Right now the website's Play button does not open Cordial. Report a Problem "
-"in the main menu shows what it opens and how to change that."
-msgstr ""
-"Сейчас кнопка запуска игры на сайте не открывает Cordial. Пункт «Сообщить о "
-"проблеме» в главном меню покажет, что она открывает и как это изменить."
+msgid "Right now the website's Play button does not open Cordial. Report a Problem in the main menu shows what it opens and how to change that."
+msgstr "Сейчас кнопка запуска игры на сайте не открывает Cordial. Пункт «Сообщить о проблеме» в главном меню покажет, что она открывает и как это изменить."
 
 msgid "Sign in with your browser"
 msgstr "Вход через браузер"
@@ -538,3 +1556,112 @@ msgstr "Открыть roblox.com"
 
 msgid "Your browser could not be opened"
 msgstr "Не удалось открыть браузер"
+
+msgid "Roblox could not start"
+msgstr "Не удалось запустить Roblox"
+
+msgid "Roblox could not restart"
+msgstr "Не удалось перезапустить Roblox"
+
+msgid "The profile was still in use when Cordial tried to start it again. Press Play to try once more."
+msgstr "Профиль был ещё занят, когда Cordial попытался запустить Roblox снова. Нажмите «Играть», чтобы попробовать ещё раз."
+
+#, rust-format
+msgid "Profile {profile} is already in use"
+msgstr "Профиль {profile} уже используется"
+
+msgid "Choose a Profile"
+msgstr "Выбрать профиль"
+
+msgid "Close It and Launch"
+msgstr "Закрыть его и запустить"
+
+#, rust-format
+msgid "Another Cordial client has it open (process {pid}, up {time})."
+msgstr "Он открыт в другом клиенте Cordial (процесс {pid}, работает {time})."
+
+#, rust-format
+msgid "Another Cordial client has it open (process {pid})."
+msgstr "Он открыт в другом клиенте Cordial (процесс {pid})."
+
+#, rust-format
+msgid "Process {pid} has it open, and it is not a Cordial client:"
+msgstr "Он открыт процессом {pid}, и это не клиент Cordial:"
+
+msgid "Something else has it open, and Cordial cannot tell what."
+msgstr "Он открыт чем-то другим, и Cordial не может определить, чем именно."
+
+#, rust-format
+msgid "{n} second"
+msgid_plural "{n} seconds"
+msgstr[0] "{n} секунду"
+msgstr[1] "{n} секунды"
+msgstr[2] "{n} секунд"
+
+#, rust-format
+msgid "{n} minute"
+msgid_plural "{n} minutes"
+msgstr[0] "{n} минуту"
+msgstr[1] "{n} минуты"
+msgstr[2] "{n} минут"
+
+#, rust-format
+msgid "{n} hour"
+msgid_plural "{n} hours"
+msgstr[0] "{n} час"
+msgstr[1] "{n} часа"
+msgstr[2] "{n} часов"
+
+msgid "Could not close the other client"
+msgstr "Не удалось закрыть другой клиент"
+
+msgid "Closing the other Roblox client…"
+msgstr "Закрываем другой клиент Roblox…"
+
+#, rust-format
+msgid "Still closing the other Roblox client (process {pid})."
+msgstr "Другой клиент Roblox ещё закрывается (процесс {pid})."
+
+#, rust-format
+msgid "Process {pid} did not respond; closing it and continuing."
+msgstr "Процесс {pid} не ответил; закрываем его принудительно и продолжаем."
+
+msgid "The other client will not close"
+msgstr "Другой клиент не закрывается"
+
+#, rust-format
+msgid "Process {pid} did not stop even after being forced to close. This is unusual — it is likely stuck waiting on the kernel rather than on Roblox. Wait a moment and press Play again, or investigate the process yourself (its pid is {pid})."
+msgstr "Процесс {pid} не остановился даже после принудительного закрытия. Это необычно: скорее всего, он ждёт ядро системы, а не Roblox. Подождите немного и снова нажмите «Играть» или разберитесь с процессом сами (его pid: {pid})."
+
+msgid "It has used CPU time since being asked to close, so it is doing something rather than stuck."
+msgstr "С момента запроса на закрытие он использовал процессор, значит, чем-то занят, а не завис."
+
+msgid "It has used no CPU time since being asked to close."
+msgstr "С момента запроса на закрытие он не использовал процессор."
+
+msgid "Its CPU use could not be read."
+msgstr "Не удалось узнать, использует ли он процессор."
+
+#, rust-format
+msgid "The kernel reports it waiting in {place}."
+msgstr "По данным ядра, он ожидает в {place}."
+
+#, rust-format
+msgid "Starting Roblox on {profile}, joining the link"
+msgstr "Запускаем Roblox с профилем {profile} и переходим по ссылке"
+
+#, rust-format
+msgid "Starting Roblox on {profile}"
+msgstr "Запускаем Roblox с профилем {profile}"
+
+msgid "Roblox link waiting — the matched profile changed; choose a profile and press Play"
+msgstr "Ссылка Roblox ожидает — подходящий профиль изменился; выберите профиль и нажмите «Играть»"
+
+msgid "This crash will be reported the next time Cordial starts."
+msgstr "Отчёт об этом сбое будет отправлен при следующем запуске Cordial."
+
+msgid "Turn on to report this crash the next time Cordial starts. Later sessions are reported too."
+msgstr "Включите, чтобы отправить отчёт об этом сбое при следующем запуске Cordial. Отчёты о последующих сеансах тоже будут отправляться."
+
+msgid "X11 support is buggy. If something goes wrong, try Wayland, or click to report a problem."
+msgstr "Поддержка X11 работает с ошибками. Если что-то пойдёт не так, попробуйте Wayland или нажмите, чтобы сообщить о проблеме."

@@ -9,7 +9,7 @@ Edit the `msgstr` under the English `msgid`, by hand or with a program such as P
 
 - Keep every `{name}` as it is. Its place in the sentence may change.
 - Keep the names of things in Roblox (Place ID), programs, commands and settings that are still in
-  English (`Graphics`, `Latest`).
+  English (`FastFlags`, `Get it from your Quest`).
 - A `_` marks the letter that works with Alt in a menu.
 - An empty `msgstr` shows the English text.
 
@@ -48,6 +48,7 @@ trn("{n} day ago", "{n} days ago", n)       // and fill() for {n}
   needed, mark it with `noop("…")` and call `tr` on it when it is shown.
 - Write whole sentences. Do not put one together from pieces.
 - Do not use it for logs, `--doctor`, or what is copied into a report.
+- `window::alert` logs what it shows, so give it English text marked with `noop`. It translates for the dialog.
 
 Nothing else is needed: until somebody translates it, the text is in English. `just translations`
 (gettext 0.24 or newer) adds new texts to the `.po` files and retires old ones. It can wait until

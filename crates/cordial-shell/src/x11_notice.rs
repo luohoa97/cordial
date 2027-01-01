@@ -5,6 +5,7 @@
 //! `GDK_BACKEND=x11` over Wayland still runs the game on Wayland. [`uses_x11`]
 //! applies the loader's rule.
 
+use cordial_shell::i18n::{noop, tr};
 use gtk4 as gtk;
 use gtk4::prelude::*;
 
@@ -12,7 +13,8 @@ use gtk4::prelude::*;
 pub const REPORT_ACTION: &str = "win.report";
 
 /// The tooltip, which is also what a screen reader says.
-pub const TEXT: &str = "X11 support is buggy. If something goes wrong, try Wayland, or click to report a problem.";
+pub const TEXT: &str =
+    noop("X11 support is buggy. If something goes wrong, try Wayland, or click to report a problem.");
 
 /// Whether the game will open on X11. Takes presence rather than reading the
 /// process-wide environment, so it can be tested.
@@ -33,7 +35,7 @@ pub fn running_on_x11() -> bool {
 /// to change.
 pub fn build(x11: bool) -> gtk::Button {
     let button = gtk::Button::from_icon_name("dialog-warning-symbolic");
-    button.set_tooltip_text(Some(TEXT));
+    button.set_tooltip_text(Some(&tr(TEXT)));
     button.set_action_name(Some(REPORT_ACTION));
     button.set_visible(x11);
     button

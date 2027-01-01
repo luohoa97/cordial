@@ -4,6 +4,8 @@
 //! holding the account; no PipeWire, so the engine `abort()`s at experience
 //! start, which looks like a crash; no GameMode or accessibility bus.
 
+use cordial_shell::i18n::tr;
+
 use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
@@ -18,19 +20,17 @@ pub fn running_as_root() -> bool {
 /// account stays true on that machine.
 pub fn confirm(window: &gtk::Window, proceed: impl Fn() + 'static) {
     let dialog = adw::AlertDialog::builder()
-        .heading("Running as root")
-        .body(
-            "Roblox will have no sound, and the engine stops when an experience \
+        .heading(tr("Running as root"))
+        .body(tr("Roblox will have no sound, and the engine stops when an experience \
              starts if it cannot open an audio device.\n\n\
              Your sign-in is also saved to a plain file instead of the keyring, \
              so anything that can read your files can take the account.\n\n\
              This happens because root usually has no desktop session for \
              PipeWire and the keyring to live in. If you can run Cordial as \
-             an ordinary user, do that instead.",
-        )
+             an ordinary user, do that instead."))
         .build();
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response("proceed", "Launch Anyway");
+    dialog.add_response("cancel", &tr("Cancel"));
+    dialog.add_response("proceed", &tr("Launch Anyway"));
     dialog.set_response_appearance("proceed", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");

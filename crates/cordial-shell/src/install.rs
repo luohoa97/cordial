@@ -14,6 +14,7 @@
 //! stamped with its APK ([`cordial_update::cache`], the same stamp `just
 //! client` writes), or a new build would leave the old engine in place.
 
+use cordial_shell::i18n::noop;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -102,7 +103,7 @@ pub fn override_apk() -> Option<PathBuf> {
 /// Why updates are off, or `None` when they are on: with `CORDIAL_APK` set, a
 /// downloaded build would not be used.
 pub fn updates_blocked() -> Option<&'static str> {
-    override_apk().map(|_| "CORDIAL_APK names the build for this run, so a download would not be used.")
+    override_apk().map(|_| noop("CORDIAL_APK names the build for this run, so a download would not be used."))
 }
 
 /// The version a profile on Latest launches: the newest entry a launch may run.

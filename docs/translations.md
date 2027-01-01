@@ -11,9 +11,9 @@ The launcher follows your system's language. It has:
 | Russian | AI-written translations, not checked by a native speaker |
 | Brazilian Portuguese | AI-written translations, not checked by a native speaker |
 
-Translated so far: the main page and its menus, signing in with the browser, and the page shown when Roblox stops unexpectedly. Settings, Report a Problem and everything else are in English, and so is any text that has no translation yet. The game itself uses the language chosen in Roblox.
+Translated so far: the main page and its menus, signing in with the browser, the page shown when Roblox stops unexpectedly, setting up Roblox, the profile dialogs, Report a Problem, and the General, Graphics, Roblox and Version pages of Settings. The FastFlags, Plugins and VR pages, the update window and most error messages are in English, and so is any text that has no translation yet. The game itself uses the language chosen in Roblox.
 
-Logs and `cordial --doctor` stay in English on purpose, so that whoever reads your report can help.
+Logs, `cordial --doctor` and the diagnostics in Report a Problem stay in English on purpose, so that whoever reads your report can help.
 
 ## Use another language
 

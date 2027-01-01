@@ -20,6 +20,7 @@ use crate::shell_config::ShellConfig;
 use crate::updater;
 use crate::window_state;
 use cordial_shell::host_window::HostWindow;
+use cordial_shell::i18n::{fill, tr};
 use cordial_shell::profile;
 
 mod browser_join;
@@ -432,12 +433,15 @@ pub(crate) fn close_on_escape(window: &impl IsA<gtk::Window>) {
 /// Say something went wrong in a dialog to be acknowledged, as each of these
 /// needs an action; toasts are for the good case. Logged too, or a report from
 /// somebody who closed the dialog has nothing about it.
-pub fn alert(parent: &gtk::Window, heading: &str, body: &str) {
-    tracing::warn!(target: "launch", "{}", alert_line(heading, body));
+///
+/// `heading` and `body` are in English, marked with `noop`, and `values` is for
+/// [`fill`]: the log is for maintainers, so only the dialog is translated.
+pub fn alert(parent: &gtk::Window, heading: &str, body: &str, values: &[(&str, &dyn std::fmt::Display)]) {
+    tracing::warn!(target: "launch", "{}", alert_line(heading, &fill(body, values)));
     // In-window, for the reason `profile_busy` gives: a toplevel dialog gives
     // focus away when it closes.
-    let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
-    dialog.add_response("ok", "Close");
+    let dialog = adw::AlertDialog::builder().heading(tr(heading)).body(fill(&tr(body), values)).build();
+    dialog.add_response("ok", &tr("Close"));
     dialog.present(Some(parent));
 }
 

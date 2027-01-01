@@ -193,7 +193,7 @@ pub(super) fn explain(window: &adw::Window, bar: &SignedOutBar) {
         match gtk::UriLauncher::new("https://www.roblox.com/").launch_future(Some(&window)).await {
             Ok(()) => bar.wait_for_play(),
             Err(e) if e.matches(gtk::DialogError::Dismissed) => {}
-            Err(e) => super::alert(window.upcast_ref(), &tr("Your browser could not be opened"), e.message()),
+            Err(e) => super::alert(window.upcast_ref(), noop("Your browser could not be opened"), e.message(), &[]),
         }
     });
 }

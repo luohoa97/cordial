@@ -12,6 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use cordial_shell::i18n::{fill, tr, trn};
+
 use cordial_update::provider;
 use cordial_update::provider::Progress as Step;
 
@@ -42,13 +44,14 @@ fn bytes(n: u64) -> String {
 
 fn remaining(seconds: f64) -> String {
     if seconds < 10.0 {
-        "a moment".into()
+        tr("a moment")
     } else if seconds < 60.0 {
-        format!("{} seconds", (seconds / 5.0).round() as u64 * 5)
+        fill(&tr("{n} seconds"), &[("n", &((seconds / 5.0).round() as u64 * 5))])
     } else if seconds < 90.0 {
-        "about a minute".into()
+        tr("about a minute")
     } else {
-        format!("about {} minutes", (seconds / 60.0).round() as u64)
+        let n = (seconds / 60.0).round() as u64;
+        fill(&trn("about {n} minute", "about {n} minutes", n), &[("n", &n)])
     }
 }
 
@@ -80,7 +83,7 @@ impl Meter {
     /// reads as a download that failed to start.
     pub fn start(&self) {
         self.root.set_visible(true);
-        self.status.set_label("Starting…");
+        self.status.set_label(&tr("Starting…"));
         self.status.remove_css_class("error");
         self.transfer.take();
         if self.pulse.borrow().is_none() {
@@ -107,7 +110,7 @@ impl Meter {
                 // The provider is not named. Which mirror answered is a fact
                 // about Cordial's plumbing, and this line is being read by
                 // somebody who wants their game.
-                self.status.set_label("Looking for the latest build…");
+                self.status.set_label(&tr("Looking for the latest build…"));
             }
             Step::Fetching { file, done, total } => {
                 // `done` counts one file, and one job can fetch several.
@@ -124,12 +127,14 @@ impl Meter {
                         self.bar.set_fraction(fraction);
 
                         let left = total.saturating_sub(*done);
-                        let mut line = format!(
-                            "{:.0}% — {} of {}, {} to go",
-                            fraction * 100.0,
-                            bytes(*done),
-                            bytes(*total),
-                            bytes(left)
+                        let mut line = fill(
+                            &tr("{percent}% — {done} of {total}, {left} to go"),
+                            &[
+                                ("percent", &format!("{:.0}", fraction * 100.0)),
+                                ("done", &bytes(*done)),
+                                ("total", &bytes(*total)),
+                                ("left", &bytes(left)),
+                            ],
                         );
                         // Only with a few seconds of sample: an early estimate
                         // can be off by an order of magnitude, which is worse
@@ -137,10 +142,13 @@ impl Meter {
                         if elapsed > 3.0 && *done > 0 {
                             let rate = *done as f64 / elapsed;
                             if rate > 1024.0 {
-                                line.push_str(&format!(
-                                    "\n{:.1} MB/s, {} remaining",
-                                    rate / MIB,
-                                    remaining(left as f64 / rate)
+                                line.push('\n');
+                                line.push_str(&fill(
+                                    &tr("{speed} MB/s, {time} remaining"),
+                                    &[
+                                        ("speed", &format!("{:.1}", rate / MIB)),
+                                        ("time", &remaining(left as f64 / rate)),
+                                    ],
                                 ));
                             }
                         }
@@ -148,7 +156,7 @@ impl Meter {
                     }
                     // No declared length. Keep pulsing and count what has
                     // arrived, rather than inventing a denominator.
-                    _ => self.status.set_label(&format!("{} downloaded", bytes(*done))),
+                    _ => self.status.set_label(&fill(&tr("{size} downloaded"), &[("size", &bytes(*done))])),
                 }
             }
             Step::Verifying { .. } => {
@@ -156,13 +164,13 @@ impl Meter {
                 self.bar.set_fraction(1.0);
                 // The file name is not shown: `split_config.x86_64.apk` is Cordial's vocabulary
                 // rather than anybody else's.
-                self.status.set_label("Checking it was signed by Roblox…");
+                self.status.set_label(&tr("Checking it was signed by Roblox…"));
             }
         }
     }
 
     pub fn finish(&self, version: &str) {
-        self.finish_with(&format!("Installed Roblox {version}"));
+        self.finish_with(&fill(&tr("Installed Roblox {version}"), &[("version", &version)]));
     }
 
     /// Done, with a line of the caller's own, for a job that is not a Roblox
@@ -180,7 +188,7 @@ impl Meter {
         self.stop_pulsing();
         self.bar.set_fraction(0.0);
         self.status.remove_css_class("error");
-        self.status.set_label("Download stopped.");
+        self.status.set_label(&tr("Download stopped."));
     }
 
     /// A failure, said in full and left on screen. Logged here, not by each
@@ -235,11 +243,11 @@ pub fn show_on_button(button: &gtk::Button, step: Option<&Step>) {
     let tooltip = match step {
         None => {
             bar.add_css_class(PULSING);
-            "Starting the Roblox download…".to_string()
+            tr("Starting the Roblox download…")
         }
         Some(Step::Asking { .. }) => {
             bar.add_css_class(PULSING);
-            "Looking for the latest build…".to_string()
+            tr("Looking for the latest build…")
         }
         Some(Step::Fetching { done, total, .. }) => {
             if let Some(total) = total.filter(|t| *t > 0) {
@@ -253,7 +261,7 @@ pub fn show_on_button(button: &gtk::Button, step: Option<&Step>) {
         Some(Step::Verifying { .. }) => {
             bar.remove_css_class(PULSING);
             bar.set_fraction(1.0);
-            "Checking it was signed by Roblox…".to_string()
+            tr("Checking it was signed by Roblox…")
         }
     };
     button.set_tooltip_text(Some(&tooltip));
@@ -263,12 +271,14 @@ pub fn show_on_button(button: &gtk::Button, step: Option<&Step>) {
 /// percentage only against a length the server declared.
 fn button_tooltip(done: u64, total: Option<u64>) -> String {
     match total {
-        Some(total) if total > 0 => format!(
-            "Downloading Roblox: {:.0}% of {}",
-            (done as f64 / total as f64).clamp(0.0, 1.0) * 100.0,
-            bytes(total)
+        Some(total) if total > 0 => fill(
+            &tr("Downloading Roblox: {percent}% of {total}"),
+            &[
+                ("percent", &format!("{:.0}", (done as f64 / total as f64).clamp(0.0, 1.0) * 100.0)),
+                ("total", &bytes(total)),
+            ],
         ),
-        _ => format!("Downloading Roblox: {} so far", bytes(done)),
+        _ => fill(&tr("Downloading Roblox: {size} so far"), &[("size", &bytes(done))]),
     }
 }
 
@@ -296,13 +306,13 @@ impl MeterRow {
 /// store's staging directory and a second is refused by its lock anyway.
 pub fn download_button(tooltip: &str, running: Option<Arc<provider::Cancel>>, others_busy: bool) -> gtk::Button {
     let (icon, tip) = match running {
-        Some(_) => ("process-stop-symbolic", "Stop the download"),
-        None => ("folder-download-symbolic", tooltip),
+        Some(_) => ("process-stop-symbolic", tr("Stop the download")),
+        None => ("folder-download-symbolic", tooltip.to_owned()),
     };
     let button = gtk::Button::from_icon_name(icon);
     button.set_valign(gtk::Align::Center);
     button.add_css_class("flat");
-    button.set_tooltip_text(Some(tip));
+    button.set_tooltip_text(Some(&tip));
     match running {
         Some(cancel) => {
             button.connect_clicked(move |b| {

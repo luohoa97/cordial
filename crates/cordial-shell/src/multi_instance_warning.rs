@@ -9,6 +9,7 @@
 //! one.
 
 use crate::shell_config::ShellConfig;
+use cordial_shell::i18n::tr;
 use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
@@ -19,15 +20,13 @@ use std::rc::Rc;
 /// runs only on accept, after acceptance is written to `shell.json`.
 pub fn confirm(window: &gtk::Window, config: &Rc<RefCell<ShellConfig>>, proceed: impl Fn() + 'static) {
     let dialog = adw::AlertDialog::builder()
-        .heading("Warning")
-        .body(
-            "Multi-instancing can get you banned on Roblox. It is not a supported feature \
+        .heading(tr("Warning"))
+        .body(tr("Multi-instancing can get you banned on Roblox. It is not a supported feature \
              and may lead to account ban waves.\n\n\
-             Maintainers and contributors are not responsible if your account gets banned.",
-        )
+             Maintainers and contributors are not responsible if your account gets banned."))
         .build();
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response("proceed", "Accept");
+    dialog.add_response("cancel", &tr("Cancel"));
+    dialog.add_response("proceed", &tr("Accept"));
     dialog.set_response_appearance("proceed", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");

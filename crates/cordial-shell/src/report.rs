@@ -8,6 +8,7 @@
 use crate::settings::suffix_button;
 use crate::shell_config::ShellConfig;
 use cordial_shell::doctor::{Check, Level};
+use cordial_shell::i18n::{noop, tr};
 use libadwaita as adw;
 use libadwaita::glib;
 use libadwaita::gtk;
@@ -31,11 +32,12 @@ pub fn issues_target(origin: &cordial_shell::version::Origin) -> (String, Option
     match origin.github_slug() {
         Some(slug) if !slug.eq_ignore_ascii_case(UPSTREAM_REPO) => (
             format!("https://github.com/{slug}/issues/new/choose"),
-            Some("Unofficial build: this goes to the repository it was built from."),
+            Some(noop("Unofficial build: this goes to the repository it was built from.")),
         ),
-        _ => {
-            (ISSUES_URL.to_string(), Some("Unofficial build: mention that when you report it. The diagnostics say so."))
-        }
+        _ => (
+            ISSUES_URL.to_string(),
+            Some(noop("Unofficial build: mention that when you report it. The diagnostics say so.")),
+        ),
     }
 }
 
@@ -50,9 +52,11 @@ const LOGS_NAME: &str = "cordial-logs.zip";
 
 /// One line each, shared by the row and the prompt before the issue form, so
 /// the two cannot describe the archive differently.
-const LOGS_SUBTITLE: &str = "A .zip to attach to the issue: the diagnostics, this session's launcher output, \
-the last client run and the engine's newest logs. Cookies, tickets, link queries, user ids, \
-names and typed text are removed first.";
+const LOGS_SUBTITLE: &str = noop(
+    "A .zip to attach to the issue: the diagnostics, this session's launcher output, \
+     the last client run and the engine's newest logs. Cookies, tickets, link queries, user ids, \
+     names and typed text are removed first.",
+);
 
 /// Ask where to put the log archive, build it and write it, on a worker (it
 /// reads engine logs and asks `coredumpctl`). `done` says whether a file was
@@ -65,7 +69,7 @@ fn save_logs(
     diagnostics: String,
     done: impl FnOnce(bool) + 'static,
 ) {
-    gtk::FileDialog::builder().title("Save logs").initial_name(LOGS_NAME).build().save(
+    gtk::FileDialog::builder().title(tr("Save logs")).initial_name(LOGS_NAME).build().save(
         parent.as_ref(),
         gtk::gio::Cancellable::NONE,
         move |result| {
@@ -83,25 +87,25 @@ fn save_logs(
                     ) {
                         Ok(_) => {
                             done(true);
-                            "Saved. Drag the .zip into the issue."
+                            tr("Saved. Drag the .zip into the issue.")
                         }
                         Err(e) => {
                             tracing::warn!(target: "cordial", "could not save the logs: {e}");
                             done(false);
-                            "The logs could not be saved."
+                            tr("The logs could not be saved.")
                         }
                     },
                     Ok(Err(e)) => {
                         tracing::warn!(target: "cordial", "could not build the log archive: {e}");
                         done(false);
-                        "The logs could not be collected."
+                        tr("The logs could not be collected.")
                     }
                     Err(_) => {
                         done(false);
-                        "The logs could not be collected."
+                        tr("The logs could not be collected.")
                     }
                 };
-                toasts.add_toast(adw::Toast::new(message));
+                toasts.add_toast(adw::Toast::new(&message));
             });
         },
     );
@@ -130,7 +134,7 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
 
     toasts.set_child(Some(&toolbar));
 
-    adw::Dialog::builder().title("Report a Problem").content_width(520).content_height(680).child(&toasts).build()
+    adw::Dialog::builder().title(tr("Report a Problem")).content_width(520).content_height(680).child(&toasts).build()
 }
 
 /// Monospace and selectable: the columns only line up in a fixed-width font,
@@ -150,7 +154,7 @@ fn report_view() -> (gtk::TextView, gtk::Frame) {
         .left_margin(12)
         .right_margin(12)
         .build();
-    view.buffer().set_text("Collecting…");
+    view.buffer().set_text(&tr("Collecting…"));
     let frame = gtk::Frame::new(None);
     frame.set_child(Some(&view));
     frame.set_margin_top(6);
@@ -164,26 +168,26 @@ fn diagnostics_group(
     toasts: &adw::ToastOverlay,
 ) -> (adw::PreferencesGroup, gtk::TextView) {
     let group = adw::PreferencesGroup::builder()
-        .title("Diagnostics")
+        .title(tr("Diagnostics"))
         // One line. The block says what it contains by containing it, and the
         // reasoning about what is deliberately absent lives in `diagnostics.rs`
         // next to the code that decides it.
-        .description("Paste this into a GitHub issue, and attach the logs.")
+        .description(tr("Paste this into a GitHub issue, and attach the logs."))
         .build();
 
     let (view, frame) = report_view();
 
-    let copy_row = adw::ActionRow::builder().title("Copy diagnostics").build();
-    let copy = suffix_button(&copy_row, "Copy");
+    let copy_row = adw::ActionRow::builder().title(tr("Copy diagnostics")).build();
+    let copy = suffix_button(&copy_row, &tr("Copy"));
     let copied = text.clone();
     copy.connect_clicked(move |b| {
         if let Some(display) = gtk::gdk::Display::default() {
             display.clipboard().set_text(&copied.borrow());
             // The label is the confirmation. A button that looks identical
             // after a press is one people press three times.
-            b.set_label("Copied");
+            b.set_label(&tr("Copied"));
             let b = b.clone();
-            glib::timeout_add_seconds_local_once(2, move || b.set_label("Copy"));
+            glib::timeout_add_seconds_local_once(2, move || b.set_label(&tr("Copy")));
         }
     });
     group.add(&copy_row);
@@ -191,13 +195,13 @@ fn diagnostics_group(
     // Kept from the About dialog's Troubleshooting page, which had it and the
     // Settings page did not: a report attached to an issue as a file survives
     // a paste box that mangles columns.
-    let save_row = adw::ActionRow::builder().title("Save to a file").build();
-    let save = suffix_button(&save_row, "Save…");
+    let save_row = adw::ActionRow::builder().title(tr("Save to a file")).build();
+    let save = suffix_button(&save_row, &tr("Save…"));
     let saved = text.clone();
     save.connect_clicked(move |b| {
         let parent = b.root().and_downcast::<gtk::Window>();
         let text = saved.borrow().clone();
-        gtk::FileDialog::builder().title("Save diagnostics").initial_name(SAVE_NAME).build().save(
+        gtk::FileDialog::builder().title(tr("Save diagnostics")).initial_name(SAVE_NAME).build().save(
             parent.as_ref(),
             gtk::gio::Cancellable::NONE,
             move |result| {
@@ -220,8 +224,8 @@ fn diagnostics_group(
 
     // Issue threads keep asking for terminal output, engine log and coredump
     // from people not using a terminal; see `log_export`.
-    let logs_row = adw::ActionRow::builder().title("Save logs").subtitle(LOGS_SUBTITLE).build();
-    let logs = suffix_button(&logs_row, "Save logs…");
+    let logs_row = adw::ActionRow::builder().title(tr("Save logs")).subtitle(tr(LOGS_SUBTITLE)).build();
+    let logs = suffix_button(&logs_row, &tr("Save logs…"));
     {
         let (toasts, config, text) = (toasts.clone(), config.clone(), text.clone());
         logs.connect_clicked(move |b| {
@@ -230,11 +234,9 @@ fn diagnostics_group(
         });
     }
     let detailed = adw::SwitchRow::builder()
-        .title("Record a detailed log")
-        .subtitle(
-            "For a problem you can make happen again: turn this on, start Roblox, make it happen, then save \
-             the logs. It turns off when Cordial closes.",
-        )
+        .title(tr("Record a detailed log"))
+        .subtitle(tr("For a problem you can make happen again: turn this on, start Roblox, make it happen, then save \
+             the logs. It turns off when Cordial closes."))
         .active(crate::launch::detailed_log())
         .build();
     detailed.connect_active_notify(|row| crate::launch::set_detailed_log(row.is_active()));
@@ -248,7 +250,7 @@ fn diagnostics_group(
 /// at once: the package manager query has taken 8 s, the Vulkan question runs a
 /// child process and D-Bus can wait on a session bus.
 fn checks_group(page: &adw::PreferencesPage, view: gtk::TextView, text: &Rc<RefCell<String>>) -> adw::PreferencesGroup {
-    let checks_group = adw::PreferencesGroup::builder().title("This machine").description("Checking…").build();
+    let checks_group = adw::PreferencesGroup::builder().title(tr("This machine")).description(tr("Checking…")).build();
     {
         let checks_group = checks_group.clone();
         let (text, page) = (text.clone(), page.clone());
@@ -269,7 +271,7 @@ fn checks_group(page: &adw::PreferencesPage, view: gtk::TextView, text: &Rc<RefC
                     }
                     *text.borrow_mut() = crate::diagnostics::with_checks(&block, &checks);
                 }
-                Err(_) => checks_group.set_description(Some("The checks could not be run.")),
+                Err(_) => checks_group.set_description(Some(&tr("The checks could not be run."))),
             }
         });
     }
@@ -282,18 +284,18 @@ fn issue_group(
     text: &Rc<RefCell<String>>,
     toasts: &adw::ToastOverlay,
 ) -> adw::PreferencesGroup {
-    let where_group = adw::PreferencesGroup::builder().title("Bugs and feature requests").build();
+    let where_group = adw::PreferencesGroup::builder().title(tr("Bugs and feature requests")).build();
     // A link row rather than prose with a URL in it: this is the last place
     // somebody is before they give up, and it should take one press to get from
     // here to the form.
     let (issues_url, issues_note) = issues_target(&cordial_shell::version::origin());
     let subtitle = match issues_note {
-        Some(note) => format!("{}\n{note}", issues_url.trim_start_matches("https://")),
+        Some(note) => format!("{}\n{}", issues_url.trim_start_matches("https://"), tr(note)),
         None => issues_url.trim_start_matches("https://").to_string(),
     };
     let issues = adw::ActionRow::builder()
-        .title("Open an issue")
-        .subtitle(glib::markup_escape_text(&format!("{subtitle}\nSave the logs first and attach them.")))
+        .title(tr("Open an issue"))
+        .subtitle(glib::markup_escape_text(&format!("{subtitle}\n{}", tr("Save the logs first and attach them."))))
         .activatable(true)
         .build();
     // `go-next-symbolic`, checked on disk rather than guessed: the first
@@ -307,14 +309,16 @@ fn issue_group(
             // Offered before the form opens: once the user is in the browser
             // there is nowhere left to say "attach the logs".
             let ask = adw::AlertDialog::builder()
-                .heading("Attach the logs?")
-                .body(
-                    "A report is much easier to act on with the logs. Cordial can save them as a .zip \
+                .heading(tr("Attach the logs?"))
+                .body(tr("A report is much easier to act on with the logs. Cordial can save them as a .zip \
                      now, with cookies, tickets, user ids, names and typed text removed, so you can \
-                     drag it into the form.",
-                )
+                     drag it into the form."))
                 .build();
-            ask.add_responses(&[("cancel", "Cancel"), ("skip", "Open Without Logs"), ("save", "Save Logs and Open")]);
+            ask.add_responses(&[
+                ("cancel", &tr("Cancel")),
+                ("skip", &tr("Open Without Logs")),
+                ("save", &tr("Save Logs and Open")),
+            ]);
             ask.set_response_appearance("save", adw::ResponseAppearance::Suggested);
             ask.set_default_response(Some("save"));
             ask.set_close_response("cancel");

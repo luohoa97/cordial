@@ -14,31 +14,31 @@ use libadwaita::prelude::*;
 use crate::download_progress::Meter;
 use crate::runtime_versions::{rosemary_download_job, DownloadJob};
 use crate::worker;
+use cordial_shell::i18n::{fill, noop, tr};
 
 /// What the screen says above the button.
 ///
 /// Two sentences: what is missing, and that pressing the button fixes it.
-const ADVICE: &str = "Cordial downloads Roblox for you and keeps its own copy.";
+const ADVICE: &str = noop("Cordial downloads Roblox for you and keeps its own copy.");
 
 /// Said once, small, under the button. Where the build comes from is on the
 /// Version page in Settings for anybody who wants it; this is the sentence that
 /// stops "download" reading as "trust whatever arrives".
-const CHECKED: &str = "It checks Roblox's signing certificate before using it.";
+const CHECKED: &str = noop("It checks Roblox's signing certificate before using it.");
 
 /// The second action, offered only when Sober holds a build the store does not.
 /// A copy, not a link: Sober's files are not touched and its later updates are
 /// not followed (ADR-054).
 fn sober_line(found: &cordial_update::provider::import::Found) -> String {
-    format!(
-        "Sober's Roblox {} is on this computer. Copy it into Cordial instead of downloading \
-         ({}; Cordial does not change Sober's files and does not follow its updates).",
-        found.version,
-        cordial_shell::profile::human_bytes(found.bytes)
+    fill(
+        &tr("Sober's Roblox {version} is on this computer. Copy it into Cordial instead of downloading \
+             ({size}; Cordial does not change Sober's files and does not follow its updates)."),
+        &[("version", &found.version), ("size", &cordial_shell::profile::human_bytes(found.bytes))],
     )
 }
 
 /// The one button.
-const FETCH: &str = "Download Roblox";
+const FETCH: &str = noop("Download Roblox");
 
 /// Show the instructions, transient for `parent`. `retry` runs on the button
 /// press and returns whether a build was found and started; only `true` closes
@@ -90,7 +90,7 @@ fn sober_widgets(body: &gtk::Box, found: &cordial_update::provider::import::Foun
     line.add_css_class("caption");
     line.set_margin_top(12);
     body.append(&line);
-    let button = gtk::Button::with_label("Copy Sober's build");
+    let button = gtk::Button::with_label(&tr("Copy Sober's build"));
     button.add_css_class("pill");
     button.set_halign(gtk::Align::Center);
     body.append(&button);
@@ -110,7 +110,7 @@ fn wire_fetch(
         if let Some(cancel) = running.borrow().as_ref() {
             cancel.stop();
             b.set_sensitive(false);
-            b.set_label("Stopping...");
+            b.set_label(&tr("Stopping..."));
             return;
         }
         // The button stays and becomes Cancel, rather than vanishing. See
@@ -120,7 +120,7 @@ fn wire_fetch(
         meter.start();
         let cancel = std::sync::Arc::new(cordial_update::provider::Cancel::new());
         *running.borrow_mut() = Some(cancel.clone());
-        b.set_label("Cancel");
+        b.set_label(&tr("Cancel"));
         b.remove_css_class("suggested-action");
         if let Some(copy) = copy_button.upgrade() {
             copy.set_sensitive(false);
@@ -142,7 +142,7 @@ fn wire_fetch(
                 running.borrow_mut().take();
                 // Whatever happened, the button stops being Cancel.
                 b.set_sensitive(true);
-                b.set_label(FETCH);
+                b.set_label(&tr(FETCH));
                 b.add_css_class("suggested-action");
                 if let Some(copy) = copy_button.upgrade() {
                     copy.set_sensitive(true);
@@ -201,7 +201,7 @@ fn wire_copy(
         b.set_sensitive(false);
         fetch.set_sensitive(false);
         line.set_visible(false);
-        b.set_label("Copying...");
+        b.set_label(&tr("Copying..."));
         meter.start();
         let cancel = std::sync::Arc::new(cordial_update::provider::Cancel::new());
         *running_for_copy.borrow_mut() = Some(cancel.clone());
@@ -217,7 +217,7 @@ fn wire_copy(
                 running.borrow_mut().take();
                 // Whatever happened: the window stays if the game does not start.
                 b.set_sensitive(true);
-                b.set_label("Copy Sober's build");
+                b.set_label(&tr("Copy Sober's build"));
                 fetch.set_sensitive(true);
                 match outcome {
                     Ok(version) => {
@@ -246,24 +246,24 @@ fn present_for(
 ) {
     let status = adw::StatusPage::builder()
         .icon_name("system-software-install-symbolic")
-        .title(if rosemary { "No macOS Roblox build found" } else { "No Roblox build found" })
+        .title(if rosemary { tr("No macOS Roblox build found") } else { tr("No Roblox build found") })
         .description(if rosemary {
-            "Rosemary runs Roblox's macOS build. Cordial downloads it and keeps its own copy."
+            tr("Rosemary runs Roblox's macOS build. Cordial downloads it and keeps its own copy.")
         } else {
-            ADVICE
+            tr(ADVICE)
         })
         .build();
 
     let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
     body.set_halign(gtk::Align::Center);
 
-    let fetch = gtk::Button::with_label(FETCH);
+    let fetch = gtk::Button::with_label(&tr(FETCH));
     fetch.add_css_class("suggested-action");
     fetch.add_css_class("pill");
     fetch.set_halign(gtk::Align::Center);
     body.append(&fetch);
 
-    let checked = gtk::Label::builder().label(CHECKED).wrap(true).justify(gtk::Justification::Center).build();
+    let checked = gtk::Label::builder().label(tr(CHECKED)).wrap(true).justify(gtk::Justification::Center).build();
     checked.add_css_class("dim-label");
     checked.add_css_class("caption");
     body.append(&checked);
@@ -291,7 +291,7 @@ fn present_for(
     let window = adw::Window::builder()
         .transient_for(parent)
         .modal(true)
-        .title("Set up Roblox")
+        .title(tr("Set up Roblox"))
         .default_width(560)
         .default_height(if copy.is_some() { 660 } else { 520 })
         .content(&toolbar)

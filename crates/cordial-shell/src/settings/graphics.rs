@@ -11,15 +11,19 @@ use libadwaita::prelude::*;
 
 use crate::shell_config::ShellConfig;
 use cordial_shell::gpu;
+use cordial_shell::i18n::{fill, noop, tr};
 use cordial_shell::vulkan_probe::{self, Device, Kind};
 
-use super::{detail, next_launch, save_combo, save_switch};
+use super::{detail, next_launch, save_combo, save_switch, translated};
 
 /// "Graphics". No resolution or monitor rows: `CORDIAL_MONITOR` and
 /// `CORDIAL_FULLSCREEN` are read only by the X11 backend.
 pub(super) fn build_graphics_page(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesPage {
-    let page =
-        adw::PreferencesPage::builder().title("Graphics").name("graphics").icon_name("video-display-symbolic").build();
+    let page = adw::PreferencesPage::builder()
+        .title(tr("Graphics"))
+        .name("graphics")
+        .icon_name("video-display-symbolic")
+        .build();
 
     // No group title, which would only repeat the page's.
     let group = adw::PreferencesGroup::new();
@@ -35,7 +39,7 @@ pub(super) fn build_graphics_page(config: Rc<RefCell<ShellConfig>>, config_path:
     group.add(&gpu_row(&config, &config_path));
     page.add(&group);
 
-    let overlays = adw::PreferencesGroup::builder().title("Overlays").build();
+    let overlays = adw::PreferencesGroup::builder().title(tr("Overlays")).build();
     overlays.add(&mangohud_row(&config, &config_path));
     overlays.add(&vkbasalt_row(&config, &config_path));
     page.add(&overlays);
@@ -45,8 +49,8 @@ pub(super) fn build_graphics_page(config: Rc<RefCell<ShellConfig>>, config_path:
 fn frame_spacing_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::SwitchRow {
     let row = adw::SwitchRow::builder()
         .name("frame_spacing")
-        .title("Smooth Frames (frame spacing)")
-        .subtitle("Evens out frames. Can add about 2 ms of input delay at 60 fps.")
+        .title(tr("Smooth Frames (frame spacing)"))
+        .subtitle(tr("Evens out frames. Can add about 2 ms of input delay at 60 fps."))
         .active(config.borrow().frame_spacing)
         .build();
     next_launch(&row);
@@ -59,20 +63,20 @@ fn render_scale_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>
     let labels = scales.map(|percent| format!("{percent}%"));
     let render_scale = adw::ComboRow::builder()
         .name("render_scale")
-        .title("Render scale")
-        .subtitle("Lower is faster, higher is sharper.")
+        .title(tr("Render scale"))
+        .subtitle(tr("Lower is faster, higher is sharper."))
         .model(&gtk::StringList::new(&labels.each_ref().map(String::as_str)))
         .selected(scales.iter().position(|p| *p == config.borrow().render_scale).unwrap_or(2) as u32)
         .build();
     render_scale.set_subtitle_lines(2);
     next_launch(&render_scale);
-    render_scale.add_suffix(&detail(
+    render_scale.add_suffix(&detail(&tr(
         "100% draws the game at your screen's own resolution. 50% draws a quarter of the \
          pixels and 200% four times as many, which needs a fast graphics card and a lot of \
          its memory. Buttons and text keep their size.\n\nOnce this and your screen's scale \
          multiply to 200% or more, Roblox draws the 3D world with 80% of the pixels.\n\n\
          This works on Wayland. On X11 it does nothing.",
-    ));
+    )));
     save_combo(&render_scale, config, config_path, move |c, i| c.render_scale = scales[i as usize]);
     render_scale
 }
@@ -81,12 +85,12 @@ fn present_mode_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>
     // Order has to match PresentMode::index/from_index. Automatic is the one
     // state in which a plugin's `CordialPresentMode` counts (ADR-020). Keep
     // labels short or the row ellipsises them.
-    let present_model = gtk::StringList::new(&["Automatic", "FIFO (saves power)", "Immediate (can tear)"]);
+    let present_model = translated(&[noop("Automatic"), noop("FIFO (saves power)"), noop("Immediate (can tear)")]);
     let present = adw::ComboRow::builder()
         .name("present_mode")
-        .title("Frame pacing")
+        .title(tr("Frame pacing"))
         // What changing it costs; mechanics are in `shell_config::PresentMode`.
-        .subtitle("Automatic keeps the mouse responsive. FIFO can feel floatier.")
+        .subtitle(tr("Automatic keeps the mouse responsive. FIFO can feel floatier."))
         .model(&present_model)
         .selected(config.borrow().present_mode.index())
         .build();
@@ -100,7 +104,7 @@ fn renderer_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) ->
     // `libroblox.so` `dlopen`s; `FStringDebugGraphicsPreferredBackend` changes
     // nothing. So this writes `shell.json` and `launch.rs` passes
     // `CORDIAL_GRAPHICS` (`cordial_runtime::graphics`).
-    let model = gtk::StringList::new(&["Automatic", "Vulkan", "OpenGL ES"]);
+    let model = translated(&[noop("Automatic"), "Vulkan", "OpenGL ES"]);
     let selected = match config.borrow().graphics.as_str() {
         "vulkan" => 1,
         "gles" => 2,
@@ -108,10 +112,10 @@ fn renderer_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) ->
     };
     let row = adw::ComboRow::builder()
         .name("graphics")
-        .title("Renderer")
+        .title(tr("Renderer"))
         // Per-option mechanics are in `cordial_runtime::graphics`; the user needs
         // to know which to leave it on.
-        .subtitle("Automatic lets Roblox choose.")
+        .subtitle(tr("Automatic lets Roblox choose."))
         .model(&model)
         .selected(selected)
         .build();
@@ -134,16 +138,16 @@ fn renderer_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) ->
 fn gpu_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::ComboRow {
     let row = adw::ComboRow::builder()
         .name("gpu")
-        .title("Graphics card")
-        .subtitle("Automatic leaves it to your system.")
+        .title(tr("Graphics card"))
+        .subtitle(tr("Automatic leaves it to your system."))
         .visible(false)
         .build();
     next_launch(&row);
-    row.add_suffix(&detail(
+    row.add_suffix(&detail(&tr(
         "Roblox is shown only the card you choose. A variable you set yourself, such as DRI_PRIME or \
          __NV_PRIME_RENDER_OFFLOAD, wins over this. If the card is gone, Automatic is used.\n\nVR uses \
          the card your headset's software picks.",
-    ));
+    )));
     if gpu::cards().len() > 1 {
         let (row, config, config_path) = (row.clone(), config.clone(), config_path.clone());
         glib::spawn_future_local(async move {
@@ -174,7 +178,7 @@ fn offer_cards(row: &adw::ComboRow, devices: &[Device], config: &Rc<RefCell<Shel
         return;
     }
     let mut ids = vec![None];
-    let mut names = vec!["Automatic".to_string()];
+    let mut names = vec![tr("Automatic")];
     for card in &cards {
         ids.push(Some(id(card)));
         let twin = cards.iter().filter(|other| other.name == card.name).count() > 1;
@@ -192,7 +196,7 @@ fn offer_cards(row: &adw::ComboRow, devices: &[Device], config: &Rc<RefCell<Shel
             // is unplugged does not forget it.
             || {
                 ids.push(chosen.clone());
-                names.push("Your chosen card (not found)".to_string());
+                names.push(tr("Your chosen card (not found)"));
                 ids.len() - 1
             },
             |i| i + 1,
@@ -208,14 +212,15 @@ fn mangohud_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) ->
     let layer = crate::launch::mangohud_layer();
     let mangohud = adw::SwitchRow::builder()
         .name("mangohud")
-        .title("MangoHUD overlay")
+        .title(tr("MangoHUD overlay"))
         .subtitle(match &layer {
-            Some(_) => "Frame rate, frame times and CPU/GPU load, drawn over the game.".to_string(),
+            Some(_) => tr("Frame rate, frame times and CPU/GPU load, drawn over the game."),
             // The dead switch names its reason and fix, in the subtitle because
             // a `detail` button in an insensitive row cannot be pressed. Keep
             // the hint short (`launch::mangohud_install_hint`).
             None => format!(
-                "Not available: MangoHUD's Vulkan layer is not installed.\n{}",
+                "{}\n{}",
+                tr("Not available: MangoHUD's Vulkan layer is not installed."),
                 crate::launch::mangohud_install_hint()
             ),
         })
@@ -232,11 +237,11 @@ fn mangohud_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) ->
     }
     // Only when it is there to describe: see `detail`, and the comment above.
     if let Some(path) = &layer {
-        mangohud.add_suffix(&detail(&format!(
-            "Drawn by MangoHUD's Vulkan layer, which this machine has at\n{}\n\nWhat the \
-             overlay shows and where it sits is MangoHUD's own configuration, not \
-             Cordial's.",
-            path.display()
+        mangohud.add_suffix(&detail(&fill(
+            &tr("Drawn by MangoHUD's Vulkan layer, which this machine has at\n{path}\n\nWhat the \
+                 overlay shows and where it sits is MangoHUD's own configuration, not \
+                 Cordial's."),
+            &[("path", &path.display())],
         )));
     }
     save_switch(&mangohud, config, config_path, |c, on| c.mangohud = on);
@@ -249,14 +254,15 @@ fn vkbasalt_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) ->
     let vkbasalt_layer = crate::launch::vkbasalt_layer();
     let vkbasalt = adw::SwitchRow::builder()
         .name("vkbasalt")
-        .title("Shaders (vkBasalt)")
+        .title(tr("Shaders (vkBasalt)"))
         .subtitle(match &vkbasalt_layer {
-            Some(_) => "Sharpening and anti-aliasing, drawn over the game by vkBasalt's Vulkan layer.".to_string(),
+            Some(_) => tr("Sharpening and anti-aliasing, drawn over the game by vkBasalt's Vulkan layer."),
             // Same reason the MangoHUD row below states its own dead-switch
             // wording inline rather than in a `detail` popover: a button
             // inside an insensitive row cannot be pressed.
             None => format!(
-                "Not available: vkBasalt's Vulkan layer is not installed.\n{}",
+                "{}\n{}",
+                tr("Not available: vkBasalt's Vulkan layer is not installed."),
                 crate::launch::vkbasalt_install_hint()
             ),
         })
@@ -271,19 +277,18 @@ fn vkbasalt_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) ->
     if let Some(path) = &vkbasalt_layer {
         let profile = config.borrow().profile.clone();
         let config_note = match crate::launch::vkbasalt_config_path(&profile) {
-            Ok(p) => format!(
-                "Its own settings live at\n{}\nwritten the first time this switch is turned on, \
-                 and never overwritten once it exists.",
-                p.display()
+            Ok(p) => fill(
+                &tr("Its own settings live at\n{path}\nwritten the first time this switch is turned on, \
+                     and never overwritten once it exists."),
+                &[("path", &p.display())],
             ),
-            Err(e) => format!("Its config could not be located: {e}"),
+            Err(e) => fill(&tr("Its config could not be located: {why}"), &[("why", &e)]),
         };
-        vkbasalt.add_suffix(&detail(&format!(
-            "Drawn by vkBasalt's Vulkan layer, which this machine has at\n{}\n\n{}\n\nThe \
-             effects, sharpening strength and toggle key are vkBasalt's own configuration, \
-             not Cordial's.",
-            path.display(),
-            config_note
+        vkbasalt.add_suffix(&detail(&fill(
+            &tr("Drawn by vkBasalt's Vulkan layer, which this machine has at\n{path}\n\n{settings}\n\nThe \
+                 effects, sharpening strength and toggle key are vkBasalt's own configuration, \
+                 not Cordial's."),
+            &[("path", &path.display()), ("settings", &config_note)],
         )));
     }
     save_switch(&vkbasalt, config, config_path, |c, on| c.vkbasalt = on);

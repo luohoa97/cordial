@@ -21,7 +21,7 @@ use libadwaita::prelude::*;
 use crate::settings::persist;
 use crate::shell_config::ShellConfig;
 use crate::window::browser_sign_in;
-use cordial_shell::i18n::{fill, tr};
+use cordial_shell::i18n::{fill, noop, tr};
 use cordial_shell::profile;
 
 /// The most characters a profile name may give the row. Names can be 64 long,
@@ -60,7 +60,7 @@ fn availability(name: &str) -> Availability {
 pub enum NameCheck {
     /// Nothing typed yet. No complaint to make, and nothing to create either.
     Empty,
-    /// [`profile::dir`]'s own refusal, verbatim. Refused rather than sanitised
+    /// [`profile::dir`]'s own refusal, in the user's language. Refused rather than sanitised
     /// (`profile`'s decision), or the profile asked for is not the one got.
     Invalid(String),
     /// A profile by that name is already there, so "create" is really "switch
@@ -73,8 +73,11 @@ pub fn check_name(name: &str, existing: &[String]) -> NameCheck {
     if name.is_empty() {
         return NameCheck::Empty;
     }
-    if let Err(message) = profile::dir(name) {
-        return NameCheck::Invalid(message);
+    if profile::dir(name).is_err() {
+        return NameCheck::Invalid(fill(
+            &tr("{name} is not a usable profile name; use letters, digits, - and _"),
+            &[("name", &format!("{name:?}"))],
+        ));
     }
     if existing.iter().any(|e| e == name) {
         NameCheck::Existing
@@ -371,15 +374,14 @@ pub fn build(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> Choo
 /// What the deletion confirmation says, split out to be tested. It names the
 /// keyring, since people do not think of the sign-in as "in the profile".
 fn delete_body(name: &str, data_bytes: u64) -> String {
-    let data = if data_bytes == 0 {
-        "Roblox's data for it".to_string()
+    let body = if data_bytes == 0 {
+        tr("This deletes profile {name}: its saved sign-in, including the copy in your desktop \
+            keyring, its settings, FastFlags and plugin grants, and Roblox's data for it. It cannot be undone.")
     } else {
-        format!("Roblox's data for it ({})", profile::human_bytes(data_bytes))
+        tr("This deletes profile {name}: its saved sign-in, including the copy in your desktop \
+            keyring, its settings, FastFlags and plugin grants, and Roblox's data for it ({size}). It cannot be undone.")
     };
-    format!(
-        "This deletes profile {name:?}: its saved sign-in, including the copy in your desktop \
-         keyring, its settings, FastFlags and plugin grants, and {data}. It cannot be undone."
-    )
+    fill(&body, &[("name", &format!("{name:?}")), ("size", &profile::human_bytes(data_bytes))])
 }
 
 /// Confirm, then delete the shown profile and move to another. The destructive
@@ -391,8 +393,10 @@ fn delete_current(parent: &gtk::Window, switcher: &Switcher) {
     if !offered().contains(&name) {
         return;
     }
-    let dialog =
-        adw::AlertDialog::builder().heading(format!("Delete profile {name:?}?")).body(delete_body(&name, 0)).build();
+    let dialog = adw::AlertDialog::builder()
+        .heading(fill(&tr("Delete profile {name}?"), &[("name", &format!("{name:?}"))]))
+        .body(delete_body(&name, 0))
+        .build();
     if let Ok(dir) = profile::dir(&name) {
         let (dialog, name) = (dialog.clone(), name.clone());
         // Off the GTK thread: a played profile holds tens of thousands of files.
@@ -402,8 +406,8 @@ fn delete_current(parent: &gtk::Window, switcher: &Switcher) {
             }
         });
     }
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response("delete", "Delete");
+    dialog.add_response("cancel", &tr("Cancel"));
+    dialog.add_response("delete", &tr("Delete"));
     dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
@@ -423,16 +427,17 @@ fn delete_current(parent: &gtk::Window, switcher: &Switcher) {
                 if let Some(why) = removed.keyring_unreached {
                     crate::window::alert(
                         &parent,
-                        "Profile deleted, but not its keyring entry",
-                        &format!(
+                        noop("Profile deleted, but not its keyring entry"),
+                        noop(
                             "The desktop keyring was not available ({why}), so a sign-in kept there for \
-                             this profile could not be erased. Remove it in your keyring application \
-                             (Seahorse, KeePassXC) under \"Cordial\"."
+                                 this profile could not be erased. Remove it in your keyring application \
+                                 (Seahorse, KeePassXC) under \"Cordial\".",
                         ),
+                        &[("why", &why)],
                     );
                 }
             }
-            Err(e) => crate::window::alert(&parent, "Cordial could not delete that profile", &e.to_string()),
+            Err(e) => crate::window::alert(&parent, noop("Cordial could not delete that profile"), &e.to_string(), &[]),
         }
     });
     dialog.present(Some(&present_parent));
@@ -442,7 +447,7 @@ fn delete_current(parent: &gtk::Window, switcher: &Switcher) {
 /// does, so failures read the same and the directory is `0700`. The claim is
 /// dropped at once.
 fn create(parent: &gtk::Window, switcher: &Switcher) {
-    let entry = adw::EntryRow::builder().title("Name").activates_default(true).build();
+    let entry = adw::EntryRow::builder().title(tr("Name")).activates_default(true).build();
     let group = adw::PreferencesGroup::new();
     group.add(&entry);
 
@@ -457,16 +462,14 @@ fn create(parent: &gtk::Window, switcher: &Switcher) {
     body.append(&hint);
 
     let dialog = adw::AlertDialog::builder()
-        .heading("New profile")
-        .body(
-            "A profile is one account's Roblox storage: its own session, settings, flag \
+        .heading(tr("New profile"))
+        .body(tr("A profile is one account's Roblox storage: its own session, settings, flag \
              overrides and plugin grants. Creating one does not sign you in — Cordial \
-             selects a directory and never sees a password.",
-        )
+             selects a directory and never sees a password."))
         .extra_child(&body)
         .build();
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response("create", "Create");
+    dialog.add_response("cancel", &tr("Cancel"));
+    dialog.add_response("create", &tr("Create"));
     dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("create"));
     dialog.set_close_response("cancel");
@@ -492,7 +495,7 @@ fn create(parent: &gtk::Window, switcher: &Switcher) {
                 }
                 NameCheck::Existing => {
                     entry.remove_css_class("error");
-                    hint.set_text("That profile already exists; this will switch to it.");
+                    hint.set_text(&tr("That profile already exists; this will switch to it."));
                     dialog.set_response_enabled("create", true);
                 }
                 NameCheck::New => {
@@ -525,7 +528,7 @@ fn create(parent: &gtk::Window, switcher: &Switcher) {
             }
             // Both remaining cases already have a sentence written for them on
             // `profile::Error`, and this is not the place to write a second one.
-            Err(e) => crate::window::alert(&parent, "Cordial could not open that profile", &e.to_string()),
+            Err(e) => crate::window::alert(&parent, noop("Cordial could not open that profile"), &e.to_string(), &[]),
         }
     });
 

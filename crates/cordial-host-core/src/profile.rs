@@ -11,6 +11,7 @@
 //! [`claim_for_instance`], which adopts the handed-down descriptor or takes its
 //! own lock; re-locking unconditionally would refuse itself.
 
+use crate::i18n::{fill, tr};
 use std::ffi::c_int;
 use std::fs::File;
 use std::os::unix::fs::PermissionsExt;
@@ -556,10 +557,11 @@ pub fn record_last_roblox_version(profile_dir: &Path, version: &str) -> Result<(
 pub fn downgrade_warning(last: Option<&str>, target: &str) -> Option<String> {
     let last = last?;
     (cordial_update::store::compare(target, last) == std::cmp::Ordering::Less).then(|| {
-        format!(
-            "This profile last ran Roblox {last}. An older build may not understand what a newer \
-             one saved. Cordial has not measured what happens; Settings, Roblox, Stored data \
-             clears it."
+        fill(
+            &tr("This profile last ran Roblox {version}. An older build may not understand what a newer \
+                 one saved. Cordial has not measured what happens; Settings, Roblox, Stored data \
+                 clears it."),
+            &[("version", &last)],
         )
     })
 }
