@@ -7,7 +7,7 @@
 #     tools/display-tests.sh --workspace --features cordial-shell/webview,...
 #
 # The arguments are cargo's, so that what an earlier `cargo test` built is what
-# runs. Needs `weston` and `dbus-run-session`. Each test gets a headless
+# runs. Needs `weston` 15 and `dbus-run-session`. Each test gets a headless
 # compositor, a session bus and a HOME of its own, so no window, profile or
 # keyring of yours is involved, and up to four run at once without taking the
 # focus from each other.
@@ -102,7 +102,8 @@ fi
 work=$CORDIAL_DISPLAY_TESTS_INNER
 export WAYLAND_DISPLAY=cordial-tests GDK_BACKEND=wayland GSK_RENDERER=cairo GTK_A11Y=none
 # Its own 1024x640 makes GTK open every window lower than the test asked for.
-weston --backend=headless --width=1920 --height=1200 --socket="$WAYLAND_DISPLAY" --idle-time=0 >"$work/weston" 2>&1 &
+# Without a seat, which every desktop has, GTK 4.22 opens no menu.
+weston --backend=headless --fake-seat --width=1920 --height=1200 --socket="$WAYLAND_DISPLAY" --idle-time=0 >"$work/weston" 2>&1 &
 weston=$!
 trap 'kill $weston 2>/dev/null || true' EXIT
 for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break; sleep 0.1; done
