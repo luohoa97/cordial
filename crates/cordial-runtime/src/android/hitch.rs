@@ -22,8 +22,13 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// Lines a minute while loading, and as many outside it, so that a join does not
-/// use up those of the play after it. The health line counts the rest.
+/// use up those of the play after it. Gaps of the idle throttle have as many of
+/// their own. The health line counts the rest.
 const LINES: u32 = 5;
+/// An engine left alone, as on the Home page, presents once a second, and input
+/// that ends such a gap makes it a hitch. A gap this long spent waiting is taken
+/// for one, so that it does not use up the lines of the freeze on Play.
+const IDLE_US: u32 = 900_000;
 /// Hitches this soon after a start, join or leave are counted as `loading`.
 const LOADING_NS: u64 = 10_000_000_000;
 /// What a page fault is taken to cost, in microseconds: from memory, and from
@@ -316,23 +321,36 @@ impl Frame {
     }
 }
 
+/// Which [`LINES`] a hitch is written from.
+fn allowance(us: u32, cause: Cause, loading: bool) -> usize {
+    if cause == Cause::Waiting && us >= IDLE_US {
+        2
+    } else {
+        usize::from(loading)
+    }
+}
+
+/// The number of this line among those of its minute, unless they are used up.
+fn next_line((at, n): &mut (u64, u32), minute: u64) -> Option<u32> {
+    if *at != minute {
+        (*at, *n) = (minute, 0);
+    }
+    *n += 1;
+    (*n <= LINES).then_some(*n)
+}
+
 /// Count and log a hitch of `us`, from the present at `last` to `now`.
 pub fn report(now: u64, last: u64, us: u32, frame: Option<Frame>) {
-    static WRITTEN: Mutex<[(u64, u32); 2]> = Mutex::new([(0, 0); 2]);
+    static WRITTEN: Mutex<[(u64, u32); 3]> = Mutex::new([(0, 0); 3]);
     let cause = frame.map_or(Cause::Unknown, |frame| frame.cause(us.into()));
     let since = now.saturating_sub(LOADING_FROM_NS.load(Ordering::Relaxed));
     let loading = since < LOADING_NS;
     TOTALS[if loading { Cause::Loading } else { cause }.index()].fetch_add(1, Ordering::Relaxed);
     let minute = now / 60_000_000_000;
     let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    let line = &mut written[usize::from(loading)];
-    if line.0 != minute {
-        *line = (minute, 0);
-    }
-    line.1 += 1;
-    if line.1 > LINES {
+    let Some(line) = next_line(&mut written[allowance(us, cause, loading)], minute) else {
         return;
-    }
+    };
     tracing::info!(
         target: "hitch",
         "{:.1} ms, mostly {}: {}{}{}",
@@ -340,7 +358,7 @@ pub fn report(now: u64, last: u64, us: u32, frame: Option<Frame>) {
         NAMES[cause.index()],
         frame.map(|frame| frame.describe()).unwrap_or_default(),
         if loading { format!("; {} s after a start, join or leave", since / 1_000_000_000) } else { String::new() },
-        if line.1 == LINES { "; the rest of this minute's are only counted" } else { "" },
+        if line == LINES { "; the rest of this minute's are only counted" } else { "" },
     );
     if let Some(threads) = super::freeze_watch::take_sample(last) {
         tracing::info!(target: "hitch", "{threads}");
@@ -431,6 +449,18 @@ mod tests {
         FOUND.store(true, Ordering::Relaxed);
         assert!(before[&id] > 0);
         spinning.join().unwrap();
+    }
+
+    #[test]
+    fn idle_gaps_leave_the_other_hitches_their_lines() {
+        let mut written = [(0, 0); 3];
+        let mut write = |us, cause| next_line(&mut written[allowance(us, cause, false)], 1).is_some();
+        for n in 0..20 {
+            assert_eq!(write(999_800, Cause::Waiting), n < LINES);
+        }
+        // The freeze on Play, and a long frame that was not spent waiting.
+        assert!(write(345_000, Cause::Waiting));
+        assert!(write(999_800, Cause::Cpu));
     }
 
     #[test]
