@@ -69,6 +69,15 @@ plays, and nothing said how well the last one ran.
     same VPN rule. The sleigh is Cordial's own art, rendered by `tools/sleigh`.
     Since ADR-084, decision 12, the picture is only for where 3D is off or fails.
 
+13. **A game has a menu** (2027-01-01): add it to the desktop's application menu,
+    copy its link, remove it. The launcher now writes the history too, so it and
+    the client take a lock on the profile's folder around each change.
+    The entry runs `--profile=X --place-id=N`. The name is the game creator's own
+    text, so it goes only into `Name`, on one line and escaped by `GKeyFile`,
+    never into `Exec`. A Flatpak asks the DynamicLauncher portal, because it has no
+    access to the host's menu and should not. The entry and its picture are the
+    user's, and stay when the history or the profile goes.
+
 Plugins still get only the address. A guess that goes out of date is not
 something to build on.
 

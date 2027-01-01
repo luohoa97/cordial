@@ -171,7 +171,7 @@ pub(super) fn is_near(drawn: i32, pixels: i32) -> bool {
     drawn.abs_diff(pixels) * 20 <= pixels.unsigned_abs()
 }
 
-pub(super) fn logo_texture(pixels: i32) -> Result<gdk::Texture, Box<dyn std::error::Error>> {
+pub fn logo_texture(pixels: i32) -> Result<gdk::Texture, Box<dyn std::error::Error>> {
     let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, pixels, pixels)?;
     draw_art(&cairo::Context::new(&surface)?, f64::from(pixels))?;
     let stride = surface.stride() as usize;

@@ -45,8 +45,8 @@ use layout::{Layout, Rect, Wants, OPEN_GO};
 use parts::{join_and_play, name_lines, player_panel, search_field, search_results, Parts};
 use player::all_played;
 use search::is_link;
-use style::{blurred, is_near, logo_texture, BLURRED, CLASSES, CSS, REDRAW};
-pub use style::{glyph, set_class, Glyph};
+use style::{blurred, is_near, BLURRED, CLASSES, CSS, REDRAW};
+pub use style::{glyph, logo_texture, set_class, Glyph};
 
 /// How long the bar takes to open. The CSS in `style` repeats it for the corners.
 const MOTION_MS: u32 = 300;
@@ -591,6 +591,12 @@ impl Page {
             if let Some(page) = weak.upgrade() {
                 page.go();
             }
+        });
+        // Backdrop shows the last game only behind the page, so Play has its menu.
+        let weak = self.downgrade();
+        played.offer_menu(go, move |shelf| {
+            let page = weak.upgrade().filter(|page| page.plays_a_game() && !page.imp().open.get());
+            page.map(|_| shelf.chosen())
         });
         let weak = self.downgrade();
         entry.connect_changed(move |_| {
