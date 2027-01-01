@@ -277,6 +277,61 @@ fn a_long_log_fits_and_keeps_both_ends() {
     assert_eq!(text(&short, "stackTrace").lines().count(), 2, "nothing left out");
 }
 
+/// A line of `what` that packs badly.
+fn noise(n: u64, what: &str) -> String {
+    format!("2026-12-29T15:29:39.526-05:00 [game 1]  INFO {what} x{:x} n{n}.\n", n.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+}
+
+#[test]
+fn a_crash_long_before_the_end_is_kept_with_what_led_to_it() {
+    let line = |text: &str| format!("2026-12-29T15:29:39.526-05:00 [game 1] {text}\n");
+    let mut log = HEADER.to_string();
+    (0..3_000).for_each(|n| log += &noise(n, "vulkan:"));
+    log += &line("*** Cordial crashed: SIGSEGV (signal 11, code 1), address 0x8 ***");
+    log += &line("    at libroblox.so+0x1234567");
+    (3_000..6_000).for_each(|n| log += &noise(n, "vulkan:"));
+    log += &line(" WARN looper: the main loop has not run for 5s, so input and window events are waiting");
+    log += &line(" WARN looper:   libc.so.6+0x1234");
+    (6_000..20_000).for_each(|n| log += &noise(n, "vulkan:"));
+
+    let report = Report::read(&log, Identity::default()).unwrap();
+    for kept in ["0.37.6", "Cordial crashed", "+0x1234567", "has not run for 5s", "libc.so.6+0x1234"] {
+        assert!(report.log.contains(kept), "{kept} not in {}", report.log);
+    }
+    for n in (0..59).chain(2_970..3_000).chain(5_970..6_000).chain([19_999]) {
+        assert!(report.log.contains(&format!(" n{n}.")), "{n} not in {}", report.log);
+    }
+    assert!((LOG - 200..=LOG).contains(&report.packed.len()), "{} of {LOG} used", report.packed.len());
+}
+
+#[test]
+fn health_lines_are_thinned_out_before_anything_else_goes() {
+    let mut log = HEADER.to_string();
+    for n in 0..3_000 {
+        log += &noise(n, if n % 100 == 99 { "vulkan: kept" } else { "health: [cordial] health:" });
+    }
+    let sent = Report::read(&log, Identity::default()).unwrap().log;
+    assert_eq!(sent.matches("vulkan: kept").count(), 30, "{sent}");
+    assert!(sent.contains(" health lines left out)") && sent.contains("0.37.6"), "{sent}");
+    let health: Vec<_> = sent.lines().filter(|l| l.contains("INFO health:")).collect();
+    let number = |l: &&&str| l.rsplit_once(" n").unwrap().1.trim_end_matches('.').parse::<u64>().unwrap();
+    let middle = health.iter().filter(|l| (1_000..2_000).contains(&number(l))).count();
+    assert!(middle * 10 > health.len(), "{middle} of {} are from the middle third", health.len());
+}
+
+#[test]
+fn the_summary_starts_with_the_crash_and_shortens_long_lines() {
+    let threads = format!("[game 1]  WARN looper: busy: {}", "RBX Worker, ".repeat(100));
+    let crash = "[game 1] *** Cordial crashed: SIGSEGV (signal 11, code 1), address 0x8 ***";
+    let log = session(&["[game 1]  WARN vulkan: an earlier warning", &threads, crash]);
+    let sent = body(&log);
+    let summary = text(&sent, "errorMessage");
+    let at = |what: &str| summary.find(what).unwrap_or_else(|| panic!("{what} not in {summary}"));
+    assert!(at("*** Cordial crashed") < at("an earlier warning"), "{summary}");
+    assert!(summary.lines().all(|l| l.len() <= SUMMARY_LINE + 3) && summary.contains("RBX Worker, RBX"), "{summary}");
+    assert!(text(&sent, "stackTrace").contains("RBX Worker, ".repeat(100).trim_end()), "whole in the log");
+}
+
 /// One that is over goes and loses its mark, one that failed is tried again,
 /// and one whose launcher still runs is left alone.
 #[test]
