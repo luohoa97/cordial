@@ -142,7 +142,12 @@ if grep -n '\${' "$root/DEBIAN/control" >&2; then
   echo "       list the dependency literally or drop it." >&2
   exit 1
 fi
-install -m755 packaging/deb/postinst "$root/DEBIAN/postinst"
+install -m755 packaging/deb/postinst packaging/deb/postrm "$root/DEBIAN/"
+
+# Lets WebKitGTK's sandbox start on Ubuntu 24.04 (ADR-108). A conffile, as dpkg would not
+# otherwise keep an administrator's changes.
+install -Dm644 packaging/deb/apparmor "$root/etc/apparmor.d/cordial"
+echo /etc/apparmor.d/cordial > "$root/DEBIAN/conffiles"
 
 mkdir -p "$outdir"
 out="$outdir/cordial_${debversion}_${debarch}.deb"

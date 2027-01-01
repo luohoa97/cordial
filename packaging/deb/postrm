@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+# On `remove`, while the profile is still there to name: dpkg keeps it, as a conffile,
+# until a purge.
+if [ "$1" = remove ] && [ -f /etc/apparmor.d/cordial ] && aa-enabled --quiet 2>/dev/null; then
+    apparmor_parser -R /etc/apparmor.d/cordial || true
+fi
+
+exit 0

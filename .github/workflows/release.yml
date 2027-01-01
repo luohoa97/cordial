@@ -376,6 +376,35 @@ jobs:
           path: dist/deb/*.deb
           if-no-files-found: error
 
+  # Not in a container: the AppArmor profile has to reach a stock Ubuntu kernel.
+  deb-apparmor:
+    name: .deb on Ubuntu 24.04's AppArmor
+    needs: deb
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cordial-deb-x86_64
+          path: dist
+      - name: Install it with user namespaces restricted, as on a desktop
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ./dist/*.deb
+      - name: Web windows can open with the profile, and not without (ADR-108)
+        run: |
+          doctor() { cordial --doctor --offline >doctor || true; grep "web windows" doctor; }
+          doctor | grep "^ok"
+          sudo apparmor_parser -R /etc/apparmor.d/cordial
+          doctor | grep "cannot open"
+      - name: Removing the package unloads it
+        run: |
+          sudo apt-get install -y --reinstall ./dist/*.deb
+          sudo grep "^cordial" /sys/kernel/security/apparmor/profiles
+          sudo apt-get purge -y cordial
+          ! sudo grep "^cordial" /sys/kernel/security/apparmor/profiles
+
   rpm:
     # The two Fedora releases that are supported at once. The dnf repository is
     # split by release, so one missing here is a 404 for everybody on it. When
@@ -576,7 +605,7 @@ jobs:
   publish:
     name: Attach to the release
     # The job shared with flatpak.yml: docs/adr/ADR-105.
-    needs: [appimage, appimage-web, deb, rpm, arch]
+    needs: [appimage, appimage-web, deb, deb-apparmor, rpm, arch]
     if: startsWith(github.ref, 'refs/tags/v')
     # A reusable workflow cannot hold a permission its caller did not give it.
     permissions:
