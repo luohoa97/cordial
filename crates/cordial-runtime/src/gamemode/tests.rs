@@ -212,3 +212,10 @@ fn against_the_real_daemon_a_live_change_registers_and_withdraws_this_process() 
     assert_ne!(after, 2, "gamemoded still lists this process as registered");
     *state() = State { enabled: None, registered: false, started: false };
 }
+
+#[test]
+fn the_portals_minus_two_is_not_called_a_refusal() {
+    assert!(refusal(-2, true).contains("may not be installed"));
+    assert!(refusal(-2, false).contains("declined"));
+    assert!(refusal(-1, true).contains("declined"));
+}

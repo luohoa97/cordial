@@ -259,6 +259,7 @@ impl Shell {
                 None
             }
             Some(ticket) => {
+                crate::startup_watch::keep_hidden();
                 // Strip before sending anything: a timeout cannot tell us whether
                 // Roblox consumed the ticket, so even fallback must not reuse it.
                 self.join.queue(ticket.join_url.clone());

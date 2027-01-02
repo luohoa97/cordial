@@ -320,13 +320,15 @@ Session* connect_session(bool first_attempt) {
 
     pw_thread_loop* loop = g_lib.thread_loop_new("cordial-pipewire", nullptr);
     if (!loop) {
-        cordial_logf(CORDIAL_LOG_ERROR, "audio",
-            "pw_thread_loop_new failed; no audio output.");
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "PipeWire cannot be used (pw_thread_loop_new failed). Another backend is used if one "
+            "answers; the `host backend:` line says which.");
         return nullptr;
     }
     if (g_lib.thread_loop_start(loop) < 0) {
-        cordial_logf(CORDIAL_LOG_ERROR, "audio",
-            "pw_thread_loop_start failed; no audio output.");
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "PipeWire cannot be used (pw_thread_loop_start failed). Another backend is used if one "
+            "answers; the `host backend:` line says which.");
         g_lib.thread_loop_destroy(loop);
         return nullptr;
     }
@@ -335,8 +337,9 @@ Session* connect_session(bool first_attempt) {
 
     pw_context* context = g_lib.context_new(g_lib.thread_loop_get_loop(loop), nullptr, 0);
     if (!context) {
-        cordial_logf(CORDIAL_LOG_ERROR, "audio",
-            "pw_context_new failed; no audio output.");
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "PipeWire cannot be used (pw_context_new failed). Another backend is used if one "
+            "answers; the `host backend:` line says which.");
         g_lib.thread_loop_unlock(loop);
         g_lib.thread_loop_stop(loop);
         g_lib.thread_loop_destroy(loop);
