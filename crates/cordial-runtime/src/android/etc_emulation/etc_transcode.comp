@@ -2,7 +2,7 @@
 // Compute shader that decodes ETC2/EAC blocks to RGBA8/R16/RG16 or re-encodes
 // ETC2 blocks directly to BC1/BC3 (buffer -> buffer) on GPUs without native ETC2.
 //
-// Compile with:
+// Compile with (tested with shaderc 2026.5 / glslang & spirv-tools 1:1.4.370.0):
 //   glslc --target-env=vulkan1.0 -O etc_transcode.comp -o etc_transcode.spv
 //   spirv-val etc_transcode.spv
 

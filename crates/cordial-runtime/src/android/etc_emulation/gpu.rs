@@ -57,10 +57,10 @@ const VK_QUEUE_FAMILY_IGNORED: u32 = u32::MAX;
 /// out-of-range `VK_WHOLE_SIZE` storage descriptor.
 const MAX_SAFE_STORAGE_RANGE: u64 = 128 << 20;
 
-const GPU_SCRATCH_CHUNK: u64 = 4 << 20;
+const GPU_SCRATCH_CHUNK: u64 = 2 << 20;
 const GPU_SCRATCH_ALIGN: u64 = 16;
-const MAX_POOLED_GPU_SCRATCH_BYTES: u64 = 32 << 20;
-const MAX_POOLED_GPU_CHUNK_BYTES: u64 = 16 << 20;
+const MAX_POOLED_GPU_SCRATCH_BYTES: u64 = 16 << 20;
+const MAX_POOLED_GPU_CHUNK_BYTES: u64 = 8 << 20;
 const DESC_POOL_MAX_SETS: u32 = 64;
 const MAX_POOLED_DESC_POOLS: usize = 16;
 
@@ -745,7 +745,11 @@ struct PlannedRegion {
     texels: u64,
 }
 
-fn plan_region(emu: EmuImage, region: &BufferImageCopy, src_buf_size: u64) -> Option<(PushParams, u64, u64, u64)> {
+pub(super) fn plan_region(
+    emu: EmuImage,
+    region: &BufferImageCopy,
+    src_buf_size: u64,
+) -> Option<(PushParams, u64, u64, u64)> {
     let [w, h, d] = region.image_extent;
     if d != 1 || w == 0 || h == 0 {
         return None;
@@ -858,11 +862,19 @@ pub(super) fn try_dispatch_regions(
     {
         let mut cs = cmd_arc.lock().unwrap_or_else(|e| e.into_inner());
         for (idx, mut params, src_len, dst_len, texels) in eligible {
-            let Ok((scratch_buffer, scratch_offset)) = gpu.alloc_scratch(dev, &mut cs.gpu, dst_len) else {
-                continue;
+            let (scratch_buffer, scratch_offset) = match gpu.alloc_scratch(dev, &mut cs.gpu, dst_len) {
+                Ok(alloc) => alloc,
+                Err(e) => {
+                    trace(format_args!("gpu-etc: {e}; falling back to CPU"));
+                    continue;
+                }
             };
-            let Ok(set) = gpu.get_or_create_set(dev.device, &mut cs.gpu, src_buffer, scratch_buffer) else {
-                continue;
+            let set = match gpu.get_or_create_set(dev.device, &mut cs.gpu, src_buffer, scratch_buffer) {
+                Ok(s) => s,
+                Err(e) => {
+                    trace(format_args!("gpu-etc: {e}; falling back to CPU"));
+                    continue;
+                }
             };
             params.dst_offset_words = (scratch_offset >> 2) as u32;
             let out_copy = BufferImageCopy {

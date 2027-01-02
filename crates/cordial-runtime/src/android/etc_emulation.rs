@@ -37,6 +37,7 @@ const VK_ERROR_FORMAT_NOT_SUPPORTED: i32 = -11;
 const ST_BUFFER_CREATE_INFO: u32 = 12;
 const ST_MEMORY_ALLOCATE_INFO: u32 = 5;
 const ST_IMAGE_FORMAT_LIST_CREATE_INFO: u32 = 1_000_147_000;
+const ST_BUFFER_USAGE_FLAGS_2_CREATE_INFO: u32 = 1_000_470_000;
 
 const FEATURE_BC: usize = 22;
 
@@ -939,6 +940,11 @@ extern "C" fn create_buffer(device: *mut c_void, info: *const c_void, alloc: *co
         return VK_ERROR_INITIALIZATION_FAILED;
     };
     if info.is_null() || !active_device(device as usize).is_some_and(|d| d.gpu.is_some()) {
+        return f(device, info, alloc, out);
+    }
+    // `VkBufferUsageFlags2CreateInfo` overrides `VkBufferCreateInfo.usage`;
+    // leave such buffers untouched so uploads from them fall back to the CPU.
+    if !chain_find(rd::<*const c_void>(info, 8), ST_BUFFER_USAGE_FLAGS_2_CREATE_INFO).is_null() {
         return f(device, info, alloc, out);
     }
     let usage: u32 = rd(info, 32);

@@ -269,19 +269,36 @@ one with 32 GB of RAM lands above that line (`INFERRED` from Mesa's source).
 ## GPU compute transcoding on emulated devices (2027-01-02)
 
 Where Cordial emulates ETC2/EAC, `gpu.rs` compiles a Vulkan 1.0 compute shader
-(`etc_transcode.comp` -> `etc_transcode.spv`) that decodes all seven ETC2/EAC
-formats to RGBA8/R16/RG16 and re-encodes the three ETC2 formats directly to
-BC1/BC3 buffer-to-buffer on the GPU inside the engine's
-`vkCmdCopyBufferToImage(2)` command buffer.
+(`etc_transcode.comp` -> `etc_transcode.spv`, compiled with `glslc` from
+`shaderc 2026.5` / `spirv-tools 1:1.4.370.0` using
+`glslc --target-env=vulkan1.0 -O`) that decodes all seven ETC2/EAC formats to
+RGBA8/R16/RG16 and re-encodes the three ETC2 formats directly to BC1/BC3
+buffer-to-buffer on the GPU inside the engine's `vkCmdCopyBufferToImage(2)`
+command buffer.
 
 - `vkCreateBuffer` adds `VK_BUFFER_USAGE_STORAGE_BUFFER_BIT` to `TRANSFER_SRC`
-  buffers (retrying unmodified if the driver rejects the extra flag) and
+  buffers (retrying unmodified if the driver rejects the extra flag, and
+  leaving buffers with a `VkBufferUsageFlags2CreateInfo` `pNext` untouched) and
   `vkCreateCommandPool` records each pool's queue family.
+  `vkGetDeviceBufferMemoryRequirements` is not hooked; the engine was not seen
+  to use it.
 - Eligible uploads run in one batched compute pass (one pre-barrier on the
   source buffer, cached `(src, scratch)` descriptor sets from pooled
-  `VkDescriptorPool`s, push constants, one post-barrier on pooled
-  `DEVICE_LOCAL` scratch chunks capped at 32 MiB) followed by
-  `vkCmdCopyBufferToImage` into the substitute image.
+  `VkDescriptorPool`s, 48 bytes of push constants, one post-barrier on pooled
+  `DEVICE_LOCAL` scratch chunks) followed by `vkCmdCopyBufferToImage` into the
+  substitute image.
+- **Bound-state trade-off:** recording the dispatch overwrites the command
+  buffer's compute pipeline binding, compute descriptor set 0, and 48 bytes of
+  push constants. Because Vulkan shares push-constant storage across graphics
+  and compute bind points unless pipeline layouts are compatible, any push
+  constants the engine wrote before an upload may be undefined afterwards. This
+  has not broken `2.751.0.1608` in live testing, and has not yet been checked
+  under `VK_LAYER_KHRONOS_validation`.
+- **Scratch in video memory:** each active command buffer with GPU uploads
+  holds at least a 2 MiB `DEVICE_LOCAL` chunk until the command buffer or its
+  pool is reset (pooled chunks capped at 16 MiB), whereas the CPU path stages
+  in host memory. If a scratch or descriptor allocation fails, Cordial logs a
+  trace line and falls back to the CPU path.
 - Because the compute shader runs on the GPU after `vkQueueSubmit`, late host
   writes between recording and submit are seen automatically without CPU
   readback or `check_pending` re-hashing (`LIVE_PENDING` skips `check_pending`
