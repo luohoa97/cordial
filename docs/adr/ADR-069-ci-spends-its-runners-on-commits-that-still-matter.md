@@ -21,15 +21,16 @@ and the .rpm and Arch ones compiled and ran the test suite again.
   *pending* run when a newer one joins its group, which is how v0.12.0 shipped
   without a Flatpak. Packaging groups by ref, as it did before, so a newer push
   to main replaces an older packaging run.
-- **A pull request builds the packages it could break.** Source alone gets the
-  x86-64 .deb, which proves the release build links, has its web view and
-  respects the glibc floor. Touching `packaging/` or `release.yml` gets all
-  nine. Touching what every package compiles (`third_party/`, `cmake/`,
-  `Cargo.lock`, a `Cargo.toml`, a `build.rs` or a `CMakeLists.txt`) gets one of
-  each kind, on x86-64, since 2026-12-30: `test` builds the same commit on
-  aarch64 and on the older Fedora, and main builds all nine.
+- **A pull request builds packages only if it edits the packaging, a Cargo file or
+  `release.yml`** (2027-01-01). Source alone builds none: `test` covers it, and the
+  glibc floor and the release link are first checked on main. Touching
+  `packaging/` or `release.yml` gets all nine. A `Cargo.lock` or `Cargo.toml`
+  change gets one of each kind, on x86-64: `test` builds the same commit on
+  aarch64 and on the older Fedora, and main builds all nine. A pull request that
+  changes only `third_party/`, `cmake/`, a `build.rs` or a `CMakeLists.txt`
+  builds none.
 - **Main builds all nine twice a day, and not for every push of source**
-  (2026-12-30). A push that only edits source gets the .deb, like its pull request;
+  (2026-12-30). A push that only edits source gets the .deb;
   one that touches the packaging or a build input still gets all nine, and so does
   every tag. In the four days before, 78 of main's 106 packaging runs were source
   only. They took 3,818 runner minutes, 338 of them for that .deb, and 56 of the 78
