@@ -23,6 +23,8 @@ reply to a report.
   own message about damaged memory or a lost display if there was one
 - If Roblox could not be downloaded, installed or started, at which step and the kind of
   cause, such as a full disk or no connection. Never the error message itself
+- If Cordial's own window took more than 20 seconds to open, what it was doing, and whether
+  variables such as `GDK_BACKEND` have one of the usual values
 - Cordial's and Roblox's versions, and how Cordial was installed
 - Your distribution, desktop, graphics card, driver and monitors' refresh rates
 - Warnings, and what Cordial logged about graphics, sound, input and windows, with the
@@ -50,7 +52,8 @@ To [Aptabase](https://aptabase.com/legal/privacy), the service the
 
 ## When nothing is sent
 
-- You opened Cordial, did not press Play and it did not crash
+- You opened Cordial and its window appeared in time, you did not press Play and it did not
+  crash
 - You pressed Play and no game started because the profile was in use or its VPN check did
   not pass, or there was no Roblox build yet and you did not download one
 - This PC has already sent one report today on a session that went well, or ten on crashes,

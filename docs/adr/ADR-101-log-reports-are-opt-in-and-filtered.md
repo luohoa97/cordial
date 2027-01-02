@@ -58,6 +58,12 @@ that only warns, about a missing secret service for example, is not heard of unt
 runs. A Play that starts no game counts since 0.37.9, as nothing else tells of a Cordial
 that does not work at all. These do not count: a profile in use, a VPN check that did not
 pass, VR that is not set up, and having no build, unless downloading or copying one failed.
+So does a launcher whose window takes more than 20 seconds to appear, from the line and
+stack that `startup_watch.rs` logs, as nobody can press Play in it. Of the display variables
+in that line only usual values are given, since `DISPLAY` can name a computer. If a game ran
+anyway the launcher was hidden on purpose, and it does not count. A launcher that hangs
+before it has read its settings is still not heard of: it does not know yet whether reports
+are on.
 
 **At most one a day on sessions that went well or only warned, and ten on crashes, freezes
 and failed starts,** for each PC. The rest are dropped. Aptabase refuses whatever comes after 10,000 in
@@ -80,6 +86,7 @@ the crash or freeze they were about. Of 18 real logs, 5 to
   `crash: SIGSEGV at libroblox.so+0x1234`, `panic at crates/...`,
   `froze: the main loop stopped`, `froze: no new picture`, `stopped: signal: 9 (SIGKILL)`,
   `could not start: build refused (signature)`,
+  `froze: launcher window never appeared (building the window)`, or `appeared late`,
   `froze while starting`, `froze for a while`, `warnings`, `no problems`. The first that fits
   is used. The offset is for one Roblox build only.
 - A crash inside a system library is named by the nearest Roblox address on the stack,

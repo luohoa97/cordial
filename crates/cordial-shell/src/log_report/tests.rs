@@ -75,6 +75,7 @@ fn no_server_place_device_profile_or_flag_value_is_sent() {
         " WARN launch: Roblox could not start: Could not start /opt/Sam/cordial-run: gone",
         " WARN dialog: Roblox could not start: The launch wrapper \"Sam\" was not found on PATH",
         " WARN profile: profile \"Sam\" is held by process 12 (Sam)",
+        " WARN startup: shell: the launcher window has not appeared after 21 s. Environment: GDK_BACKEND=(unset), DISPLAY=Sam:0",
     ];
     let public = [
         " INFO launch: asking for a chosen server",
@@ -146,6 +147,21 @@ fn a_play_that_started_no_game_is_reported_without_one() {
     // A download that failed while there is a build to play.
     let update = session(&[" WARN launch: a Roblox download or import failed (timeout)"]);
     assert!(Report::read(&update, Identity::default()).is_none());
+}
+
+#[test]
+fn a_launcher_without_a_window_is_reported_by_its_last_step() {
+    let (before, after) = startup_watch::STEP;
+    let stall =
+        format!(" WARN startup: {}21 s. {before}building the window{after} was 99% busy", startup_watch::NOT_APPEARED);
+    let stack = " WARN startup:   #0 libgtk-4.so.1+0x99 (gtk_window_realize+0x4)";
+    assert_eq!(kind(&[&stall, stack]), "froze: launcher window never appeared (building the window)");
+    let report = Report::read(&session(&[&stall, stack]), Identity::default()).unwrap();
+    assert!(report.problem() && !report.crashed && report.log.contains("gtk_window_realize"), "{}", report.log);
+    let late = format!(" INFO startup: {}47 s", startup_watch::APPEARED);
+    assert_eq!(kind(&[&stall, stack, &late]), "froze: launcher window appeared late (building the window)");
+    // Hidden on purpose: a browser started the game.
+    assert_eq!(kind(&[&stall, stack, "[game 1]  INFO audio: host backend: pipewire"]), "warnings");
 }
 
 #[test]

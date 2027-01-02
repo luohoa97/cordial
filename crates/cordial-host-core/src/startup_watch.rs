@@ -6,12 +6,13 @@
 //!
 //! Once, if no window has mapped after [`LIMIT`], it prints the last step
 //! `start()` recorded, whether the main thread is burning CPU or waiting, and
-//! the variables that choose a display backend and renderer. It runs on its
-//! own thread because the main thread is the stuck one.
+//! the variables that choose a display backend and renderer. If the window comes
+//! after all it says that too. It runs on its own thread because the main thread
+//! is the stuck one. Both go into log reports (ADR-101).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long the launcher may take to map. A cold start on a slow disk is a few
 /// seconds; twenty is a stall.
@@ -58,6 +59,25 @@ pub fn cpu_ticks(stat: &str) -> Option<u64> {
     Some(fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?)
 }
 
+/// How the two lines begin that log reports look for.
+pub const NOT_APPEARED: &str = "shell: the launcher window has not appeared after ";
+pub const APPEARED: &str = "shell: the launcher window appeared after ";
+/// What comes before the last step in the first of them, and after it.
+pub const STEP: (&str, &str) = ("Last step reached: ", ". The main thread");
+
+/// `value` if it is one that says nothing about whose computer this is: `DISPLAY` can
+/// name another one, and anything can be in the rest.
+fn shown(value: &str) -> &str {
+    const KNOWN: &[&str] = &["*", "broadway", "cairo", "gl", "ngl", "opengl", "tty", "vulkan", "wayland", "x11"];
+    let number = ["wayland-", "gamescope-", ":"].iter().find_map(|start| value.strip_prefix(start));
+    let numbered = number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
+    if numbered || value.split(',').all(|word| KNOWN.contains(&word)) {
+        value
+    } else {
+        "(something else)"
+    }
+}
+
 /// The words printed when the window has not appeared. A pure function of what
 /// was measured, so the wording is tested rather than discovered in a bug
 /// report.
@@ -91,10 +111,11 @@ pub fn stalled_report(
         _ => "\nThe main thread's stack could not be read.".to_string(),
     };
     format!(
-        "shell: the launcher window has not appeared after {} s. Last step reached: {stage}. {busy} \
-         Environment: {vars}. If you are reporting this, include this paragraph. \
+        "{NOT_APPEARED}{} s. {}{stage}. {busy} \
+         Display variables: {vars}. If you are reporting this, include this paragraph. \
          `GSK_RENDERER=cairo cordial` starts GTK without its GPU renderer and is worth one try.{stack}",
-        waited.as_secs()
+        waited.as_secs(),
+        STEP.0
     )
 }
 
@@ -137,7 +158,8 @@ fn mapped_file(maps: &str, addr: usize) -> Option<String> {
 
 /// One address as `module+0xoffset (symbol+0xoffset)`. A stripped or static
 /// frame has the first part only, which is still enough to look up against the
-/// release's debug info.
+/// release's debug info. An address in no file is not given: it cannot be looked up,
+/// and these lines go into log reports.
 fn describe_frame(addr: usize) -> String {
     // A return address points after the call; looking up the byte before it
     // keeps a call at the end of a function attributed to that function.
@@ -147,7 +169,7 @@ fn describe_frame(addr: usize) -> String {
     // SAFETY: `info` is a valid out-pointer and `probe` is only looked up, never read.
     if unsafe { libc::dladdr(probe, &mut info) } == 0 {
         let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
-        return mapped_file(&maps, addr).unwrap_or_else(|| format!("{addr:#x}"));
+        return mapped_file(&maps, addr).unwrap_or_else(|| "in no file".into());
     }
     let cstr = |p: *const libc::c_char| {
         if p.is_null() {
@@ -261,12 +283,17 @@ fn watch(main_tid: i64) {
     let env: Vec<(&str, Option<String>)> =
         ["GDK_BACKEND", "GSK_RENDERER", "WAYLAND_DISPLAY", "DISPLAY", "XDG_SESSION_TYPE"]
             .into_iter()
-            .map(|k| (k, std::env::var(k).ok()))
+            .map(|k| (k, std::env::var(k).ok().map(|v| shown(&v).to_string())))
             .collect();
     let stack = thread_stack(main_tid);
     for line in stalled_report(stage, waited + Duration::from_secs(1), busy, &env, stack.as_deref()).lines() {
         tracing::warn!(target: "startup", "{line}");
     }
+    let stalled = Instant::now();
+    while !is_mapped() {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    tracing::info!(target: "startup", "{APPEARED}{} s", (limit + stalled.elapsed()).as_secs());
 }
 
 #[cfg(test)]
@@ -296,6 +323,26 @@ mod tests {
         assert!(r.contains("99% busy") && r.contains("spinning"), "{r}");
         assert!(r.contains("GDK_BACKEND=(unset)"), "{r}");
         assert!(r.contains("GSK_RENDERER=cairo"), "{r}");
+    }
+
+    /// The values go into log reports.
+    #[test]
+    fn a_variable_that_could_name_something_is_not_shown() {
+        for value in ["wayland-0", ":0", ":1.0", "gamescope-0", "wayland,x11,*", "vulkan", "tty"] {
+            assert_eq!(shown(value), value);
+        }
+        for value in ["sams-pc:0", "/run/user/1000/wayland-0", "wayland-sam", ":", "", "x11,sam"] {
+            assert_eq!(shown(value), "(something else)", "{value:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_step_can_be_read_back_from_the_report() {
+        for busy in [Some(99), Some(1), None] {
+            let r = stalled_report("built it; waiting", Duration::from_secs(21), busy, &[], None);
+            let step = r.strip_prefix(NOT_APPEARED).and_then(|r| r.split_once(STEP.0)?.1.split_once(STEP.1));
+            assert_eq!(step.map(|(step, _)| step), Some("built it; waiting"), "{r}");
+        }
     }
 
     #[test]
