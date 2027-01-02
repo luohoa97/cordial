@@ -46,19 +46,33 @@ fn share_of_output(share: f32, output: f32, monitor: Option<(i32, i32)>) -> f32 
     (output * share).min(ceiling.max(output))
 }
 
-/// The canvas scale: `CORDIAL_RENDER_SCALE`, or the output's. 1 without a
-/// viewport, which is what tells the compositor the buffer's size. Main thread
-/// only, as it asks GTK.
+/// The canvas scale: `CORDIAL_RENDER_SCALE`, or that of the output the window
+/// opened on. 1 without a viewport, which is what tells the compositor the
+/// buffer's size. Main thread only, as it asks GTK.
 pub(super) fn canvas_scale(host: &cordial_window::host_window::HostWindow, viewport: *mut c_void) -> f32 {
     static OVERRIDE: std::sync::OnceLock<Option<RenderScale>> = std::sync::OnceLock::new();
+    static SCALE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     if viewport.is_null() {
         return 1.0;
     }
-    match OVERRIDE.get_or_init(|| super::scale_override("CORDIAL_RENDER_SCALE", parse_render_scale)) {
-        Some(RenderScale::Fixed(scale)) => *scale,
-        Some(RenderScale::OfOutput(share)) => share_of_output(*share, host.scale() as f32, host.monitor_size()),
-        None => host.scale() as f32,
-    }
+    let setting = *OVERRIDE.get_or_init(|| super::scale_override("CORDIAL_RENDER_SCALE", parse_render_scale));
+    settled_scale(&SCALE, setting, host.scale() as f32, host.monitor_size())
+}
+
+/// The scale the first call works out, kept for the run. The engine reads its
+/// density once, so a canvas that followed the window to an output with another
+/// scale would change the size of Roblox's interface (#769).
+fn settled_scale(
+    held: &std::sync::OnceLock<f32>,
+    setting: Option<RenderScale>,
+    output: f32,
+    monitor: Option<(i32, i32)>,
+) -> f32 {
+    *held.get_or_init(|| match setting {
+        Some(RenderScale::Fixed(scale)) => scale,
+        Some(RenderScale::OfOutput(share)) => share_of_output(share, output, monitor),
+        None => output,
+    })
 }
 
 /// A logical length in physical pixels, rounded the way
@@ -730,6 +744,16 @@ mod tests {
         // A screen past the ceiling is still drawn at its own size.
         assert_eq!(share_of_output(2.0, 1.0, Some((10240, 2880))), 1.0);
         assert_eq!(share_of_output(2.0, 1.5, None), 3.0);
+    }
+
+    #[test]
+    fn the_canvas_keeps_the_launch_outputs_scale_on_another_monitor() {
+        let cases = [(None, 1.5), (Some(RenderScale::OfOutput(0.5)), 0.75), (Some(RenderScale::Fixed(2.0)), 2.0)];
+        for (setting, want) in cases {
+            let held = std::sync::OnceLock::new();
+            assert_eq!(settled_scale(&held, setting, 1.5, Some((2560, 1440))), want);
+            assert_eq!(settled_scale(&held, setting, 1.0, Some((1920, 1080))), want, "{setting:?}");
+        }
     }
 
     #[test]

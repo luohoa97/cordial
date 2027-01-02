@@ -76,7 +76,7 @@ did not answer and the check that no `shell.json` key was left undecided.
 | `gamemode` | live | registration with gamemoded is per pid; the client registers or withdraws on the spot |
 | `graphics`, `graphics_optimization_mode` | next launch | settled before engine initialisation |
 | `present_mode` | next launch | a swapchain field; only the engine rebuilds swapchains, see below |
-| `render_scale` | next launch | the engine reads its density once, and the canvas and the density have to move together |
+| `render_scale` | next launch | the engine reads its density once, and the canvas and the density have to move together. For the same reason the canvas keeps the launch output's scale when the window changes monitor (#769) |
 | `sound_delay` | next launch | Roblox sizes its own sound buffer from the block it is given when it opens its stream |
 | `frame_spacing` | next launch | the client reads it at its first present |
 | `mangohud`, `vkbasalt` | next launch | Vulkan layers load at instance creation |
