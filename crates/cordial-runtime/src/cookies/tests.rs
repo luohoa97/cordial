@@ -207,6 +207,26 @@ fn signing_out_before_the_first_flush_still_leaves_the_marker() {
 }
 
 #[test]
+fn the_periodic_save_leaves_an_unchanged_jar_alone() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = scratch("unchanged");
+    let write = |jar: &str, reason: &str| {
+        *PENDING.lock().unwrap() = Some(Pulled { reason: reason.into(), ..pulled(&dir, jar) });
+        write_pending();
+    };
+    write("a=1", "periodic");
+    assert_eq!(saved(&dir).as_deref(), Some("a=1"));
+    // Removed behind its back, so a write can be told from none.
+    std::fs::remove_file(dir.join(FILE)).unwrap();
+    write("a=1", "periodic");
+    assert_eq!(saved(&dir), None, "rewritten although nothing changed");
+    write("a=1", "teardown");
+    assert_eq!(saved(&dir).as_deref(), Some("a=1"));
+    write("a=2", "periodic");
+    assert_eq!(saved(&dir).as_deref(), Some("a=2"));
+}
+
+#[test]
 fn a_jar_does_not_print_its_contents() {
     // The guard that matters most, because the leak this prevents is a
     // one-line diagnostic somebody adds while debugging something else.

@@ -72,6 +72,19 @@ static PENDING: Mutex<Option<Pulled>> = Mutex::new(None);
 /// Held while the store is written or erased.
 static WRITING: Mutex<()> = Mutex::new(());
 
+/// The last jar that reached its store, so the periodic save does not rewrite
+/// what is already there (an `fsync`, or a keyring database, every 30 seconds).
+/// Only touched while holding [`WRITING`].
+static SAVED: Mutex<Option<Saved>> = Mutex::new(None);
+
+#[derive(PartialEq)]
+struct Saved {
+    store: Store,
+    dir: PathBuf,
+    records: Vec<(String, String)>,
+    erasures: usize,
+}
+
 /// How many sign-outs there have been. A jar pulled before one is not written
 /// after it: that would sign the user back in.
 static ERASURES: AtomicUsize = AtomicUsize::new(0);
@@ -395,8 +408,19 @@ fn write_pending() {
     if erasures != ERASURES.load(Ordering::Acquire) {
         return;
     }
+    let exposed = records.iter().map(|(host, jar)| (host.clone(), jar.expose().to_string())).collect();
+    let this = Saved { store, dir: dir.clone(), records: exposed, erasures };
+    let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    // Only the periodic save is skipped: a change the engine announced and the
+    // last save before exit are always written.
+    if reason == "periodic" && saved.as_ref() == Some(&this) {
+        return;
+    }
+    // Forgotten first, so a failed save is tried again.
+    *saved = None;
     match save_to(store, &dir, &records) {
         Ok(()) => {
+            *saved = Some(this);
             let bytes: usize = records.iter().map(|(_, j)| j.len()).sum();
             tracing::debug!(
                 target: "cookies",
