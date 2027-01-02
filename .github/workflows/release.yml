@@ -1,7 +1,7 @@
 # Native packages: AppImage, .deb, .rpm, an Arch package and a container image.
 # Built from main twice a day and on every tag, and attached to the GitHub release
-# on a tag. A push to main and a pull request build the ones they could break: see
-# the `scope` job.
+# on a tag. A push to main builds the ones it could break (see the `scope` job), and
+# so does a pull request that edits the packaging, a Cargo file or this workflow.
 #
 # Each package builds in an image of the distribution family it targets: Ubuntu
 # 24.04 for the AppImage and .deb, Fedora for the .rpm, archlinux:base-devel for
@@ -30,9 +30,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    # One list for both events. GitHub does not apply `paths` to tag pushes, so a
-    # tag always builds.
-    paths: &paths
+    # GitHub does not apply `paths` to tag pushes, so a tag always builds.
+    paths:
       - 'crates/**'
       - 'native/**'
       - 'third_party/**'
@@ -54,8 +53,25 @@ on:
       - 'packaging/io.github.luohoa97.Cordial.desktop'
       - 'packaging/io.github.luohoa97.Cordial.metainfo.xml'
       - '.github/workflows/release.yml'
+  # Not for source: test.yml covers that on a pull request, and main and tags
+  # build the packages from it. ADR-069.
   pull_request:
-    paths: *paths
+    paths:
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'packaging/appimage/**'
+      - 'tools/appimage-web-check.py'
+      - 'packaging/deb/**'
+      - 'packaging/container/**'
+      - 'packaging/rpm/**'
+      - 'packaging/aur/cordial/**'
+      - 'packaging/version.sh'
+      - 'packaging/check-glibc-floor.sh'
+      - 'packaging/icons/**'
+      - 'packaging/install-translations.sh'
+      - 'packaging/io.github.luohoa97.Cordial.desktop'
+      - 'packaging/io.github.luohoa97.Cordial.metainfo.xml'
+      - '.github/workflows/release.yml'
   # Every package from main, since a push there that only edits source builds one.
   # Started when GitHub gets to it, which has been hours late.
   schedule:
@@ -96,15 +112,15 @@ jobs:
   # Which packages does this run need? Tags, scheduled and manual runs always get
   # all nine.
   #
-  # A pull request or a push to main that only edits source gets the x86-64 .deb,
-  # which still proves that a release build links, has its web view and stays under
-  # the glibc floor; test.yml covers aarch64. One that only edits the AUR recipes
-  # gets the Arch package, the only one built from them. One that edits the
-  # packaging gets all nine.
+  # A push to main that only edits source gets the x86-64 .deb, which still proves
+  # that a release build links, has its web view and stays under the glibc floor. A
+  # change that only edits the AUR recipes gets the Arch package, the only one built
+  # from them. One that edits the packaging gets all nine.
   #
   # One that changes what every package compiles, a manifest, a build script, CMake
-  # or a submodule, gets all nine on main. As a pull request it gets each kind once,
-  # on x86-64; the .rpm for the newer Fedora, since test.yml runs on the older.
+  # or a submodule, gets all nine on main. A pull request that edits a Cargo file
+  # gets each kind once, on x86-64; the .rpm for the newer Fedora, since test.yml
+  # runs on the older.
   scope:
     name: Which packages?
     runs-on: ubuntu-latest
