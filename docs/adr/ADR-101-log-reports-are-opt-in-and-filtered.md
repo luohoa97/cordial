@@ -40,6 +40,8 @@ the session of an older version that is sent after an update.
 for what some of its lines hold, the few lines that matter move to a listed one, or are said
 there a second time in fixed words. What keeps a web window from opening, and a web process
 that crashed or hangs, are under `window`, and `webview`, with hosts and paths, stays out.
+`assets`, `jni`, `integrity` and `media` name files, plugins, codecs and Roblox's own
+classes, and stay out: their failures are said under `launch`, `linker` and `graphics`.
 A sign-in that could not be saved is said under `secrets`, as no line of `cookies` or
 `identity` reaches even the saved log.
 The VR translator prints addresses, registers and the headset's name to stderr, and logs the
