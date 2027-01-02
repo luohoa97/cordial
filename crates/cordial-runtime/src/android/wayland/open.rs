@@ -719,7 +719,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         idle_inhibit_manager,
         idle_inhibitor: AtomicPtr::new(std::ptr::null_mut()),
         locked_pointer: Mutex::new(std::ptr::null_mut()),
-        lock_requested_at: Mutex::new(None),
+        lock_request: Mutex::new(None),
         lock_inactive_since: Mutex::new(None),
         conn_fd,
         buffers: Mutex::new(Geometry {

@@ -4,13 +4,14 @@ use std::ffi::c_void;
 
 use super::lock_state::LOCK;
 use super::pointer::{dialog_in_front, fixed_to_f32};
+use super::pointer_lock::report_late_lock;
 use super::protocol::{LockedPointerListener, RelativePointerListener};
 use super::{current, WaylandWindow};
 
 unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void) {
     LOCK.confirmed();
     if let Some(w) = current() {
-        *w.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        report_late_lock(w.lock_request.lock().unwrap_or_else(|e| e.into_inner()).take());
         *w.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
     // Arriving at a lock is not a movement: neither the last position nor a relative
