@@ -48,7 +48,8 @@ for what some of its lines hold, the few lines that matter move to a listed one,
 there a second time in fixed words. What keeps a web window from opening, and a web process
 that crashed or hangs, are under `window`, and `webview`, with hosts and paths, stays out.
 A nearly full disk, and a database of Roblox's that cannot be read, are under `launch`
-without the path that `disk` gives.
+without the path that `disk` gives. Why a client was refused its profile, its build or its
+network is under `profile`, as it can name a program or a path, and its cause under `launch`.
 `assets`, `jni`, `integrity` and `media` name files, plugins, codecs and Roblox's own
 classes, and stay out: their failures are said under `launch`, `linker` and `graphics`.
 A sign-in that could not be saved, or a saved file that could not be read, is said under
