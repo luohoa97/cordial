@@ -83,8 +83,8 @@ fn no_server_place_device_profile_or_flag_value_is_sent() {
     ];
     let identity = Identity { profiles: vec!["sam".into()], ..Identity::default() };
     let sent = Report::read(&session(&[&private[..], &public[..]].concat()), identity).unwrap().log;
-    for secret in ["7f3e5d1a", "1818", "AA_BB", "Sam", "sam"] {
-        assert!(!sent.contains(secret), "{secret} in {sent}");
+    for detail in ["7f3e5d1a", "1818", "AA_BB", "Sam", "sam"] {
+        assert!(!sent.contains(detail), "{detail} in {sent}");
     }
     for line in public {
         assert!(sent.contains(line), "{line} not in {sent}");
