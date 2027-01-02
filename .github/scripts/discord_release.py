@@ -60,11 +60,11 @@ WAIT_INTERVAL = 60
 
 
 def package_assets(assets: list[dict]) -> list[dict]:
-    """The assets somebody would download: no checksums, signatures or .zsync files."""
+    """The assets somebody would download: no checksums, signatures, .zsync or symbol files."""
     return [
         a
         for a in assets
-        if a["name"] != "SHA256SUMS" and not a["name"].endswith((".cosign.bundle", ".zsync"))
+        if a["name"] != "SHA256SUMS" and not a["name"].endswith((".cosign.bundle", ".zsync", ".symbols.txt.gz"))
     ]
 
 
@@ -157,7 +157,7 @@ def trim_body(body: str, budget: int, url: str) -> str:
 def source_field(assets: list[dict], repo: str, tag: str) -> str:
     """The Source Code field: package links, then ZIP and TAR, within 1,024.
 
-    Checksums, signatures and .zsync files are dropped first, then packages from the end until it fits.
+    Checksums, signatures, .zsync and symbol files are dropped first, then packages from the end until it fits.
     The ZIP and TAR links always stay; they are the last thing in the field.
     """
     keep = package_assets(assets)
