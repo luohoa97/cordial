@@ -16,6 +16,11 @@ No new attempt starts after 15 seconds. If none answers, `cordial-run` exits 1 b
 `initializeNativeCode`, and the crash page says the settings could not be downloaded and
 offers **Try again**.
 
+With a saved copy older than 6 hours, the launch gives the download 3 seconds. After that it
+starts with the saved copy, and a thread fetches the new one for the next launch
+([#775](https://github.com/luohoa97/cordial/issues/775)). So a launch can run on older
+settings where before it only did when the download failed.
+
 Starting without flags would be a stub that lies. Stopping with a message is not.
 
 `--client-settings` and the `CORDIAL_NO_BOOTSTRAP` and `CORDIAL_LATE_SETTINGS` controls are

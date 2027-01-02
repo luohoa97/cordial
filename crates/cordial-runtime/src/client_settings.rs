@@ -34,6 +34,9 @@ const MAX_AGE: Duration = Duration::from_secs(6 * 60 * 60);
 const ATTEMPTS: u32 = 3;
 const RETRY_WINDOW: Duration = Duration::from_secs(15);
 
+/// How long a launch with a saved copy waits for a newer one (ADR-109).
+const QUICK: Duration = Duration::from_secs(3);
+
 /// `attempt` again after a pause that doubles from `pause`, up to [`ATTEMPTS`].
 fn retrying(pause: Duration, mut attempt: impl FnMut() -> Result<String, String>) -> Result<String, String> {
     let start = std::time::Instant::now();
@@ -68,21 +71,64 @@ fn engine_cache_path() -> PathBuf {
         .join("cordial/enginesettings.json")
 }
 
-/// GET `url` and decompress the zstd stream to UTF-8.
-fn fetch_and_decompress(url: &str) -> Result<String, String> {
-    let raw = cordial_update::http::get_bytes(url).map_err(|e| e.to_string())?;
+/// GET `url` and decompress the zstd stream to UTF-8, giving up after `limit` if
+/// there is one.
+fn fetch_and_decompress(url: &str, limit: Option<Duration>) -> Result<String, String> {
+    let raw = match limit {
+        None => cordial_update::http::get_bytes(url).map_err(|e| e.to_string())?,
+        Some(limit) => {
+            let answer = cordial_update::http::get_within(url, limit).map_err(|e| e.to_string())?;
+            if !(200..300).contains(&answer.status) {
+                return Err(format!("{url} answered with status {}", answer.status));
+            }
+            answer.body
+        }
+    };
     let decompressed = zstd::stream::decode_all(std::io::Cursor::new(raw)).map_err(|e| format!("zstd decode: {e}"))?;
     String::from_utf8(decompressed).map_err(|e| format!("not utf-8: {e}"))
 }
 
 /// [`ENGINE_URL`]'s document. As in [`fetch`], an error body is a failure, so that
 /// it is never cached.
-fn fetch_engine() -> Result<String, String> {
-    let body = fetch_and_decompress(ENGINE_URL)?;
+fn fetch_engine(limit: Option<Duration>) -> Result<String, String> {
+    let body = fetch_and_decompress(ENGINE_URL, limit)?;
     if plausible(&body) {
         Ok(body)
     } else {
         Err(format!("{ENGINE_URL} answered with something that is not a settings document"))
+    }
+}
+
+type Fetch = fn(Option<Duration>) -> Result<String, String>;
+
+/// The engine's document: a fresh copy, else a download. With an older copy saved,
+/// the launch waits [`QUICK`] for the download, then starts with that copy while a
+/// thread fetches the new one for next time. No fallback to the `AndroidApp` cache:
+/// it holds the *other* document.
+fn engine_document(cache: &Path, fetch: Fetch) -> (Option<String>, Source) {
+    if let Some(body) = fresh(cache) {
+        return (Some(body), Source::EngineDocumentCached);
+    }
+    let stale = cached(cache);
+    let fetched = match stale {
+        Some(_) => fetch(Some(QUICK)),
+        None => retrying(Duration::from_secs(1), || fetch(None)),
+    };
+    match (fetched, stale) {
+        (Ok(body), _) => {
+            save(cache, &body);
+            (Some(body), Source::EngineDocumentFetched)
+        }
+        (Err(why), Some(old)) => {
+            tracing::info!(target: "flags", "client settings: {why}; using the saved copy");
+            let cache = cache.to_path_buf();
+            std::thread::spawn(move || match fetch(None) {
+                Ok(body) => save(&cache, &body),
+                Err(why) => tracing::debug!(target: "flags", "client settings: not refreshed: {why}"),
+            });
+            (Some(old), Source::EngineDocumentStale)
+        }
+        (Err(why), None) => (None, Source::Nothing(why)),
     }
 }
 
@@ -171,7 +217,7 @@ pub fn load_reporting(explicit: Option<&str>) -> (Option<String>, Source) {
     let start = std::time::Instant::now();
     let (body, source) = load_base(explicit);
     let elapsed = start.elapsed();
-    tracing::debug!(target: "flags", "client settings: load_base took {}ms ({source})", elapsed.as_millis());
+    tracing::info!(target: "flags", "client settings: load_base took {}ms ({source})", elapsed.as_millis());
     if let Some(dir) = history::dir() {
         history::record(&dir, body.as_deref(), &source);
     }
@@ -193,27 +239,7 @@ fn load_base(explicit: Option<&str>) -> (Option<String>, Source) {
     }
     // The document the engine itself asks for; see [`ENGINE_URL`].
     if std::env::var("CORDIAL_ENGINE_SETTINGS").as_deref() != Ok("0") {
-        let cache = engine_cache_path();
-        if let Some(body) = fresh(&cache) {
-            return (Some(body), Source::EngineDocumentCached);
-        }
-        // No fallback to the `AndroidApp` cache on failure: it holds the
-        // *other* document.
-        let stale = cached(&cache);
-        let fetched = match stale {
-            Some(_) => fetch_engine(),
-            None => retrying(Duration::from_secs(1), fetch_engine),
-        };
-        return match fetched {
-            Ok(body) => {
-                save(&cache, &body);
-                (Some(body), Source::EngineDocumentFetched)
-            }
-            Err(why) => match stale {
-                Some(body) => (Some(body), Source::EngineDocumentStale),
-                None => (None, Source::Nothing(why)),
-            },
-        };
+        return engine_document(&engine_cache_path(), fetch_engine);
     }
 
     // CORDIAL_ENGINE_SETTINGS=0: the `AndroidApp` endpoint, the escape hatch,
@@ -432,7 +458,7 @@ mod history {
     }
 
     fn fetch_engine_copy() -> Result<String, String> {
-        super::fetch_and_decompress(super::ENGINE_URL)
+        super::fetch_and_decompress(super::ENGINE_URL, None)
     }
 
     #[cfg(test)]
@@ -624,6 +650,32 @@ mod tests {
             Err(format!("timeout {calls}"))
         });
         assert_eq!(got, Err(format!("timeout {ATTEMPTS}")));
+    }
+
+    #[test]
+    fn a_slow_download_leaves_the_saved_copy_and_refreshes_it_behind() {
+        const OLD: &str = r#"{"applicationSettings":{"A":"1"}}"#;
+        const NEW: &str = r#"{"applicationSettings":{"A":"2"}}"#;
+        let dir = std::env::temp_dir().join(format!("cordial-cs-slow-{}", std::process::id()));
+        let cache = dir.join("enginesettings.json");
+        save(&cache, OLD);
+        let old = SystemTime::now() - MAX_AGE * 2;
+        std::fs::File::options().write(true).open(&cache).unwrap().set_modified(old).unwrap();
+
+        let (body, source) = engine_document(&cache, |limit| match limit {
+            Some(_) => Err("timeout".into()),
+            None => Ok(NEW.into()),
+        });
+        assert_eq!(body.as_deref(), Some(OLD));
+        assert!(matches!(source, Source::EngineDocumentStale));
+        for _ in 0..500 {
+            if fresh(&cache).as_deref() == Some(NEW) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(fresh(&cache).as_deref(), Some(NEW));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
