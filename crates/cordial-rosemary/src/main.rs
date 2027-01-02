@@ -21,6 +21,12 @@ fn fail(code: i32, why: &str) -> ! {
     std::process::exit(code);
 }
 
+/// [`fail`] for an error about a file, whose path log reports do not get (ADR-101).
+fn fail_at(code: i32, what: &str, path: &std::path::Path, e: &std::io::Error) -> ! {
+    tracing::error!(target: "rosemary", "{what}: {}: {e}", path.display());
+    fail(code, &format!("{what} ({})", cordial_host_core::cause::of(&e.to_string())))
+}
+
 /// How far the client got, for [`how_far`]: the lines it printed, and whether it
 /// joined a game.
 static PRINTED: AtomicUsize = AtomicUsize::new(0);
@@ -90,7 +96,7 @@ fn main() {
     let backend = Arc::new(Rosemary::default());
     let server = match cordial_protocol_runtime::serve_in(&dir, backend.clone()) {
         Ok(s) => s,
-        Err(e) => fail(4, &format!("could not listen in {}: {e}", dir.display())),
+        Err(e) => fail_at(4, "could not listen for the client", &dir, &e),
     };
 
     forget_staged_update(&prefix);
@@ -116,7 +122,7 @@ fn main() {
         Ok(c) => c,
         Err(e) => {
             server.shut_down();
-            fail(5, &format!("could not start {}: {e}", rosemary.display()))
+            fail_at(5, "could not start the client", &rosemary, &e)
         }
     };
 

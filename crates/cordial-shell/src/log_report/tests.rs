@@ -75,6 +75,8 @@ fn no_server_place_device_profile_or_flag_value_is_sent() {
         " WARN launch: Roblox could not start: Could not start /opt/Sam/cordial-run: gone",
         " WARN dialog: Roblox could not start: The launch wrapper \"Sam\" was not found on PATH",
         " WARN profile: profile \"Sam\" is held by process 12 (Sam)",
+        "[game 1] ERROR profile: profile \"Sam\" is already open in another Cordial client (process 12, Sam)",
+        "[game 1] ERROR cordial: this profile requires a VPN (network.json: vpn-required) and its check command could not be run: Sam",
         " WARN startup: shell: the launcher window has not appeared after 21 s. Environment: GDK_BACKEND=(unset), DISPLAY=Sam:0",
     ];
     let public = [

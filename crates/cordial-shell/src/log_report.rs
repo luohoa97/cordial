@@ -74,6 +74,7 @@ const NAMED_IN_0_37_8: &[&str] = &[
     "The account was not signed in: ",
     "Your browser could not be opened: ",
     " Environment: GDK_BACKEND=",
+    "its check command could not be run: ",
 ];
 
 /// This session as one to be reported.
