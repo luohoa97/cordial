@@ -30,6 +30,9 @@ the first event of each: `first_this_week`, `first_this_month`.
 fails. Games started together ([ADR-058](/adr/ADR-058-partydeck-and-gamescope)) send one
 between them, as the state file is locked meanwhile.
 
+**The processor architecture** (`arch`, added after 0.37.9) is the one the binary was built
+for, to see how many use the ARM builds.
+
 ## Reading the numbers
 
 - Count events, not Aptabase's "users": two PCs with the same distribution behind one

@@ -11,7 +11,7 @@ General**, or on the page Cordial shows after a crash. The session you turn it o
 first one reported, that crash included.
 
 A report is sent the next time Cordial starts, and tried again at later starts if that
-fails. Turning the switch off also drops the ones not sent yet.
+fails. Turning the switch off also drops the ones not sent yet, and the count of runs.
 
 If you want an answer, or have something to explain,
 [open an issue](https://github.com/luohoa97/cordial/issues/new/choose) instead: nobody can
@@ -27,6 +27,10 @@ reply to a report.
   variables such as `GDK_BACKEND` have one of the usual values
 - Cordial's and Roblox's versions, and how Cordial was installed
 - Your distribution, desktop, graphics card, driver and monitors' refresh rates
+- `hardware: PS4` on a PS4, told from the kernel's and the board's name. Nothing for other hardware
+- How many times Cordial was run since the last report, and how many of those runs crashed,
+  froze or failed to start. Runs over the day's limit are counted here, though no report is
+  sent on them
 - Whether the disk had less than 2 GB or 512 MB free, but not how much or which disk
 - Whether Roblox's files could be opened, unpacked and started, and what kind of error
   stopped it, but not where they are

@@ -19,6 +19,7 @@ flatpak override --user --env=DO_NOT_TRACK=1 io.github.luohoa97.Cordial
 - Cordial's version and package, such as `0.37.6` and `flatpak`
 - Your distribution and its version, desktop, session type (`wayland` or `x11`) and
   graphics card's make
+- The processor architecture Cordial was built for, such as `x86_64` or `aarch64`
 - Whether this is the first message this week and this month
 - The time, and a random number used once
 

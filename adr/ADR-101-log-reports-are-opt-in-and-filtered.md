@@ -91,6 +91,17 @@ and failed starts,** for each PC. The rest are dropped. Aptabase refuses whateve
 a month, crashes too, and the usage count saw 347 PCs on its first day (2026-12-29). What it
 costs: the frame rates of a day's other sessions.
 
+**A count of launches and failures**, so that a crash rate can be worked out, which reports
+alone cannot give: those over the day's limit are dropped. Each report says how many sessions
+there were since the last one sent, itself included, and how many of them crashed, froze or
+failed to start. A session here is one that would be reported: a game, a crash or a failed
+Play. It is two numbers in a file beside the logs, sent only inside a report, and deleted with
+the switch off. No identifier joins one report's numbers to another's.
+
+**`hardware: PS4`** is said when the board is named `PlayStation 4` or the kernel's release
+contains `ps4`, in the report and in saved logs. A PS4 running Linux otherwise looks like any
+PC with an AMD card. No other hardware is named. A PS4 kernel with neither is not recognised.
+
 **The error endpoint, not events.** Aptabase cuts an event's text values to 180 characters.
 An error takes 5,000 and 10,000, does not use up the usage count's events, and is stored
 without the country and region an event gets. The 5,000 are for reading: the kind, the
@@ -103,6 +114,9 @@ the crash or freeze they were about. Of 18 real logs, 5 to
 
 ## Reading them
 
+- A failure rate is the sum of `failed` over the sum of `Launches` in the summaries, counting
+  each session id once. Launches dropped after a PC's last report are not in it, and a count
+  can include sessions of the version before an update.
 - They are under Errors in Aptabase's dashboard, which groups by type:
   `crash: SIGSEGV at libroblox.so+0x1234`, `panic at crates/...`,
   `froze: the main loop stopped`, `froze: no new picture`, `stopped: signal: 9 (SIGKILL)`,
