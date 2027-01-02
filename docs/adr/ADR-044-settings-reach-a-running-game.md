@@ -10,7 +10,9 @@
    settings are sent to every client the shell started, as soon as `shell.json`
    changes. Next-launch rows carry "Applies at next launch". The classification
    is `settings_table::SETTINGS`, a table with a reason per key; a test fails if
-   `ShellConfig` gains a key that is not in it.
+   `ShellConfig` gains a key that is not in it. Saving a change that a running game will not
+   take also shows a toast in Settings (2027-01-01). It replaced a "Running now"
+   group on the General page, which listed every key by how it applies.
 2. **A new socket, not devctl.** The client listens on
    `<profile>/live/settings.sock`, in a `0700` directory, always on. devctl
    (ADR-019) is opt-in and can inject input and capture frames; switching it on

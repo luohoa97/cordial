@@ -123,48 +123,21 @@ fn a_next_launch_key_is_reported_from_the_runtimes_declaration_and_not_sent() {
     let mut s = State::default();
     s.register(3, session("d"), Vec::new(), None, false);
     s.targets[0].declared.insert("present_mode".into(), Declared::NextLaunch);
-    s.targets[0].runtime = Some("org.example.rt 1".into());
     let mut config = ShellConfig::default();
-    s.note_changes(&serde_json::to_value(&config).unwrap());
-    assert!(s.notices.is_empty(), "the first config is a baseline and reports nothing");
+    let first = s.note_changes(&serde_json::to_value(&config).unwrap());
+    assert_eq!(first, None, "the first config is a baseline and reports nothing");
 
     config.present_mode = shell_config::PresentMode::Fifo;
-    s.note_changes(&serde_json::to_value(&config).unwrap());
-    let n = s.notices.back().expect("a next-launch change is reported");
-    assert_eq!((n.pid, n.key.as_str()), (3, "present_mode"));
-    assert!(n.text.starts_with("applies at next launch") && n.text.contains("org.example.rt 1 declares it"), "{n:?}");
+    assert_eq!(s.note_changes(&serde_json::to_value(&config).unwrap()), Some(Declared::NextLaunch));
 
     // Control: a live key moving reports nothing, because it was sent and
     // took effect; a next-launch notice for it would be a lie the other way.
-    let before = s.notices.len();
     config.throttle = shell_config::ThrottleWhen::Off;
-    s.note_changes(&serde_json::to_value(&config).unwrap());
-    assert_eq!(s.notices.len(), before, "{:?}", s.notices);
-}
+    assert_eq!(s.note_changes(&serde_json::to_value(&config).unwrap()), None);
 
-#[test]
-fn the_running_summary_is_the_runtimes_declaration_in_words() {
-    let mut s = State::default();
-    s.register(9, session("g"), Vec::new(), None, false);
-    assert!(
-        summarize(&s.targets[0], None).is_none(),
-        "nothing is said before the runtime has said how it takes settings"
-    );
-    s.targets[0].runtime = Some("org.example.rt 2.0".into());
-    s.targets[0].declared.insert("throttle".into(), Declared::Live);
-    s.targets[0].declared.insert("present_mode".into(), Declared::NextLaunch);
-    s.targets[0].declared.insert("gamepad".into(), Declared::Unsupported);
-    let notice = Notice {
-        pid: 9,
-        key: "present_mode".into(),
-        text: "applies at next launch (org.example.rt 2.0 declares it)".into(),
-    };
-    let r = summarize(&s.targets[0], Some(&notice)).unwrap();
-    assert_eq!(r.version, "Version 2.0");
-    assert_eq!(r.now.as_deref(), Some("Slow down in the background"));
-    assert_eq!(r.later.as_deref(), Some("Frame pacing"));
-    assert_eq!(r.unused.as_deref(), Some("Controllers"));
-    assert_eq!(r.notice.as_deref(), Some("Frame pacing applies at next launch."));
+    s.targets[0].declared.insert("present_mode".into(), Declared::Unsupported);
+    config.present_mode = shell_config::PresentMode::default();
+    assert_eq!(s.note_changes(&serde_json::to_value(&config).unwrap()), Some(Declared::Unsupported));
 }
 
 #[test]
@@ -174,8 +147,7 @@ fn without_a_declaration_the_shells_own_table_decides() {
     let mut config = ShellConfig::default();
     s.note_changes(&serde_json::to_value(&config).unwrap());
     config.mangohud = !config.mangohud;
-    s.note_changes(&serde_json::to_value(&config).unwrap());
-    assert_eq!(s.notices.back().map(|n| n.key.as_str()), Some("mangohud"), "{:?}", s.notices);
+    assert_eq!(s.note_changes(&serde_json::to_value(&config).unwrap()), Some(Declared::NextLaunch));
 }
 
 #[test]

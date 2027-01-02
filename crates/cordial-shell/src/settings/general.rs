@@ -381,43 +381,6 @@ fn device_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> a
     device
 }
 
-/// What the open game declared in `settings.get` (ADR-044,
-/// ADR-055), not the shell's table. Hidden when nothing runs and refreshed
-/// while open.
-fn add_running_group(page: &adw::PreferencesPage) {
-    let game = adw::ExpanderRow::builder().title(tr("Game running")).build();
-    // A "live" dot, in the theme's success colour.
-    let dot = gtk::Image::builder().icon_name("media-record-symbolic").css_classes(["success"]).build();
-    game.add_prefix(&dot);
-    // `.property` is libadwaita's small heading over a value.
-    let lists = [noop("Applies now"), noop("Applies at next launch"), noop("Not used by this runtime")].map(|title| {
-        let row = adw::ActionRow::builder().title(tr(title)).css_classes(["property"]).build();
-        game.add_row(&row);
-        row
-    });
-    let group = adw::PreferencesGroup::builder().visible(false).build();
-    group.add(&game);
-    page.add(&group);
-    let refresh = {
-        let group = group.downgrade();
-        move || {
-            let Some(group) = group.upgrade() else { return glib::ControlFlow::Break };
-            let running = crate::live_settings::running_summary();
-            group.set_visible(running.is_some());
-            if let Some(r) = running {
-                game.set_subtitle(&glib::markup_escape_text(&r.notice.unwrap_or(r.version)));
-                for (row, names) in lists.iter().zip([r.now, r.later, r.unused]) {
-                    row.set_visible(names.is_some());
-                    row.set_subtitle(&glib::markup_escape_text(&names.unwrap_or_default()));
-                }
-            }
-            glib::ControlFlow::Continue
-        }
-    };
-    refresh();
-    glib::timeout_add_seconds_local(2, refresh);
-}
-
 fn touchscreen_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::ComboRow {
     use crate::shell_config::Touchscreen;
     let current = config.borrow().touchscreen;
@@ -498,8 +461,6 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         .name("general")
         .icon_name("preferences-other-symbolic")
         .build();
-    add_running_group(&page);
-
     page.add(&appearance_group(&config, &config_path));
     page.add(&input_group(&config, &config_path));
     page.add(&session_group(&config, &config_path));

@@ -18,7 +18,6 @@
 use crate::shell_config::{self, ShellConfig};
 use cordial_protocol::settings::{Accel, Applies as Declared, Throttle};
 use cordial_protocol::{msg, socket, Event, Update};
-use cordial_shell::i18n::{fill, noop, tr};
 use cordial_shell::runtime_session::{self as session, Link, OpenError, OpenOptions, SessionDir};
 use cordial_shell::settings_table::{setting, Applies};
 use libadwaita::gio;
@@ -103,17 +102,6 @@ struct Target {
 /// enough to cover the engine loading before the socket exists.
 const GIVE_UP_AFTER: u32 = 30;
 
-/// A change the running runtime cannot take now, kept so a window that wants to
-/// say so (and a test) can read it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Notice {
-    pub pid: u32,
-    pub key: String,
-    pub text: String,
-}
-
-const MAX_NOTICES: usize = 32;
-
 #[derive(Default)]
 struct State {
     targets: Vec<Target>,
@@ -121,7 +109,6 @@ struct State {
     /// The whole config as JSON at the last `want`, to tell which keys moved.
     /// `None` until the first, which is a baseline and reports nothing.
     wanted_json: Option<Value>,
-    notices: std::collections::VecDeque<Notice>,
 }
 
 /// One delivery to attempt, copied out so no lock is held across a socket call:
@@ -287,40 +274,30 @@ impl State {
         })
     }
 
-    /// Note which changed keys a running client will not take until its next
-    /// launch, or at all.
-    fn note_changes(&mut self, now: &Value) {
+    /// Whether a running client will not take one of the keys that moved until
+    /// its next launch, or at all. Next launch wins over not at all.
+    fn note_changes(&mut self, now: &Value) -> Option<Declared> {
         let before = self.wanted_json.replace(now.clone());
-        let (Some(Value::Object(before)), Value::Object(after)) = (before, now) else { return };
+        let (Some(Value::Object(before)), Value::Object(after)) = (before, now) else { return None };
         let moved: Vec<&String> = after.iter().filter(|(k, v)| before.get(*k) != Some(*v)).map(|(k, _)| k).collect();
-        let mut fresh = Vec::new();
+        let mut missed = None;
         for t in &self.targets {
             for key in &moved {
-                let text = match Self::applies_to(t, key) {
-                    Some(Declared::NextLaunch) => "applies at next launch".to_string(),
-                    Some(Declared::Unsupported) => "this runtime has no use for it".to_string(),
+                let how = match Self::applies_to(t, key) {
+                    Some(how @ (Declared::NextLaunch | Declared::Unsupported)) => how,
                     _ => continue,
                 };
-                let by = t.runtime.as_deref().map(|r| format!(" ({r} declares it)")).unwrap_or_default();
-                fresh.push(Notice { pid: t.pid, key: (*key).clone(), text: format!("{text}{by}") });
+                tracing::info!(target: "live", "pid {}: {key} is {how:?} for the running game", t.pid);
+                if missed != Some(Declared::NextLaunch) {
+                    missed = Some(how);
+                }
             }
         }
-        for n in fresh {
-            tracing::info!(target: "live", "pid {}: {}: {}", n.pid, n.key, n.text);
-            if self.notices.len() == MAX_NOTICES {
-                self.notices.pop_front();
-            }
-            self.notices.push_back(n);
-        }
+        missed
     }
 }
 
-static STATE: Mutex<State> = Mutex::new(State {
-    targets: Vec::new(),
-    wanted: Vec::new(),
-    wanted_json: None,
-    notices: std::collections::VecDeque::new(),
-});
+static STATE: Mutex<State> = Mutex::new(State { targets: Vec::new(), wanted: Vec::new(), wanted_json: None });
 static WAKE: OnceLock<Sender<()>> = OnceLock::new();
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -551,84 +528,6 @@ pub fn unregister(pid: u32) {
     }
 }
 
-/// What the Settings window says about the game that is running, from the
-/// runtime's own declaration.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Running {
-    pub version: String,
-    /// The names of the settings that apply now, at next launch, and not at all.
-    pub now: Option<String>,
-    pub later: Option<String>,
-    pub unused: Option<String>,
-    /// About the last change the running game did not take.
-    pub notice: Option<String>,
-}
-
-/// The title of the setting's row in Settings. The runtime only names the key,
-/// so one with no row here is spelled out.
-fn label(key: &str) -> String {
-    let title = match key {
-        "title_bar" => noop("Title bar"),
-        "close_on_leave" => noop("Quit when you leave a game"),
-        "gamemode" => noop("Feral GameMode"),
-        "gamepad" => noop("Controllers"),
-        "pointer_acceleration" => noop("Raw mouse input"),
-        "throttle" => noop("Slow down in the background"),
-        "graphics" => noop("Renderer"),
-        "graphics_optimization_mode" => noop("Reported device"),
-        "present_mode" => noop("Frame pacing"),
-        "mangohud" => noop("MangoHUD overlay"),
-        "vkbasalt" => noop("Shaders (vkBasalt)"),
-        "gpu" => noop("Graphics card"),
-        "frame_spacing" => noop("Smooth Frames (frame spacing)"),
-        "render_scale" => noop("Render scale"),
-        "sound_delay" => noop("Audio latency"),
-        "touchscreen" => noop("Touchscreen"),
-        "unpacked_plugins" => noop("Plugin folders"),
-        "launch_wrapper" => noop("Launch wrapper"),
-        "launch_env" => noop("Environment variables"),
-        "roblox" => noop("Roblox build"),
-        "game_runtime" => noop("Game runtime"),
-        _ => {
-            let spaced = key.replace('_', " ");
-            let mut chars = spaced.chars();
-            return chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
-        }
-    };
-    tr(title)
-}
-
-fn summarize(t: &Target, last: Option<&Notice>) -> Option<Running> {
-    // "<id> <version>". The id is for logs, not for people.
-    let version = t.runtime.as_deref()?.rsplit(' ').next()?;
-    let list = |want: Declared| {
-        let keys: Vec<String> = t.declared.iter().filter(|(_, a)| **a == want).map(|(k, _)| label(k)).collect();
-        (!keys.is_empty()).then(|| keys.join(", "))
-    };
-    let notice = last.filter(|n| n.pid == t.pid).map(|n| {
-        let text = match State::applies_to(t, &n.key) {
-            Some(Declared::Unsupported) => tr("{name} is not used by this runtime."),
-            _ => tr("{name} applies at next launch."),
-        };
-        fill(&text, &[("name", &label(&n.key))])
-    });
-    Some(Running {
-        version: fill(&tr("Version {version}"), &[("version", &version)]),
-        now: list(Declared::Live),
-        later: list(Declared::NextLaunch),
-        unused: list(Declared::Unsupported),
-        notice,
-    })
-}
-
-/// The first running client that has told us how it takes settings, for the
-/// Settings window. `None` when nothing is running, and the window then shows
-/// nothing, which is what it showed before there was a running client to ask.
-pub fn running_summary() -> Option<Running> {
-    let s = state();
-    s.targets.iter().find_map(|t| summarize(t, s.notices.back()))
-}
-
 /// Whether a client started or adopted by this launcher is running.
 pub fn any_running() -> bool {
     !state().targets.is_empty()
@@ -638,14 +537,32 @@ pub fn any_running() -> bool {
 pub fn want(config: &ShellConfig) {
     ensure_worker();
     let json = serde_json::to_value(config).unwrap_or(Value::Null);
-    let outstanding = {
+    let (missed, outstanding) = {
         let mut s = state();
-        s.note_changes(&json);
-        s.want(live_updates(config))
+        (s.note_changes(&json), s.want(live_updates(config)))
     };
     if outstanding {
         wake();
     }
+    if let Some(how) = missed {
+        ON_MISSED.with_borrow(|show| {
+            if let Some(show) = show {
+                show(how)
+            }
+        });
+    }
+}
+
+type Show = Box<dyn Fn(Declared)>;
+
+thread_local! {
+    static ON_MISSED: RefCell<Option<Show>> = RefCell::new(None);
+}
+
+/// Have `show` called, on this thread, when a saved change will not reach the
+/// running game (ADR-044). The last caller is the one told.
+pub fn on_missed(show: impl Fn(Declared) + 'static) {
+    ON_MISSED.set(Some(Box::new(show)));
 }
 
 /// Take over runtimes already running in this user's profiles, for a restarted

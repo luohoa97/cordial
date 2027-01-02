@@ -256,6 +256,19 @@ pub fn build_preferences_window(
         .content_height(CONTENT_HEIGHT)
         .build();
 
+    // The same two toasts each time, so a run of changes does not queue a run of them.
+    let later = adw::Toast::new(&tr("Applies the next time you start the game"));
+    let unused = adw::Toast::new(&tr("The running game does not use this setting"));
+    let dialog = window.downgrade();
+    crate::live_settings::on_missed(move |how| {
+        let Some(dialog) = dialog.upgrade() else { return };
+        dialog.add_toast(if how == cordial_protocol::settings::Applies::Unsupported {
+            unused.clone()
+        } else {
+            later.clone()
+        });
+    });
+
     // General first, holding what people come to change. Groups share pages
     // rather than having a tab each.
     window.add(&build_general_page(config.clone(), config_path.clone()));
