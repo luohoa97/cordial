@@ -545,5 +545,7 @@ fn a_sign_in_that_was_not_saved_leaves_a_note_without_it() {
     std::fs::remove_file(dir.join(Kind::Cookies.name())).unwrap();
     std::fs::create_dir(dir.join(Kind::Cookies.name())).unwrap();
     save(Store::File, dir, Kind::Cookies, login).unwrap_err();
+    assert_eq!(take_unsaved(dir), None, "the login that was kept before");
+    save(Store::File, dir, Kind::Cookies, "roblox.com\t.ROBLOSECURITY=another").unwrap_err();
     assert_eq!(take_unsaved(dir), Some(Unsaved::Other));
 }

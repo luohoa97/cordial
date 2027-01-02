@@ -15,7 +15,8 @@
 //! **Nothing in this module prints a secret at any verbosity**: report a length,
 //! never a body. The body is an ordinary `String`, not scrubbed on drop.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -256,7 +257,11 @@ pub fn usable() -> Result<(), String> {
 /// Read a body back. `None` covers missing, locked, unreadable and malformed
 /// alike: each is a signed-out launch, never a client that will not start.
 pub fn load(store: Store, dir: &Path, kind: Kind) -> Option<String> {
-    load_with(store, dir, kind, &service)
+    let body = load_with(store, dir, kind, &service);
+    if let Some(body) = body.as_deref().filter(|_| kind == Kind::Cookies) {
+        remember_kept(dir, body);
+    }
+    body
 }
 
 /// Whether a sign-out has left its marker: an empty file under the kind's name,
@@ -270,10 +275,13 @@ fn is_marker(path: &Path) -> bool {
 /// and the web windows' cookies say themselves whose they are. The engine's jar
 /// is not empty while signed out, so being there says nothing.
 fn holds_session(kind: Kind, body: &str) -> bool {
-    kind != Kind::Cookies
-        || body
-            .split(['\t', '\n', ';'])
-            .any(|pair| pair.trim_start().strip_prefix(".ROBLOSECURITY=").is_some_and(|value| !value.is_empty()))
+    kind != Kind::Cookies || session_in(body).is_some()
+}
+
+fn session_in(body: &str) -> Option<&str> {
+    body.split(['\t', '\n', ';'])
+        .filter_map(|pair| pair.trim_start().strip_prefix(".ROBLOSECURITY="))
+        .find(|value| !value.is_empty())
 }
 
 /// A sign-out owed to whichever profile is next made at `dir`, kept beside the
@@ -419,8 +427,34 @@ pub enum Unsaved {
     Other,
 }
 
+/// A hash of the login each profile's store is known to hold.
+static KEPT: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+
+fn hash_of(session: &str) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    session.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn remember_kept(dir: &Path, body: &str) {
+    if let Some(session) = session_in(body) {
+        KEPT.lock().unwrap_or_else(|p| p.into_inner()).insert(dir.into(), hash_of(session));
+    }
+}
+
+/// The jar is saved every 30 seconds, mostly unchanged, so a keyring that locks
+/// during a game refuses saves of a login it already has. That one is not lost.
+fn kept_already(dir: &Path, body: &str) -> bool {
+    let kept = KEPT.lock().unwrap_or_else(|p| p.into_inner()).get(dir).copied();
+    kept.is_some() && kept == session_in(body).map(hash_of)
+}
+
 fn note_unsaved(store: Store, dir: &Path, body: &str, saved: &std::io::Result<()>) {
+    if saved.is_ok() && store != Store::None {
+        remember_kept(dir, body);
+    }
     let why = match saved {
+        Err(_) if kept_already(dir, body) => None,
         Err(e) if crate::cause::of(&e.to_string()) == "disk full" => Some("disk"),
         Err(_) if store == Store::File => Some("other"),
         Err(_) => Some("keyring"),
