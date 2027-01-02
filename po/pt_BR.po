@@ -1716,3 +1716,21 @@ msgstr "Instale o GameMode pelos pacotes da sua distribuição."
 
 msgid "No builds kept yet"
 msgstr "Nenhuma versão guardada ainda"
+
+msgid "Cordial {version} is available"
+msgstr "O Cordial {version} está disponível"
+
+msgid "Download"
+msgstr "Baixar"
+
+msgid "Tell me about new versions"
+msgstr "Avisar sobre novas versões"
+
+msgid "Asks GitHub once a day. Nothing is downloaded."
+msgstr "Consulta o GitHub uma vez por dia. Nada é baixado."
+
+msgid "Update"
+msgstr "Atualizar"
+
+msgid "Skip This Version"
+msgstr "Ignorar esta versão"

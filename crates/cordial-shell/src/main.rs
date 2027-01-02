@@ -32,6 +32,7 @@ mod live_settings;
 mod log_report;
 mod migration;
 mod multi_instance_warning;
+mod new_release;
 mod played;
 mod profile_switcher;
 mod quest_wizard;

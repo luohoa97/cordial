@@ -1728,3 +1728,21 @@ msgstr "Установите GameMode из пакетов вашего дист�
 
 msgid "No builds kept yet"
 msgstr "Сохранённых сборок пока нет"
+
+msgid "Cordial {version} is available"
+msgstr "Доступна новая версия: Cordial {version}"
+
+msgid "Download"
+msgstr "Скачать"
+
+msgid "Tell me about new versions"
+msgstr "Сообщать о новых версиях"
+
+msgid "Asks GitHub once a day. Nothing is downloaded."
+msgstr "Раз в день спрашивает GitHub. Ничего не скачивается."
+
+msgid "Update"
+msgstr "Обновить"
+
+msgid "Skip This Version"
+msgstr "Пропустить эту версию"

@@ -423,6 +423,16 @@ fn usage_count_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf
     group.add(&row);
 
     group.add(&send_logs_row(config, config_path));
+    if crate::new_release::applies() {
+        let row = adw::SwitchRow::builder()
+            .name("new_release_notice")
+            .title(tr("Tell me about new versions"))
+            .subtitle(tr("Asks GitHub once a day. Nothing is downloaded."))
+            .active(config.borrow().new_release_notice)
+            .build();
+        save_switch(&row, config, config_path, |config, on| config.new_release_notice = on);
+        group.add(&row);
+    }
     group
 }
 
