@@ -48,6 +48,7 @@ const CAUSES: &[(&str, &str)] = &[
     ("who signed", "signature"),
     ("signature", "signature"),
     ("signing block", "signature"),
+    ("invalid zip archive", "damaged file"),
     ("encrypted file is damaged", "damaged file"),
     ("keyring is locked", "keyring locked"),
     ("needed a prompt", "keyring locked"),
@@ -96,6 +97,7 @@ mod tests {
             ("the secret service has no default collection", "no keyring"),
             ("the secret service did not answer within 5 seconds", "timeout"),
             ("the encrypted file is damaged", "damaged file"),
+            ("invalid Zip archive: /home/sam", "damaged file"),
             ("/home/sam/profile: sam's own words", "another cause"),
         ] {
             assert_eq!(of(error), cause);

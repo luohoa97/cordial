@@ -139,7 +139,8 @@ impl Manager {
                 if self.map_apk {
                     match map_for_ever(&reader.file, reader.len) {
                         Some(map) => _ = self.mapped.set(map),
-                        None => tracing::warn!(target: "assets", "could not map the APK; assets are copied"),
+                        // Under `launch`, which log reports have (ADR-101).
+                        None => tracing::warn!(target: "launch", "could not map the APK; assets are copied"),
                     }
                 }
                 let zip = zip::ZipArchive::new(reader).ok()?;
@@ -354,7 +355,7 @@ extern "C" fn asset_manager_from_java(_env: *mut c_void, _obj: *mut c_void) -> *
 
 extern "C" fn asset_manager_open(_mgr: *mut c_void, filename: *const c_char, _mode: c_int) -> *mut c_void {
     let Some(manager) = MANAGER.get() else {
-        tracing::warn!(target: "assets", "open before an APK was set — pass --apk");
+        tracing::warn!(target: "launch", "an asset was opened before an APK was set; pass --apk");
         return std::ptr::null_mut();
     };
     // SAFETY: the API contract is a NUL-terminated path.
@@ -473,7 +474,7 @@ fn list_dir<'a>(
 
 extern "C" fn asset_manager_open_dir(_mgr: *mut c_void, dir_name: *const c_char) -> *mut c_void {
     let Some(manager) = MANAGER.get() else {
-        tracing::warn!(target: "assets", "openDir before an APK was set — pass --apk");
+        tracing::warn!(target: "launch", "an asset folder was opened before an APK was set; pass --apk");
         return std::ptr::null_mut();
     };
     // SAFETY: the API contract is a NUL-terminated path.

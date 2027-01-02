@@ -79,6 +79,7 @@ pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
             Ok(()) => tracing::info!(target: "assets", "APK {apk}"),
             Err(e) => {
                 tracing::error!(target: "assets", "bad --apk: {e}");
+                say_cause("Roblox's APK could not be opened", &e);
                 return Err(ExitCode::FAILURE);
             }
         }
@@ -100,6 +101,7 @@ pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
                 cordial_host_core::UNPACK_DISK_FULL_MARKER,
                 assets.display()
             );
+            say_cause("Roblox's files could not be unpacked", &e);
             return Err(ExitCode::FAILURE);
         }
         let _ = asset_folder(&opt.apk);
@@ -253,6 +255,11 @@ fn hold_build(lib_dir: &str) -> Result<Option<cordial_update::store::Held>, Stri
     cordial_update::store::hold_in_use(&entry).map(Some).map_err(|e| e.to_string())
 }
 
+/// A failure for log reports, which leave out `assets` with its paths (ADR-101).
+fn say_cause(what: &str, error: &dyn std::fmt::Display) {
+    tracing::warn!(target: "launch", "{what} ({})", cordial_host_core::cause::of(&error.to_string()));
+}
+
 /// The directory the engine treats as its asset folder.
 ///
 /// Unpacked, since curl needs a real path for `ssl/cacert.pem`, and the `content`
@@ -271,6 +278,7 @@ pub(crate) fn asset_folder(apk: &Option<String>) -> String {
         }
         Err(e) => {
             tracing::warn!(target: "assets", "asset extraction failed ({e}); using the APK path");
+            say_cause("Roblox's files could not be unpacked", &e);
             apk.clone()
         }
     }

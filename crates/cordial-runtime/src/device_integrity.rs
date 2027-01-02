@@ -84,6 +84,11 @@ fn reply(body: fn(&Names) -> String, said: &str, out: *mut c_char, out_len: usiz
     c_int::from(crate::ffi_util::write_response(c.as_bytes_with_nul(), out, out_len))
 }
 
+/// For log reports, which leave out `integrity` and Roblox's names in it (ADR-101).
+fn unanswered() {
+    tracing::warn!(target: "launch", "device-integrity requests go unanswered");
+}
+
 /// Bind the two handlers. Not fatal: with a name missing nothing is bound, and
 /// the requests stay unanswered.
 pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
@@ -96,11 +101,13 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
         Ok(names) => NAMES.get_or_init(|| names),
         Err(missing) => {
             tracing::warn!(target: "integrity", "no name from {missing:?}; device-integrity requests go unanswered");
+            unanswered();
             return;
         }
     };
     let Some(set) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_setRequestHandlerRaw") else {
         tracing::warn!(target: "integrity", "setRequestHandlerRaw is not exported; device-integrity requests go unanswered");
+        unanswered();
         return;
     };
     tracing::debug!(target: "integrity", "engine's names: {names:?}");
@@ -129,6 +136,7 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
                 names.protocol,
                 msg.trim_end_matches('\0')
             );
+            unanswered();
         }
     }
 }

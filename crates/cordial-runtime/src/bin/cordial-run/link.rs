@@ -273,13 +273,15 @@ pub(crate) fn call_jni_onload(opt: &Options, engine: &Engine) -> Result<bool, Ex
     let onload = lib.symbol("JNI_OnLoad");
     match onload {
         Some(p) => tracing::debug!(target: "jni", "JNI_OnLoad {p:p}"),
-        None => tracing::warn!(target: "jni", "JNI_OnLoad not found"),
+        // Failures here are under `linker`, which log reports have, and name nothing
+        // (ADR-101).
+        None => tracing::warn!(target: "linker", "JNI_OnLoad not found"),
     }
     let (true, Some(p)) = (opt.jni_onload, onload) else { return Ok(false) };
     let vm = match linker::jni::create_vm() {
         Some(vm) => vm,
         None => {
-            tracing::error!(target: "jni", "could not create a JavaVM");
+            tracing::error!(target: "linker", "could not create a JavaVM");
             return Err(ExitCode::FAILURE);
         }
     };
@@ -301,6 +303,7 @@ pub(crate) fn call_jni_onload(opt: &Options, engine: &Engine) -> Result<bool, Ex
             }
         }
         Err(e) => {
+            tracing::error!(target: "linker", "JNI_OnLoad failed");
             tracing::error!(target: "jni", "JNI_OnLoad failed: {e}");
             tracing::error!(
                 target: "jni",
