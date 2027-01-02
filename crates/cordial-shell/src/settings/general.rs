@@ -411,7 +411,7 @@ fn app_menu_group(menu: crate::app_menu::Menu) -> adw::PreferencesGroup {
         .subtitle(tr(if entry == Entry::Other {
             noop("Something else already made an app menu entry for Cordial.")
         } else {
-            noop("Also lets the Play button on roblox.com open Cordial.")
+            noop("Also makes the Play button on roblox.com open Cordial, instead of any other app.")
         }))
         .active(entry != Entry::None)
         .sensitive(entry != Entry::Other)

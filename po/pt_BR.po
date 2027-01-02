@@ -1851,8 +1851,8 @@ msgstr[1] "{n} versões salvas"
 msgid "Add Cordial to your app menu?"
 msgstr "Adicionar o Cordial ao menu de aplicativos?"
 
-msgid "The Play button on roblox.com can then open Cordial. You can remove it under Settings, General."
-msgstr "Assim o botão Jogar no roblox.com pode abrir o Cordial. Você pode removê-lo em Configurações, Geral."
+msgid "The Play button on roblox.com will then open Cordial, instead of any other app that it opens now. You can remove it under Settings, General."
+msgstr "Assim o botão Jogar no roblox.com vai abrir o Cordial, em vez de qualquer outro aplicativo que ele abra agora. Você pode removê-lo em Configurações, Geral."
 
 msgid "Add"
 msgstr "Adicionar"
@@ -1866,5 +1866,5 @@ msgstr "Outra coisa já criou uma entrada do Cordial no menu de aplicativos."
 msgid "Show in the app menu"
 msgstr "Mostrar no menu de aplicativos"
 
-msgid "Also lets the Play button on roblox.com open Cordial."
-msgstr "Também permite que o botão Jogar no roblox.com abra o Cordial."
+msgid "Also makes the Play button on roblox.com open Cordial, instead of any other app."
+msgstr "Também faz o botão Jogar no roblox.com abrir o Cordial, em vez de qualquer outro aplicativo."

@@ -33,10 +33,10 @@ impl Menu {
     /// `None` unless this is an AppImage.
     pub fn here() -> Option<Self> {
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let image = var("APPIMAGE").filter(|p| p.is_file())?;
+        let (image, appdir) = crate::diagnostics::appimage().filter(|(image, _)| image.is_file())?;
         let data_home =
             var("XDG_DATA_HOME").filter(|p| p.is_absolute()).or_else(|| Some(var("HOME")?.join(".local/share")))?;
-        Some(Menu { image, appdir: var("APPDIR")?, data_home })
+        Some(Menu { image, appdir, data_home })
     }
 
     fn path(&self) -> PathBuf {
@@ -118,10 +118,15 @@ impl Menu {
     }
 }
 
+/// Beside it and renamed over it: a full disk would cut the entry short, and
+/// without its marker it is no longer ours to repair or remove.
 fn put(path: &Path, body: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("no folder")?;
+    let new = path.with_extension("new");
     std::fs::create_dir_all(dir)
-        .and_then(|()| std::fs::write(path, body))
+        .and_then(|()| std::fs::write(&new, body))
+        .and_then(|()| std::fs::rename(&new, path))
+        .inspect_err(|_| drop(std::fs::remove_file(&new)))
         .map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
@@ -130,7 +135,12 @@ fn put(path: &Path, body: &[u8]) -> Result<(), String> {
 fn render(template: &str, image: &Path) -> Result<String, String> {
     let image = image.to_str().filter(|p| !p.contains(['\n', '\r'])).ok_or("the AppImage's path cannot be written")?;
     // The file's string escapes are undone before `Exec`'s quoting is read.
-    let exec = cordial_autostart::quote(image).replace('\\', "\\\\");
+    let quoted = cordial_autostart::quote(image);
+    // GLib looks for a program named with the `%%` still doubled, and xdg-utils for one
+    // named up to the first space; neither then counts the entry as a handler. Not with
+    // a `=`, which `env` would take for a variable.
+    let env = if quoted != image && !image.contains('=') { "env " } else { "" };
+    let exec = format!("{env}{}", quoted.replace('\\', "\\\\"));
     let image = image.replace('\\', "\\\\");
     let mut out = String::new();
     for line in template.lines().filter(|line| !line.starts_with('#')) {
@@ -165,11 +175,18 @@ mod tests {
     #[test]
     fn the_entry_starts_the_appimage_and_takes_the_packages_links() {
         let text = render(PACKAGED, Path::new("/home/x/My Apps/Cordial 100%.AppImage")).unwrap();
-        assert!(text.contains("\nExec=\"/home/x/My Apps/Cordial 100%%.AppImage\" %u\n"), "{text}");
+        assert!(text.contains("\nExec=env \"/home/x/My Apps/Cordial 100%%.AppImage\" %u\n"), "{text}");
         assert!(text.contains("\nTryExec=/home/x/My Apps/Cordial 100%.AppImage\n"), "{text}");
         for scheme in crate::deep_link::SCHEMES {
             assert!(text.contains(&format!("x-scheme-handler/{scheme};")), "{text}");
         }
+        let exec = |image: &str| {
+            let text = render(PACKAGED, Path::new(image)).unwrap();
+            text.lines().find_map(|line| line.strip_prefix("Exec=")).unwrap().to_string()
+        };
+        assert_eq!(exec("/x/Cordial.AppImage"), "/x/Cordial.AppImage %u");
+        assert_eq!(exec("/x/a=b c.AppImage"), "\"/x/a=b c.AppImage\" %u");
+        assert_eq!(exec(r#"/x/$a"b.AppImage"#), r#"env "/x/\\$a\\"b.AppImage" %u"#);
         assert!(render(PACKAGED, Path::new("/a\nExec=sh")).is_err());
     }
 

@@ -222,7 +222,10 @@ fn offer_app_menu(window: &adw::Window, config: &Rc<RefCell<ShellConfig>>, confi
     glib::idle_add_local_once(move || {
         let dialog = adw::AlertDialog::builder()
             .heading(tr("Add Cordial to your app menu?"))
-            .body(tr("The Play button on roblox.com can then open Cordial. You can remove it under Settings, General."))
+            .body(tr(
+                "The Play button on roblox.com will then open Cordial, instead of any other app that it opens now. \
+                 You can remove it under Settings, General.",
+            ))
             .build();
         dialog.add_response("later", &tr("Not Now"));
         dialog.add_response("add", &tr("Add"));
