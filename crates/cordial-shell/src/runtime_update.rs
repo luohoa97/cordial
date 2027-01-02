@@ -155,12 +155,10 @@ fn run_install(title: &str, install: crate::runtime_versions::DownloadJob, repor
             if let Some(window) = report_to {
                 let (heading, body) = match outcome {
                     Ok(done) => (fill(&tr("{name} updated"), &[("name", &title)]), done),
-                    Err(why) => {
-                        (
-                            fill(&tr("{name} was not updated"), &[("name", &title)]),
-                            format!("{why}\n\n{}", tr("The installed copy is untouched.")),
-                        )
-                    }
+                    Err(why) => (
+                        fill(&tr("{name} was not updated"), &[("name", &title)]),
+                        format!("{why}\n\n{}", tr("The installed copy is untouched.")),
+                    ),
                 };
                 let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
                 dialog.add_response("ok", &tr("OK"));

@@ -235,7 +235,8 @@ fn fill(state: &Rc<Section>) {
     });
 
     if let Some(latest) = state.runtime.latest() {
-        let follow = adw::ActionRow::builder().title(tr("Latest")).subtitle(latest).activatable(!builds.is_empty()).build();
+        let follow =
+            adw::ActionRow::builder().title(tr("Latest")).subtitle(latest).activatable(!builds.is_empty()).build();
         follow.add_prefix(&tick(builds.iter().any(|b| b.active)));
         let play = icon_button("media-playback-start-symbolic", &tr("Use Latest and launch"));
         play.set_sensitive(!builds.is_empty());
@@ -310,8 +311,11 @@ fn fill(state: &Rc<Section>) {
     }
     if let Some(title) = state.runtime.acquire_title() {
         let row = adw::ActionRow::builder().title(title).activatable(true).build();
-        let button =
-            gtk::Button::builder().label(tr("Start")).valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+        let button = gtk::Button::builder()
+            .label(tr("Start"))
+            .valign(gtk::Align::Center)
+            .css_classes(["suggested-action"])
+            .build();
         row.add_suffix(&button);
         row.set_activatable_widget(Some(&button));
         let weak_acquire = weak.clone();
@@ -320,7 +324,11 @@ fn fill(state: &Rc<Section>) {
             let Some(dialog) =
                 button.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>()
             else {
-                show_status(&state, &tr("Could not start the import"), &tr("This row is not inside the Settings window."));
+                show_status(
+                    &state,
+                    &tr("Could not start the import"),
+                    &tr("This row is not inside the Settings window."),
+                );
                 return;
             };
             let again = Rc::downgrade(&state);
@@ -393,8 +401,11 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
         && !busy
         && let Some(job) = state.runtime.update_job()
     {
-        let button =
-            gtk::Button::builder().label(tr("Update")).valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+        let button = gtk::Button::builder()
+            .label(tr("Update"))
+            .valign(gtk::Align::Center)
+            .css_classes(["suggested-action"])
+            .build();
         let (weak, job) = (weak.clone(), RefCell::new(Some(job)));
         button.connect_clicked(move |_| {
             if let (Some(state), Some(job)) = (weak.upgrade(), job.borrow_mut().take()) {
