@@ -211,6 +211,7 @@ host_api! {
     acquire = "xrAcquireSwapchainImage"(u64, *const Bare, *mut u32);
     wait = "xrWaitSwapchainImage"(u64, *const WaitInfo);
     release = "xrReleaseSwapchainImage"(u64, *const Bare);
+    destroy_swapchain = "xrDestroySwapchain"(u64);
 }
 
 /// The engine's Vulkan session binding: instance, physical device, device, queue
@@ -421,6 +422,7 @@ pub(super) fn hooked(name: &str, mut o: Observer) -> Observer {
         "xrGetActionStateFloat" | "xrGetActionStateBoolean" => (None, Some(state_read)),
         "xrWaitFrame" => (None, Some(frame_waited)),
         "xrEndFrame" => (Some(end_frame), None),
+        "xrDestroySwapchain" => (Some(destroy_swapchain), None),
         "xrDestroySession" => (Some(destroy_session), None),
         "xrDestroyInstance" => (Some(destroy_instance), None),
         _ => return o,
@@ -981,6 +983,23 @@ fn end_frame(v: &mut [u64]) -> Option<Box<[u64]>> {
         v[1] = copy.as_ptr() as u64;
         Some(copy)
     })
+}
+
+/// The engine is letting go of a swapchain of its own, which on leaving a
+/// session is the last call before its Vulkan device goes: it then destroys the
+/// instance and never the session, so Cordial's swapchain and staging buffer
+/// would outlive the device and freeing them corrupts the heap (issue 499).
+/// Both are made again at the next frame that needs them.
+fn destroy_swapchain(_: &mut [u64]) -> Option<Box<[u64]>> {
+    with(|k| {
+        k.staging = None;
+        if let (Some(s), Some(api)) = (k.swapchain.take(), api()) {
+            // SAFETY: the host's xrDestroySwapchain, of a swapchain Cordial made
+            // and has just forgotten.
+            unsafe { (api.xr.destroy_swapchain)(s.handle) };
+        }
+    });
+    None
 }
 
 fn destroy_session(v: &mut [u64]) -> Option<Box<[u64]>> {
