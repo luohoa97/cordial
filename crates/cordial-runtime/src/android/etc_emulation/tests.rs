@@ -785,7 +785,7 @@ fn gpu_compute_transcode_matches_cpu_across_all_modes() {
     let mut cmd = std::ptr::null_mut();
     assert_eq!(alloc_cmd(device, cbai.as_ptr() as *const c_void, &mut cmd), VK_SUCCESS);
 
-    let alloc_host_buf = |size: u64| -> (u64, u64, *mut u8) {
+    let alloc_host_buf = |size: u64| -> (u64, u64, std::ptr::NonNull<u8>) {
         let mut bci = [0u64; 7];
         bci[0] = u64::from(ST_BUFFER_CREATE_INFO);
         bci[3] = size;
@@ -802,9 +802,12 @@ fn gpu_compute_transcode_matches_cpu_across_all_modes() {
         let mut mem = 0u64;
         assert_eq!(alloc_mem(device as usize, mai.as_ptr() as *const c_void, std::ptr::null(), &mut mem), VK_SUCCESS);
         assert_eq!(bind_buf(device as usize, buf, mem, 0), VK_SUCCESS);
-        let mut ptr = std::ptr::null_mut();
-        assert_eq!(map_mem(device as usize, mem, 0, WHOLE_SIZE, 0, &mut ptr), VK_SUCCESS);
-        (buf, mem, ptr as *mut u8)
+        let mut ptr = std::mem::MaybeUninit::<*mut c_void>::uninit();
+        assert_eq!(map_mem(device as usize, mem, 0, WHOLE_SIZE, 0, ptr.as_mut_ptr()), VK_SUCCESS);
+        // SAFETY: `vkMapMemory` returned `VK_SUCCESS`, so it initialised `ptr`.
+        let ptr = unsafe { ptr.assume_init() };
+        let ptr = std::ptr::NonNull::new(ptr.cast::<u8>()).expect("vkMapMemory returned null");
+        (buf, mem, ptr)
     };
 
     let (src_buf, src_mem, src_ptr) = alloc_host_buf(16 << 20);
@@ -865,8 +868,8 @@ fn gpu_compute_transcode_matches_cpu_across_all_modes() {
 
         // SAFETY: mapped host buffers are 16 MiB, well above `src_off + total_src` and `total_dst`.
         unsafe {
-            std::ptr::copy_nonoverlapping(src_data.as_ptr(), src_ptr.add(src_off), total_src);
-            std::ptr::write_bytes(dst_ptr, 0xA5, total_dst);
+            std::ptr::copy_nonoverlapping(src_data.as_ptr(), src_ptr.as_ptr().add(src_off), total_src);
+            std::ptr::write_bytes(dst_ptr.as_ptr(), 0xA5, total_dst);
         }
 
         let params = gpu::PushParams {
@@ -886,7 +889,7 @@ fn gpu_compute_transcode_matches_cpu_across_all_modes() {
         run_gpu(&mut cmd_state, &params);
 
         // SAFETY: GPU finished (`vkQueueWaitIdle`), memory is host-coherent.
-        let gpu_out = unsafe { std::slice::from_raw_parts(dst_ptr, total_dst) };
+        let gpu_out = unsafe { std::slice::from_raw_parts(dst_ptr.as_ptr(), total_dst) };
 
         let mut cpu_out = vec![0u8; total_dst];
         for layer in 0..layers {
@@ -945,7 +948,7 @@ fn gpu_compute_transcode_matches_cpu_across_all_modes() {
             fill_etc(&mut src_data, 0x1357_9BDF);
             // SAFETY: `bytes <= 1 MiB < 16 MiB`.
             unsafe {
-                std::ptr::copy_nonoverlapping(src_data.as_ptr(), src_ptr, bytes);
+                std::ptr::copy_nonoverlapping(src_data.as_ptr(), src_ptr.as_ptr(), bytes);
             }
             let params = gpu::PushParams {
                 src_offset_words: 0,
