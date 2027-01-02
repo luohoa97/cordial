@@ -151,6 +151,8 @@ fn close_then_launch(
         alert(&window, noop("Could not close the other client"), &message, &[]);
         return;
     }
+    // The client logs who sent it; this says on whose behalf.
+    tracing::info!(target: "launch", "sent SIGTERM to process {} and its family, to close it", holder.pid);
     // One toast for the whole wait, reworded as it goes on: a second one would
     // queue behind it and never be seen.
     let toast = adw::Toast::builder().title(tr("Closing the other Roblox client…")).timeout(0).build();
