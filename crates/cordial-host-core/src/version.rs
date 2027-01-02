@@ -46,6 +46,47 @@ pub fn full() -> String {
     }
 }
 
+/// The running program's GNU build id in hex, which says which release's symbol
+/// file names its addresses (ADR-110).
+pub fn build_id() -> Option<String> {
+    unsafe extern "C" fn first(info: *mut libc::dl_phdr_info, _: usize, data: *mut libc::c_void) -> libc::c_int {
+        // SAFETY: `data` is the `Option<String>` passed below, and `info` with
+        // the program headers it points at is valid for this call.
+        let (found, info) = unsafe { (&mut *data.cast::<Option<String>>(), &*info) };
+        // SAFETY: as above.
+        let headers = unsafe { std::slice::from_raw_parts(info.dlpi_phdr, info.dlpi_phnum.into()) };
+        for header in headers.iter().filter(|h| h.p_type == libc::PT_NOTE) {
+            let at = (info.dlpi_addr + header.p_vaddr) as *const u8;
+            // SAFETY: a PT_NOTE segment of the running program is mapped.
+            let notes = unsafe { std::slice::from_raw_parts(at, header.p_memsz as usize) };
+            if let Some(id) = build_id_in(notes, if header.p_align == 8 { 8 } else { 4 }) {
+                *found = Some(id);
+                break;
+            }
+        }
+        // The program itself is first; the libraries after it are not wanted.
+        1
+    }
+    let mut found = None::<String>;
+    // SAFETY: `first` treats the pointer as what it is here, and does not keep it.
+    unsafe { libc::dl_iterate_phdr(Some(first), std::ptr::from_mut(&mut found).cast()) };
+    found
+}
+
+/// The `NT_GNU_BUILD_ID` note among `notes`, in hex.
+fn build_id_in(mut notes: &[u8], align: usize) -> Option<String> {
+    loop {
+        let word = |at: usize| Some(u32::from_ne_bytes(notes.get(at..at + 4)?.try_into().ok()?));
+        let (name_len, len, kind) = (word(0)? as usize, word(4)? as usize, word(8)?);
+        let start = (12 + name_len).next_multiple_of(align);
+        let value = notes.get(start..start + len)?;
+        if kind == 3 && notes.get(12..12 + name_len)? == b"GNU\0" {
+            return Some(value.iter().map(|b| format!("{b:02x}")).collect());
+        }
+        notes = notes.get((start + len).next_multiple_of(align)..)?;
+    }
+}
+
 /// Whether this is a release or something built after one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
@@ -147,6 +188,22 @@ impl Origin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_build_id_is_the_gnu_note_after_any_other() {
+        let note = |kind: u32, name: &[u8], value: &[u8]| {
+            let mut out: Vec<u8> =
+                [name.len() as u32, value.len() as u32, kind].iter().flat_map(|w| w.to_ne_bytes()).collect();
+            for part in [name, value] {
+                out.extend_from_slice(part);
+                out.resize(out.len().next_multiple_of(4), 0);
+            }
+            out
+        };
+        let notes = [note(1, b"GNU\0", &[0; 16]), note(3, b"GNU\0", &[0xab, 0x01, 0xff])].concat();
+        assert_eq!(build_id_in(&notes, 4).as_deref(), Some("ab01ff"));
+        assert_eq!(build_id_in(&notes[..20], 4), None);
+    }
 
     /// `VERSION` stays a bare semver: with a `-dev` or a commit count, comparing
     /// releases would need a parser for Cordial's own build metadata.
