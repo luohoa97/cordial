@@ -62,6 +62,12 @@ Capability `flags.write`. Params are a `values` object, not a key and a value.
 {"id":3,"method":"flags.set","params":{"values":{"FFlagFoo":"true","FIntBar":3}}}
 ```
 
+A successful call answers `{"changed": true}`, or `{"changed": false}` when your layer already held exactly these values and nothing was written. A plugin that announces "takes effect at the next launch" can stay quiet on `false`.
+
+```json
+{"status":"ok","id":3,"result":{"changed":true}}
+```
+
 | Behaviour | Detail |
 |---|---|
 | Replaces, never merges | The document is replaced whole, so omitting a key withdraws it. Send everything you want, every time. |
