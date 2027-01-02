@@ -30,7 +30,7 @@ reply to a report.
 - Whether the disk had less than 2 GB or 512 MB free, but not how much or which disk
 - Whether Roblox's files could be opened, unpacked and started, and what kind of error
   stopped it, but not where they are
-- Whether your sign-in could be saved, and what kind of error stopped it, but nothing of the
+- Whether your sign-in could be saved and read back, and what kind of error stopped it, but nothing of the
   sign-in itself
 - In VR, what stopped Roblox and where in its code, and which OpenXR calls failed, but not
   which headset you have

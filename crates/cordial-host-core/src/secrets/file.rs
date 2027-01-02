@@ -21,8 +21,17 @@ pub(super) fn write_private(dir: &Path, name: &str, body: impl AsRef<[u8]>) -> s
     std::fs::rename(&tmp, &final_path)
 }
 
+/// A file that is there and cannot be read is said, as it is otherwise a sign-out
+/// with no reason. In fixed words, for log reports (ADR-101).
 pub(super) fn read_file(path: &Path) -> Option<String> {
-    std::fs::read_to_string(path).ok()
+    std::fs::read_to_string(path)
+        .inspect_err(|e| {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                let why = crate::cause::of(&e.to_string());
+                tracing::warn!(target: "secrets", "a saved session file could not be read ({why})");
+            }
+        })
+        .ok()
 }
 
 pub(super) enum BoundedRead {

@@ -182,7 +182,10 @@ fn a_sign_in_that_was_not_saved_is_reported() {
     let said = "[game 1]  WARN secrets: the session was not saved (keyring locked)";
     let named = "[game 1]  WARN cookies: [cookies] the session was not saved: /home/sam/x";
     assert!(!is_session_line(said) && is_session_line(named));
-    let report = Report::read(&session(&[said, named]), Identity::default()).unwrap();
+    let unread = "[game 1]  WARN secrets: a saved session file could not be read (no permission)";
+    assert!(!is_session_line(unread));
+    let report = Report::read(&session(&[said, unread, named]), Identity::default()).unwrap();
+    assert!(report.log.contains("(no permission)"), "{}", report.log);
     assert!(report.log.contains("(keyring locked)") && !report.log.contains("sam"), "{}", report.log);
 }
 

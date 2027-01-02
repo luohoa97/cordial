@@ -50,8 +50,8 @@ A nearly full disk, and a database of Roblox's that cannot be read, are under `l
 without the path that `disk` gives.
 `assets`, `jni`, `integrity` and `media` name files, plugins, codecs and Roblox's own
 classes, and stay out: their failures are said under `launch`, `linker` and `graphics`.
-A sign-in that could not be saved is said under `secrets`, as no line of `cookies` or
-`identity` reaches even the saved log.
+A sign-in that could not be saved, or a saved file that could not be read, is said under
+`secrets`, as no line of `cookies` or `identity` reaches even the saved log.
 The VR translator prints addresses, registers and the headset's name to stderr, and logs the
 kind of fault, offsets into `libroblox.so` and stub names under `xr`.
 
