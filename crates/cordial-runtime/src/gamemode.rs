@@ -105,6 +105,16 @@ fn limit_notice(before: usize, after: usize) -> Option<(Level, String)> {
     Some((level, line))
 }
 
+/// Why a registration was turned down. The portal also answers -2 when it cannot
+/// reach GameMode at all, so in a Flatpak that is not known to be a refusal.
+fn refusal(rc: i32, sandboxed: bool) -> String {
+    if sandboxed && rc == -2 {
+        "GameMode is not available and may not be installed (the portal answered -2)".to_string()
+    } else {
+        format!("gamemoded declined to register this process (rc {rc})")
+    }
+}
+
 /// Ask gamemoded for what `want` says, if not already so: the one place for
 /// startup, teardown and live changes. `call` and `cpus` are faked in tests.
 /// Returns what to say, or `None`.
@@ -140,7 +150,7 @@ fn reconcile(
             // daemon that answered and declined is a different situation from
             // one that is not there, and only the second is the ordinary case.
             Ok(rc) => {
-                let msg = format!("gamemoded declined to register this process (rc {rc})");
+                let msg = refusal(rc, cordial_plugins::sandbox::in_flatpak());
                 say(msg.clone());
                 Some(msg)
             }

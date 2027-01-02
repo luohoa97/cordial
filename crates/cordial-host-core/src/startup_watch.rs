@@ -28,6 +28,7 @@ fn limit_from(value: Option<&str>) -> Duration {
 }
 
 static MAPPED: AtomicBool = AtomicBool::new(false);
+static HIDDEN: AtomicBool = AtomicBool::new(false);
 static STAGE: Mutex<&'static str> = Mutex::new("before the shell started");
 static ARMED: OnceLock<()> = OnceLock::new();
 
@@ -40,6 +41,14 @@ pub fn stage(name: &'static str) {
 /// The window has mapped; the watchdog has nothing to say.
 pub fn mapped() {
     MAPPED.store(true, Ordering::Relaxed);
+}
+
+/// The launcher is being kept hidden on purpose, as for a game started from a
+/// browser link, so a window that has not mapped is not a stall.
+// ponytail: stands down for good, so a launcher shown later and failing to map
+// is not reported; re-arm on present if that is ever seen.
+pub fn keep_hidden() {
+    HIDDEN.store(true, Ordering::Relaxed);
 }
 
 pub fn is_mapped() -> bool {
@@ -250,7 +259,7 @@ fn watch(main_tid: i64) {
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
     let before = ticks_of(main_tid);
     std::thread::sleep(Duration::from_secs(1));
-    if is_mapped() {
+    if is_mapped() || HIDDEN.load(Ordering::Relaxed) {
         return;
     }
     let busy = match (before, ticks_of(main_tid)) {

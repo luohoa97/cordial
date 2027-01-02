@@ -720,19 +720,20 @@ static aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder* build
     s->format = bits_to_format(s->pw->sample_bits(), s->pw->sample_is_float());
     if (s->format == AAUDIO_FORMAT_INVALID) {
         cordial_logf(CORDIAL_LOG_ERROR, "audio",
-            "PipeWire negotiated a %u-bit %s format with no "
+            "the %s backend gave a %u-bit %s format with no "
             "aaudio_format_t to describe it; refusing rather than reporting a format the "
             "engine would lay its mixer out against wrongly.",
-            s->pw->sample_bits(), s->pw->sample_is_float() ? "float" : "integer");
+            cordial::audio::effective_backend_name(), s->pw->sample_bits(),
+            s->pw->sample_is_float() ? "float" : "integer");
         delete s;
         return AAUDIO_ERROR_UNAVAILABLE;
     }
 
     cordial_logf(CORDIAL_LOG_INFO, "audio",
-        "openStream ok: PipeWire negotiated %u Hz, %u channel(s), "
-        "%s, %u frames per burst. Requested format was %s; rate and channel count were left "
-        "for PipeWire to choose, which is why nothing resamples.",
-        s->pw->rate_hz(), s->pw->channels(), format_name(s->format), s->pw->burst_frames(),
+        "openStream ok: %s negotiated %u Hz, %u channel(s), "
+        "%s, %u frames per burst. Requested format was %s.",
+        cordial::audio::effective_backend_name(), s->pw->rate_hz(), s->pw->channels(),
+        format_name(s->format), s->pw->burst_frames(),
         format_name(b->format));
 
     *streamOut = reinterpret_cast<AAudioStream*>(s);
