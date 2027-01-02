@@ -11,7 +11,7 @@
    changes. Next-launch rows carry "Applies at next launch". The classification
    is `settings_table::SETTINGS`, a table with a reason per key; a test fails if
    `ShellConfig` gains a key that is not in it. While a saved change
-   waits for the running game's next launch, Settings shows a "Game running"
+   waits for the running game's next launch, Settings shows a one-line
    card that counts them and offers a restart (2027-01-01). It replaced a
    "Running now" group on the General page, which listed every key by how it
    applies.

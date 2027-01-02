@@ -95,23 +95,24 @@ pub fn persist(config: &Rc<RefCell<ShellConfig>>, path: &Rc<PathBuf>) {
 }
 
 /// The card's tint, in the user's accent colour.
-pub(crate) const CARD_CSS: &str = "row.restart-card { background-color: alpha(@accent_bg_color, 0.2); }";
+pub(crate) const CARD_CSS: &str =
+    "box.restart-card { background-color: alpha(@accent_bg_color, 0.2); padding: 4px 4px 4px 12px; }";
 
-/// "Game running", at the top of a page while a saved change waits for the
-/// running game to restart (ADR-044). Hidden otherwise.
+/// One line at the top of a page while a saved change waits for the running
+/// game to restart (ADR-044). Hidden otherwise.
 pub(crate) fn restart_card() -> adw::PreferencesGroup {
-    let row = adw::ActionRow::builder().title(tr("Game running")).css_classes(["restart-card"]).build();
-    let icon = gtk::Image::builder().icon_name("media-playback-start-symbolic").css_classes(["accent"]).build();
-    row.add_prefix(&icon);
+    let label = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
     let button = gtk::Button::builder()
         .label(tr("Restart"))
         .valign(gtk::Align::Center)
         .css_classes(["suggested-action"])
         .action_name("win.restart-game")
         .build();
-    row.add_suffix(&button);
+    let card = gtk::Box::builder().spacing(12).css_classes(["card", "restart-card"]).build();
+    card.append(&label);
+    card.append(&button);
     let group = adw::PreferencesGroup::builder().visible(false).build();
-    group.add(&row);
+    group.add(&card);
     let weak = group.downgrade();
     let refresh = move || {
         let Some(group) = weak.upgrade() else { return glib::ControlFlow::Break };
@@ -119,8 +120,8 @@ pub(crate) fn restart_card() -> adw::PreferencesGroup {
         group.set_visible(pending.is_some());
         if let Some(p) = pending {
             let n = p.count as u64;
-            let text = trn("{n} change waiting for a restart", "{n} changes waiting for a restart", n);
-            row.set_subtitle(&fill(&text, &[("n", &n)]));
+            let text = trn("{n} change needs a restart", "{n} changes need a restart", n);
+            label.set_label(&fill(&text, &[("n", &n)]));
             button.set_visible(p.restartable);
             button.set_action_target_value(Some(&p.pid.to_variant()));
         }
