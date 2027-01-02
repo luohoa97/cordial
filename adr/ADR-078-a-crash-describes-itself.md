@@ -6,11 +6,12 @@ title: "ADR-078: A crash describes itself, and then happens as before"
 
 ## Decision
 
-`cordial-run` handles `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGTRAP` and
-`SIGABRT`. The handler prints a report to stderr, which the launcher shows on
+`cordial-run` handles `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGTRAP`,
+`SIGABRT` and `SIGXCPU`. The handler prints a report to stderr, which the launcher shows on
 the crash page and writes to the session file:
 
 - the signal, its code, and the fault address or the process that sent it
+- for `SIGXCPU`, whether the thread is realtime, and the limits on processor time
 - the thread's name and id, and its registers
 - the program counter as `libroblox.so+0x1234`
 - up to 24 code addresses found on the stack, in the same form
@@ -39,6 +40,19 @@ Three things keep it there, and a change to any of them needs this record change
 - The engine's own `sigaction` calls are obeyed. If a Roblox build installs a
   crash handler, that one wins and this report is lost. The x86-64 engine
   2.749.0.1427 installed none in 75 seconds signed out: it only set `SIGPIPE`.
+
+## SIGXCPU
+
+The kernel sends it when the process passes the soft `RLIMIT_CPU`, or a realtime thread
+runs past the soft `RLIMIT_RTTIME` without sleeping, and prefers the thread running then
+([`check_rlimit`](https://github.com/torvalds/linux/blob/master/kernel/time/posix-cpu-timers.c)).
+For a realtime limit that is the one at fault; for the process's it need not be. It adds a second to the soft limit at the same time,
+which is the value the report shows. A limit that was there when the client started is
+logged at the start.
+
+What sets the limit in #758 is not known. PipeWire's `module-rt` sets `RLIMIT_RTTIME`, but
+by default it gives the soft and hard limit the same value, and the kernel then sends
+`SIGKILL` and no `SIGXCPU`. That was read in both sources, not run.
 
 ## Why it is written the way it is
 
