@@ -305,6 +305,13 @@ pub const SETTINGS: &[Setting] = &[
         rosemary_cannot: None,
     },
     Setting {
+        key: "app_menu_offered",
+        applies: Applies::Shell,
+        why: "shell state, not a setting",
+        env: None,
+        rosemary_cannot: None,
+    },
+    Setting {
         key: "new_release_notice",
         applies: Applies::Shell,
         why: "read by the shell when it starts",

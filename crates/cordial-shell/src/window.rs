@@ -21,7 +21,7 @@ use crate::shell_config::ShellConfig;
 use crate::updater;
 use crate::window_state;
 use cordial_shell::host_window::HostWindow;
-use cordial_shell::i18n::{fill, tr};
+use cordial_shell::i18n::{fill, noop, tr};
 use cordial_shell::profile;
 
 mod browser_join;
@@ -202,8 +202,53 @@ pub fn build(
         window.fullscreen();
     }
     open_on_start(&window, &update_button, &page);
+    offer_app_menu(&window, &config, &config_path);
 
     browser_shell
+}
+
+/// For an AppImage: keep its app menu entry pointing at it, or ask once whether
+/// to make one.
+fn offer_app_menu(window: &adw::Window, config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) {
+    let Some(menu) = crate::app_menu::Menu::here() else { return };
+    if let Err(e) = menu.follow() {
+        tracing::warn!(target: "settings", "could not update the app menu entry: {e}");
+    }
+    if config.borrow().app_menu_offered
+        || menu.entry() != crate::app_menu::Entry::None
+        || menu.packaged_too()
+        || crate::cli::playing()
+    {
+        return;
+    }
+    let (window, config, config_path) = (window.clone(), config.clone(), config_path.clone());
+    glib::idle_add_local_once(move || {
+        let dialog = adw::AlertDialog::builder()
+            .heading(tr("Add Cordial to your app menu?"))
+            .body(tr(
+                "The Play button on roblox.com will then open Cordial, instead of any other app that it opens now. \
+                 You can remove it under Settings, General.",
+            ))
+            .build();
+        dialog.add_response("later", &tr("Not Now"));
+        dialog.add_response("add", &tr("Add"));
+        dialog.set_response_appearance("add", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("add"));
+        dialog.set_close_response("later");
+        let parent = window.clone();
+        dialog.connect_response(None, move |_, response| {
+            config.borrow_mut().app_menu_offered = true;
+            if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
+                tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
+            }
+            if response == "add"
+                && let Err(e) = menu.add()
+            {
+                alert(parent.upcast_ref(), noop("Cordial could not be added to the app menu"), "{why}", &[("why", &e)]);
+            }
+        });
+        dialog.present(Some(&window));
+    });
 }
 
 /// A flat button in the header bar once GitHub, asked off this thread, has a newer

@@ -968,7 +968,8 @@ fn handler_check(in_flatpak: bool, answer: Option<&str>) -> Check {
     }
     const FIX: &str = "Installing Cordial from a package registers it. From a source build, copy \
                        packaging/io.github.luohoa97.Cordial.desktop to ~/.local/share/applications/ and run \
-                       `xdg-mime default io.github.luohoa97.Cordial.desktop x-scheme-handler/roblox-player x-scheme-handler/roblox`.";
+                       `xdg-mime default io.github.luohoa97.Cordial.desktop x-scheme-handler/roblox-player x-scheme-handler/roblox`. \
+                       From the AppImage, turn on Settings, General, Show in the app menu.";
     match answer {
         Some(a) if a == DESKTOP_ID => check(Level::Ok, "the website's Play button opens Cordial", ""),
         Some("") | None => check(Level::Warn, "nothing is registered for the website's Play button", FIX),
