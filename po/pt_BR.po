@@ -1034,10 +1034,10 @@ msgid "Helps find and fix crashes and slowdowns."
 msgstr "Ajuda a encontrar e corrigir falhas e lentidões."
 
 msgid ""
-"At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, failed starts, warnings, performance, and your system and graphics card. Your account, the games you play and what you type are left out.\n"
+"At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, failed starts, warnings, performance, your system and graphics card, whether it is a PS4, and how many launches failed. Your account, the games you play and what you type are left out.\n"
 "\n"
 "A copy of the last report is kept in Cordial's state folder as last-log-report.txt."
-msgstr "No máximo 11 relatórios curtos por dia vão para a Aptabase quando o Cordial inicia: falhas, travamentos, inícios que não deram certo, avisos, desempenho, e o seu sistema e placa de vídeo. A sua conta, os jogos que você joga e o que você digita ficam de fora.\n\nUma cópia do último relatório fica na pasta de estado do Cordial como last-log-report.txt."
+msgstr "No máximo 11 relatórios curtos por dia vão para a Aptabase quando o Cordial inicia: falhas, travamentos, inícios que não deram certo, avisos, desempenho, o seu sistema e placa de vídeo, se é um PS4 e quantas execuções falharam. A sua conta, os jogos que você joga e o que você digita ficam de fora.\n\nUma cópia do último relatório fica na pasta de estado do Cordial como last-log-report.txt."
 
 msgid "General"
 msgstr "Geral"

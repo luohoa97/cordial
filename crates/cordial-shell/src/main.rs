@@ -128,6 +128,9 @@ fn main() -> libadwaita::glib::ExitCode {
         cordial_shell::logging::active_filter()
     );
     tracing::info!(target: "cordial", "running on {}", diagnostics::machine());
+    if let Some(hardware) = diagnostics::hardware() {
+        tracing::info!(target: "cordial", "hardware: {hardware}");
+    }
     if let Some(id) = cordial_host_core::version::build_id() {
         tracing::info!(target: "cordial", "cordial-shell build {id}");
     }

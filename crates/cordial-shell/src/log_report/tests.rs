@@ -10,12 +10,13 @@ fn machine() -> Machine {
         desktop: "KDE".into(),
         session: "wayland".into(),
         gpu: "nvidia".into(),
+        hardware: None,
     }
 }
 
 /// The report on `log`, with the log in it unpacked.
 fn body(log: &str) -> Value {
-    let mut body = Report::read(log, Identity::default()).unwrap().body(&machine(), "id");
+    let mut body = Report::read(log, Identity::default()).unwrap().body(&machine(), "id", (1, 0));
     let packed = glib::base64_decode(text(&body, "stackTrace"));
     let mut log = String::new();
     flate2::read::GzDecoder::new(&packed[..]).read_to_string(&mut log).unwrap();
@@ -284,7 +285,7 @@ fn a_crash_says_its_thread_and_the_last_words_before_it() {
         "[game 1] thread Secret \"RBX Worker\"",
     ];
     let report = Report::read(&session(&[&kept[..], &left_out[..]].concat()), Identity::default()).unwrap();
-    let summary = report.body(&machine(), "id")["errorMessage"].to_string();
+    let summary = report.body(&machine(), "id", (1, 0))["errorMessage"].to_string();
     assert!(!summary.contains("Secret") && !report.log.contains("Secret"), "{}", report.log);
     for line in kept {
         assert!(report.log.contains(line), "{line} not in {}", report.log);
@@ -355,7 +356,7 @@ fn a_long_log_fits_and_keeps_both_ends() {
         let noise = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         log += &format!("2026-12-29T15:29:39.526-05:00 [game 1]  WARN vulkan: \u{e9} x{noise:x} number {n}\n");
     }
-    let sent = Report::read(&log, Identity::default()).unwrap().body(&machine(), "id");
+    let sent = Report::read(&log, Identity::default()).unwrap().body(&machine(), "id", (1, 0));
     // As Aptabase counts, in UTF-16.
     let length = |key| text(&sent, key).encode_utf16().count();
     assert!(length("errorMessage") <= 5_000 && (5_000..=10_000).contains(&length("stackTrace")));
@@ -478,6 +479,23 @@ fn a_day_has_room_for_one_quiet_session_and_ten_problems() {
     today.add(true, -1).unwrap();
     assert!(today.full(false) && !on("2026-12-30").full(true), "one that failed does not count");
     assert!(!on("2026-12-31").full(false));
+}
+
+#[test]
+fn a_report_says_how_many_launches_failed_since_the_last_and_names_a_ps4() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("log-report-launches");
+    assert_eq!(one_more_launch(&kept, false), (1, 0), "nothing dropped before");
+    std::fs::write(&kept, "6 2").unwrap();
+    let launches = one_more_launch(&kept, true);
+    assert_eq!(launches, (7, 3));
+
+    let report = Report::read(&session(&["[game 1]  INFO audio: x"]), Identity::default()).unwrap();
+    let ps4 = Machine { hardware: Some("PS4"), ..machine() };
+    let sent = report.body(&ps4, "id", launches);
+    assert!(text(&sent, "errorMessage").contains("\nhardware: PS4\nLaunches since the last report: 7, failed: 3\n"));
+    let sent = report.body(&machine(), "id", launches);
+    assert!(!text(&sent, "errorMessage").contains("hardware"));
 }
 
 #[test]
