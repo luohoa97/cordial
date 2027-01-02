@@ -84,7 +84,9 @@ pub fn report(files_dir: &Path) {
             path.display()
         ),
         Storage::Unreadable(why) => {
-            tracing::warn!(target: "disk", "rbx-storage.db at {}: {why}", path.display())
+            tracing::warn!(target: "disk", "rbx-storage.db at {}: {why}", path.display());
+            // For log reports, which leave out `disk` and its paths (ADR-101).
+            tracing::warn!(target: "launch", "rbx-storage.db is unreadable: {why}");
         }
     }
 }

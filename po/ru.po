@@ -1041,10 +1041,10 @@ msgid "Helps find and fix crashes and slowdowns."
 msgstr "Помогает находить и исправлять сбои и замедления."
 
 msgid ""
-"At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, warnings, performance, and your system and graphics card. Your account, the games you play and what you type are left out.\n"
+"At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, failed starts, warnings, performance, and your system and graphics card. Your account, the games you play and what you type are left out.\n"
 "\n"
 "A copy of the last report is kept in Cordial's state folder as last-log-report.txt."
-msgstr "Не более 11 коротких отчётов в день отправляются в Aptabase при запуске Cordial: сбои, зависания, предупреждения, производительность, а также сведения о системе и видеокарте. Ваш аккаунт, игры, в которые вы играете, и введённый текст в них не попадают.\n\nКопия последнего отчёта хранится в папке состояния Cordial под именем last-log-report.txt."
+msgstr "Не более 11 коротких отчётов в день отправляются в Aptabase при запуске Cordial: сбои, зависания, неудачные запуски, предупреждения, производительность, а также сведения о системе и видеокарте. Ваш аккаунт, игры, в которые вы играете, и введённый текст в них не попадают.\n\nКопия последнего отчёта хранится в папке состояния Cordial под именем last-log-report.txt."
 
 msgid "General"
 msgstr "Общие"

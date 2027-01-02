@@ -465,8 +465,8 @@ pub(crate) fn send_logs_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<
         .build();
     if counted {
         row.add_suffix(&detail(&tr(
-            "At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, warnings, \
-             performance, and your system and graphics card. Your account, the games you play and what you type are \
+            "At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, failed starts, \
+             warnings, performance, and your system and graphics card. Your account, the games you play and what you type are \
              left out.\n\nA copy of the last \
              report is kept in Cordial's state folder as last-log-report.txt.",
         )));
