@@ -110,8 +110,10 @@ continues in the older notes they link.
   Touchscreen** to **Always**. The opposite, a phone layout while you use a mouse,
   was changed in 0.37.0; if you still get it, set **Never** and say so in
   [#152](https://github.com/luohoa97/cordial/issues/152).
-- **Moving the game to a monitor with a different scale changes the size of
-  Roblox's buttons and text.** Restart Roblox to correct it.
+- **On Wayland, moving the game to a monitor with a higher scale makes it look
+  soft**, and a lower one makes it draw more pixels than the screen shows. The
+  sizes of Roblox's buttons and text stay. Restart Roblox on that monitor to
+  correct it. **INFERRED:** not tried on two monitors.
 - **Controllers other than PlayStation ones get Xbox button prompts**, Switch pads
   too. Go by the button's position ([Controllers](controllers.md)). An AYN Odin 3
   also pressed its face buttons by itself ([#113](https://github.com/luohoa97/cordial/issues/113)); 0.35.4 should fix
