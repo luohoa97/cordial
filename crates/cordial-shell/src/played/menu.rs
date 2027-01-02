@@ -148,7 +148,10 @@ impl Shelf {
                 // Cancelled in the portal's dialog.
                 Ok(false) => {}
                 Err(why) => {
-                    tracing::warn!(target: "window", "could not add a game to the app menu: {why}");
+                    // The file's name has the game's place in it, so log reports get the cause (ADR-101).
+                    let cause = cordial_host_core::cause::of(&why);
+                    tracing::warn!(target: "window", "could not add a game to the app menu ({cause})");
+                    tracing::warn!(target: "dialog", "could not add a game to the app menu: {why}");
                     shelf.say(&fill(&tr("Not added: {why}"), &[("why", &why)]));
                 }
             }
