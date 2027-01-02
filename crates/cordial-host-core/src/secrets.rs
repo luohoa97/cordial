@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 mod choice;
@@ -157,12 +158,28 @@ pub const SETTING: &str = "CORDIAL_SECRET_STORE";
 /// can change the choice while it runs.
 pub fn configured(fallback_file: &Path) -> Store {
     let (store, line) = decide(&requested(), fallback_file, usable);
+    static SAID: Mutex<(String, u32)> = Mutex::new((String::new(), 0));
+    let Some(line) = unless_repeated(&mut SAID.lock().unwrap_or_else(|p| p.into_inner()), line) else {
+        return store;
+    };
     if worth_a_warning(&requested(), store) {
         tracing::warn!(target: "secrets", "{line}");
     } else {
         tracing::info!(target: "secrets", "{line}");
     }
     store
+}
+
+/// The launcher resolves the store on each use, which crowds a log report. A line
+/// is said when it changes, and otherwise at the 2nd, 4th, 8th... time with the
+/// count.
+fn unless_repeated(said: &mut (String, u32), line: String) -> Option<String> {
+    if said.0 != line {
+        *said = (line.clone(), 1);
+        return Some(line);
+    }
+    said.1 = said.1.saturating_add(1);
+    said.1.is_power_of_two().then(|| format!("{line} ({} times now)", said.1))
 }
 
 /// Plaintext nobody asked for, or nothing kept at all. `file` by request is

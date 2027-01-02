@@ -509,3 +509,15 @@ fn a_logout_with_nobody_signed_in_leaves_nothing() {
     assert!(!dir.join("cookies").exists());
     assert_eq!(load_with(Store::Keyring, &dir, Kind::Cookies, &ask).as_deref(), Some(SIGNED_IN));
 }
+
+#[test]
+fn a_repeated_store_line_is_counted_not_said_each_time() {
+    let mut said = (String::new(), 0);
+    let mut say = |line: &str| unless_repeated(&mut said, line.to_string());
+    assert_eq!(say("a").as_deref(), Some("a"));
+    assert_eq!(say("a").as_deref(), Some("a (2 times now)"));
+    assert_eq!(say("a"), None);
+    assert_eq!(say("a").as_deref(), Some("a (4 times now)"));
+    assert_eq!(say("b").as_deref(), Some("b"));
+    assert_eq!(say("a").as_deref(), Some("a"));
+}

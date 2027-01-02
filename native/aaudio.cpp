@@ -649,6 +649,25 @@ static void AAudioStreamBuilder_setErrorCallback(AAudioStreamBuilder* builder,
     b->error_user = userData;
 }
 
+/// Output streams closed, for the log.
+static std::atomic<uint64_t> g_outputs_closed{0};
+
+/// The engine opens a stream as often as every 30 seconds, which crowds a log
+/// report. So `openStream ok` is logged when its text changes, and otherwise at
+/// the 1st, 2nd, 4th, 8th... open, with the counts that would show a leak.
+static void log_opened(const char* line) {
+    static std::mutex mutex;
+    static std::string last;
+    static uint64_t opened = 0;
+    std::lock_guard<std::mutex> lock(mutex);
+    ++opened;
+    if (last == line && (opened & (opened - 1)) != 0) return;
+    last = line;
+    cordial_logf(CORDIAL_LOG_INFO, "audio", "%s %llu opened, %llu closed so far.", line,
+        static_cast<unsigned long long>(opened),
+        static_cast<unsigned long long>(g_outputs_closed.load(std::memory_order_relaxed)));
+}
+
 /// The one call that can honestly fail. The *requested* configuration is logged
 /// here, the only place it is visible; the getters report the negotiated one.
 static aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder* builder,
@@ -729,12 +748,14 @@ static aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder* build
         return AAUDIO_ERROR_UNAVAILABLE;
     }
 
-    cordial_logf(CORDIAL_LOG_INFO, "audio",
+    char line[256];
+    std::snprintf(line, sizeof(line),
         "openStream ok: %s negotiated %u Hz, %u channel(s), "
         "%s, %u frames per burst. Requested format was %s.",
         cordial::audio::effective_backend_name(), s->pw->rate_hz(), s->pw->channels(),
         format_name(s->format), s->pw->burst_frames(),
         format_name(b->format));
+    log_opened(line);
 
     *streamOut = reinterpret_cast<AAudioStream*>(s);
     return AAUDIO_OK;
@@ -784,6 +805,7 @@ static aaudio_result_t AAudioStream_close(AAudioStream* stream) {
     cordial_logf(CORDIAL_LOG_DEBUG, "audio",
         "stream closed after %llu silence-filled cycle(s).",
         static_cast<unsigned long long>(s->pw->silence_cycles()));
+    g_outputs_closed.fetch_add(1, std::memory_order_relaxed);
     delete s;
     return AAUDIO_OK;
 }
