@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use crate::flags::{Resolved, Source};
 
@@ -34,6 +35,38 @@ const OPEN: &str = r#"<int name="FramerateCap">"#;
 
 /// Whether this launch's preferences file carries the limit.
 static LIFTED: AtomicBool = AtomicBool::new(false);
+
+/// The target last resolved for the engine and the layer that asked, for the health line.
+static ASKED: Mutex<Option<(u32, &'static str)>> = Mutex::new(None);
+
+/// Remember the target in `resolved`, as asked for: [`lift`] may send 0 in its place.
+pub(crate) fn note_asked(resolved: &BTreeMap<String, Resolved>) {
+    *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = asked(resolved);
+}
+
+/// A number and one of three words, as the line goes into log reports (ADR-101): not a
+/// plugin's name, and not a value that is no number.
+fn asked(resolved: &BTreeMap<String, Resolved>) -> Option<(u32, &'static str)> {
+    let target = resolved.get(TARGET)?;
+    let from = match target.source {
+        Source::DisplayRefresh => "display",
+        Source::Plugin(_) => "plugin",
+        // The Frame rate row in Settings writes the user's file.
+        _ => "setting",
+    };
+    Some((target.value.trim().parse().ok()?, from))
+}
+
+/// The health line's account of what frame rate was asked for, and whether a game was on.
+pub(crate) fn health(prefs: &Path, in_game: bool) -> String {
+    describe(*ASKED.lock().unwrap_or_else(|e| e.into_inner()), std::fs::read_to_string(prefs).ok().as_deref(), in_game)
+}
+
+fn describe(asked: Option<(u32, &str)>, prefs: Option<&str>, in_game: bool) -> String {
+    let target = asked.map_or("none".to_string(), |(fps, from)| format!("{fps}({from})"));
+    let cap = prefs.and_then(saved_cap).filter(|&cap| cap > 0).map_or("none".to_string(), |cap| cap.to_string());
+    format!("target={target} roblox_cap={cap} in_game={}", if in_game { "yes" } else { "no" })
+}
 
 /// Put a limit above 240 in the engine's preferences file, or take an old one out.
 /// Must run before the engine reads the file and before the flags are delivered.
@@ -148,6 +181,29 @@ mod tests {
     fn only_a_limit_the_flag_cannot_reach_goes_through_the_file() {
         assert_eq!(["30", "240", "0", "-1", "fast"].map(limit), [None; 5]);
         assert_eq!(["241", "360", "99999999"].map(limit), [Some(241), Some(360), Some(MOST)]);
+    }
+
+    #[test]
+    fn the_health_line_says_what_was_asked_and_not_who() {
+        let from = |source, value: &str| {
+            let values = [(TARGET.to_string(), value.to_string())].into_iter().collect();
+            asked(&resolve(vec![Layer { source, values }]))
+        };
+        assert_eq!(from(Source::DisplayRefresh, "180"), Some((180, "display")));
+        assert_eq!(from(Source::User, "360"), Some((360, "setting")));
+        assert_eq!(from(Source::Plugin("somebody".into()), "30"), Some((30, "plugin")));
+        assert_eq!(from(Source::User, "fast"), None);
+
+        let prefs = format!("{OPEN}30</int>");
+        assert_eq!(
+            describe(Some((180, "display")), Some(&prefs), true),
+            "target=180(display) roblox_cap=30 in_game=yes"
+        );
+        assert_eq!(
+            describe(None, Some(&format!("{OPEN}{UNSET}</int>")), false),
+            "target=none roblox_cap=none in_game=no"
+        );
+        assert_eq!(describe(None, None, false), "target=none roblox_cap=none in_game=no");
     }
 
     #[test]

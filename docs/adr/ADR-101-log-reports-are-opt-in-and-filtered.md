@@ -30,6 +30,11 @@ display fails, and their messages about that go too. Xlib's `X connection to ...
 not, as it names the display and with it perhaps a computer. Of Roblox for macOS no line goes,
 so Cordial says how far it got. An address can hold six characters of whatever was in memory.
 
+**The health line says what frame rate was asked for** (`target`, with `display`, `setting` or
+`plugin` and no plugin's name), the limit Roblox's own menu saved (`roblox_cap`) and whether a
+game was running (`in_game`, not which). Without them a low frame rate cannot be told from a
+limit.
+
 **A detail is left out where the line is written.** The filter cannot know a server's id, a
 short place id, a sound device's name or a flag's value by its shape. So a line under a listed
 target says "a chosen server" or "the chosen output device", and a flag's name without its
