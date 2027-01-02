@@ -121,6 +121,9 @@ impl Env {
             self.wayland_display.as_deref(),
             self.display.as_deref(),
             self.gamescope.as_deref(),
+            self.wayland_display
+                .as_deref()
+                .is_some_and(|name| crate::gamescope::connects(name, self.runtime_dir.as_deref())),
         )
     }
 }
@@ -302,7 +305,8 @@ pub fn session(env: &Env) -> Check {
     let runtime = env.runtime_dir.clone().unwrap_or_default();
     if let Some(name) = &env.wayland_display {
         let socket = if Path::new(name).is_absolute() { PathBuf::from(name) } else { runtime.join(name) };
-        if !socket.exists() {
+        // With an X display the game falls back to it, which is reported below.
+        if env.display.is_none() && !socket.exists() {
             return check(
                 Level::Fail,
                 format!("WAYLAND_DISPLAY is {name}, and there is no socket at {}", socket.display()),
@@ -343,6 +347,13 @@ pub fn session(env: &Env) -> Check {
             "this is inside gamescope, so the game opens on X11 through the Xwayland it provides",
             "gamescope's own Wayland server cannot host the game's surface. Roblox's web windows take the \
              whole screen here until they are closed.",
+        )
+    } else if let Some(name) = &env.wayland_display {
+        check(
+            Level::Warn,
+            format!("WAYLAND_DISPLAY is {name} and nothing answers there, so the game opens on X11"),
+            "X11 is the rougher backend, and Wayland gets the fixes first. In a Wayland session, start Cordial \
+             from the desktop. In an X11 session, unset WAYLAND_DISPLAY.",
         )
     } else if env.session_type.as_deref() == Some("wayland") {
         check(
