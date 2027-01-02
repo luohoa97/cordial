@@ -8,8 +8,14 @@ use crate::args::Options;
 /// What [`shut_down`] exits with.
 static STATUS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
-/// A launch that got no window goes on to its end and exits 5 (ADR-058).
-pub(crate) fn note_no_window() {
+/// A launch that got no window goes on to its end and exits 5 (ADR-058), unless the
+/// user closed the window while it opened. That is a close like any other.
+pub(crate) fn note_no_window(why: &str) {
+    if cordial_runtime::android::window_closed() {
+        tracing::info!(target: "window", "the window was closed while it opened; stopping");
+        return;
+    }
+    tracing::error!(target: "window", "no window: {why}");
     STATUS.store(5, std::sync::atomic::Ordering::Relaxed);
 }
 
