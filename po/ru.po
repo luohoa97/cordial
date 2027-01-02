@@ -1729,6 +1729,138 @@ msgstr "Установите GameMode из пакетов вашего дист�
 msgid "No builds kept yet"
 msgstr "Сохранённых сборок пока нет"
 
+#, rust-format
+msgid "Install the Flatpak extension: {command}"
+msgstr "Установите расширение Flatpak: {command}"
+
+#, rust-format
+msgid "{name} update available"
+msgstr "Доступно обновление {name}"
+
+#, rust-format
+msgid "{current} is installed. {version} is available. The current one is kept as the previous version."
+msgstr "Установлена версия {current}. Доступна {version}. Текущая сохранится как предыдущая."
+
+msgid "Not now"
+msgstr "Не сейчас"
+
+msgid "Update"
+msgstr "Обновить"
+
+#, rust-format
+msgid "{name} updated"
+msgstr "{name} обновлён"
+
+#, rust-format
+msgid "{name} was not updated"
+msgstr "{name} не обновлён"
+
+msgid "The installed copy is untouched."
+msgstr "Установленная копия не изменена."
+
+msgid "Download this build"
+msgstr "Загрузить эту сборку"
+
+msgid "Start"
+msgstr "Начать"
+
+msgid "Could not start the import"
+msgstr "Не удалось начать импорт"
+
+msgid "This row is not inside the Settings window."
+msgstr "Эта строка находится не в окне настроек."
+
+msgid "Runtime"
+msgstr "Среда запуска"
+
+#, rust-format
+msgid "Update available: {version}"
+msgstr "Доступно обновление: {version}"
+
+msgid "Check"
+msgstr "Проверить"
+
+#, rust-format
+msgid "No newer {name} was found."
+msgstr "Более новая версия {name} не найдена."
+
+msgid "You're up to date"
+msgstr "Установлена последняя версия"
+
+msgid "The update check failed"
+msgstr "Не удалось проверить обновления"
+
+#, rust-format
+msgid "Version {version}"
+msgstr "Версия {version}"
+
+msgid "Pinned · used when you press Play with Rosemary"
+msgstr "Закреплена · запускается по кнопке «Играть» с Rosemary"
+
+msgid "Latest · used when you press Play with Rosemary"
+msgstr "Последняя · запускается по кнопке «Играть» с Rosemary"
+
+msgid "Newest kept. Not used while another build is pinned."
+msgstr "Самая новая из сохранённых. Не используется, пока закреплена другая сборка."
+
+msgid "Kept. Use it to pin Play to this build."
+msgstr "Сохранена. Выберите её, чтобы закрепить за кнопкой «Играть»."
+
+#, rust-format
+msgid "Roblox macOS {version}. A newer build is available: use Download a build below."
+msgstr "Roblox macOS {version}. Есть более новая сборка: загрузите её строкой «Загрузить сборку…» ниже."
+
+#, rust-format
+msgid "Roblox macOS {version}, and newer builds as they are downloaded"
+msgstr "Roblox macOS {version} и более новые сборки по мере загрузки"
+
+msgid "Cordial keeps a build here once you download one with the row below. Roblox only serves its current macOS build."
+msgstr "Сборка появится здесь, когда вы загрузите её строкой ниже. Roblox раздаёт только текущую сборку для macOS."
+
+msgid "A Rosemary from CORDIAL_ROSEMARY or PATH. Cordial does not update it."
+msgstr "Rosemary из CORDIAL_ROSEMARY или PATH. Cordial его не обновляет."
+
+msgid "Incomplete: the APK is missing, so Play cannot run it."
+msgstr "Неполная: нет APK, поэтому запустить её нельзя."
+
+msgid "Newest · used when you press Play with Android VR"
+msgstr "Самая новая · запускается по кнопке «Играть» с Android VR"
+
+msgid "Kept. Play runs the newest build, so this one is not used."
+msgstr "Сохранена. Кнопка «Играть» запускает самую новую сборку, эта не используется."
+
+#, rust-format
+msgid "Roblox Quest {version}, and the build you import next"
+msgstr "Roblox Quest {version} и сборка, которую вы импортируете следующей"
+
+msgid "The newest Quest build you have imported"
+msgstr "Самая новая импортированная вами сборка для Quest"
+
+msgid "Roblox does not serve the Quest build to a computer. Copy it off your own headset with the row below."
+msgstr "Roblox не отдаёт сборку для Quest на компьютер. Скопируйте её со своей гарнитуры строкой ниже."
+
+msgid "Get the Quest build from your headset"
+msgstr "Получить сборку для Quest с гарнитуры"
+
+msgid "Cordial now keeps its own copy of Roblox"
+msgstr "Cordial теперь хранит собственную копию Roblox"
+
+msgid "Cordial copied the Roblox build Sober had. From now on it changes when you update it here, not when Sober does. Roblox refuses builds that are too old, so check now whether there is a newer one."
+msgstr "Cordial скопировал сборку Roblox из Sober. Теперь она меняется, когда вы обновляете её здесь, а не вместе с Sober. Roblox не принимает слишком старые сборки, поэтому проверьте, нет ли более новой."
+
+msgid "Not Now"
+msgstr "Не сейчас"
+
+msgid "Check for Updates"
+msgstr "Проверить обновления"
+
+#, rust-format
+msgid "{n} build kept"
+msgid_plural "{n} builds kept"
+msgstr[0] "Сохранена {n} сборка"
+msgstr[1] "Сохранено {n} сборки"
+msgstr[2] "Сохранено {n} сборок"
+
 msgid "Your sign-in was not saved"
 msgstr "Ваш вход не сохранён"
 

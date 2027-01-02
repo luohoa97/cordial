@@ -240,6 +240,14 @@ fn a_freeze_is_named_until_it_ends() {
     assert_eq!(kind(&[stuck, ended, killed]), "stopped: signal: 9 (SIGKILL)");
 }
 
+/// A thread's id can be long enough to be removed, so freeze lines number them.
+#[test]
+fn threads_with_one_name_are_still_told_apart() {
+    let line = "threads using CPU or not asleep: Worker (thread 1) 100% R, Worker (thread 2) 0% D in dma_fence_wait";
+    let log = body(&session(&[&format!("[game 1]  WARN looper: {line}")]));
+    assert!(text(&log, "stackTrace").contains(line), "{log}");
+}
+
 #[test]
 fn a_profile_called_main_does_not_hide_a_freeze() {
     let stuck = "[game 1]  WARN looper: the main loop has not run for 5s, so input and window events are waiting";
