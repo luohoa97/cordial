@@ -432,7 +432,7 @@ jobs:
       - name: Update the merged repository's summary and appstream branch
         run: |
           set -euo pipefail
-          args=(--prune)
+          args=()
           if [ "${{ steps.gpg.outputs.signing }}" = "true" ]; then
             args+=(--gpg-homedir="${{ steps.gpg.outputs.gpghome }}"
                    --gpg-sign="${{ secrets.FLATPAK_GPG_KEY_ID }}")
@@ -443,7 +443,24 @@ jobs:
           if grep -q '/stable$' <<<"$refs"; then
             args+=(--default-branch=stable)
           fi
+          # The catalogue must not list `master` beside `stable`. Both carry one
+          # component ID, libappstream keeps only the first, and Discover then
+          # finds nothing for the .flatpakref's `stable` and shows a bare page
+          # (ADR-104). So `master` is hidden while the catalogue is generated,
+          # without --prune, which would delete its commits, and restored for
+          # the summary.
+          hidden=()
+          for ref in $(grep '^app/.*/master$' <<<"$refs"); do
+            if grep -qx "${ref%/master}/stable" <<<"$refs"; then
+              hidden+=("$ref $(ostree --repo=merged rev-parse "$ref")")
+              ostree --repo=merged refs --delete "$ref"
+            fi
+          done
           flatpak build-update-repo "${args[@]}" merged
+          for entry in "${hidden[@]}"; do
+            ostree --repo=merged refs --create="${entry% *}" "${entry#* }"
+          done
+          flatpak build-update-repo --prune --no-update-appstream "${args[@]}" merged
           ostree --repo=merged refs
 
       # The apt, dnf and pacman trees are built by apt.yml, yum.yml and

@@ -26,6 +26,10 @@
       the client's calls. No emulator, no container, no virtual machine.
     </p>
     <p>
+      Cordial is unofficial. It is not affiliated with or endorsed by Roblox
+      Corporation, and as with any third-party client there is some risk of a ban.
+    </p>
+    <p>
       Plugins are ordinary programs in their own processes, and they are granted
       named capabilities rather than access. There is no script execution, no
       hooking and no memory access — those are absent from the API rather than
@@ -52,6 +56,17 @@
   <categories>
     <category>Game</category>
   </categories>
+  <!-- Served by the Pages site, from site/screenshots/. -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>The launcher, with recently played games</caption>
+      <image>https://luohoa97.github.io/cordial/screenshots/launcher.jpg</image>
+    </screenshot>
+    <screenshot>
+      <caption>Playing DOORS in Cordial</caption>
+      <image>https://luohoa97.github.io/cordial/screenshots/doors.png</image>
+    </screenshot>
+  </screenshots>
   <!--
     Rated for what connecting to Roblox exposes you to, not for anything Cordial
     itself contains: it is a client for a service with in-game chat and a signed-in
