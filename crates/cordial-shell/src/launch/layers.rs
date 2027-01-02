@@ -207,6 +207,11 @@ pub(super) fn adb_install_hint_for(d: &Distro) -> String {
     }
 }
 
+fn flatpak_extension_hint(name: &str) -> String {
+    let command = format!("flatpak install flathub org.freedesktop.Platform.VulkanLayer.{name}//{VULKAN_LAYER_BRANCH}");
+    fill(&tr("Install the Flatpak extension: {command}"), &[("command", &command)])
+}
+
 /// What to tell somebody who has not got MangoHUD. It names one package, by how
 /// Cordial was installed: the Flatpak extension and the host package cannot see
 /// each other, and installing the wrong one silently does nothing.
@@ -216,10 +221,7 @@ pub fn mangohud_install_hint() -> String {
 
 pub(super) fn mangohud_install_hint_for(flatpak: bool) -> String {
     if flatpak {
-        return format!(
-            "Install the Flatpak extension: flatpak install flathub \
-             org.freedesktop.Platform.VulkanLayer.MangoHud//{VULKAN_LAYER_BRANCH}"
-        );
+        return flatpak_extension_hint("MangoHud");
     }
     host_install_hint(&Distro::here(), Layer::MangoHud)
 }
@@ -262,10 +264,7 @@ pub fn vkbasalt_install_hint() -> String {
 
 pub(super) fn vkbasalt_install_hint_for(flatpak: bool) -> String {
     if flatpak {
-        return format!(
-            "Install the Flatpak extension: flatpak install flathub \
-             org.freedesktop.Platform.VulkanLayer.vkBasalt//{VULKAN_LAYER_BRANCH}"
-        );
+        return flatpak_extension_hint("vkBasalt");
     }
     host_install_hint(&Distro::here(), Layer::VkBasalt)
 }

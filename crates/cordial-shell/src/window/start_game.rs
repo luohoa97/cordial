@@ -590,6 +590,9 @@ pub(super) fn start_attempt(
     // change made while it loads is sent once its socket exists.
     if let Some(session) = instance.session.clone() {
         crate::live_settings::register(instance.pid(), session, instance.launched_with.clone());
+        if let Ok(dir) = profile::dir(profile_name) {
+            crate::live_settings::watch_profile(instance.pid(), dir);
+        }
     }
 
     let notice = (attempt.restarts > 0).then(|| {
@@ -842,6 +845,9 @@ fn start_rosemary(
             instance.launched_with.clone(),
             launch::ROSEMARY_RUNTIME_ID,
         );
+        if let Ok(dir) = profile::dir(profile_name) {
+            crate::live_settings::watch_profile(instance.pid(), dir);
+        }
     }
     // The same "Starting Roblox" window Android shows. Rosemary has no event
     // that says the game is up yet, so it lingers for a fixed time, longer than

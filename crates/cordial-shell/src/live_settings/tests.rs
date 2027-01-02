@@ -236,3 +236,30 @@ fn a_burst_of_writes_collapses_into_one_callback_and_other_files_are_ignored() {
     .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_profile_change_a_running_game_does_not_read_is_counted_and_a_live_one_is_not() {
+    let root = scratch("profile-state");
+    let (profile, plugins) = (root.join("profile"), root.join("plugins"));
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(plugins.join("skin/overlay")).unwrap();
+    std::fs::write(plugins.join("skin/plugin.json"), r#"{"id":"skin","name":"Skin","version":"1.0.0"}"#).unwrap();
+    let dirs = [plugins.clone(), root.join("none")];
+    let flags = profile.join("flags.json");
+    std::fs::write(&flags, r#"{"DFIntA":"1","FFlagB":"True"}"#).unwrap();
+    let then = profile_state(&profile, false, &dirs);
+    assert_eq!(then.len(), 2, "one flag that waits and one overlay: {then:?}");
+
+    // A DF flag reaches the running game; the rest do not.
+    std::fs::write(&flags, r#"{"DFIntA":"2","FFlagB":"True"}"#).unwrap();
+    assert_eq!(differences(&then, &profile_state(&profile, false, &dirs)), 0);
+    assert!(differences(&profile_state(&profile, true, &dirs), &then) > 0, "Rosemary reads none again");
+    std::fs::write(&flags, r#"{"DFIntA":"2","FIntC":"3"}"#).unwrap();
+    assert_eq!(differences(&then, &profile_state(&profile, false, &dirs)), 2, "one removed, one added");
+
+    std::fs::write(&flags, r#"{"FFlagB":"True"}"#).unwrap();
+    cordial_plugins::enablement::set_enabled(&profile, "skin", false).unwrap();
+    cordial_shell::profile::set_pinned_version(&profile, Some("2.700.1")).unwrap();
+    assert_eq!(differences(&then, &profile_state(&profile, false, &dirs)), 2, "the overlay and the pin");
+    let _ = std::fs::remove_dir_all(&root);
+}
