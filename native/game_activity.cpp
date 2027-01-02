@@ -1404,8 +1404,8 @@ int cordial_input_pass_input(void* fn, int pointer_id, float x, float y, int act
 // (`tools/dex_method.py`), checked with `readelf --dyn-syms`. The dex has no
 // parameter names, so what the integers mean is marked INFERRED where used.
 //
-// There is no type-less connect event here, and PlayStation's is the only
-// `gamepadType` ordinal that is established (ADR-064).
+// There is no type-less connect event here; ADR-064 has the `gamepadType`
+// ordinals.
 //
 // No rumble: a force-feedback call that silently does nothing is a stub that
 // lies.
