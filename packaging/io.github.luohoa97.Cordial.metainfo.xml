@@ -94,6 +94,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.37.9" date="2027-01-01">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.9</url>
+      <description>
+        <p>
+          Frames are spaced more evenly by default, with a switch in Settings. The launcher is in Russian and Brazilian Portuguese, games you played have a menu, and the Join box takes Roblox's share links. A leak of about 95 MB for every hour of play is fixed. The .deb installs an AppArmor profile so that Roblox's web pages open on Ubuntu 24.04. Roblox's "press and hold" check may still not let you through.
+        </p>
+      </description>
+    </release>
     <release version="0.37.8" date="2026-12-30">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.8</url>
       <description>
