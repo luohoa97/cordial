@@ -8,6 +8,13 @@ use cordial_runtime::symtab;
 
 use crate::args::Options;
 
+/// A VR start that ended before the guest ran, for log reports, which leave stderr out
+/// (ADR-101). It begins as `cordial_guest::stopped` does.
+fn not_started(step: &str) -> ExitCode {
+    tracing::error!(target: "xr", "VR guest stopped: {step}");
+    ExitCode::FAILURE
+}
+
 /// Link the Quest build's arm64 `libroblox.so` for the translator, run its
 /// constructors (the linker leaves them, `patches/0006`) and optionally
 /// `JNI_OnLoad` (docs/vr/dynarmic-design.md §2).
@@ -27,7 +34,7 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
         Ok(r) => r,
         Err(e) => {
             eprintln!("guest: cannot read {}: {e}", path.display());
-            return Err(ExitCode::FAILURE);
+            return Err(not_started("its library could not be read"));
         }
     };
     println!(
@@ -128,18 +135,18 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
     linker::init();
     if let Err(e) = linker::set_guest_machine(linker::EM_AARCH64) {
         eprintln!("guest: {e}");
-        return Err(ExitCode::FAILURE);
+        return Err(not_started("the linker has no arm64 support"));
     }
     for (name, syms) in &table.libraries {
         if let Err(e) = linker::register_guest(name, linker::EM_AARCH64, syms) {
             eprintln!("failed to register guest {name}: {e}");
-            return Err(ExitCode::FAILURE);
+            return Err(not_started("a library could not be registered"));
         }
     }
     println!("registered {} guest virtual libraries", table.libraries.len());
     if let Err(e) = linker::set_library_path(&opt.lib_dir) {
         eprintln!("bad --lib-dir: {e}");
-        return Err(ExitCode::FAILURE);
+        return Err(not_started("its folder was refused"));
     }
 
     println!("\nlinking {} ...", opt.library);
@@ -148,7 +155,7 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
         Ok(lib) => lib,
         Err(e) => {
             eprintln!("\nGUEST LINK FAILED after {:.0?}: {e}", start.elapsed());
-            return Err(ExitCode::FAILURE);
+            return Err(not_started("linking failed"));
         }
     };
     println!("\nLINKED in {:.0?}", start.elapsed());
@@ -157,7 +164,7 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
     println!("  code       {code_base:#x} + {code_size} bytes, mapped without PROT_EXEC");
     let Some(ctors) = linker::guest_ctors(lib) else {
         eprintln!("guest: the loader cannot say what the constructors are (patches/0006 absent)");
-        return Err(ExitCode::FAILURE);
+        return Err(not_started("no constructors found"));
     };
     println!(
         "  machine    {} ; DT_INIT {}, DT_INIT_ARRAY {} entries at {:p}",
@@ -173,7 +180,7 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
             Ok(n) => println!("guest: {n} native method names declared in the APK's dex; host entries made on lookup"),
             Err(e) => {
                 eprintln!("guest: cannot read the natives' descriptors: {e}");
-                return Err(ExitCode::FAILURE);
+                return Err(not_started("the APK's natives could not be read"));
             }
         }
         guest_stats_reporter(rt.clone());
@@ -303,7 +310,9 @@ fn guest_arm64_run(
     use cordial_runtime::guest::jni;
 
     let base = lib.base() as u64;
+    cordial_guest::set_library(base..lib.code_region().0 as u64 + lib.code_region().1 as u64);
     let report = |what: &str, f: &cordial_guest::Fault| {
+        cordial_guest::stopped(rt, what, f);
         eprintln!("\nGUEST STOPPED in {what}: {f:?}");
         for c in cordial_guest::last_fault_context() {
             let off = |a: u64| {
@@ -356,11 +365,11 @@ fn guest_arm64_run(
     if opt.jni_onload {
         let Some(onload) = lib.symbol("JNI_OnLoad") else {
             eprintln!("JNI_OnLoad not found");
-            return Some(ExitCode::FAILURE);
+            return Some(not_started("JNI_OnLoad not found"));
         };
         let Some(host_vm) = linker::jni::create_vm() else {
             eprintln!("could not create a JavaVM");
-            return Some(ExitCode::FAILURE);
+            return Some(not_started("could not create a JavaVM"));
         };
         let vm = match jni::guest_vm(rt, host_vm as u64) {
             Ok(vm) => vm,

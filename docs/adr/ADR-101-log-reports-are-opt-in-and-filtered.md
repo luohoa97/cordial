@@ -40,6 +40,8 @@ the session of an older version that is sent after an update.
 for what some of its lines hold, the few lines that matter move to a listed one, or are said
 there a second time in fixed words. What keeps a web window from opening, and a web process
 that crashed or hangs, are under `window`, and `webview`, with hosts and paths, stays out.
+The VR translator prints addresses, registers and the headset's name to stderr, and logs the
+kind of fault, offsets into `libroblox.so` and stub names under `xr`.
 
 **An error is sent as one of a fixed set of phrases.** Why a download, an install or a
 start failed can hold a path, an address or a file's name, so `cause` in
@@ -90,7 +92,7 @@ the crash or freeze they were about. Of 18 real logs, 5 to
 - They are under Errors in Aptabase's dashboard, which groups by type:
   `crash: SIGSEGV at libroblox.so+0x1234`, `panic at crates/...`,
   `froze: the main loop stopped`, `froze: no new picture`, `stopped: signal: 9 (SIGKILL)`,
-  `could not start: build refused (signature)`,
+  `could not start: build refused (signature)`, `VR stopped: Breakpoint at libroblox.so+0x1234`,
   `froze: launcher window never appeared (building the window)`, or `appeared late`,
   `froze while starting`, `froze for a while`, `warnings`, `no problems`. The first that fits
   is used. The offset is for one Roblox build only.

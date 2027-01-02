@@ -310,6 +310,7 @@ impl Report {
         let (mut crash, mut stopped, mut panicked, mut version) = (None::<Crash>, None, None, None);
         let (mut frozen, mut froze, mut not_started) = (None, false, None);
         let mut no_window = None::<(&str, String)>;
+        let mut guest = None::<String>;
         for line in log.lines() {
             let Some((time, what, level)) = line_kept(line) else { continue };
             let what = no_long_numbers(&redactor.redact_line(what));
@@ -349,6 +350,12 @@ impl Report {
             {
                 *how = "appeared late";
             }
+            // What `stop.rs` in cordial-guest logs, before an abort that is the same for
+            // every fault of the translated Roblox. The first is the one that ended it.
+            let vr = bare.strip_prefix("ERROR xr: VR guest stopped: ");
+            if guest.is_none() {
+                guest = vr.map(|what| what.split(", in ").next().unwrap_or(what).to_string());
+            }
             // What `freeze_watch.rs` prints. Behind another window it is not a
             // warning, and not a freeze.
             if level == "WARN" && bare.contains("the main loop has not run for") {
@@ -369,7 +376,7 @@ impl Report {
             if matches!(level, "WARN" | "ERROR") || fatal || crashed {
                 match problems.iter_mut().find(|(known, _)| known == bare) {
                     Some((_, times)) => *times += 1,
-                    None if fatal || crashed || ended.is_some() || failed.is_some() => {
+                    None if fatal || crashed || ended.is_some() || failed.is_some() || vr.is_some() => {
                         problems.insert(first, (bare.to_string(), 1));
                         first += 1;
                     }
@@ -381,7 +388,7 @@ impl Report {
             let looper = ["WARN looper: ", "ERROR looper: ", "WARN startup: "].iter().any(|l| bare.starts_with(l));
             let raw = level.is_empty() && !bare.contains(" **: ");
             let stuck = bare.contains("Roblox got stuck starting");
-            let part = if looper || raw || ended.is_some() || failed.is_some() || stuck {
+            let part = if looper || raw || ended.is_some() || failed.is_some() || vr.is_some() || stuck {
                 Part::Problem
             } else if bare.starts_with("INFO health: ") {
                 Part::Health
@@ -390,7 +397,7 @@ impl Report {
             };
             lines.push((format!("{time} {what}"), part));
         }
-        let crashed = crash.is_some() || stopped.is_some() || panicked.is_some();
+        let crashed = crash.is_some() || stopped.is_some() || panicked.is_some() || guest.is_some();
         let ran = log.contains(" [game ");
         // A launcher can be hidden on purpose, for a game started from a browser, and
         // without a window no game is started in it.
@@ -402,6 +409,7 @@ impl Report {
         // A frozen game is usually stopped by whoever was playing it, so what
         // it froze on says more than how it ended.
         let kind = match (crash, panicked, frozen, stopped, not_started) {
+            _ if guest.is_some() => format!("VR stopped: {}", guest.unwrap_or_default()),
             (Some(crash), ..) => crash.name(),
             (_, Some(place), ..) => format!("panic at {place}"),
             (_, _, Some(frozen), ..) => frozen.into(),

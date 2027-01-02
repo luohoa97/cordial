@@ -178,6 +178,21 @@ fn a_web_window_that_failed_is_reported_without_its_page() {
     assert!(log.contains("the web process ended: Crashed") && !log.contains("secret"), "{log}");
 }
 
+/// The abort after it is the same for every fault.
+#[test]
+fn a_vr_guest_that_stopped_is_named_by_its_fault() {
+    let stop = "[game 1] ERROR xr: VR guest stopped: Breakpoint at libroblox.so+0x1234, in a thread's start routine; called from stub abort";
+    let crash = [
+        stop,
+        "[game 1] *** Cordial crashed: SIGABRT (signal 6, code -6), sent by process 42 ***",
+        "[game 1]     at libc.so.6+0x99",
+    ];
+    assert_eq!(kind(&crash), "VR stopped: Breakpoint at libroblox.so+0x1234");
+    assert!(Report::read(&session(&crash), Identity::default()).unwrap().crashed);
+    let link = "[game 1] ERROR xr: VR guest stopped: linking failed";
+    assert_eq!(kind(&[link, " WARN launch: the client exit status: 1; quitting"]), "VR stopped: linking failed");
+}
+
 #[test]
 fn a_crash_under_play_is_a_crash() {
     assert_eq!(kind(&[" WARN launch: the client signal: 9 (SIGKILL); quitting"]), "stopped: signal: 9 (SIGKILL)");

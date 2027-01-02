@@ -115,20 +115,21 @@ extern "C" fn thread_start(p: *mut c_void) -> *mut c_void {
         Err(Fault::ThreadExit { value }) => value,
         // A guest thread has nobody to return a fault to. On Android the
         // process would take a signal and die; this does the same, named.
-        Err(f) => thread_fault(s.pc, "start routine", &f),
+        Err(f) => thread_fault(&s.rt, s.pc, "start routine", &f),
     };
     if let Err(f) = crate::guest::libc::thread_exit(&s.rt) {
-        thread_fault(s.pc, "thread exit", &f);
+        thread_fault(&s.rt, s.pc, "thread exit", &f);
     }
     value as *mut c_void
 }
 
-fn thread_fault(pc: u64, when: &str, f: &Fault) -> ! {
+fn thread_fault(rt: &Runtime, pc: u64, when: &str, f: &Fault) -> ! {
     eprintln!("cordial-guest: guest thread started at {pc:#x} stopped in its {when}: {f:?}");
     for c in cordial_guest::last_fault_context() {
         eprintln!("  guest pc {:#x} lr {:#x} sp {:#x} frames {:x?}", c.pc, c.lr, c.sp, c.frames);
     }
     crate::guest::libc::report();
+    cordial_guest::stopped(rt, &format!("a thread's {when}"), f);
     std::process::abort();
 }
 
@@ -960,6 +961,8 @@ fn refuse(nr: u64, a: &[u64; 6], why: &str) {
     static NAMED: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
     if NAMED.lock().unwrap().insert(nr) {
         eprintln!("[guest] syscall {nr} ({}) refused with ENOSYS: {why}; args (hex) {a:x?}", syscall_name(nr));
+        // For log reports, without the arguments (ADR-101). So is the next one.
+        tracing::warn!(target: "xr", "VR guest: system call {nr} ({}) refused", syscall_name(nr));
     }
 }
 
@@ -968,6 +971,7 @@ pub(crate) fn name_untranslated(via: &str, nr: u64, a: &[u64; 6]) {
     static NAMED: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
     if NAMED.lock().unwrap().insert(nr) {
         eprintln!("[guest] {via}: syscall {nr} with arm64 numbering has no translation; ENOSYS (args, hex, {a:x?})");
+        tracing::warn!(target: "xr", "VR guest: system call {nr} has no translation");
     }
 }
 

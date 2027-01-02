@@ -36,6 +36,8 @@ mod keys;
 #[cfg(all(feature = "dynarmic", target_arch = "x86_64"))]
 mod mem;
 #[cfg(all(feature = "dynarmic", target_arch = "x86_64"))]
+mod stop;
+#[cfg(all(feature = "dynarmic", target_arch = "x86_64"))]
 mod string;
 #[cfg(all(feature = "dynarmic", target_arch = "x86_64"))]
 pub mod thunks;
@@ -79,3 +81,5 @@ pub use jit::{
 };
 #[cfg(all(feature = "dynarmic", target_arch = "x86_64"))]
 pub use mem::Mapping;
+#[cfg(all(feature = "dynarmic", target_arch = "x86_64"))]
+pub use stop::{set_library, stopped};

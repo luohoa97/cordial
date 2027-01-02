@@ -184,6 +184,7 @@ name = "cordial-guest"
 version = "0.37.8"
 dependencies = [
  "cmake",
+ "tracing",
 ]
 
 [[package]]
