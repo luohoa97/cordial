@@ -198,45 +198,10 @@ pub fn prepare_for_current_thread() -> bool {
     Looper::prepare().is_some()
 }
 
-/// Set by the `SIGTERM`/`SIGINT` handler, and all it may touch. The pump notices
-/// within one iteration and leaves the way a closed window does.
-static SIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-const SIGINT: c_int = 2;
-const SIGTERM: c_int = 15;
-
-unsafe extern "C" {
-    fn signal(signum: c_int, handler: usize) -> usize;
-    #[link_name = "_exit"]
-    fn libc_exit(status: c_int) -> !;
-}
-
-/// Ask to shut down at the next iteration. A second signal does not wait:
-/// teardown calls into the engine and may hang, and a second Ctrl-C should end
-/// the process. `_exit` is async-signal-safe.
-extern "C" fn on_terminating_signal(_sig: c_int) {
-    if SIGNALLED.swap(true, Ordering::Relaxed) {
-        // SAFETY: `_exit` is async-signal-safe, and the polite path was already
-        // tried on the first signal.
-        unsafe { libc_exit(1) };
-    }
-}
-
-/// Make `SIGTERM` and `SIGINT` end the run as closing the window does, so a
-/// killed session still runs the engine's shutdown: Roblox has storage open.
-fn install_signal_handlers() {
-    // SAFETY: a plain `extern "C" fn(c_int)` handler that touches one atomic
-    // and, at worst, calls `_exit`.
-    unsafe {
-        signal(SIGTERM, on_terminating_signal as *const () as usize);
-        signal(SIGINT, on_terminating_signal as *const () as usize);
-    }
-}
-
 /// Why the run should end early, if anything asked. `--run` expiring is the
 /// loop's own condition.
 fn asked_to_stop() -> Option<&'static str> {
-    if SIGNALLED.load(Ordering::Relaxed) {
+    if crate::stop_signal::requested() {
         return Some("a terminating signal");
     }
     // `CORDIAL_NO_CLOSE_EXIT=1` is the control for closing the window. It does
@@ -367,7 +332,7 @@ fn report_focus(handle: i64, observed: Option<bool>, reported: &mut Option<bool>
 /// blocking. `None` is for callers that never bring AGDK up
 /// (`CORDIAL_SKIP_AGDK`).
 pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
-    install_signal_handlers();
+    crate::stop_signal::hand_to_pump();
     // `--run 0` means no deadline: until the window closes or a signal arrives.
     let deadline = (!duration.is_zero()).then(|| std::time::Instant::now() + duration);
 

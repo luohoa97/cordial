@@ -91,6 +91,17 @@ fn no_server_place_device_profile_or_flag_value_is_sent() {
     }
 }
 
+/// The two lines the runtime's `stop_signal.rs` writes for one signal.
+#[test]
+fn a_stop_signal_is_reported_without_the_names_of_who_sent_it() {
+    let log = session(&[
+        "[game 1]  WARN startup: SIGTERM before Roblox was running, from process 12, child of process 10",
+        "[game 1]  WARN sender: process 12 \"SecretKill\", child of process 10 \"SecretShell\"",
+    ]);
+    let sent = body(&log).to_string();
+    assert!(sent.contains("from process 12, child of process 10") && !sent.contains("Secret"), "{sent}");
+}
+
 #[test]
 fn a_crash_is_named_by_its_signal_and_place_and_a_quiet_game_is_not_one() {
     let crash =
