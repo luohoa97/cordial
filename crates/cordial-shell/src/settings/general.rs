@@ -386,6 +386,9 @@ fn device_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> a
 /// while open.
 fn add_running_group(page: &adw::PreferencesPage) {
     let game = adw::ExpanderRow::builder().title(tr("Game running")).build();
+    // A "live" dot, in the theme's success colour.
+    let dot = gtk::Image::builder().icon_name("media-record-symbolic").css_classes(["success"]).build();
+    game.add_prefix(&dot);
     // `.property` is libadwaita's small heading over a value.
     let lists = [noop("Applies now"), noop("Applies at next launch"), noop("Not used by this runtime")].map(|title| {
         let row = adw::ActionRow::builder().title(tr(title)).css_classes(["property"]).build();
