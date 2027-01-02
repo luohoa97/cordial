@@ -1677,3 +1677,6 @@ msgstr "Повторить"
 
 msgid "The profile is in use. Press Play to try once more."
 msgstr "Профиль занят. Нажмите «Играть», чтобы попробовать ещё раз."
+
+msgid "The graphics card ran out of memory. Try a lower graphics quality or Render scale, and close other programs that use the graphics card."
+msgstr "У видеокарты закончилась память. Попробуйте снизить качество графики или «Масштаб рендеринга» и закройте другие программы, использующие видеокарту."

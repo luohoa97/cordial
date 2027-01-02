@@ -67,6 +67,10 @@ pub fn pinned_hint(pinned: bool, ran_for: std::time::Duration) -> Option<&'stati
         .then_some(noop("This profile is pinned. If Roblox asked you to update, choose Latest."))
 }
 
+/// What the ETC layer logs when an allocation of video memory fails
+/// (`android/etc_emulation.rs`).
+const OUT_OF_VIDEO_MEMORY: &str = "vulkan-etc: video memory ran out";
+
 /// The line under the title, with an NVIDIA hint only when the client reported
 /// rendering on an NVIDIA device or the Flatpak lacks the host's driver. Each
 /// hint says "may"; wording and tests are in `cordial_shell::nvidia`.
@@ -85,8 +89,12 @@ fn description(
     let disk_full = output
         .contains(cordial_shell::UNPACK_DISK_FULL_MARKER)
         .then(|| tr("Cordial could not unpack Roblox: the disk is full. Free some space, then press Play again."));
+    let out_of_memory = output
+        .contains(OUT_OF_VIDEO_MEMORY)
+        .then(|| tr("The graphics card ran out of memory. Try a lower graphics quality or Render scale, and close other programs that use the graphics card."));
     let extra = [
         disk_full,
+        out_of_memory,
         cordial_shell::nvidia::crash_hint(output),
         cordial_shell::nvidia::flatpak_gl_here().translated_advice(),
         cordial_shell::vr::crash_hint(command_line),
@@ -321,6 +329,15 @@ mod tests {
         assert!(said.contains("could not download Roblox's settings"), "{said}");
         assert!(!said.contains("exit code") && !said.contains("pinned"), "{said}");
         assert!(is_crash(&status, &output), "the page has to be shown");
+    }
+
+    #[test]
+    fn running_out_of_video_memory_is_named_on_the_page() {
+        let status = ExitStatus::from_raw(libc::SIGTRAP);
+        let output = " WARN vulkan: vulkan-etc: video memory ran out. Textures stay compressed next time";
+        let said = description(&status, output, "cordial-run", None);
+        assert!(said.contains("The graphics card ran out of memory"), "{said}");
+        assert!(!description(&status, "", "cordial-run", None).contains("graphics card ran out"));
     }
 
     /// Only a pinned profile, and only for an exit soon after the start.
