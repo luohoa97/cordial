@@ -114,6 +114,8 @@ pub struct Machine {
     pub desktop: String,
     pub session: String,
     pub gpu: String,
+    /// Only for a log report (ADR-101), not the event.
+    pub hardware: Option<&'static str>,
 }
 
 impl Machine {
@@ -130,6 +132,7 @@ impl Machine {
             desktop: var("XDG_CURRENT_DESKTOP"),
             session: var("XDG_SESSION_TYPE"),
             gpu: gpu_makes(gpu::cards().iter().map(|card| card.vendor)),
+            hardware: crate::diagnostics::hardware(),
         }
     }
 }
@@ -211,6 +214,8 @@ fn event(now: &glib::DateTime, first: First, machine: &Machine) -> Result<Value,
             "sdkVersion": format!("cordial@{version}"),
         },
         "props": {
+            // What this Cordial was built for.
+            "arch": std::env::consts::ARCH,
             "package": machine.package,
             "desktop": machine.desktop,
             "session": machine.session,
@@ -279,6 +284,7 @@ mod tests {
             desktop: "KDE".into(),
             session: "wayland".into(),
             gpu: "amd".into(),
+            hardware: Some("PS4"),
         };
         let mut event = event(&at(2026, 12, 28), First { this_week: true, this_month: false }, &machine).unwrap();
         let session = event["sessionId"].take();
@@ -296,6 +302,7 @@ mod tests {
                 "sdkVersion": format!("cordial@{version}"),
             },
             "props": {
+                "arch": std::env::consts::ARCH,
                 "package": "arch cordial-bin",
                 "desktop": "KDE",
                 "session": "wayland",

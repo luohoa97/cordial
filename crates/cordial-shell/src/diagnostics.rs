@@ -219,6 +219,19 @@ fn vr() -> String {
     cordial_shell::vr::Readiness::gather(config.vr_openxr_runtime.as_deref()).summary()
 }
 
+/// `PS4`, or `None` on anything else. Said in saved logs and log reports, since a
+/// PS4 running Linux otherwise looks like any PC with an AMD card. Nothing else
+/// about the hardware is told.
+pub fn hardware() -> Option<&'static str> {
+    let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+    hardware_of(&read("/proc/sys/kernel/osrelease"), &read("/sys/class/dmi/id/board_name"))
+}
+
+/// The board name needs `CONFIG_DMIID`, so the kernel's release is read too.
+fn hardware_of(kernel: &str, board: &str) -> Option<&'static str> {
+    (board.trim() == "PlayStation 4" || kernel.to_ascii_lowercase().contains("ps4")).then_some("PS4")
+}
+
 /// The machine in one line, for the top of the session log. Not the hostname,
 /// so not `uname -a`. No install method: asking the package manager took up to
 /// 7.8 s (ADR-045), and this runs before the window.
@@ -258,6 +271,9 @@ pub fn report() -> String {
     for (label, value) in rows {
         out.push_str(&format!("{label:<9} {value}\n"));
     }
+    if let Some(hardware) = hardware() {
+        out.push_str(&format!("hardware: {hardware}\n"));
+    }
     out
 }
 
@@ -294,7 +310,15 @@ mod tests {
             let value = line[label.len()..].trim();
             assert!(!value.is_empty(), "{label} has no value in:\n{text}");
         }
-        assert_eq!(text.lines().count(), LABELS.len(), "unexpected line count:\n{text}");
+        let extra = usize::from(hardware().is_some());
+        assert_eq!(text.lines().count(), LABELS.len() + extra, "unexpected line count:\n{text}");
+    }
+
+    #[test]
+    fn only_a_ps4_is_named() {
+        assert_eq!(hardware_of("6.15.4\n", "PlayStation 4\n"), Some("PS4"));
+        assert_eq!(hardware_of("5.4.247-PS4-baikal\n", ""), Some("PS4"));
+        assert_eq!(hardware_of("7.3.11-zen1-2-zen\n", "B650 GAMING PLUS\n"), None);
     }
 
     #[test]

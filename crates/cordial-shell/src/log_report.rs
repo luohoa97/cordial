@@ -172,7 +172,24 @@ fn withdraw(session: &mut Session) -> std::io::Result<()> {
     for mark in marks.iter().map(|log| mark_of(log)).filter(|mark| mark.exists()) {
         std::fs::remove_file(mark)?;
     }
-    Ok(())
+    match session_log::logs_dir().map(|dir| std::fs::remove_file(launches_path(&dir))) {
+        Some(Err(why)) if why.kind() != std::io::ErrorKind::NotFound => Err(why),
+        _ => Ok(()),
+    }
+}
+
+/// Where the sessions that no sent report has counted yet are kept, as two numbers.
+fn launches_path(logs: &Path) -> PathBuf {
+    logs.with_file_name("log-report-launches")
+}
+
+/// The kept numbers with one more session added: how many, and how many of them
+/// failed. Not written back: that is for whoever drops the session.
+fn one_more_launch(path: &Path, failed: bool) -> (u32, u32) {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut words = text.split_whitespace().map(|n| n.parse().unwrap_or(0));
+    let (launches, failures): (u32, u32) = (words.next().unwrap_or(0), words.next().unwrap_or(0));
+    (launches.saturating_add(1), failures.saturating_add(u32::from(failed)))
 }
 
 fn mark_of(log: &Path) -> PathBuf {
@@ -191,7 +208,12 @@ fn send_due(selected: &str) -> Result<usize, String> {
     let mut today = Today::read(count, day.into());
     send_marked(&logs, |log, profiles| {
         let Some(report) = Report::read(&log, Identity::here()) else { return Ok(false) };
+        let unreported = launches_path(&logs);
+        let launches = one_more_launch(&unreported, report.problem());
         if today.full(report.problem()) {
+            // Dropped, but counted by the next report that goes.
+            std::fs::write(&unreported, format!("{} {}", launches.0, launches.1))
+                .map_err(|e| format!("could not write {}: {e}", unreported.display()))?;
             return Ok(false);
         }
         // As for the usage count: a profile that must not be seen without its
@@ -202,7 +224,7 @@ fn send_due(selected: &str) -> Result<usize, String> {
                 return Err("a profile's VPN is not up".into());
             }
         }
-        let body = report.body(&Machine::here(), &report.id());
+        let body = report.body(&Machine::here(), &report.id(), launches);
         write_copy(&logs.with_file_name("last-log-report.txt"), &body, &report.log)?;
         // Before sending, so that a count that cannot be written means no report
         // rather than one too many at every start.
@@ -211,6 +233,8 @@ fn send_due(selected: &str) -> Result<usize, String> {
             today.add(report.problem(), -1)?;
             return Err(why);
         }
+        // Counted now. Not there unless a session was dropped.
+        let _ = std::fs::remove_file(&unreported);
         Ok(true)
     })
 }
@@ -447,7 +471,7 @@ impl Report {
 
     /// Everything that is sent. Adding to it means changing
     /// `docs/log-reports.md`, which lists it, and ADR-101.
-    fn body(&self, machine: &Machine, id: &str) -> Value {
+    fn body(&self, machine: &Machine, id: &str, (launches, failed): (u32, u32)) -> Value {
         let mut summary = format!(
             "{}\nCordial {}, {}\n{} {}, {} ({}), {}\n",
             self.kind,
@@ -459,6 +483,10 @@ impl Report {
             machine.session,
             machine.gpu
         );
+        if let Some(hardware) = machine.hardware {
+            summary.push_str(&format!("hardware: {hardware}\n"));
+        }
+        summary.push_str(&format!("Launches since the last report: {launches}, failed: {failed}\n"));
         for (problem, times) in &self.problems {
             let problem = shorten(problem);
             summary.push_str(&if *times > 1 { format!("\n{times}x {problem}") } else { format!("\n{problem}") });
