@@ -16,6 +16,7 @@
 //! setting back, so this parses strictly and changes nothing on failure.
 
 use crate::shell_config::{self, ShellConfig};
+use cordial_plugins::{enablement, mac_stage, manifest};
 use cordial_protocol::settings::{Accel, Applies as Declared, Throttle};
 use cordial_protocol::{msg, socket, Event, Update};
 use cordial_shell::runtime_session::{self as session, Link, OpenError, OpenOptions, SessionDir};
@@ -25,7 +26,8 @@ use libadwaita::glib;
 use libadwaita::prelude::*;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -100,6 +102,46 @@ struct Target {
     /// The runtime id its handshake must name, when it is not the built-in
     /// Android runtime. The launcher knows what it started.
     expect_id: Option<String>,
+    /// The profile it was launched in and what it read from there. `None` for an
+    /// adopted client, whose launch was not seen.
+    profile: Option<(PathBuf, ProfileState)>,
+}
+
+/// What a running game took from its profile's files at launch and does not
+/// read again, one entry per thing a user can change.
+type ProfileState = BTreeMap<String, String>;
+
+/// `rosemary` is Roblox's macOS client: it reads every flag only at launch and
+/// has its own build pin. The Android one is sent `DF*` flags again while it runs
+/// (ADR-051), and the plugin reconciler starts and stops plugin code, so only
+/// other flags, asset overlays and the pinned build wait for a restart.
+// ponytail: the pin is compared as text, so pinning the build that is already
+// running still asks for a restart.
+fn profile_state(profile_dir: &Path, rosemary: bool, plugin_dirs: &[PathBuf; 2]) -> ProfileState {
+    let mut state: ProfileState = mac_stage::resolve_flags(profile_dir, plugin_dirs)
+        .into_iter()
+        .filter(|f| rosemary || !f.key.starts_with("DF"))
+        .map(|f| (format!("flag:{}", f.key), f.value))
+        .collect();
+    for plugin in plugin_dirs.iter().flat_map(|root| manifest::discover(root)) {
+        let id = &plugin.manifest.id;
+        if plugin.dir.join("overlay").is_dir() && enablement::is_enabled(profile_dir, id) {
+            state.insert(format!("overlay:{id}"), String::new());
+        }
+    }
+    if !rosemary && let Some(version) = cordial_shell::profile::pinned_version(profile_dir) {
+        state.insert("pin".into(), version);
+    }
+    state
+}
+
+fn plugin_dirs() -> [PathBuf; 2] {
+    [manifest::system_plugin_root(), manifest::plugin_root()]
+}
+
+/// How many entries were added, removed or changed.
+fn differences(then: &ProfileState, now: &ProfileState) -> usize {
+    then.iter().filter(|(k, v)| now.get(*k) != Some(*v)).count() + now.keys().filter(|k| !then.contains_key(*k)).count()
 }
 
 /// A client that has not answered in this many tries stops being retried until
@@ -152,6 +194,7 @@ impl State {
             adopted,
             superseded: false,
             expect_id: None,
+            profile: None,
         });
     }
 
@@ -281,9 +324,18 @@ impl State {
         })
     }
 
+    /// How many saved changes `t` takes only at its next launch.
+    fn pending_count(&self, t: &Target) -> usize {
+        let files = t
+            .profile
+            .as_ref()
+            .map_or(0, |(dir, then)| differences(then, &profile_state(dir, t.expect_id.is_some(), &plugin_dirs())));
+        files + self.pending_settings(t)
+    }
+
     /// How many settings differ from what `t` was launched with and only take
     /// at its next launch. Not the profile, which a restart keeps.
-    fn pending_count(&self, t: &Target) -> usize {
+    fn pending_settings(&self, t: &Target) -> usize {
         let (Some(Value::Object(then)), Some(Value::Object(now))) = (&t.launched, &self.wanted_json) else {
             return 0;
         };
@@ -539,6 +591,16 @@ pub fn register_runtime(pid: u32, session: SessionDir, launched_with: Vec<Update
     };
     if outstanding {
         wake();
+    }
+}
+
+/// Remember what the profile of a client just started holds, so that a later
+/// change to it counts towards [`pending`].
+pub fn watch_profile(pid: u32, profile_dir: PathBuf) {
+    let mut s = state();
+    if let Some(t) = s.targets.iter_mut().find(|t| t.pid == pid) {
+        let then = profile_state(&profile_dir, t.expect_id.is_some(), &plugin_dirs());
+        t.profile = Some((profile_dir, then));
     }
 }
 

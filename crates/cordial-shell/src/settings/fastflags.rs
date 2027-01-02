@@ -310,6 +310,7 @@ pub(super) fn build_fastflags_page(
         .name("fastflags")
         .icon_name("preferences-system-symbolic")
         .build();
+    page.add(&super::restart_card());
 
     let profile = config.borrow().profile.clone();
     let profile_dir = cordial_shell::profile::dir(&profile).ok();
