@@ -521,3 +521,29 @@ fn a_repeated_store_line_is_counted_not_said_each_time() {
     assert_eq!(say("b").as_deref(), Some("b"));
     assert_eq!(say("a").as_deref(), Some("a"));
 }
+
+/// The note the launcher reads: left when a signed-in jar was not kept, gone
+/// after one that was, and never holding any of it.
+#[test]
+fn a_sign_in_that_was_not_saved_leaves_a_note_without_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let login = "roblox.com\t.ROBLOSECURITY=not-a-real-one";
+
+    save(Store::None, dir, Kind::Cookies, login).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join(UNSAVED)).unwrap(), "keyring");
+    assert_eq!(take_unsaved(dir), Some(Unsaved::Keyring));
+    assert_eq!(take_unsaved(dir), None, "said once");
+
+    save(Store::None, dir, Kind::Cookies, "roblox.com\tGuestData=1").unwrap();
+    assert_eq!(take_unsaved(dir), None, "nobody was signed in");
+
+    save(Store::None, dir, Kind::Cookies, login).unwrap();
+    save(Store::File, dir, Kind::Cookies, login).unwrap();
+    assert_eq!(take_unsaved(dir), None, "a later save made it good");
+
+    std::fs::remove_file(dir.join(Kind::Cookies.name())).unwrap();
+    std::fs::create_dir(dir.join(Kind::Cookies.name())).unwrap();
+    save(Store::File, dir, Kind::Cookies, login).unwrap_err();
+    assert_eq!(take_unsaved(dir), Some(Unsaved::Other));
+}

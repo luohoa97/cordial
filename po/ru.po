@@ -1728,3 +1728,15 @@ msgstr "Установите GameMode из пакетов вашего дист�
 
 msgid "No builds kept yet"
 msgstr "Сохранённых сборок пока нет"
+
+msgid "Your sign-in was not saved"
+msgstr "Ваш вход не сохранён"
+
+msgid "The desktop keyring could not be used, so Roblox will ask you to sign in again. Unlock or set up your keyring, or change where the sign-in is kept under Settings, Roblox."
+msgstr "Не удалось использовать связку ключей рабочего стола, поэтому Roblox снова попросит войти. Разблокируйте или настройте связку ключей либо измените место хранения входа в настройках, вкладка Roblox."
+
+msgid "The disk is full, so Roblox will ask you to sign in again. Free some space first."
+msgstr "Диск переполнен, поэтому Roblox снова попросит войти. Сначала освободите место."
+
+msgid "Cordial could not write it, so Roblox may ask you to sign in again. Report a Problem in the main menu saves a log with the details."
+msgstr "Cordial не смог его записать, поэтому Roblox может снова попросить войти. Пункт «Сообщить о проблеме» в главном меню сохраняет журнал с подробностями."

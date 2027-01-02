@@ -1716,3 +1716,15 @@ msgstr "Instale o GameMode pelos pacotes da sua distribuição."
 
 msgid "No builds kept yet"
 msgstr "Nenhuma versão guardada ainda"
+
+msgid "Your sign-in was not saved"
+msgstr "Seu login não foi salvo"
+
+msgid "The desktop keyring could not be used, so Roblox will ask you to sign in again. Unlock or set up your keyring, or change where the sign-in is kept under Settings, Roblox."
+msgstr "Não foi possível usar o chaveiro da área de trabalho, então o Roblox vai pedir seu login novamente. Desbloqueie ou configure o chaveiro, ou mude onde o login é guardado em Configurações, Roblox."
+
+msgid "The disk is full, so Roblox will ask you to sign in again. Free some space first."
+msgstr "O disco está cheio, então o Roblox vai pedir seu login novamente. Libere espaço primeiro."
+
+msgid "Cordial could not write it, so Roblox may ask you to sign in again. Report a Problem in the main menu saves a log with the details."
+msgstr "O Cordial não conseguiu gravá-lo, então o Roblox pode pedir seu login novamente. Relatar um problema, no menu principal, salva um registro com os detalhes."

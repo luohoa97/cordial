@@ -400,7 +400,51 @@ fn snapshot_with(
 /// that the session was not saved when it happens, not find out by being signed
 /// out at the next launch. [`Store::None`] writes nothing and is `Ok`.
 pub fn save(store: Store, dir: &Path, kind: Kind, body: &str) -> std::io::Result<()> {
-    save_with(store, dir, kind, body, &service)
+    let saved = save_with(store, dir, kind, body, &service);
+    if kind == Kind::Cookies {
+        note_unsaved(store, dir, body, &saved);
+    }
+    saved
+}
+
+/// Left in the profile while the newest sign-in could not be saved, for the
+/// launcher to say so: the client that found out has no window of its own for it.
+const UNSAVED: &str = "sign-in-not-saved";
+
+/// Why a sign-in was not saved, as far as a user can act on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsaved {
+    Keyring,
+    DiskFull,
+    Other,
+}
+
+fn note_unsaved(store: Store, dir: &Path, body: &str, saved: &std::io::Result<()>) {
+    let why = match saved {
+        Err(e) if crate::cause::of(&e.to_string()) == "disk full" => Some("disk"),
+        Err(_) if store == Store::File => Some("other"),
+        Err(_) => Some("keyring"),
+        Ok(()) if store == Store::None => Some("keyring"),
+        Ok(()) => None,
+    };
+    let note = dir.join(UNSAVED);
+    // Best effort: a full disk may refuse this too.
+    let _ = match why.filter(|_| holds_session(Kind::Cookies, body)) {
+        Some(why) => std::fs::write(note, why),
+        None => std::fs::remove_file(note),
+    };
+}
+
+/// The note [`save`] left, once: reading it removes it.
+pub fn take_unsaved(dir: &Path) -> Option<Unsaved> {
+    let note = dir.join(UNSAVED);
+    let why = std::fs::read_to_string(&note).ok()?;
+    let _ = std::fs::remove_file(note);
+    Some(match why.as_str() {
+        "keyring" => Unsaved::Keyring,
+        "disk" => Unsaved::DiskFull,
+        _ => Unsaved::Other,
+    })
 }
 
 fn save_with(store: Store, dir: &Path, kind: Kind, body: &str, ask: &dyn Fn(Ask) -> Answer) -> std::io::Result<()> {
