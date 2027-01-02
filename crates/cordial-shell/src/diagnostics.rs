@@ -14,7 +14,7 @@
 //! A field that cannot be established says `unknown`; it is never omitted or
 //! guessed.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Whether this runs from a build tree. `/target/` or `/target-` anywhere, since
 /// `CARGO_TARGET_DIR` and custom profiles move the tree.
@@ -53,10 +53,9 @@ pub fn install_method() -> String {
     if Path::new("/.flatpak-info").exists() {
         return "flatpak".into();
     }
-    // The AppImage runtime sets this to the mounted image's path. Checked
-    // before the package managers because an AppImage on a Fedora host would
+    // Before the package managers, because an AppImage on a Fedora host would
     // otherwise fall through to them and be reported as not-installed.
-    if std::env::var_os("APPIMAGE").is_some() {
+    if appimage().is_some() {
         return "appimage".into();
     }
 
@@ -99,6 +98,19 @@ pub fn install_method() -> String {
         Some("home") | Some("var") | Some("root") => "unknown (a local copy, not from a package)".into(),
         _ => "unknown".into(),
     }
+}
+
+/// The AppImage this program is in, and where that is mounted.
+pub fn appimage() -> Option<(PathBuf, PathBuf)> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    appimage_of(&std::env::current_exe().ok()?, var("APPIMAGE")?, var("APPDIR")?)
+}
+
+/// The variables alone do not say: whatever a terminal or an editor that is itself
+/// an AppImage starts inherits them, a packaged Cordial among it.
+fn appimage_of(exe: &Path, image: PathBuf, appdir: PathBuf) -> Option<(PathBuf, PathBuf)> {
+    let mounted = appdir.canonicalize().ok()?;
+    exe.starts_with(mounted).then_some((image, appdir))
 }
 
 /// `PRETTY_NAME` out of `/etc/os-release`, which is the one field every
@@ -364,6 +376,14 @@ mod tests {
         assert!(full.starts_with(&block));
         assert!(full.contains("\nChecks\nwarn  odd\n      do this\n"), "{full}");
         assert!(full.trim_end().ends_with("1 warning; Roblox should still start."), "{full}");
+    }
+
+    #[test]
+    fn an_appimage_that_only_started_cordial_is_not_cordials() {
+        let appdir = tempfile::tempdir().unwrap();
+        let of = |exe: &Path| appimage_of(exe, "/x/Editor.AppImage".into(), appdir.path().into());
+        assert_eq!(of(Path::new("/usr/bin/cordial-shell")), None);
+        assert!(of(&appdir.path().canonicalize().unwrap().join("usr/bin/cordial-shell")).is_some());
     }
 
     /// An unreadable `os-release` is `unknown`, not a panic and not a blank.

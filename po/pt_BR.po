@@ -1868,3 +1868,18 @@ msgstr "Mostrar no menu de aplicativos"
 
 msgid "Also makes the Play button on roblox.com open Cordial, instead of any other app."
 msgstr "Também faz o botão Jogar no roblox.com abrir o Cordial, em vez de qualquer outro aplicativo."
+
+msgid "Cordial {version} is available"
+msgstr "O Cordial {version} está disponível"
+
+msgid "Download"
+msgstr "Baixar"
+
+msgid "Tell me about new versions"
+msgstr "Avisar sobre novas versões"
+
+msgid "Asks GitHub once a day. Nothing is downloaded."
+msgstr "Consulta o GitHub uma vez por dia. Nada é baixado."
+
+msgid "Skip This Version"
+msgstr "Ignorar esta versão"
