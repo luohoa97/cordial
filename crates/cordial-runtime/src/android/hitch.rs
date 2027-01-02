@@ -211,6 +211,11 @@ fn schedstat(file: &File) -> Option<[u64; 2]> {
     Some([us.next()??, us.next()??])
 }
 
+/// The thread that presents, zero until it has.
+pub fn presenter() -> u32 {
+    PRESENTER.load(Ordering::Relaxed)
+}
+
 /// Find the thread to read beside the presenting one: the busiest since the last
 /// call. Not for the presenting thread, as there are a hundred files to read.
 pub fn watch() {
@@ -386,7 +391,7 @@ pub fn report(now: u64, last: u64, us: u32, frame: Option<Frame>) {
         if loading { format!("; {} s after a start, join or leave", since / 1_000_000_000) } else { String::new() },
         if line == LINES { "; the rest of this minute's are only counted" } else { "" },
     );
-    if let Some(threads) = super::freeze_watch::take_sample(last) {
+    if let Some(threads) = super::freeze_watch::take_sample(last, cause == Cause::Waiting) {
         tracing::info!(target: "hitch", "{threads}");
     }
 }

@@ -6,7 +6,8 @@
 //! apart, because either can stop alone.
 //!
 //! The same thread also samples every thread while a single frame is late, too
-//! briefly to be a stall here, for [`super::hitch`] to log with that frame.
+//! briefly to be a stall here, for [`super::hitch`] to log with that frame. A
+//! frame that ends before that has had one glance at what each thread waited on.
 //!
 //! It must never wait for the thread it describes: it reads atomics the pump
 //! publishes and files under `/proc`, and asks GTK and the display backend
@@ -45,6 +46,9 @@ const MAX_SAMPLE_SECS: u32 = 3;
 const POLL: Duration = Duration::from_millis(50);
 const SAMPLE_AFTER_NS: u64 = 300_000_000;
 const SAMPLE_FOR: Duration = Duration::from_millis(100);
+/// How late a frame is at its one glance. With [`POLL`], that is between 50 and
+/// 100 ms into it.
+const GLANCE_AFTER_NS: u64 = 50_000_000;
 
 /// How long drawing must have stood still, with the window in front, before the
 /// spinning threads are asked for their stacks. Well past [`STALL_SECS`],
@@ -53,8 +57,9 @@ const BUSY_STACK_SECS: u32 = 30;
 const BUSY_PERCENT: u64 = 50;
 const MAX_BUSY_STACKS: usize = 3;
 
-/// The latest sample: the present it followed, and the line to log.
-static SAMPLE: Mutex<Option<(u64, String)>> = Mutex::new(None);
+/// The latest sample: the present it followed, whether it was only a glance, and
+/// the line to log.
+static SAMPLE: Mutex<Option<(u64, bool, String)>> = Mutex::new(None);
 
 static PUMP_TICKS: AtomicU64 = AtomicU64::new(0);
 static BACKGROUND: AtomicBool = AtomicBool::new(false);
@@ -279,12 +284,32 @@ fn log_busy_stacks() {
     }
 }
 
+/// Where each thread is, grouped by what it waits on, naming up to three. One
+/// read with no CPU use, so it is quick enough for a stall of a tenth of a second.
+fn describe_waits(threads: &BTreeMap<u32, Thread>, presenter: u32) -> String {
+    let place =
+        |t: &Thread| if t.wchan.is_empty() { t.state.to_string() } else { format!("{} in {}", t.state, t.wchan) };
+    let mut places: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for t in threads.values() {
+        places.entry(place(t)).or_default().push(&t.name);
+    }
+    let places: Vec<String> = places
+        .into_iter()
+        .map(|(place, names)| match names.len() {
+            n @ 4.. => format!("{n}x {place}"),
+            _ => format!("{place} ({})", names.join(", ")),
+        })
+        .collect();
+    let presenting = threads.get(&presenter).map_or("gone".to_string(), |t| format!("{} {}", t.name, place(t)));
+    format!("the presenting thread: {presenting}; all threads: {}", places.join(", "))
+}
+
 /// Whether to sample: the present at `last` is old, and was not sampled already.
 /// A frame is a hitch only from twice the interval before it, so there is nothing
 /// to sample until then. That leaves out the idle throttle, whose gaps are alike,
 /// but not a freeze that follows one.
-fn sample_due(last: u64, sampled: u64, now: u64, previous_us: u32) -> bool {
-    let late = SAMPLE_AFTER_NS.max(u64::from(previous_us) * 2_000);
+fn sample_due(last: u64, sampled: u64, now: u64, previous_us: u32, after_ns: u64) -> bool {
+    let late = after_ns.max(u64::from(previous_us) * 2_000);
     last != 0 && last != sampled && now.saturating_sub(last) >= late
 }
 
@@ -293,7 +318,7 @@ fn sample_due(last: u64, sampled: u64, now: u64, previous_us: u32) -> bool {
 fn sample_late_frame(sampled: &mut u64) {
     let last = frame_pacing::last_ns();
     let now = frame_pacing::now_ns();
-    if !sample_due(last, *sampled, now, frame_pacing::previous_us()) {
+    if !sample_due(last, *sampled, now, frame_pacing::previous_us(), SAMPLE_AFTER_NS) {
         return;
     }
     *sampled = last;
@@ -301,14 +326,33 @@ fn sample_late_frame(sampled: &mut u64) {
     // One that ran on past the frame would describe the wrong time.
     if frame_pacing::last_ns() == last {
         let line = format!("{} ms into that frame, {busy}; {asleep}", (now - last) / 1_000_000);
-        *SAMPLE.lock().unwrap_or_else(|e| e.into_inner()) = Some((last, line));
+        keep(last, false, line);
     }
 }
 
-/// The sample taken during the frame that followed the present at `last`.
-pub fn take_sample(last: u64) -> Option<String> {
+/// The glance at a late frame. A sample of the same frame replaces it.
+fn glance_at_late_frame(glanced: &mut u64) {
+    let last = frame_pacing::last_ns();
+    let now = frame_pacing::now_ns();
+    if !sample_due(last, *glanced, now, frame_pacing::previous_us(), GLANCE_AFTER_NS) {
+        return;
+    }
+    *glanced = last;
+    let waits = describe_waits(&threads(), super::hitch::presenter());
+    if frame_pacing::last_ns() == last {
+        keep(last, true, format!("{} ms into that frame, {waits}", (now - last) / 1_000_000));
+    }
+}
+
+fn keep(last: u64, glance: bool, line: String) {
+    *SAMPLE.lock().unwrap_or_else(|e| e.into_inner()) = Some((last, glance, line));
+}
+
+/// The sample taken during the frame that followed the present at `last`. A
+/// glance only for a frame spent `waiting`: other causes name themselves.
+pub fn take_sample(last: u64, waiting: bool) -> Option<String> {
     let sample = SAMPLE.lock().unwrap_or_else(|e| e.into_inner()).take();
-    sample.filter(|&(at, _)| at == last).map(|(_, line)| line)
+    sample.filter(|&(at, glance, _)| at == last && (waiting || !glance)).map(|(.., line)| line)
 }
 
 fn log_main_stack(main_tid: i64) {
@@ -388,12 +432,14 @@ pub fn start(presents_expected: bool) -> Guard {
         let mut watch = Watch::default();
         let mut at = Instant::now();
         let mut sampled = 0;
+        let mut glanced = 0;
         let mut stacked = false;
         loop {
             std::thread::sleep(POLL);
             if stopped.load(Ordering::Relaxed) {
                 return;
             }
+            glance_at_late_frame(&mut glanced);
             sample_late_frame(&mut sampled);
             if at.elapsed() < STEP {
                 continue;
@@ -582,19 +628,41 @@ mod tests {
     #[test]
     fn a_late_frame_is_sampled_once_and_logged_only_with_that_frame() {
         let late = 1 + SAMPLE_AFTER_NS;
-        assert!(sample_due(1, 0, late, 16_000));
-        assert!(!sample_due(1, 0, late - 1, 16_000), "not late yet");
-        assert!(!sample_due(1, 1, late, 16_000), "sampled already");
-        assert!(!sample_due(0, 0, late, 16_000), "nothing presented yet");
+        assert!(sample_due(1, 0, late, 16_000, SAMPLE_AFTER_NS));
+        assert!(!sample_due(1, 0, late - 1, 16_000, SAMPLE_AFTER_NS), "not late yet");
+        assert!(!sample_due(1, 1, late, 16_000, SAMPLE_AFTER_NS), "sampled already");
+        assert!(!sample_due(0, 0, late, 16_000, SAMPLE_AFTER_NS), "nothing presented yet");
         let second = 1_000_000_000;
-        assert!(!sample_due(1, 0, 1 + second * 11 / 10, 1_000_000), "the idle throttle");
-        assert!(sample_due(1, 0, 1 + second * 2, 1_000_000), "a freeze after it");
+        assert!(!sample_due(1, 0, 1 + second * 11 / 10, 1_000_000, SAMPLE_AFTER_NS), "the idle throttle");
+        assert!(sample_due(1, 0, 1 + second * 2, 1_000_000, SAMPLE_AFTER_NS), "a freeze after it");
 
-        *SAMPLE.lock().unwrap() = Some((7, "threads".into()));
-        assert_eq!(take_sample(8), None);
-        *SAMPLE.lock().unwrap() = Some((7, "threads".into()));
-        assert_eq!(take_sample(7).as_deref(), Some("threads"));
-        assert_eq!(take_sample(7), None);
+        keep(7, false, "threads".into());
+        assert_eq!(take_sample(8, true), None);
+        keep(7, false, "threads".into());
+        assert_eq!(take_sample(7, false).as_deref(), Some("threads"));
+        assert_eq!(take_sample(7, true), None);
+        keep(7, true, "waits".into());
+        assert_eq!(take_sample(7, false), None, "a glance is for a frame spent waiting");
+        keep(7, true, "waits".into());
+        assert_eq!(take_sample(7, true).as_deref(), Some("waits"));
+    }
+
+    #[test]
+    fn a_glance_says_what_each_thread_waits_on() {
+        let t = |name: &str, state, wchan: &str| Thread { name: name.into(), state, wchan: wchan.into(), ticks: 0 };
+        let threads = BTreeMap::from([
+            (1, t("Main", 'S', "dma_fence_wait")),
+            (2, t("A", 'S', "futex_do_wait")),
+            (3, t("B", 'S', "futex_do_wait")),
+            (4, t("C", 'S', "futex_do_wait")),
+            (5, t("D", 'S', "futex_do_wait")),
+            (6, t("E", 'R', "")),
+        ]);
+        assert_eq!(
+            describe_waits(&threads, 1),
+            "the presenting thread: Main S in dma_fence_wait; all threads: R (E), S in dma_fence_wait (Main), \
+             4x S in futex_do_wait"
+        );
     }
 
     #[test]
