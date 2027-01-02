@@ -70,6 +70,11 @@ pub fn read_strict(path: &Path) -> Option<ShellConfig> {
 // ---- what is running, and what it has been told ----------------------------
 
 struct Target {
+    /// The config this client was launched with, which is what its next-launch
+    /// settings still are.
+    launched: Option<Value>,
+    /// The game it is in, from `game.joined`, so a restart can go back.
+    place: Option<u64>,
     pid: u32,
     /// Where the client's `ctl.sock` is. The shell made it for a client it
     /// spawned and found it for one it adopted.
@@ -102,17 +107,6 @@ struct Target {
 /// enough to cover the engine loading before the socket exists.
 const GIVE_UP_AFTER: u32 = 30;
 
-/// A change the running runtime cannot take now, kept so a window that wants to
-/// say so (and a test) can read it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Notice {
-    pub pid: u32,
-    pub key: String,
-    pub text: String,
-}
-
-const MAX_NOTICES: usize = 32;
-
 #[derive(Default)]
 struct State {
     targets: Vec<Target>,
@@ -120,7 +114,6 @@ struct State {
     /// The whole config as JSON at the last `want`, to tell which keys moved.
     /// `None` until the first, which is a baseline and reports nothing.
     wanted_json: Option<Value>,
-    notices: std::collections::VecDeque<Notice>,
 }
 
 /// One delivery to attempt, copied out so no lock is held across a socket call:
@@ -146,6 +139,8 @@ impl State {
         self.targets.retain(|t| t.pid != pid);
         let ever_linked = link.is_some();
         self.targets.push(Target {
+            launched: self.wanted_json.clone(),
+            place: None,
             pid,
             session,
             link,
@@ -286,40 +281,36 @@ impl State {
         })
     }
 
-    /// Note which changed keys a running client will not take until its next
-    /// launch, or at all.
-    fn note_changes(&mut self, now: &Value) {
-        let before = self.wanted_json.replace(now.clone());
-        let (Some(Value::Object(before)), Value::Object(after)) = (before, now) else { return };
-        let moved: Vec<&String> = after.iter().filter(|(k, v)| before.get(*k) != Some(*v)).map(|(k, _)| k).collect();
-        let mut fresh = Vec::new();
-        for t in &self.targets {
-            for key in &moved {
-                let text = match Self::applies_to(t, key) {
-                    Some(Declared::NextLaunch) => "applies at next launch".to_string(),
-                    Some(Declared::Unsupported) => "this runtime has no use for it".to_string(),
-                    _ => continue,
-                };
-                let by = t.runtime.as_deref().map(|r| format!(" ({r} declares it)")).unwrap_or_default();
-                fresh.push(Notice { pid: t.pid, key: (*key).clone(), text: format!("{text}{by}") });
-            }
-        }
-        for n in fresh {
-            tracing::info!(target: "live", "pid {}: {}: {}", n.pid, n.key, n.text);
-            if self.notices.len() == MAX_NOTICES {
-                self.notices.pop_front();
-            }
-            self.notices.push_back(n);
-        }
+    /// How many settings differ from what `t` was launched with and only take
+    /// at its next launch. Not the profile, which a restart keeps.
+    fn pending_count(&self, t: &Target) -> usize {
+        let (Some(Value::Object(then)), Some(Value::Object(now))) = (&t.launched, &self.wanted_json) else {
+            return 0;
+        };
+        now.iter()
+            .filter(|(k, v)| *k != "profile" && then.get(*k) != Some(*v))
+            .filter(|(k, _)| Self::applies_to(t, k) == Some(Declared::NextLaunch))
+            .count()
+    }
+
+    fn pending(&self) -> Option<Pending> {
+        self.targets.iter().find_map(|t| {
+            let count = self.pending_count(t);
+            (count > 0).then_some(Pending { pid: t.pid, count, restartable: !t.adopted })
+        })
     }
 }
 
-static STATE: Mutex<State> = Mutex::new(State {
-    targets: Vec::new(),
-    wanted: Vec::new(),
-    wanted_json: None,
-    notices: std::collections::VecDeque::new(),
-});
+/// A running client with saved changes it has not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pending {
+    pub pid: u32,
+    pub count: usize,
+    /// Whether this launcher started it, and so sees it exit.
+    pub restartable: bool,
+}
+
+static STATE: Mutex<State> = Mutex::new(State { targets: Vec::new(), wanted: Vec::new(), wanted_json: None });
 static WAKE: OnceLock<Sender<()>> = OnceLock::new();
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -391,7 +382,17 @@ fn options(pid: u32, session_id: &str, reattach: bool, expect_id: Option<String>
         o.expect_id = expect_id;
     }
     o.reattach = reattach;
-    o.on_event = Arc::new(move |ev| narrate_event(pid, ev));
+    o.on_event = Arc::new(move |ev| {
+        narrate_event(pid, ev);
+        let place = match ev.ev.as_str() {
+            msg::names::GAME_JOINED => ev.payload::<msg::GameJoined>().ok().map(|j| j.place_id),
+            msg::names::GAME_LEFT => None,
+            _ => return,
+        };
+        if let Some(t) = state().targets.iter_mut().find(|t| t.pid == pid) {
+            t.place = place;
+        }
+    });
     // The reader thread ends when the connection does. Waking the worker is
     // what turns that into a reconnect within the second, instead of whenever
     // the next settings change happens to come.
@@ -550,52 +551,6 @@ pub fn unregister(pid: u32) {
     }
 }
 
-/// What the Settings window says about the game that is running, from the
-/// runtime's own declaration.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Running {
-    pub title: String,
-    pub detail: String,
-}
-
-/// `present_mode` as "Present mode": the key is the only name the runtime gives
-/// a setting, and it is not a label.
-fn label(key: &str) -> String {
-    let spaced = key.replace('_', " ");
-    let mut chars = spaced.chars();
-    chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
-}
-
-fn summarize(t: &Target, last: Option<&Notice>) -> Option<Running> {
-    let runtime = t.runtime.as_deref()?;
-    let list = |want: Declared| {
-        let keys: Vec<String> = t.declared.iter().filter(|(_, a)| **a == want).map(|(k, _)| label(k)).collect();
-        (!keys.is_empty()).then(|| keys.join(", "))
-    };
-    let mut detail = Vec::new();
-    if let Some(now) = list(Declared::Live) {
-        detail.push(format!("Applies now: {now}."));
-    }
-    if let Some(later) = list(Declared::NextLaunch) {
-        detail.push(format!("Applies at next launch: {later}."));
-    }
-    if let Some(none) = list(Declared::Unsupported) {
-        detail.push(format!("Not used by this runtime: {none}."));
-    }
-    if let Some(n) = last.filter(|n| n.pid == t.pid) {
-        detail.push(format!("{} {}.", label(&n.key), n.text.split(" (").next().unwrap_or(&n.text)));
-    }
-    Some(Running { title: format!("{runtime} is running (pid {})", t.pid), detail: detail.join(" ") })
-}
-
-/// The first running client that has told us how it takes settings, for the
-/// Settings window. `None` when nothing is running, and the window then shows
-/// nothing, which is what it showed before there was a running client to ask.
-pub fn running_summary() -> Option<Running> {
-    let s = state();
-    s.targets.iter().find_map(|t| summarize(t, s.notices.back()))
-}
-
 /// Whether a client started or adopted by this launcher is running.
 pub fn any_running() -> bool {
     !state().targets.is_empty()
@@ -607,12 +562,30 @@ pub fn want(config: &ShellConfig) {
     let json = serde_json::to_value(config).unwrap_or(Value::Null);
     let outstanding = {
         let mut s = state();
-        s.note_changes(&json);
+        s.wanted_json = Some(json);
         s.want(live_updates(config))
     };
     if outstanding {
         wake();
     }
+}
+
+pub fn pending() -> Option<Pending> {
+    state().pending()
+}
+
+pub fn is_running(pid: u32) -> bool {
+    state().targets.iter().any(|t| t.pid == pid)
+}
+
+/// The game `pid` is in, if it has said.
+pub fn place(pid: u32) -> Option<u64> {
+    state().targets.iter().find(|t| t.pid == pid).and_then(|t| t.place)
+}
+
+/// The connection to `pid`, once there is one.
+pub fn link(pid: u32) -> Option<Arc<Link>> {
+    state().targets.iter().find(|t| t.pid == pid).and_then(|t| t.link.clone()).filter(|l| l.alive())
 }
 
 /// Take over runtimes already running in this user's profiles, for a restarted

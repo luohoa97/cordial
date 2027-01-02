@@ -1010,6 +1010,30 @@ msgid ""
 "None of these has been measured to change the frame rate."
 msgstr "«Планшет Android» сообщает о мобильном экране; есть сведения, что при этом ломаются некоторые функции.\n\nНи для одного варианта не измерено влияние на частоту кадров."
 
+msgid "Restart"
+msgstr "Перезапустить"
+
+msgid "Restart the game?"
+msgstr "Перезапустить игру?"
+
+msgid "You will leave the server you are on. Roblox starts again and joins the same game, possibly on another server."
+msgstr "Вы покинете текущий сервер. Roblox запустится заново и войдёт в ту же игру, возможно на другом сервере."
+
+msgid "You will leave the server you are on. Roblox starts again."
+msgstr "Вы покинете текущий сервер. Roblox запустится заново."
+
+msgid "Roblox did not close, so it was not restarted. Close it, then press Play."
+msgstr "Roblox не закрылся, поэтому не был перезапущен. Закройте его и нажмите «Играть»."
+
+msgid "Roblox did not start again. Press Play to start it."
+msgstr "Roblox не запустился снова. Нажмите «Играть», чтобы запустить его."
+
+msgid "{n} change needs a restart"
+msgid_plural "{n} changes need a restart"
+msgstr[0] "{n} изменение требует перезапуска"
+msgstr[1] "{n} изменения требуют перезапуска"
+msgstr[2] "{n} изменений требуют перезапуска"
+
 msgid "Touchscreen"
 msgstr "Сенсорный экран"
 

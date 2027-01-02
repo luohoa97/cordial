@@ -1003,6 +1003,29 @@ msgid ""
 "None of these has been measured to change the frame rate."
 msgstr "Tablet Android informa uma tela de dispositivo móvel, e há relatos de que quebra alguns recursos.\n\nNenhuma destas opções mostrou, em medições, mudar a taxa de quadros."
 
+msgid "Restart"
+msgstr "Reiniciar"
+
+msgid "Restart the game?"
+msgstr "Reiniciar o jogo?"
+
+msgid "You will leave the server you are on. Roblox starts again and joins the same game, possibly on another server."
+msgstr "Você sairá do servidor em que está. O Roblox inicia de novo e entra no mesmo jogo, talvez em outro servidor."
+
+msgid "You will leave the server you are on. Roblox starts again."
+msgstr "Você sairá do servidor em que está. O Roblox inicia de novo."
+
+msgid "Roblox did not close, so it was not restarted. Close it, then press Play."
+msgstr "O Roblox não fechou, por isso não foi reiniciado. Feche-o e pressione Jogar."
+
+msgid "Roblox did not start again. Press Play to start it."
+msgstr "O Roblox não iniciou de novo. Pressione Jogar para iniciá-lo."
+
+msgid "{n} change needs a restart"
+msgid_plural "{n} changes need a restart"
+msgstr[0] "{n} mudança requer uma reinicialização"
+msgstr[1] "{n} mudanças requerem uma reinicialização"
+
 msgid "Touchscreen"
 msgstr "Tela sensível ao toque"
 

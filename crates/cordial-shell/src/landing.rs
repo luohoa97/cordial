@@ -453,7 +453,7 @@ impl Page {
         page.set_overflow(gtk::Overflow::Hidden);
 
         let css = gtk::CssProvider::new();
-        css.load_from_string(&[CSS, played::CSS, played::OTHERS_CSS].concat());
+        css.load_from_string(&[CSS, played::CSS, played::OTHERS_CSS, crate::settings::CARD_CSS].concat());
         gtk::style_context_add_provider_for_display(
             &WidgetExt::display(&page),
             &css,

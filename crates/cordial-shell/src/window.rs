@@ -41,6 +41,7 @@ pub use browser_join::{PendingJoin, Shell};
 mod actions;
 mod freeze;
 mod profile_busy;
+mod restart;
 mod start_game;
 use actions::{bind_accels, install_actions, open_on_start, primary_menu_button};
 use start_game::LaunchLifecycle;

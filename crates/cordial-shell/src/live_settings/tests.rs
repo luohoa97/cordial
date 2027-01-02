@@ -119,63 +119,35 @@ fn a_key_the_runtime_declares_unsupported_is_not_sent_to_it() {
 }
 
 #[test]
-fn a_next_launch_key_is_reported_from_the_runtimes_declaration_and_not_sent() {
+fn changes_waiting_for_a_restart_are_counted_against_the_launch() {
     let mut s = State::default();
-    s.register(3, session("d"), Vec::new(), None, false);
-    s.targets[0].declared.insert("present_mode".into(), Declared::NextLaunch);
-    s.targets[0].runtime = Some("org.example.rt 1".into());
     let mut config = ShellConfig::default();
-    s.note_changes(&serde_json::to_value(&config).unwrap());
-    assert!(s.notices.is_empty(), "the first config is a baseline and reports nothing");
+    let save = |s: &mut State, c: &ShellConfig| s.wanted_json = Some(serde_json::to_value(c).unwrap());
+    save(&mut s, &config);
+    s.register(3, session("d"), Vec::new(), None, false);
+    assert_eq!(s.pending(), None, "nothing has changed since the launch");
 
     config.present_mode = shell_config::PresentMode::Fifo;
-    s.note_changes(&serde_json::to_value(&config).unwrap());
-    let n = s.notices.back().expect("a next-launch change is reported");
-    assert_eq!((n.pid, n.key.as_str()), (3, "present_mode"));
-    assert!(n.text.starts_with("applies at next launch") && n.text.contains("org.example.rt 1 declares it"), "{n:?}");
-
-    // Control: a live key moving reports nothing, because it was sent and
-    // took effect; a next-launch notice for it would be a lie the other way.
-    let before = s.notices.len();
-    config.throttle = shell_config::ThrottleWhen::Off;
-    s.note_changes(&serde_json::to_value(&config).unwrap());
-    assert_eq!(s.notices.len(), before, "{:?}", s.notices);
-}
-
-#[test]
-fn the_running_summary_is_the_runtimes_declaration_in_words() {
-    let mut s = State::default();
-    s.register(9, session("g"), Vec::new(), None, false);
-    assert!(
-        summarize(&s.targets[0], None).is_none(),
-        "nothing is said before the runtime has said how it takes settings"
-    );
-    s.targets[0].runtime = Some("org.example.rt 2.0".into());
-    s.targets[0].declared.insert("throttle".into(), Declared::Live);
-    s.targets[0].declared.insert("present_mode".into(), Declared::NextLaunch);
-    s.targets[0].declared.insert("gamepad".into(), Declared::Unsupported);
-    let notice = Notice {
-        pid: 9,
-        key: "present_mode".into(),
-        text: "applies at next launch (org.example.rt 2.0 declares it)".into(),
-    };
-    let r = summarize(&s.targets[0], Some(&notice)).unwrap();
-    assert_eq!(r.title, "org.example.rt 2.0 is running (pid 9)");
-    assert_eq!(
-        r.detail,
-        "Applies now: Throttle. Applies at next launch: Present mode. Not used by this runtime: Gamepad. Present mode applies at next launch."
-    );
-}
-
-#[test]
-fn without_a_declaration_the_shells_own_table_decides() {
-    let mut s = State::default();
-    s.register(4, session("e"), Vec::new(), None, false);
-    let mut config = ShellConfig::default();
-    s.note_changes(&serde_json::to_value(&config).unwrap());
     config.mangohud = !config.mangohud;
-    s.note_changes(&serde_json::to_value(&config).unwrap());
-    assert_eq!(s.notices.back().map(|n| n.key.as_str()), Some("mangohud"), "{:?}", s.notices);
+    // Live, and the profile a restart keeps: neither waits for one.
+    config.throttle = shell_config::ThrottleWhen::Off;
+    config.profile = "other".into();
+    save(&mut s, &config);
+    assert_eq!(s.pending(), Some(Pending { pid: 3, count: 2, restartable: true }));
+
+    // The runtime's word beats the shell's table.
+    s.targets[0].declared.insert("present_mode".into(), Declared::Unsupported);
+    assert_eq!(s.pending().map(|p| p.count), Some(1));
+
+    config.mangohud = !config.mangohud;
+    save(&mut s, &config);
+    assert_eq!(s.pending(), None, "put back to what it was launched with");
+
+    // A client adopted from an earlier launcher is not this one's to restart.
+    s.targets[0].adopted = true;
+    config.mangohud = !config.mangohud;
+    save(&mut s, &config);
+    assert_eq!(s.pending().map(|p| p.restartable), Some(false));
 }
 
 #[test]

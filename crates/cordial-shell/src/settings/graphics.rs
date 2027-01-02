@@ -24,6 +24,7 @@ pub(super) fn build_graphics_page(config: Rc<RefCell<ShellConfig>>, config_path:
         .name("graphics")
         .icon_name("video-display-symbolic")
         .build();
+    page.add(&super::restart_card());
 
     // No group title, which would only repeat the page's.
     let group = adw::PreferencesGroup::new();

@@ -381,33 +381,6 @@ fn device_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> a
     device
 }
 
-/// "Running now": what the open game declared in `settings.get` (ADR-044,
-/// ADR-055), not the shell's table. Hidden when nothing runs and refreshed
-/// while open.
-fn add_running_group(page: &adw::PreferencesPage) {
-    let row = adw::ActionRow::builder().build();
-    let group = adw::PreferencesGroup::builder().title("Running now").visible(false).build();
-    group.add(&row);
-    page.add(&group);
-    let refresh = {
-        let (group, row) = (group.downgrade(), row.downgrade());
-        move || {
-            let (Some(group), Some(row)) = (group.upgrade(), row.upgrade()) else { return glib::ControlFlow::Break };
-            match crate::live_settings::running_summary() {
-                Some(r) => {
-                    row.set_title(&glib::markup_escape_text(&r.title));
-                    row.set_subtitle(&glib::markup_escape_text(&r.detail));
-                    group.set_visible(true);
-                }
-                None => group.set_visible(false),
-            }
-            glib::ControlFlow::Continue
-        }
-    };
-    refresh();
-    glib::timeout_add_seconds_local(2, refresh);
-}
-
 fn touchscreen_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::ComboRow {
     use crate::shell_config::Touchscreen;
     let current = config.borrow().touchscreen;
@@ -488,8 +461,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         .name("general")
         .icon_name("preferences-other-symbolic")
         .build();
-    add_running_group(&page);
-
+    page.add(&super::restart_card());
     page.add(&appearance_group(&config, &config_path));
     page.add(&input_group(&config, &config_path));
     page.add(&session_group(&config, &config_path));

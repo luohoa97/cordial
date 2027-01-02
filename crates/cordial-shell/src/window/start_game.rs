@@ -21,6 +21,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
+/// A client to start again once it exits: its pid, and the game it was in.
+type Restarting = Option<(u32, Option<u64>)>;
+
 #[derive(Clone, Default)]
 pub(super) struct LaunchLifecycle {
     pub(super) active_clients: Rc<Cell<usize>>,
@@ -35,6 +38,8 @@ pub(super) struct LaunchLifecycle {
     pub(super) links: Option<PendingJoin>,
     /// The live settings and their file, for the crash page's switch.
     pub(super) settings: Option<(Rc<RefCell<ShellConfig>>, Rc<PathBuf>)>,
+    /// The client "Restart" is stopping, and the game to go back to.
+    pub(super) restarting: Rc<Cell<Restarting>>,
 }
 
 impl LaunchLifecycle {
@@ -306,7 +311,8 @@ fn launch_now_tracked(
     lifecycle: &LaunchLifecycle,
     mode: Mode,
 ) {
-    match try_launch_tracked(window, config, join, lifecycle, mode) {
+    let profile = config.borrow().profile.clone();
+    match try_launch_tracked(window, config, join, lifecycle, mode, profile) {
         Outcome::Started => {}
         Outcome::Failed(message) => {
             if crate::cli::playing() {
@@ -351,7 +357,8 @@ fn launch_now_tracked(
             present(&window.clone(), move || {
                 // Returning whether it worked is what lets the instructions
                 // window stay up while the user is still following them.
-                matches!(try_launch_tracked(&window, &config, &join, &lifecycle, mode), Outcome::Started)
+                let profile = config.borrow().profile.clone();
+                matches!(try_launch_tracked(&window, &config, &join, &lifecycle, mode, profile), Outcome::Started)
             });
         }
     }
@@ -397,8 +404,8 @@ fn try_launch_tracked(
     join: &PendingJoin,
     lifecycle: &LaunchLifecycle,
     mode: Mode,
+    profile_name: String,
 ) -> Outcome {
-    let profile_name = config.borrow().profile.clone();
     // Choosing Cordial (android VR) on the Version page makes the ordinary
     // Play control start the Quest build, the same launch "Play in VR" makes.
     let mode = if mode == Mode::Phone
@@ -557,6 +564,7 @@ pub(super) fn start_attempt(
     };
 
     let relaunch = (url.clone(), secret_store, vr.clone());
+    let mode = if vr.is_some() { Mode::Vr } else { Mode::Phone };
     // A restart after a freeze carries its link with it, so whatever is waiting
     // by now was clicked since and is not this launch's to clear.
     let first = attempt.carried.is_none();
@@ -633,6 +641,11 @@ pub(super) fn start_attempt(
             return;
         }
         let _ = WidgetExt::activate_action(&window, "win.game-closed", None);
+        if let Some((_, place)) = lifecycle.restarting.get().filter(|(p, _)| *p == pid.0 as u32) {
+            lifecycle.restarting.set(None);
+            restart(&window, &lifecycle, &profile_again, mode, place);
+            return;
+        }
         // Before the freeze recovery too, which would restart the client that the
         // user just asked to have closed.
         if lifecycle.is_closing(&profile_again) {
@@ -867,6 +880,11 @@ fn start_rosemary(
             return;
         }
         let _ = WidgetExt::activate_action(&window, "win.game-closed", None);
+        if let Some((_, place)) = lifecycle.restarting.get().filter(|(p, _)| *p == pid.0 as u32) {
+            lifecycle.restarting.set(None);
+            restart(&window, &lifecycle, &profile_name, Mode::Phone, place);
+            return;
+        }
         let status = std::process::ExitStatus::from_raw(wait_status);
         if lifecycle.is_closing(&profile_name) {
             tracing::info!(target: "launch", "the macOS client {status}, closed for the next launch; no crash page");
@@ -877,6 +895,26 @@ fn start_rosemary(
         report_exit(&window, &lifecycle, remaining_clients, status, &instance, exit, || {});
     });
     Outcome::Started
+}
+
+/// Start `profile` again after "Restart" stopped its client, through the same
+/// path as Play, joining `place` if it was in a game.
+fn restart(window: &gtk::Window, lifecycle: &LaunchLifecycle, profile: &str, mode: Mode, place: Option<u64>) {
+    let Some((config, _)) = lifecycle.settings.clone() else { return };
+    let join = PendingJoin::new();
+    if let Some(Ok(pasted)) = place.map(|p| crate::deep_link::from_pasted(&p.to_string())) {
+        join.queue(pasted.url);
+    }
+    let message = match try_launch_tracked(window, &config, &join, lifecycle, mode, profile.to_owned()) {
+        Outcome::Started => return,
+        Outcome::Failed(message) => message,
+        Outcome::ProfileBusy(..) => noop("The profile is in use. Press Play to try once more.").to_owned(),
+        Outcome::ProfileChanged | Outcome::NoBuild => {
+            noop("Roblox did not start again. Press Play to start it.").to_owned()
+        }
+    };
+    window.present();
+    alert(window, noop("Roblox could not restart"), &message, &[]);
 }
 
 /// Shorten a session, for testing. `--run` is a hard timer in `cordial-run` and
