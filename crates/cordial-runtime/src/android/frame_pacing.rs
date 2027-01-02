@@ -52,6 +52,9 @@ struct Hitches {
 
 /// The engine's idle throttle presents once a second, which is not a stutter.
 const IDLE_GAP_US: u32 = 500_000;
+/// The throttle's own period, give or take a millisecond. Input just before
+/// such a frame does not make it a stutter.
+const THROTTLE_US: std::ops::RangeInclusive<u32> = 999_000..=1_001_000;
 
 impl Hitches {
     const fn new() -> Self {
@@ -70,13 +73,14 @@ impl Hitches {
     ///
     /// `active` is asked only about a gap long enough to be the throttle. A real
     /// freeze with no input looks the same from here and is counted as idle, so
-    /// the line reports that count too. Whether this one was a hitch.
+    /// the line reports that count too, as it does for a frame of exactly
+    /// [`THROTTLE_US`] with input. Whether this one was a hitch.
     fn note(&self, us: u32, active: impl FnOnce() -> bool) -> bool {
         let previous = self.previous_us.swap(us, Ordering::Relaxed);
         if us < 50_000 {
             return false;
         }
-        if us >= IDLE_GAP_US && !active() {
+        if THROTTLE_US.contains(&us) || (us >= IDLE_GAP_US && !active()) {
             self.idle_gaps.fetch_add(1, Ordering::Relaxed);
             return false;
         }
@@ -308,16 +312,30 @@ mod tests {
     }
 
     #[test]
+    fn the_throttles_second_is_not_a_hitch_but_a_freeze_near_it_is() {
+        let h = Hitches::new();
+        for us in [999_000, 1_000_000, 1_001_000] {
+            h.note(16_667, || true);
+            assert!(!h.note(us, || true), "{us}");
+        }
+        for us in [998_999, 1_001_001, 5_000_000] {
+            h.note(16_667, || true);
+            assert!(h.note(us, || true), "{us}");
+        }
+        assert_eq!(h.take(), "hitches over50ms=3 over100ms=3 worst=5000.0ms idle_gaps=3");
+    }
+
+    #[test]
     fn hitches_are_counted_once_and_idle_frames_are_not_hitches() {
         let h = Hitches::new();
         h.note(16_667, || panic!("asked about an ordinary frame"));
         h.note(60_000, || panic!("asked about a gap too short to be the throttle"));
         h.note(212_000, || false);
         h.note(16_667, || panic!("asked about an ordinary frame"));
-        // The same one-second gap, once while playing and once while idle.
-        h.note(1_000_000, || true);
-        h.note(1_000_000, || false);
-        assert_eq!(h.take(), "hitches over50ms=3 over100ms=2 worst=1000.0ms idle_gaps=1");
+        // The same long gap, once while playing and once while idle.
+        h.note(900_000, || true);
+        h.note(900_000, || false);
+        assert_eq!(h.take(), "hitches over50ms=3 over100ms=2 worst=900.0ms idle_gaps=1");
         // A steady ten frames a second is one change of pace, not a hitch each.
         h.note(16_667, || true);
         for _ in 0..100 {
