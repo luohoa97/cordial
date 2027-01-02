@@ -70,7 +70,9 @@ Cordial also keeps a record of which buttons it has told the engine are down. It
 
 Added 2026-12-20, from #276.
 
-**`gamepadType` 1 is PlayStation.** Reported by the user in #162 with a DualShock 4 over Bluetooth: Cordial's default of 0 drew Xbox glyphs and 1 drew PlayStation ones. One pad, one person, not repeated here. No other value is established, so everything else still sends 0.
+**`gamepadType` 1 is PlayStation.** Reported by the user in #162 with a DualShock 4 over Bluetooth: Cordial's default of 0 drew Xbox glyphs and 1 drew PlayStation ones. One pad, one person, not repeated here.
+
+**The other values are the Android app's** (#770), read from the APK's bytecode: 3 for a pad whose name contains XBOX, 2 for DUALSENSE or PS5, 1 for DUALSHOCK, PS4 or PLAYSTATION, 0 otherwise. Linux names differ (`X-Box`, and a Bluetooth Sony pad is only "Wireless Controller"), so Cordial applies the numbers to the family it already recognises and tells the DualSense by product id `054c:0ce6` or `054c:0df2`. **INFERRED:** that 2 and 3 draw the right glyphs; neither has been seen on a pad.
 
 **The vendor id is asked before the name.** That pad's name over Bluetooth is only "Wireless Controller", which matches nothing.
 
