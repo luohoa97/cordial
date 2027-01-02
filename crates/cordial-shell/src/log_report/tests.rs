@@ -164,6 +164,17 @@ fn a_launcher_without_a_window_is_reported_by_its_last_step() {
     assert_eq!(kind(&[&stall, stack, "[game 1]  INFO audio: host backend: pipewire"]), "warnings");
 }
 
+/// The saved log has no line of `cookies` or `identity`, so this is all there is.
+#[test]
+fn a_sign_in_that_was_not_saved_is_reported() {
+    use cordial_shell::log_export::is_session_line;
+    let said = "[game 1]  WARN secrets: the session was not saved (keyring locked)";
+    let named = "[game 1]  WARN cookies: [cookies] the session was not saved: /home/sam/x";
+    assert!(!is_session_line(said) && is_session_line(named));
+    let report = Report::read(&session(&[said, named]), Identity::default()).unwrap();
+    assert!(report.log.contains("(keyring locked)") && !report.log.contains("sam"), "{}", report.log);
+}
+
 /// The two targets a web window logs under.
 #[test]
 fn a_web_window_that_failed_is_reported_without_its_page() {

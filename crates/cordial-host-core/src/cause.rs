@@ -48,6 +48,7 @@ const CAUSES: &[(&str, &str)] = &[
     ("who signed", "signature"),
     ("signature", "signature"),
     ("signing block", "signature"),
+    ("encrypted file is damaged", "damaged file"),
     ("keyring is locked", "keyring locked"),
     ("needed a prompt", "keyring locked"),
     ("no default collection", "no keyring"),
@@ -91,6 +92,10 @@ mod tests {
             ("https://example.org/sam answered HTTP 503", "server error"),
             ("https://example.org/sam answered HTTP 418", "refused by the server"),
             ("The launch wrapper \"sam\" was not found on PATH, so Cordial did not start.", "launch wrapper"),
+            ("the desktop keyring is locked, and unlocking it is not something", "keyring locked"),
+            ("the secret service has no default collection", "no keyring"),
+            ("the secret service did not answer within 5 seconds", "timeout"),
+            ("the encrypted file is damaged", "damaged file"),
             ("/home/sam/profile: sam's own words", "another cause"),
         ] {
             assert_eq!(of(error), cause);
