@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Mutex;
 
+use cordial_shell::i18n::{fill, tr};
 use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
@@ -107,10 +108,13 @@ pub fn on_launch(
 
 fn ask(parent: &gtk::Window, title: &str, label: &str, version: &str, install: crate::runtime_versions::DownloadJob) {
     let dialog = adw::AlertDialog::builder()
-        .heading(format!("{title} update available"))
-        .body(format!("{label} is installed. {version} is available. The current one is kept as the previous version."))
+        .heading(fill(&tr("{name} update available"), &[("name", &title)]))
+        .body(fill(
+            &tr("{current} is installed. {version} is available. The current one is kept as the previous version."),
+            &[("current", &label), ("version", &version)],
+        ))
         .build();
-    dialog.add_responses(&[("later", "Not now"), ("update", "Update")]);
+    dialog.add_responses(&[("later", &tr("Not now")), ("update", &tr("Update"))]);
     dialog.set_response_appearance("update", adw::ResponseAppearance::Suggested);
     // Not "update": Enter pressed on a dialog nobody asked for must not install.
     dialog.set_default_response(Some("later"));
@@ -150,13 +154,14 @@ fn run_install(title: &str, install: crate::runtime_versions::DownloadJob, repor
             }
             if let Some(window) = report_to {
                 let (heading, body) = match outcome {
-                    Ok(done) => (format!("{title} updated"), done),
-                    Err(why) => {
-                        (format!("{title} was not updated"), format!("{why}\n\nThe installed copy is untouched."))
-                    }
+                    Ok(done) => (fill(&tr("{name} updated"), &[("name", &title)]), done),
+                    Err(why) => (
+                        fill(&tr("{name} was not updated"), &[("name", &title)]),
+                        format!("{why}\n\n{}", tr("The installed copy is untouched.")),
+                    ),
                 };
                 let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
-                dialog.add_response("ok", "OK");
+                dialog.add_response("ok", &tr("OK"));
                 dialog.present(Some(&window));
             }
         },

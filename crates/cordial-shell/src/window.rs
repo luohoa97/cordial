@@ -209,15 +209,13 @@ fn offer_newest_build(window: &adw::Window, update_button: &gtk::Button) {
     let update_button = update_button.clone();
     glib::idle_add_local_once(move || {
         let dialog = adw::AlertDialog::builder()
-            .heading("Cordial now keeps its own copy of Roblox")
-            .body(
-                "Cordial copied the Roblox build Sober had. From now on it changes when you \
+            .heading(tr("Cordial now keeps its own copy of Roblox"))
+            .body(tr("Cordial copied the Roblox build Sober had. From now on it changes when you \
                      update it here, not when Sober does. Roblox refuses builds that are too \
-                     old, so check now whether there is a newer one.",
-            )
+                     old, so check now whether there is a newer one."))
             .build();
-        dialog.add_response("later", "Not Now");
-        dialog.add_response("check", "Check for Updates");
+        dialog.add_response("later", &tr("Not Now"));
+        dialog.add_response("check", &tr("Check for Updates"));
         dialog.set_response_appearance("check", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("check"));
         dialog.set_close_response("later");

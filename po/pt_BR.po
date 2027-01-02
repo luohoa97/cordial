@@ -1716,3 +1716,134 @@ msgstr "Instale o GameMode pelos pacotes da sua distribuição."
 
 msgid "No builds kept yet"
 msgstr "Nenhuma versão guardada ainda"
+
+#, rust-format
+msgid "Install the Flatpak extension: {command}"
+msgstr "Instale a extensão do Flatpak: {command}"
+
+#, rust-format
+msgid "{name} update available"
+msgstr "Atualização disponível para {name}"
+
+#, rust-format
+msgid "{current} is installed. {version} is available. The current one is kept as the previous version."
+msgstr "{current} está instalado. {version} está disponível. A atual é mantida como versão anterior."
+
+msgid "Not now"
+msgstr "Agora não"
+
+msgid "Update"
+msgstr "Atualizar"
+
+#, rust-format
+msgid "{name} updated"
+msgstr "{name} atualizado"
+
+#, rust-format
+msgid "{name} was not updated"
+msgstr "{name} não foi atualizado"
+
+msgid "The installed copy is untouched."
+msgstr "A cópia instalada não foi alterada."
+
+msgid "Download this build"
+msgstr "Baixar esta versão"
+
+msgid "Start"
+msgstr "Iniciar"
+
+msgid "Could not start the import"
+msgstr "Não foi possível iniciar a importação"
+
+msgid "This row is not inside the Settings window."
+msgstr "Esta linha não está dentro da janela de Configurações."
+
+msgid "Runtime"
+msgstr "Ambiente de execução"
+
+#, rust-format
+msgid "Update available: {version}"
+msgstr "Atualização disponível: {version}"
+
+msgid "Check"
+msgstr "Verificar"
+
+#, rust-format
+msgid "No newer {name} was found."
+msgstr "Nenhuma versão mais nova do {name} foi encontrada."
+
+msgid "You're up to date"
+msgstr "Você está atualizado"
+
+msgid "The update check failed"
+msgstr "A verificação de atualização falhou"
+
+#, rust-format
+msgid "Version {version}"
+msgstr "Versão {version}"
+
+msgid "Pinned · used when you press Play with Rosemary"
+msgstr "Fixada · usada quando você clica em Jogar com o Rosemary"
+
+msgid "Latest · used when you press Play with Rosemary"
+msgstr "Mais recente · usada quando você clica em Jogar com o Rosemary"
+
+msgid "Newest kept. Not used while another build is pinned."
+msgstr "A mais nova salva. Não é usada enquanto outra versão estiver fixada."
+
+msgid "Kept. Use it to pin Play to this build."
+msgstr "Salva. Use-a para fixar o botão Jogar nesta versão."
+
+#, rust-format
+msgid "Roblox macOS {version}. A newer build is available: use Download a build below."
+msgstr "Roblox macOS {version}. Há uma versão mais nova: use Baixar uma versão abaixo."
+
+#, rust-format
+msgid "Roblox macOS {version}, and newer builds as they are downloaded"
+msgstr "Roblox macOS {version} e versões mais novas conforme forem baixadas"
+
+msgid "Cordial keeps a build here once you download one with the row below. Roblox only serves its current macOS build."
+msgstr "O Cordial salva uma versão aqui quando você baixa uma na linha abaixo. O Roblox só distribui a versão atual para macOS."
+
+msgid "A Rosemary from CORDIAL_ROSEMARY or PATH. Cordial does not update it."
+msgstr "Um Rosemary de CORDIAL_ROSEMARY ou do PATH. O Cordial não o atualiza."
+
+msgid "Incomplete: the APK is missing, so Play cannot run it."
+msgstr "Incompleta: falta o APK, então o botão Jogar não consegue executá-la."
+
+msgid "Newest · used when you press Play with Android VR"
+msgstr "Mais nova · usada quando você clica em Jogar com o Android VR"
+
+msgid "Kept. Play runs the newest build, so this one is not used."
+msgstr "Salva. O botão Jogar executa a versão mais nova, então esta não é usada."
+
+#, rust-format
+msgid "Roblox Quest {version}, and the build you import next"
+msgstr "Roblox Quest {version} e a próxima versão que você importar"
+
+msgid "The newest Quest build you have imported"
+msgstr "A versão mais nova do Quest que você importou"
+
+msgid "Roblox does not serve the Quest build to a computer. Copy it off your own headset with the row below."
+msgstr "O Roblox não distribui a versão do Quest para computadores. Copie-a do seu próprio headset na linha abaixo."
+
+msgid "Get the Quest build from your headset"
+msgstr "Obter a versão do Quest do seu headset"
+
+msgid "Cordial now keeps its own copy of Roblox"
+msgstr "O Cordial agora mantém a própria cópia do Roblox"
+
+msgid "Cordial copied the Roblox build Sober had. From now on it changes when you update it here, not when Sober does. Roblox refuses builds that are too old, so check now whether there is a newer one."
+msgstr "O Cordial copiou a versão do Roblox que o Sober tinha. A partir de agora ela muda quando você a atualiza aqui, não quando o Sober atualiza. O Roblox recusa versões antigas demais, então verifique agora se há uma mais nova."
+
+msgid "Not Now"
+msgstr "Agora não"
+
+msgid "Check for Updates"
+msgstr "Verificar atualizações"
+
+#, rust-format
+msgid "{n} build kept"
+msgid_plural "{n} builds kept"
+msgstr[0] "{n} versão salva"
+msgstr[1] "{n} versões salvas"
