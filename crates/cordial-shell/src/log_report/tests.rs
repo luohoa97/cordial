@@ -171,6 +171,51 @@ fn a_crash_in_a_library_is_named_by_roblox_and_its_address_is_not_sent() {
 }
 
 #[test]
+fn a_crash_says_its_thread_and_the_last_words_before_it() {
+    let kept = [
+        "[game 1] corrupted size vs. prev_size",
+        "[game 1] *** stack smashing detected ***: terminated",
+        "[game 1] *** Roblox assertion failed ***",
+        "[game 1] *** Roblox fatal assertion ***",
+        "[game 1] *** uncaught C++ exception on thread 4242 ***",
+        "[game 1] [stub] pthread_cond_clockwait",
+        "[game 1] *** Cordial crashed: SIGABRT (signal 6, code -6), sent by process 4242 ***",
+        "[game 1]     thread 4242 \"RBX Worker\"",
+    ];
+    let left_out = [
+        "[game 1]     a.cpp:12: Secret assertion",
+        "[game 1]     message:   Secret message",
+        "[game 1]     what(): Secret exception",
+        "[game 1] [stub] Secret words from a game",
+        "[game 1] corrupted size vs. prev_size, Secret",
+        "[game 1] free(): Secret",
+        "[game 1] thread 4242 \"a Secret longer than a name\"",
+        "[game 1] thread Secret \"RBX Worker\"",
+    ];
+    let report = Report::read(&session(&[&kept[..], &left_out[..]].concat()), Identity::default()).unwrap();
+    let summary = report.body(&machine(), "id")["errorMessage"].to_string();
+    assert!(!summary.contains("Secret") && !report.log.contains("Secret"), "{}", report.log);
+    for line in kept {
+        assert!(report.log.contains(line), "{line} not in {}", report.log);
+        let problem = report.problems.iter().any(|(known, _)| known == unlabelled(line).trim());
+        assert_eq!(problem, !line.contains("[stub]"), "{line}");
+    }
+}
+
+#[test]
+fn a_thread_with_a_long_id_is_still_in_the_summary() {
+    let log = session(&[
+        "[game 1] *** uncaught C++ exception on thread 1234567 ***",
+        "[game 1] *** Cordial crashed: SIGABRT (signal 6, code -6), sent by process 123456 ***",
+        "[game 1]     thread 123456 \"RBX Worker\"",
+    ]);
+    let problems = Report::read(&log, Identity::default()).unwrap().problems;
+    for line in ["*** uncaught C++ exception on thread <number> ***", "thread <number> \"RBX Worker\""] {
+        assert!(problems.iter().any(|(known, _)| known == line), "{line} not in {problems:?}");
+    }
+}
+
+#[test]
 fn a_long_log_fits_and_keeps_both_ends() {
     let mut log = HEADER.to_string();
     for n in 0..20_000_u64 {

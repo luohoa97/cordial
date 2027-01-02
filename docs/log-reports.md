@@ -19,7 +19,8 @@ reply to a report.
 
 ## What is sent
 
-- Whether the game crashed or froze, and where in the code
+- Whether the game crashed or froze, where in the code and on which thread, and the system's
+  own message about damaged memory if there was one
 - Cordial's and Roblox's versions, and how Cordial was installed
 - Your distribution, desktop, graphics card, driver and monitors' refresh rates
 - Warnings, and what Cordial logged about graphics, sound, input and windows, with the
