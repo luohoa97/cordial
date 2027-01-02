@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::secrets::{self, Kind, Store};
+use cordial_host_core::cause;
 
 pub use cordial_native::game_activity::Jar;
 
@@ -238,6 +239,7 @@ fn load_from(store: Store, dir: &Path) -> Vec<(String, Jar)> {
              they would have been accepted by the engine and silently ignored. \
              Signing in again will write the store in the current format."
         );
+        tracing::warn!(target: "secrets", "the saved session is in an old format and was not used");
     }
     out
 }
@@ -404,7 +406,12 @@ fn write_pending() {
             );
         }
         // Warned every time, while the user can still do something about it.
-        Err(e) => tracing::warn!(target: "cookies", "[cookies] the session was not saved: {e}"),
+        // And under `secrets`, for reports and the saved log, which leave this module's
+        // lines out (ADR-101).
+        Err(e) => {
+            tracing::warn!(target: "cookies", "[cookies] the session was not saved: {e}");
+            tracing::warn!(target: "secrets", "the session was not saved ({})", cause::of(&e.to_string()));
+        }
     }
 }
 
