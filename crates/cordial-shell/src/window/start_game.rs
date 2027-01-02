@@ -712,6 +712,16 @@ fn report_exit(
     );
     match presentation {
         ExitPresentation::Crash if crate::cli::playing() => quit_after_crash(window, &status, &output),
+        ExitPresentation::Crash if crash::is_profile_refusal(&status, &output) => {
+            tracing::warn!(target: "launch", "the {client} did not start: its profile was in use");
+            window.present();
+            alert(
+                window,
+                noop("Roblox could not start"),
+                noop("The profile is in use. Press Play to try once more."),
+                &[],
+            );
+        }
         ExitPresentation::Crash => {
             tracing::warn!(target: "launch", "the {client} {status}; showing the crash page");
             window.present();

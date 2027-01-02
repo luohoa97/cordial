@@ -31,6 +31,9 @@ pub(super) fn profile_busy(
 ) {
     let ours = holder.as_ref().filter(|h| h.is_cordial()).cloned();
     let body = busy_body(holder.as_ref());
+    if let Some(h) = &holder {
+        tracing::warn!(target: "launch", "profile {name:?} is held by process {} ({})", h.pid, h.name().unwrap_or("?"));
+    }
 
     // `AlertDialog` draws inside the parent: a separate toplevel gave focus to
     // whatever was behind on dismissal.
