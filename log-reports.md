@@ -25,6 +25,8 @@ reply to a report.
 - Your distribution, desktop, graphics card, driver and monitors' refresh rates
 - Warnings, and what Cordial logged about graphics, sound, input and windows, with the
   time of day. If a plugin changed one of those settings, its name can be in there
+- The frame rate asked for (and whether the display, a setting or a plugin asked), the limit
+  saved in Roblox's own menu, and whether a game was running
 - Frame rate, how many frames came late and what held them up (such as the graphics card or
   the processor), and memory use, every 30 seconds
 

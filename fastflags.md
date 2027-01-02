@@ -238,7 +238,7 @@ A HiDPI display means more pixels to draw: four times as many at 200% (about thr
 
 `CORDIAL_RENDER_SCALE` does the same for Cordial started from a terminal. `75%` is a share of your screen's scale, like the setting. A bare number is pixels per logical pixel whatever the screen, so `1` on a 200% screen is half its resolution. The setting beats it, except at 100%.
 
-Roblox reads the interface size once, at launch. If you drag the window to a display with a different scale, the interface changes size until you restart Cordial.
+Roblox reads the interface size once, at launch, so Cordial keeps drawing at that display's scale. If you drag the window to a display with a different scale, sizes stay the same but the picture may look soft until you restart Cordial there. **INFERRED:** not tried on two monitors.
 
 On X11 Cordial follows the scale your desktop publishes as `Xft.dpi`, where 96 is 100% and 192 is 200%. To see yours, run `xrdb -query | grep Xft.dpi`. If your desktop sets none, add `Xft.dpi: 192` to `~/.Xresources`, run `xrdb -merge ~/.Xresources` and restart Cordial. X11 has one scale for all monitors.
 

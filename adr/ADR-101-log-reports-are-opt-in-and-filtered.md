@@ -22,7 +22,8 @@ chooses to attach it, and still names the place, the game, the server's address 
 city. A report is sent unread, so only listed log targets go, then through the redactor,
 then every number of six digits or more is removed. The engine's lines are left out whole:
 they hold what games print, player names included. The `hitch` lines are left out for room, up to
-ten hitches a minute and the thread lists of long ones, and the health line has their counts. Lines with no level go only if they have
+ten hitches a minute and the thread lists of long ones, and the health line has their counts. A frame of 5 s or more is also said, with its cause, under
+`looper`, which is sent. Lines with no level go only if they have
 the shape of a crash report's, without its registers and addresses, of a panic's location,
 or of a GDK or GSK warning. So do glibc's fixed messages about damaged memory, matched whole,
 and the first line of Cordial's report on a Roblox assertion, an uncaught C++ exception or a
@@ -30,6 +31,11 @@ stubbed symbol, without what Roblox wrote below it. GDK and Xlib exit with statu
 display fails, and their messages about that go too. Xlib's `X connection to ... broken` does
 not, as it names the display and with it perhaps a computer. Of Roblox for macOS no line goes,
 so Cordial says how far it got. An address can hold six characters of whatever was in memory.
+
+**The health line says what frame rate was asked for** (`target`, with `display`, `setting` or
+`plugin` and no plugin's name), the limit Roblox's own menu saved (`roblox_cap`) and whether a
+game was running (`in_game`, not which). Without them a low frame rate cannot be told from a
+limit.
 
 **A detail is left out where the line is written.** The filter cannot know a server's id, a
 short place id, a sound device's name or a flag's value by its shape. So a line under a listed
