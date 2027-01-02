@@ -267,7 +267,8 @@ fn writing_a_plugins_flags_replaces_rather_than_merges() {
         [("FFlagA".to_string(), "true".to_string()), ("FFlagStale".to_string(), "true".to_string())]
             .into_iter()
             .collect();
-    write_plugin_layer("tuner", &first).unwrap();
+    assert_eq!(write_plugin_layer("tuner", &first), Ok(true));
+    assert_eq!(write_plugin_layer("tuner", &first), Ok(false), "unchanged");
     let second: BTreeMap<String, String> = [("FFlagA".to_string(), "false".to_string())].into_iter().collect();
     write_plugin_layer("tuner", &second).unwrap();
 

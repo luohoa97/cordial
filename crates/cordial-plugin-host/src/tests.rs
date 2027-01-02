@@ -160,9 +160,9 @@ impl HostEnv for Fake {
     fn resolved_flags(&self) -> Vec<FlagEntry> {
         vec![FlagEntry { key: "FFlagFoo".into(), value: "true".into(), source: "user".into() }]
     }
-    fn write_plugin_flags(&self, id: &str, values: &BTreeMap<String, String>) -> Result<(), String> {
+    fn write_plugin_flags(&self, id: &str, values: &BTreeMap<String, String>) -> Result<bool, String> {
         self.flag_writes.lock().unwrap().push((id.to_string(), values.clone()));
-        Ok(())
+        Ok(true)
     }
     fn session_state(&self) -> cordial_plugins::state::SessionState {
         Default::default()
@@ -199,7 +199,7 @@ fn fake() -> &'static Fake {
             fn resolved_flags(&self) -> Vec<FlagEntry> {
                 self.0.resolved_flags()
             }
-            fn write_plugin_flags(&self, id: &str, v: &BTreeMap<String, String>) -> Result<(), String> {
+            fn write_plugin_flags(&self, id: &str, v: &BTreeMap<String, String>) -> Result<bool, String> {
                 self.0.write_plugin_flags(id, v)
             }
             fn session_state(&self) -> cordial_plugins::state::SessionState {

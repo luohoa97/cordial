@@ -131,6 +131,8 @@ if (set.status !== "ok") {
       (set.capability ? ` (needs ${set.capability})` : "") +
       (set.message ? ` (${set.message})` : ""),
   );
+} else if (set.result?.changed === false) {
+  // Unchanged since an earlier launch, so already in effect: nothing to say.
 } else if (group === null) {
   await log(
     "interface hiding turned off; the flag is cleared at the next launch.",

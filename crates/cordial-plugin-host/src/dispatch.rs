@@ -152,7 +152,10 @@ fn flags_set(id: &str, req: &Request) -> Response {
             (k.clone(), s)
         })
         .collect();
-    respond(req.id, env().write_plugin_flags(id, &flat))
+    match env().write_plugin_flags(id, &flat) {
+        Ok(changed) => Response::Ok { id: req.id, result: serde_json::json!({"changed": changed}) },
+        Err(message) => Response::Error { id: req.id, message },
+    }
 }
 
 fn events_publish(id: &str, req: &Request, shared: &Shared) -> Response {

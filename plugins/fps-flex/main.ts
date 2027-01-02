@@ -180,10 +180,13 @@ if (cap !== "default") {
 const set = await call("flags.set", { values });
 
 if (set.status === "ok") {
-  await log(
-    `present mode set to ${mode}, frame rate cap ${cap}. ` +
-      `Takes effect at the next launch.`,
-  );
+  // Unchanged since an earlier launch, so already in effect: nothing to say.
+  if (set.result?.changed !== false) {
+    await log(
+      `present mode set to ${mode}, frame rate cap ${cap}. ` +
+        `Takes effect at the next launch.`,
+    );
+  }
 } else {
   // Including the capability, because "denied" without saying what was needed
   // is the error message somebody files a bug about instead of fixing.

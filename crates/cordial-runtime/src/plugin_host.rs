@@ -28,7 +28,7 @@ impl HostEnv for AndroidEnv {
             .collect()
     }
 
-    fn write_plugin_flags(&self, id: &str, values: &BTreeMap<String, String>) -> Result<(), String> {
+    fn write_plugin_flags(&self, id: &str, values: &BTreeMap<String, String>) -> Result<bool, String> {
         crate::flags::write_plugin_layer(id, values)
     }
 
