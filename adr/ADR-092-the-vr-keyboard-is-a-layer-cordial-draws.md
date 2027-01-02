@@ -55,4 +55,8 @@ is.
   takes the inputs from the other.
 - The keyboard stays 300 ms after focus is lost, since the engine reports focus,
   lost and focus again within 150 ms.
+- Cordial's swapchain and staging buffer are destroyed whenever the engine destroys
+  a swapchain, and made again if needed. On leaving a session the engine destroys its
+  swapchain, its Vulkan device and the instance, but not the session, so there is no
+  later call before the device goes.
 - US QWERTY only.

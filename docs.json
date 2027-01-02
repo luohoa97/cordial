@@ -242,6 +242,7 @@
           "adr/ADR-103-web-pages-open-inside-the-plain-game-window",
           "adr/ADR-104-how-the-flatpak-remote-is-published",
           "adr/ADR-105-one-shared-job-attaches-and-signs-release-files",
+          "adr/ADR-110-symbols-for-every-release",
           "adr/ADR-106-a-list-of-builds-known-not-to-work",
           "adr/ADR-108-an-apparmor-profile-in-the-deb",
           "adr/ADR-109-the-settings-download-and-a-launch"

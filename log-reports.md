@@ -19,7 +19,8 @@ reply to a report.
 
 ## What is sent
 
-- Whether the game crashed or froze, and where in the code
+- Whether the game crashed or froze, where in the code and on which thread, and the system's
+  own message about damaged memory or a lost display if there was one
 - Cordial's and Roblox's versions, and how Cordial was installed
 - Your distribution, desktop, graphics card, driver and monitors' refresh rates
 - Warnings, and what Cordial logged about graphics, sound, input and windows, with the
@@ -32,7 +33,8 @@ reply to a report.
 - Your Roblox account, and the games and servers you join
 - What you type, and chat
 - Everything Roblox itself, web pages and plugins print
-- Your user name, home folder and profile names
+- Your user name, home folder and profile names. A user name that is an ordinary word, such as
+  `user`, is left out only in folder names
 
 This is done by rules, and a rule can miss something. What the last report said is kept in
 `~/.local/state/cordial/last-log-report.txt`. For the Flatpak it is

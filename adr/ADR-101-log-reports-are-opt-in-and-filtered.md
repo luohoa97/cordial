@@ -24,7 +24,18 @@ then every number of six digits or more is removed. The engine's lines are left 
 they hold what games print, player names included. The `hitch` lines are left out for room, up to
 ten hitches a minute and the thread lists of long ones, and the health line has their counts. Lines with no level go only if they have
 the shape of a crash report's, without its registers and addresses, of a panic's location,
-or of a GDK or GSK warning. An address can hold six characters of whatever was in memory.
+or of a GDK or GSK warning. So do glibc's fixed messages about damaged memory, matched whole,
+and the first line of Cordial's report on a Roblox assertion, an uncaught C++ exception or a
+stubbed symbol, without what Roblox wrote below it. GDK and Xlib exit with status 1 when the
+display fails, and their messages about that go too. Xlib's `X connection to ... broken` does
+not, as it names the display and with it perhaps a computer. Of Roblox for macOS no line goes,
+so Cordial says how far it got. An address can hold six characters of whatever was in memory.
+
+**A detail is left out where the line is written.** The filter cannot know a server's id, a
+short place id, a sound device's name or a flag's value by its shape. So a line under a listed
+target says "a chosen server" or "the chosen output device", and a flag's name without its
+values. Up to 0.37.8 some of them held the value. Those lines are dropped by their wording, for
+the session of an older version that is sent after an update.
 
 **At the next start.** The launcher quits with the last game, so an upload then would be
 cut off, and a launcher that crashed could not send one. A session to send has a `.log.due`
@@ -47,8 +58,11 @@ costs: the frame rates of a day's other sessions.
 **The error endpoint, not events.** Aptabase cuts an event's text values to 180 characters.
 An error takes 5,000 and 10,000, does not use up the usage count's events, and is stored
 without the country and region an event gets. The 5,000 are for reading: the kind, the
-system, the problems and the end of the log. The 10,000 hold the filtered log compressed,
-with lines left out of the middle only if it still does not fit. Of 18 real logs, 5 to
+system, the problems with the crash first, and the end of the log. The 10,000 hold the filtered
+log compressed, with as few lines left out as it takes. Every second health line goes first,
+then the oldest of the rest. The beginning, the crashes, freezes and stops, and the 30 lines
+before each go last: of 87 reports from 0.37.8, 27 had lines left out and 10 of those had lost
+the crash or freeze they were about. Of 18 real logs, 5 to
 160 KB, 15 fitted once filtered, and 2 would have fitted whole.
 
 ## Reading them
@@ -61,6 +75,8 @@ with lines left out of the middle only if it still does not fit. Of 18 real logs
 - A crash inside a system library is named by the nearest Roblox address on the stack,
   `crash: SIGSEGV in libc.so.6, from libroblox.so+0x1234`, because the library's own offset
   differs between distributions. That address can be a leftover (ADR-078).
+- The session id is made from the log. A report is sent again when the answer to it was lost,
+  so two with the same id are one session counted twice.
 - The stack trace is the log: paste it into `base64 -d | gunzip`.
 - Aptabase allows an account 10,000 a month and refuses the rest.
 - The app key is public, so anybody can send false ones or use up the allowance. Treat what
