@@ -31,9 +31,12 @@ const LOG: usize = 9_900;
 /// Reports one PC may send in a day: on sessions that went well or only warned,
 /// and on crashes and freezes. Aptabase allows the project 10,000 a month.
 const A_DAY: [u32; 2] = [1, 10];
-/// Lines kept from the beginning, with the versions and graphics card, when a
-/// log is too long even compressed.
+/// Lines kept from the beginning, with the versions and graphics card, and before
+/// each crash, freeze or stop, when a log is too long even compressed.
 const LOG_START: usize = 60;
+const LOG_BEFORE: usize = 30;
+/// The most of one line in the summary. A list of threads can be far longer.
+const SUMMARY_LINE: usize = 300;
 
 /// Log targets (ADR-075) whose lines are about the machine and Cordial. Before
 /// adding one, read what it prints: not here are the ones that name a game, a
@@ -280,6 +283,8 @@ impl Report {
         redactor.learn(log);
         let mut lines = Vec::new();
         let mut problems: Vec<(String, u32)> = Vec::new();
+        // How many of `problems`, at its front, are about the crash or the stop.
+        let mut first = 0;
         let (mut crash, mut stopped, mut panicked, mut version) = (None::<Crash>, None, None, None);
         let (mut frozen, mut froze) = (None, false);
         for line in log.lines() {
@@ -326,10 +331,25 @@ impl Report {
             if matches!(level, "WARN" | "ERROR") || fatal || crashed {
                 match problems.iter_mut().find(|(known, _)| known == bare) {
                     Some((_, times)) => *times += 1,
+                    None if fatal || crashed || ended.is_some() => {
+                        problems.insert(first, (bare.to_string(), 1));
+                        first += 1;
+                    }
                     None => problems.push((bare.to_string(), 1)),
                 }
             }
-            lines.push(format!("{time} {what}"));
+            // A freeze is followed by its threads and stack, under `looper` too.
+            // GTK's warnings have no level either, and say little.
+            let looper = ["WARN looper: ", "ERROR looper: "].iter().any(|l| bare.starts_with(l));
+            let raw = level.is_empty() && !bare.contains(" **: ");
+            let part = if looper || raw || ended.is_some() || bare.contains("Roblox got stuck starting") {
+                Part::Problem
+            } else if bare.starts_with("INFO health: ") {
+                Part::Health
+            } else {
+                Part::Other
+            };
+            lines.push((format!("{time} {what}"), part));
         }
         let crashed = crash.is_some() || stopped.is_some() || panicked.is_some();
         if !crashed && !log.contains(" [game ") {
@@ -342,7 +362,7 @@ impl Report {
             (_, Some(place), ..) => format!("panic at {place}"),
             (_, _, Some(frozen), _) => frozen.into(),
             (_, _, _, Some(status)) => format!("stopped: {status}"),
-            _ if lines.iter().any(|l| l.contains("Roblox got stuck starting")) => "froze while starting".into(),
+            _ if lines.iter().any(|(l, _)| l.contains("Roblox got stuck starting")) => "froze while starting".into(),
             _ if froze => "froze for a while".into(),
             _ if problems.is_empty() => "no problems".into(),
             _ => "warnings".into(),
@@ -386,13 +406,20 @@ impl Report {
             machine.gpu
         );
         for (problem, times) in &self.problems {
+            let problem = shorten(problem);
             summary.push_str(&if *times > 1 { format!("\n{times}x {problem}") } else { format!("\n{problem}") });
         }
         // The rest is packed, so what is read most goes here too: the end.
         summary.push_str("\n\nThe end of the log:\n");
-        let room = SUMMARY.saturating_sub(summary.len());
-        let end = self.log.len().saturating_sub(room);
-        summary.push_str(self.log[end..].split_once('\n').map_or("", |(_, whole)| whole));
+        let mut room = SUMMARY.saturating_sub(summary.len());
+        let mut end = Vec::new();
+        for line in self.log.lines().rev().map(shorten) {
+            let Some(left) = room.checked_sub(line.len() + 1) else { break };
+            room = left;
+            end.push(line);
+        }
+        end.reverse();
+        summary.push_str(&end.join("\n"));
         json!({
             "errorType": self.kind,
             "errorMessage": cut(&summary, SUMMARY),
@@ -612,30 +639,101 @@ fn no_long_numbers(line: &str) -> String {
     out
 }
 
-/// `lines` as text, and that text compressed into [`LOG`] characters. Whatever
-/// does not fit is left out after the first [`LOG_START`] lines.
-fn pack(lines: &[String]) -> (String, String) {
-    let (start, rest) = lines.split_at(LOG_START.min(lines.len()));
-    let mut kept = rest.len();
-    loop {
-        let mut log = start.join("\n");
-        if kept < rest.len() {
-            log += &format!("\n({} lines left out)", rest.len() - kept);
-        }
-        for line in &rest[rest.len() - kept..] {
-            log.push('\n');
-            log += line;
-        }
+/// What a line is to [`pack`].
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// Frame rates and memory, every 30 seconds.
+    Health,
+    Other,
+    /// Of a crash, a freeze or a stop.
+    Problem,
+}
+
+/// The lines in the order to leave them out: every second health line, then every
+/// second of what is left, and so on; the rest from the oldest; what came before a
+/// problem; the beginning of the log, from its end; and the problems themselves.
+fn drop_order(lines: &[(String, Part)]) -> Vec<usize> {
+    let mut before = vec![false; lines.len()];
+    for (at, _) in lines.iter().enumerate().filter(|(_, (_, part))| *part == Part::Problem) {
+        before[at.saturating_sub(LOG_BEFORE)..at].fill(true);
+    }
+    let mut health = 0_usize;
+    let mut order: Vec<(u8, usize, usize)> = Vec::with_capacity(lines.len());
+    for (at, (_, part)) in lines.iter().enumerate() {
+        health += usize::from(*part == Part::Health);
+        let (step, turn) = match part {
+            Part::Problem => (4, 0),
+            _ if at < LOG_START => (3, LOG_START - at),
+            _ if before[at] => (2, 0),
+            Part::Health => (0, health.trailing_zeros() as usize),
+            Part::Other => (1, 0),
+        };
+        order.push((step, turn, at));
+    }
+    order.sort_unstable();
+    order.into_iter().map(|(_, _, at)| at).collect()
+}
+
+/// `lines` as text, and that text compressed into [`LOG`] characters. As few are
+/// left out as it takes, in [`drop_order`].
+fn pack(lines: &[(String, Part)]) -> (String, String) {
+    let order = drop_order(lines);
+    let without = |dropped: usize| {
+        let mut kept = vec![true; lines.len()];
+        order[..dropped].iter().for_each(|at| kept[*at] = false);
+        let log = joined(lines, &kept);
         let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
         let bytes = gzip.write_all(log.as_bytes()).and_then(|()| gzip.finish()).unwrap_or_default();
         let packed = glib::base64_encode(&bytes);
-        if packed.len() <= LOG {
-            return (log, packed.into());
+        (packed.len() <= LOG).then(|| (log, packed.to_string()))
+    };
+    if let Some(whole) = without(0) {
+        return whole;
+    }
+    let (mut too_few, mut enough, mut best) = (0, lines.len(), Default::default());
+    while too_few + 1 < enough {
+        let dropped = too_few.midpoint(enough);
+        match without(dropped) {
+            Some(fits) => (enough, best) = (dropped, fits),
+            None => too_few = dropped,
         }
-        if kept == 0 {
-            return (log, String::new());
+    }
+    best
+}
+
+/// The `kept` ones of `lines`, saying where others were. Of the health lines only
+/// how many, as the gaps would take the room that leaving them out makes.
+fn joined(lines: &[(String, Part)], kept: &[bool]) -> String {
+    let health = lines.iter().zip(kept).filter(|((_, part), kept)| *part == Part::Health && !**kept).count();
+    let mut out = String::new();
+    if health > 0 {
+        out += &format!("({health} health lines left out)\n");
+    }
+    let mut gap = 0;
+    for ((line, part), kept) in lines.iter().zip(kept) {
+        if !kept {
+            gap += usize::from(*part != Part::Health);
+            continue;
         }
-        kept = kept * 4 / 5;
+        if gap > 0 {
+            out += &format!("({gap} lines left out)\n");
+            gap = 0;
+        }
+        out += line;
+        out.push('\n');
+    }
+    if gap > 0 {
+        out += &format!("({gap} lines left out)\n");
+    }
+    out.pop();
+    out
+}
+
+fn shorten(line: &str) -> String {
+    if line.len() > SUMMARY_LINE {
+        cut(line, SUMMARY_LINE) + "..."
+    } else {
+        line.to_string()
     }
 }
 

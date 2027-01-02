@@ -57,8 +57,11 @@ costs: the frame rates of a day's other sessions.
 **The error endpoint, not events.** Aptabase cuts an event's text values to 180 characters.
 An error takes 5,000 and 10,000, does not use up the usage count's events, and is stored
 without the country and region an event gets. The 5,000 are for reading: the kind, the
-system, the problems and the end of the log. The 10,000 hold the filtered log compressed,
-with lines left out of the middle only if it still does not fit. Of 18 real logs, 5 to
+system, the problems with the crash first, and the end of the log. The 10,000 hold the filtered
+log compressed, with as few lines left out as it takes. Every second health line goes first,
+then the oldest of the rest. The beginning, the crashes, freezes and stops, and the 30 lines
+before each go last: of 87 reports from 0.37.8, 27 had lines left out and 10 of those had lost
+the crash or freeze they were about. Of 18 real logs, 5 to
 160 KB, 15 fitted once filtered, and 2 would have fitted whole.
 
 ## Reading them
