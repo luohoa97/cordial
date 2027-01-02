@@ -2,8 +2,8 @@
 
 use super::report::report;
 use super::{
-    empty_once_closed, install_console_log, offer_reload, present_with_size, register_bridge, wire_bridge_messages,
-    Host,
+    close_dialog, empty_once_closed, install_console_log, offer_reload, present_with_size, register_bridge,
+    wire_bridge_messages, Host,
 };
 use crate::webview_policy;
 use adw::prelude::*;
@@ -313,7 +313,7 @@ fn create_popup_view(
             let popup = dialog.downgrade();
             opener.connect_closed(move |_| {
                 if let Some(popup) = popup.upgrade() {
-                    popup.close();
+                    close_dialog(&popup);
                 }
             });
         }
@@ -323,12 +323,9 @@ fn create_popup_view(
     // nothing left in it to show anything.
     {
         let dialog = dialog.downgrade();
-        // `AdwDialog::close` returns whether it accepted the request, which
-        // `connect_close`'s own signature has no room for -- WebKit's `close`
-        // signal wants a plain reaction, not a verdict.
         view.connect_close(move |_| {
             if let Some(dialog) = dialog.upgrade() {
-                let _ = dialog.close();
+                close_dialog(&dialog);
             }
         });
     }

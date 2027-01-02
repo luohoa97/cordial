@@ -374,3 +374,38 @@ fn a_window_closed_while_it_opens_is_not_waited_for() {
     assert!(game.closed(), "a closed window: {}", game.state());
     assert!(game.wl_surface().is_none(), "a close is what takes the surface away");
 }
+
+/// However a web window with a window of its own goes, `closed` is sent once and the
+/// engine's own close finds nothing left. In this file because release.yml runs it on
+/// Ubuntu 24.04, whose libadwaita never sends `closed` for such a window (#795).
+#[cfg(feature = "webview")]
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn a_closed_web_window_of_its_own_says_so_once() {
+    libadwaita::init().unwrap();
+    let request = cordial_window::webview::WindowRequest { url: "about:blank".into(), ..Default::default() };
+    for how in ["its close button", "the engine", "being destroyed"] {
+        // No room for a dialog in it, so the page gets a window of its own (ADR-103).
+        let game = gtk4::Window::new();
+        game.present();
+        let dialog = cordial_window::webview::open(&game, &request).expect("the policy allows about:blank");
+        let own = dialog.root().and_downcast::<gtk4::Window>().expect("a window");
+        assert_ne!(own, game, "the page is in a window of its own");
+        let times = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = times.clone();
+        dialog.connect_closed(move |_| seen.set(seen.get() + 1));
+        spin(500);
+        assert_eq!(times.get(), 0);
+
+        match how {
+            "the engine" => assert!(cordial_window::webview::close_current()),
+            "being destroyed" => own.destroy(),
+            _ => own.close(),
+        }
+        drop(own);
+        spin(500);
+        assert_eq!(times.get(), 1, "closed by {how}");
+        assert!(!cordial_window::webview::close_current(), "nothing is open after {how}");
+        game.destroy();
+    }
+}
