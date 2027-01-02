@@ -1010,6 +1010,39 @@ msgid ""
 "None of these has been measured to change the frame rate."
 msgstr "«Планшет Android» сообщает о мобильном экране; есть сведения, что при этом ломаются некоторые функции.\n\nНи для одного варианта не измерено влияние на частоту кадров."
 
+msgid "Running now"
+msgstr "Сейчас запущено"
+
+msgid "Your game is running"
+msgstr "Игра запущена"
+
+msgid "Version {version}"
+msgstr "Версия {version}"
+
+msgid "Applies now"
+msgstr "Действует сразу"
+
+msgid "Applies at next launch"
+msgstr "Действует со следующего запуска"
+
+msgid "Not used by this runtime"
+msgstr "Не используется этой средой запуска"
+
+msgid "{name} is not used by this runtime."
+msgstr "{name}: не используется этой средой запуска."
+
+msgid "{name} applies at next launch."
+msgstr "{name}: вступит в силу при следующем запуске."
+
+msgid "Plugin folders"
+msgstr "Папки плагинов"
+
+msgid "Launch wrapper"
+msgstr "Команда запуска"
+
+msgid "Environment variables"
+msgstr "Переменные окружения"
+
 msgid "Touchscreen"
 msgstr "Сенсорный экран"
 

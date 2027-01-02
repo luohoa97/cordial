@@ -385,21 +385,29 @@ fn device_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> a
 /// ADR-055), not the shell's table. Hidden when nothing runs and refreshed
 /// while open.
 fn add_running_group(page: &adw::PreferencesPage) {
-    let row = adw::ActionRow::builder().build();
-    let group = adw::PreferencesGroup::builder().title("Running now").visible(false).build();
-    group.add(&row);
+    let group = adw::PreferencesGroup::builder().title(tr("Running now")).visible(false).build();
+    let game = adw::ActionRow::builder().title(tr("Your game is running")).build();
+    group.add(&game);
+    // `.property` is libadwaita's small heading over a value.
+    let lists = [noop("Applies now"), noop("Applies at next launch"), noop("Not used by this runtime")].map(|title| {
+        let row = adw::ActionRow::builder().title(tr(title)).css_classes(["property"]).build();
+        group.add(&row);
+        row
+    });
     page.add(&group);
     let refresh = {
-        let (group, row) = (group.downgrade(), row.downgrade());
+        let group = group.downgrade();
         move || {
-            let (Some(group), Some(row)) = (group.upgrade(), row.upgrade()) else { return glib::ControlFlow::Break };
-            match crate::live_settings::running_summary() {
-                Some(r) => {
-                    row.set_title(&glib::markup_escape_text(&r.title));
-                    row.set_subtitle(&glib::markup_escape_text(&r.detail));
-                    group.set_visible(true);
+            let Some(group) = group.upgrade() else { return glib::ControlFlow::Break };
+            let running = crate::live_settings::running_summary();
+            group.set_visible(running.is_some());
+            if let Some(r) = running {
+                game.set_subtitle(&glib::markup_escape_text(&r.version));
+                for (row, names) in lists.iter().zip([r.now, r.later, r.unused]) {
+                    row.set_visible(names.is_some());
+                    row.set_subtitle(&glib::markup_escape_text(&names.unwrap_or_default()));
                 }
-                None => group.set_visible(false),
+                group.set_description(r.notice.map(|n| glib::markup_escape_text(&n)).as_deref());
             }
             glib::ControlFlow::Continue
         }

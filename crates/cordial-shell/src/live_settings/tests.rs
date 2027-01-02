@@ -160,11 +160,11 @@ fn the_running_summary_is_the_runtimes_declaration_in_words() {
         text: "applies at next launch (org.example.rt 2.0 declares it)".into(),
     };
     let r = summarize(&s.targets[0], Some(&notice)).unwrap();
-    assert_eq!(r.title, "org.example.rt 2.0 is running (pid 9)");
-    assert_eq!(
-        r.detail,
-        "Applies now: Throttle. Applies at next launch: Present mode. Not used by this runtime: Gamepad. Present mode applies at next launch."
-    );
+    assert_eq!(r.version, "Version 2.0");
+    assert_eq!(r.now.as_deref(), Some("Slow down in the background"));
+    assert_eq!(r.later.as_deref(), Some("Frame pacing"));
+    assert_eq!(r.unused.as_deref(), Some("Controllers"));
+    assert_eq!(r.notice.as_deref(), Some("Frame pacing applies at next launch."));
 }
 
 #[test]

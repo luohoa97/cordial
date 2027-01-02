@@ -1003,6 +1003,39 @@ msgid ""
 "None of these has been measured to change the frame rate."
 msgstr "Tablet Android informa uma tela de dispositivo móvel, e há relatos de que quebra alguns recursos.\n\nNenhuma destas opções mostrou, em medições, mudar a taxa de quadros."
 
+msgid "Running now"
+msgstr "Em execução"
+
+msgid "Your game is running"
+msgstr "Seu jogo está em execução"
+
+msgid "Version {version}"
+msgstr "Versão {version}"
+
+msgid "Applies now"
+msgstr "Vale agora"
+
+msgid "Applies at next launch"
+msgstr "Vale na próxima inicialização"
+
+msgid "Not used by this runtime"
+msgstr "Não usado por este runtime"
+
+msgid "{name} is not used by this runtime."
+msgstr "{name}: não é usado por este runtime."
+
+msgid "{name} applies at next launch."
+msgstr "{name}: vale na próxima inicialização."
+
+msgid "Plugin folders"
+msgstr "Pastas de plugins"
+
+msgid "Launch wrapper"
+msgstr "Comando de inicialização"
+
+msgid "Environment variables"
+msgstr "Variáveis de ambiente"
+
 msgid "Touchscreen"
 msgstr "Tela sensível ao toque"
 

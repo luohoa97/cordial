@@ -18,6 +18,7 @@
 use crate::shell_config::{self, ShellConfig};
 use cordial_protocol::settings::{Accel, Applies as Declared, Throttle};
 use cordial_protocol::{msg, socket, Event, Update};
+use cordial_shell::i18n::{fill, noop, tr};
 use cordial_shell::runtime_session::{self as session, Link, OpenError, OpenOptions, SessionDir};
 use cordial_shell::settings_table::{setting, Applies};
 use libadwaita::gio;
@@ -554,38 +555,70 @@ pub fn unregister(pid: u32) {
 /// runtime's own declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Running {
-    pub title: String,
-    pub detail: String,
+    pub version: String,
+    /// The names of the settings that apply now, at next launch, and not at all.
+    pub now: Option<String>,
+    pub later: Option<String>,
+    pub unused: Option<String>,
+    /// About the last change the running game did not take.
+    pub notice: Option<String>,
 }
 
-/// `present_mode` as "Present mode": the key is the only name the runtime gives
-/// a setting, and it is not a label.
+/// The title of the setting's row in Settings. The runtime only names the key,
+/// so one with no row here is spelled out.
 fn label(key: &str) -> String {
-    let spaced = key.replace('_', " ");
-    let mut chars = spaced.chars();
-    chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+    let title = match key {
+        "title_bar" => noop("Title bar"),
+        "close_on_leave" => noop("Quit when you leave a game"),
+        "gamemode" => noop("Feral GameMode"),
+        "gamepad" => noop("Controllers"),
+        "pointer_acceleration" => noop("Raw mouse input"),
+        "throttle" => noop("Slow down in the background"),
+        "graphics" => noop("Renderer"),
+        "graphics_optimization_mode" => noop("Reported device"),
+        "present_mode" => noop("Frame pacing"),
+        "mangohud" => noop("MangoHUD overlay"),
+        "vkbasalt" => noop("Shaders (vkBasalt)"),
+        "gpu" => noop("Graphics card"),
+        "frame_spacing" => noop("Smooth Frames (frame spacing)"),
+        "render_scale" => noop("Render scale"),
+        "sound_delay" => noop("Audio latency"),
+        "touchscreen" => noop("Touchscreen"),
+        "unpacked_plugins" => noop("Plugin folders"),
+        "launch_wrapper" => noop("Launch wrapper"),
+        "launch_env" => noop("Environment variables"),
+        "roblox" => noop("Roblox build"),
+        "game_runtime" => noop("Game runtime"),
+        _ => {
+            let spaced = key.replace('_', " ");
+            let mut chars = spaced.chars();
+            return chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
+        }
+    };
+    tr(title)
 }
 
 fn summarize(t: &Target, last: Option<&Notice>) -> Option<Running> {
-    let runtime = t.runtime.as_deref()?;
+    // "<id> <version>". The id is for logs, not for people.
+    let version = t.runtime.as_deref()?.rsplit(' ').next()?;
     let list = |want: Declared| {
         let keys: Vec<String> = t.declared.iter().filter(|(_, a)| **a == want).map(|(k, _)| label(k)).collect();
         (!keys.is_empty()).then(|| keys.join(", "))
     };
-    let mut detail = Vec::new();
-    if let Some(now) = list(Declared::Live) {
-        detail.push(format!("Applies now: {now}."));
-    }
-    if let Some(later) = list(Declared::NextLaunch) {
-        detail.push(format!("Applies at next launch: {later}."));
-    }
-    if let Some(none) = list(Declared::Unsupported) {
-        detail.push(format!("Not used by this runtime: {none}."));
-    }
-    if let Some(n) = last.filter(|n| n.pid == t.pid) {
-        detail.push(format!("{} {}.", label(&n.key), n.text.split(" (").next().unwrap_or(&n.text)));
-    }
-    Some(Running { title: format!("{runtime} is running (pid {})", t.pid), detail: detail.join(" ") })
+    let notice = last.filter(|n| n.pid == t.pid).map(|n| {
+        let text = match State::applies_to(t, &n.key) {
+            Some(Declared::Unsupported) => tr("{name} is not used by this runtime."),
+            _ => tr("{name} applies at next launch."),
+        };
+        fill(&text, &[("name", &label(&n.key))])
+    });
+    Some(Running {
+        version: fill(&tr("Version {version}"), &[("version", &version)]),
+        now: list(Declared::Live),
+        later: list(Declared::NextLaunch),
+        unused: list(Declared::Unsupported),
+        notice,
+    })
 }
 
 /// The first running client that has told us how it takes settings, for the
