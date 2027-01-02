@@ -70,3 +70,16 @@ The report stays in the user's own log until they share it. If they turned on
 [log reports](ADR-101-log-reports-are-opt-in-and-filtered.md), it is sent without the
 registers. A register can hold up to eight bytes of anything, part of a typed password
 included; that was judged a fair price for knowing which pointer was bad.
+
+## SIGTERM and SIGINT
+
+Not crashes, but a launch ended by one looked the same whoever sent it (#761). From the
+start of the process `stop_signal.rs` logs the sender's process id and name, and its
+parent's. Once the pump runs, the signal then ends the client as closing its window does,
+with status 0.
+
+Before that it still kills the process, so the launcher shows the crash page. Exiting with
+status 0 there would make a launch that somebody else ended look like a button that does
+nothing, and would leave the line that explains it unread.
+
+From a Flatpak, a sender outside the sandbox has no process id, and the line says only that.

@@ -195,12 +195,7 @@ unsafe fn report(signal: c_int, info: &libc::siginfo_t, context: &libc::ucontext
     // SAFETY: PR_GET_NAME writes at most sixteen bytes, NUL included.
     unsafe { libc::prctl(libc::PR_GET_NAME, thread.as_mut_ptr()) };
     let _ = write!(out, " ***\n    thread {tid} \"");
-    // Printable ASCII only. The launcher stops reading the client's output at
-    // the first line that is not UTF-8, and the engine picks these names.
-    for byte in thread.iter().take_while(|b| **b != 0) {
-        let shown = if byte.is_ascii_graphic() || *byte == b' ' { *byte as char } else { '?' };
-        let _ = out.write_char(shown);
-    }
+    out.printable(thread.split(|b| *b == 0).next().unwrap_or_default());
     let _ = write!(out, "\"");
     let (pc, sp) = registers(context, out);
     let _ = writeln!(out);
@@ -318,12 +313,12 @@ struct Scratch {
 
 /// Text that goes out in one `write`, which is what keeps other threads' lines
 /// out of the middle of it. What does not fit is dropped.
-struct Text {
-    bytes: [u8; 4096],
+pub(crate) struct Text<const N: usize = 4096> {
+    bytes: [u8; N],
     len: usize,
 }
 
-impl Write for Text {
+impl<const N: usize> Write for Text<N> {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
         let n = s.len().min(self.bytes.len() - self.len);
         self.bytes[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
@@ -332,8 +327,24 @@ impl Write for Text {
     }
 }
 
-impl Text {
-    fn flush(&mut self) {
+impl<const N: usize> Text<N> {
+    pub(crate) fn new() -> Self {
+        Text { bytes: [0; N], len: 0 }
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    /// A name somebody else picked, as printable ASCII only, so that it stays on its line.
+    pub(crate) fn printable(&mut self, name: &[u8]) {
+        for byte in name {
+            let shown = if byte.is_ascii_graphic() || *byte == b' ' { *byte as char } else { '?' };
+            let _ = self.write_char(shown);
+        }
+    }
+
+    pub(crate) fn flush(&mut self) {
         // SAFETY: `len` bytes of the buffer are initialised.
         unsafe { libc::write(libc::STDERR_FILENO, self.bytes.as_ptr().cast(), self.len) };
         self.len = 0;

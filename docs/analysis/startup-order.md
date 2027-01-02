@@ -14,6 +14,7 @@ are, and the compiler cannot see a wrong order. Read this before moving one.
 | `vk_require_etc2` | one thread | Later is a `setenv` race |
 | `--vulkan-probe`, then exit | no profile claimed | The child is refused the profile its parent holds |
 | Crash handler | after the probe | The probe's driver crash is its parent's to report |
+| Stop signals | as early as can be | A `SIGTERM` before it is not logged with its sender |
 | GTK locale | one thread | A `setenv` race |
 | `--headless` re-exec | arguments not parsed | The profile is latched outside the nested compositor |
 | Arguments (exit 2) | the above | Nothing may read `profile::active()` before `--profile` latches it |
