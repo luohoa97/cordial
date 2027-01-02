@@ -1860,3 +1860,18 @@ msgid_plural "{n} builds kept"
 msgstr[0] "Сохранена {n} сборка"
 msgstr[1] "Сохранено {n} сборки"
 msgstr[2] "Сохранено {n} сборок"
+
+msgid "Cordial {version} is available"
+msgstr "Доступна новая версия: Cordial {version}"
+
+msgid "Download"
+msgstr "Скачать"
+
+msgid "Tell me about new versions"
+msgstr "Сообщать о новых версиях"
+
+msgid "Asks GitHub once a day. Nothing is downloaded."
+msgstr "Раз в день спрашивает GitHub. Ничего не скачивается."
+
+msgid "Skip This Version"
+msgstr "Пропустить эту версию"
