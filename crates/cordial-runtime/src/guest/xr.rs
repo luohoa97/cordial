@@ -122,6 +122,7 @@ fn host() -> Option<&'static HostXr> {
             return Some(HostXr { lib: lib as usize });
         }
         eprintln!("[guest] openxr: no host libopenxr_loader.so.1; answering as a loader with no runtime");
+        tracing::warn!(target: "xr", "OpenXR: no loader on this computer");
         None
     })
     .as_ref()
@@ -336,6 +337,7 @@ fn handler(_rt: &Arc<Runtime>, name: &'static str, host: usize) -> Handler {
                 }
                 if worth_saying(&mut said.lock().unwrap(), r, after.quiet_success) {
                     say(format!("{name} -> {}", result_name(r)));
+                    say_failed(name, r);
                 }
                 Ok(())
             });
@@ -475,6 +477,11 @@ fn observer(name: &str) -> Observer {
             })),
             quiet_success: true,
         },
+        "xrRequestExitSession" => after(Box::new(|_, r| {
+            if r == XR_SUCCESS {
+                frames::ENGINE_ASKED_TO_EXIT.store(true, Ordering::Relaxed);
+            }
+        })),
         "xrRequestDisplayRefreshRateFB" => Observer {
             before: None,
             after: Some(Box::new(|v, r| {
@@ -781,6 +788,7 @@ fn create_instance(host: usize) -> Handler {
         // SAFETY: the instance the runtime just wrote.
         let inst = if r == XR_SUCCESS && out != 0 { unsafe { *(out as *const u64) } } else { 0 };
         say(format!("xrCreateInstance -> {} (instance {inst:#x})", result_name(r)));
+        say_failed("xrCreateInstance", r);
         if inst != 0 {
             refetch(c.runtime(), inst)?;
         }
@@ -1217,6 +1225,13 @@ fn create_vulkan(cmd: &'static str, host: usize, sname: &'static str) -> Handler
 
 fn say(s: String) {
     eprintln!("[guest] openxr: {s}");
+}
+
+/// For log reports, which leave out [`say`]: its lines name the headset (ADR-101).
+fn say_failed(name: &str, r: i32) {
+    if r < 0 {
+        tracing::warn!(target: "xr", "OpenXR: {name} failed with {}", result_name(r));
+    }
 }
 
 fn say_once(s: String) {

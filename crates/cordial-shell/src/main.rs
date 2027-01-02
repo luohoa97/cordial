@@ -128,6 +128,11 @@ fn main() -> libadwaita::glib::ExitCode {
         cordial_shell::logging::active_filter()
     );
     tracing::info!(target: "cordial", "running on {}", diagnostics::machine());
+    if let Some(id) = cordial_host_core::version::build_id() {
+        tracing::info!(target: "cordial", "cordial-shell build {id}");
+    }
+    // Off the main thread: finding out asks the package managers.
+    std::thread::spawn(diagnostics::log_unknown_install);
 
     cordial_shell::i18n::init();
     let app = application(instance);

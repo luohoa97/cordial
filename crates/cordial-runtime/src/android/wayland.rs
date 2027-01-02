@@ -59,6 +59,7 @@ pub(crate) use placement::take_pending_title_bar;
 pub use placement::{current_title_bar, set_title_bar};
 use pointer::to_pixels;
 pub(crate) use pointer_lock::pointer_lock_report;
+use pointer_lock::LockRequest;
 pub use pump::{
     has_pending_events, instr_close_window, instr_geometry, instr_set_fullscreen, pump_input_events, pump_window_only,
 };
@@ -151,10 +152,10 @@ pub struct WaylandWindow {
     /// Destroying this object *is* the release — there is no "unlock" request
     /// — so this being null and the pointer being free are the same statement.
     locked_pointer: Mutex<*mut c_void>,
-    /// When the current lock was asked for, so a compositor that silently
+    /// The lock asked for and not answered yet, so a compositor that silently
     /// declines can be reported once instead of leaving the camera dead with no
     /// explanation. `None` while no request is outstanding.
-    lock_requested_at: Mutex<Option<std::time::Instant>>,
+    lock_request: Mutex<Option<LockRequest>>,
     /// When the compositor last deactivated a lock Cordial still wants, or
     /// `None` while the lock is active. See [`WaylandWindow::sync_pointer_lock`]
     /// -- a deactivation that is never reversed is otherwise permanent.

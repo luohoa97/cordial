@@ -228,7 +228,7 @@
           '';
 
           meta = {
-            description = "Run Roblox natively on Linux -- you supply the Roblox build, none is shipped";
+            description = "Run Roblox natively on Linux -- downloads the Roblox build on first run";
             homepage = "https://github.com/luohoa97/cordial";
             license = lib.licenses.gpl3Plus;
             mainProgram = "cordial-shell";

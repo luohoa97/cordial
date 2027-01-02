@@ -28,6 +28,7 @@ pub(crate) fn enter_process() -> Result<(), ExitCode> {
     }
     // After the probe, whose driver crash is its parent's to report.
     cordial_runtime::crash_handler::install();
+    cordial_runtime::stop_signal::install();
 
     // Before the engine has a thread; see the function's own doc.
     cordial_window::host_window::adopt_user_locale_for_gtk();

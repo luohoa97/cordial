@@ -31,6 +31,10 @@ pub(super) fn profile_busy(
 ) {
     let ours = holder.as_ref().filter(|h| h.is_cordial()).cloned();
     let body = busy_body(holder.as_ref());
+    if let Some(h) = &holder {
+        // Not under `launch`: log reports have those lines, and no profile or program names.
+        tracing::warn!(target: "profile", "profile {name:?} is held by process {} ({})", h.pid, h.name().unwrap_or("?"));
+    }
 
     // `AlertDialog` draws inside the parent: a separate toplevel gave focus to
     // whatever was behind on dismissal.
@@ -148,6 +152,8 @@ fn close_then_launch(
         alert(&window, noop("Could not close the other client"), &message, &[]);
         return;
     }
+    // The client logs who sent it; this says on whose behalf.
+    tracing::info!(target: "launch", "sent SIGTERM to process {} and its family, to close it", holder.pid);
     // One toast for the whole wait, reworded as it goes on: a second one would
     // queue behind it and never be seen.
     let toast = adw::Toast::builder().title(tr("Closing the other Roblox client…")).timeout(0).build();

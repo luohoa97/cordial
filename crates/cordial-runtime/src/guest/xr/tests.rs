@@ -650,3 +650,23 @@ fn each_eye_reaches_the_runtime_as_given() {
     assert!(views::compared(TIME, SPACE, &mixed).starts_with("NOT as located"));
     assert!(views::compared(TIME + 1_000_000, SPACE, &eyes).starts_with("not located for this time"));
 }
+
+/// An EXITING the runtime chose is kept from the engine; one the engine asked for
+/// is not.
+#[test]
+fn an_exit_the_runtime_chose_is_not_the_engines_to_handle() {
+    let state = off("XrEventDataSessionStateChanged", "state");
+    let seen = |asked: bool| {
+        let mut ev = [0u64; 8];
+        // SAFETY: `ev` is longer than XrEventDataSessionStateChanged.
+        unsafe {
+            *ev.as_mut_ptr().cast::<u32>() = 18;
+            *ev.as_mut_ptr().byte_add(state).cast::<i32>() = 8;
+            frames::ENGINE_ASKED_TO_EXIT.store(asked, Ordering::Relaxed);
+            frames::note_event(ev.as_mut_ptr() as u64);
+        }
+        ev[0] as u32
+    };
+    assert_eq!(seen(true), 18);
+    assert_eq!(seen(false), 16);
+}

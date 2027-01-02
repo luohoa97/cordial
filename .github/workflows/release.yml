@@ -1,7 +1,7 @@
 # Native packages: AppImage, .deb, .rpm, an Arch package and a container image.
 # Built from main twice a day and on every tag, and attached to the GitHub release
-# on a tag. A push to main and a pull request build the ones they could break: see
-# the `scope` job.
+# on a tag. A push to main builds the ones it could break (see the `scope` job), and
+# so does a pull request that edits the packaging, a Cargo file or this workflow.
 #
 # Each package builds in an image of the distribution family it targets: Ubuntu
 # 24.04 for the AppImage and .deb, Fedora for the .rpm, archlinux:base-devel for
@@ -30,9 +30,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    # One list for both events. GitHub does not apply `paths` to tag pushes, so a
-    # tag always builds.
-    paths: &paths
+    # GitHub does not apply `paths` to tag pushes, so a tag always builds.
+    paths:
       - 'crates/**'
       - 'native/**'
       - 'third_party/**'
@@ -50,12 +49,31 @@ on:
       - 'packaging/check-glibc-floor.sh'
       - 'packaging/icons/**'
       - 'packaging/install-translations.sh'
+      - 'packaging/symbols.sh'
       - 'po/**'
       - 'packaging/io.github.luohoa97.Cordial.desktop'
       - 'packaging/io.github.luohoa97.Cordial.metainfo.xml'
       - '.github/workflows/release.yml'
+  # Not for source: test.yml covers that on a pull request, and main and tags
+  # build the packages from it. ADR-069.
   pull_request:
-    paths: *paths
+    paths:
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'packaging/appimage/**'
+      - 'tools/appimage-web-check.py'
+      - 'packaging/deb/**'
+      - 'packaging/container/**'
+      - 'packaging/rpm/**'
+      - 'packaging/aur/cordial/**'
+      - 'packaging/version.sh'
+      - 'packaging/check-glibc-floor.sh'
+      - 'packaging/icons/**'
+      - 'packaging/install-translations.sh'
+      - 'packaging/symbols.sh'
+      - 'packaging/io.github.luohoa97.Cordial.desktop'
+      - 'packaging/io.github.luohoa97.Cordial.metainfo.xml'
+      - '.github/workflows/release.yml'
   # Every package from main, since a push there that only edits source builds one.
   # Started when GitHub gets to it, which has been hours late.
   schedule:
@@ -96,15 +114,15 @@ jobs:
   # Which packages does this run need? Tags, scheduled and manual runs always get
   # all nine.
   #
-  # A pull request or a push to main that only edits source gets the x86-64 .deb,
-  # which still proves that a release build links, has its web view and stays under
-  # the glibc floor; test.yml covers aarch64. One that only edits the AUR recipes
-  # gets the Arch package, the only one built from them. One that edits the
-  # packaging gets all nine.
+  # A push to main that only edits source gets the x86-64 .deb, which still proves
+  # that a release build links, has its web view and stays under the glibc floor. A
+  # change that only edits the AUR recipes gets the Arch package, the only one built
+  # from them. One that edits the packaging gets all nine.
   #
   # One that changes what every package compiles, a manifest, a build script, CMake
-  # or a submodule, gets all nine on main. As a pull request it gets each kind once,
-  # on x86-64; the .rpm for the newer Fedora, since test.yml runs on the older.
+  # or a submodule, gets all nine on main. A pull request that edits a Cargo file
+  # gets each kind once, on x86-64; the .rpm for the newer Fedora, since test.yml
+  # runs on the older.
   scope:
     name: Which packages?
     runs-on: ubuntu-latest
@@ -373,7 +391,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cordial-deb-${{ matrix.arch }}
-          path: dist/deb/*.deb
+          path: |
+            dist/deb/*.deb
+            dist/deb/*.symbols.txt.gz
           if-no-files-found: error
 
   # Not in a container: the AppArmor profile has to reach a stock Ubuntu kernel.
@@ -433,7 +453,7 @@ jobs:
         # BuildRequires, installed by `dnf builddep` once the SRPM exists.
         run: |
           dnf install -y --setopt=install_weak_deps=False \
-            git cargo rust rpm-build rpmdevtools zstd
+            git cargo rust rpm-build rpmdevtools zstd cpio
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -456,7 +476,9 @@ jobs:
           # rpmbuild puts the arch in the file name already, and packaging/rpm/build-repo.sh
           # sorts by it; only the artifact name needs the suffix.
           name: cordial-rpm-fc${{ matrix.fedora }}-${{ matrix.arch }}
-          path: dist/rpm/**/*.rpm
+          path: |
+            dist/rpm/**/*.rpm
+            dist/rpm/**/*.symbols.txt.gz
           if-no-files-found: error
 
   arch:
@@ -529,12 +551,18 @@ jobs:
           install -d dist/arch
           cp packaging/aur/cordial/*.pkg.tar.zst dist/arch/
           pacman -Qp dist/arch/*.pkg.tar.zst >/dev/null
+          # makepkg moved the names into cordial-debug, which is not published.
+          mkdir debug
+          bsdtar -xf dist/arch/cordial-debug-*.pkg.tar.zst -C debug
+          pkg=(dist/arch/cordial-[0-9]*.pkg.tar.zst)
+          packaging/symbols.sh "${pkg[0]}.symbols.txt.gz" debug/usr/lib/debug/usr/bin/cordial-*.debug
       - name: Upload the Arch package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cordial-arch
           path: |
             dist/arch/*.pkg.tar.zst
+            dist/arch/*.symbols.txt.gz
             packaging/aur/cordial/PKGBUILD
           if-no-files-found: error
 
@@ -624,7 +652,8 @@ jobs:
       # takes the AppImage, .deb, .rpm and Arch ones. A new artifact under that prefix
       # is swept in too.
       artifact_pattern: cordial-*
-      file_globs: '*.AppImage *.AppImage.zsync *.deb *.rpm *.pkg.tar.zst'
+      file_globs: '*.AppImage *.AppImage.zsync *.deb *.rpm *.pkg.tar.zst *.symbols.txt.gz'
       # AppImage 2, each with a .zsync (4), .deb 2, .rpm 4 (two Fedoras) and Arch 1:
-      # 11. Change this in the same commit as any of those matrices.
-      expected_count: 11
+      # 11, and a symbol file (ADR-110) for each of those 9 packages. Change this in
+      # the same commit as any of those matrices.
+      expected_count: 20

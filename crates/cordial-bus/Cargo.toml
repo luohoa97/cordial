@@ -12,7 +12,7 @@ workspace = true
 [dependencies]
 # `default-rt` is what `zbus::block_on` runs on. Never `tokio`: `block_on` would
 # then share one runtime between threads and could wait on itself.
-zbus = { version = "6.11", default-features = false, features = ["default-rt", "tracing"] }
+zbus = { version = "6.12", default-features = false, features = ["default-rt", "tracing"] }
 # zbus's own runtime, for the socket `flatpak` hands it. Keep it at the version zbus
 # uses: another one builds, and is a second runtime beside zbus's.
 zruntime = { version = "0.3.1", default-features = false, features = ["helper", "unix"] }

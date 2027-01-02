@@ -5,11 +5,12 @@
 
 ## Decision
 
-`cordial-run` handles `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGTRAP` and
-`SIGABRT`. The handler prints a report to stderr, which the launcher shows on
+`cordial-run` handles `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGTRAP`,
+`SIGABRT` and `SIGXCPU`. The handler prints a report to stderr, which the launcher shows on
 the crash page and writes to the session file:
 
 - the signal, its code, and the fault address or the process that sent it
+- for `SIGXCPU`, whether the thread is realtime, and the limits on processor time
 - the thread's name and id, and its registers
 - the program counter as `libroblox.so+0x1234`
 - up to 24 code addresses found on the stack, in the same form
@@ -39,6 +40,19 @@ Three things keep it there, and a change to any of them needs this record change
   crash handler, that one wins and this report is lost. The x86-64 engine
   2.749.0.1427 installed none in 75 seconds signed out: it only set `SIGPIPE`.
 
+## SIGXCPU
+
+The kernel sends it when the process passes the soft `RLIMIT_CPU`, or a realtime thread
+runs past the soft `RLIMIT_RTTIME` without sleeping, and prefers the thread running then
+([`check_rlimit`](https://github.com/torvalds/linux/blob/master/kernel/time/posix-cpu-timers.c)).
+For a realtime limit that is the one at fault; for the process's it need not be. It adds a second to the soft limit at the same time,
+which is the value the report shows. A limit that was there when the client started is
+logged at the start.
+
+What sets the limit in #758 is not known. PipeWire's `module-rt` sets `RLIMIT_RTTIME`, but
+by default it gives the soft and hard limit the same value, and the kernel then sends
+`SIGKILL` and no `SIGXCPU`. That was read in both sources, not run.
+
 ## Why it is written the way it is
 
 The handler can run with any lock held and the heap broken, so it uses no
@@ -56,3 +70,19 @@ The report stays in the user's own log until they share it. If they turned on
 [log reports](ADR-101-log-reports-are-opt-in-and-filtered.md), it is sent without the
 registers. A register can hold up to eight bytes of anything, part of a typed password
 included; that was judged a fair price for knowing which pointer was bad.
+
+## SIGTERM and SIGINT
+
+Not crashes, but a launch ended by one looked the same whoever sent it (#761). From the
+start of the process `stop_signal.rs` logs the sender's process id and name, and its
+parent's. The names go on a line of their own, with a target that
+[log reports](ADR-101-log-reports-are-opt-in-and-filtered.md) leave out, as another
+program's name says something about the user's PC. A report has the signal and the
+process ids, and the session's log has both lines. Once the pump runs, the signal then ends the client as closing its window does,
+with status 0.
+
+Before that it still kills the process, so the launcher shows the crash page. Exiting with
+status 0 there would make a launch that somebody else ended look like a button that does
+nothing, and would leave the line that explains it unread.
+
+From a Flatpak, a sender outside the sandbox has no process id, and the line says only that.

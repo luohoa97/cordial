@@ -1041,10 +1041,10 @@ msgid "Helps find and fix crashes and slowdowns."
 msgstr "Помогает находить и исправлять сбои и замедления."
 
 msgid ""
-"At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, warnings, performance, and your system and graphics card. Your account, the games you play and what you type are left out.\n"
+"At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, failed starts, warnings, performance, and your system and graphics card. Your account, the games you play and what you type are left out.\n"
 "\n"
 "A copy of the last report is kept in Cordial's state folder as last-log-report.txt."
-msgstr "Не более 11 коротких отчётов в день отправляются в Aptabase при запуске Cordial: сбои, зависания, предупреждения, производительность, а также сведения о системе и видеокарте. Ваш аккаунт, игры, в которые вы играете, и введённый текст в них не попадают.\n\nКопия последнего отчёта хранится в папке состояния Cordial под именем last-log-report.txt."
+msgstr "Не более 11 коротких отчётов в день отправляются в Aptabase при запуске Cordial: сбои, зависания, неудачные запуски, предупреждения, производительность, а также сведения о системе и видеокарте. Ваш аккаунт, игры, в которые вы играете, и введённый текст в них не попадают.\n\nКопия последнего отчёта хранится в папке состояния Cordial под именем last-log-report.txt."
 
 msgid "General"
 msgstr "Общие"
@@ -1665,3 +1665,18 @@ msgstr "Включите, чтобы отправить отчёт об этом
 
 msgid "X11 support is buggy. If something goes wrong, try Wayland, or click to report a problem."
 msgstr "Поддержка X11 работает с ошибками. Если что-то пойдёт не так, попробуйте Wayland или нажмите, чтобы сообщить о проблеме."
+
+msgid "Roblox did not start"
+msgstr "Roblox не запустился"
+
+msgid "Cordial could not download Roblox's settings, so it did not start Roblox. Check your internet connection, then try again."
+msgstr "Cordial не смог загрузить настройки Roblox и поэтому не запустил Roblox. Проверьте подключение к интернету и попробуйте снова."
+
+msgid "Try again"
+msgstr "Повторить"
+
+msgid "The profile is in use. Press Play to try once more."
+msgstr "Профиль занят. Нажмите «Играть», чтобы попробовать ещё раз."
+
+msgid "The graphics card ran out of memory. Try a lower graphics quality or Render scale, and close other programs that use the graphics card."
+msgstr "У видеокарты закончилась память. Попробуйте снизить качество графики или «Масштаб рендеринга» и закройте другие программы, использующие видеокарту."

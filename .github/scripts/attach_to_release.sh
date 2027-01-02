@@ -35,6 +35,25 @@ if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
     # GitHub shows each newline in a release body as a line break, and the
     # notes are wrapped.
     python3 .github/scripts/unwrap_notes.py "$notes" > "$RUNNER_TEMP/notes.md"
+    # Under the notes, so it sits just above the list of files.
+    cat >> "$RUNNER_TEMP/notes.md" <<EOF
+
+## Which file do I want?
+
+**Flatpak is recommended.** \`x86_64\` and \`amd64\` are ordinary PCs, \`aarch64\` and \`arm64\` are ARM.
+
+| Your system | File |
+|---|---|
+| Any distribution (recommended) | \`.flatpak\` |
+| Debian, Ubuntu | \`.deb\` |
+| Fedora 44 or 45 | \`.rpm\` with your release in the name (\`fc44\`, \`fc45\`) |
+| Arch (x86-64) | \`.pkg.tar.zst\` |
+| Any distribution, without installing | \`.AppImage\` |
+
+You do not need the \`.zsync\`, \`.symbols.txt.gz\` or \`SHA256SUMS\` files to install.
+
+The \`.AppImage\`, \`.deb\`, \`.rpm\` and \`.pkg.tar.zst\` downloads do not update themselves. The \`.flatpak\` updates with \`flatpak update\`. For updates through your package manager, see the [install guide](https://github.com/luohoa97/cordial/blob/${GITHUB_REF_NAME}/docs/install.md).
+EOF
     gh release create "$GITHUB_REF_NAME" --verify-tag \
         --title "Cordial ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"
     # The announcement has to be dispatched: GitHub starts no workflow from a

@@ -345,6 +345,9 @@ impl std::fmt::Display for Error {
                 write!(f, "profile {name:?} is already open in another Cordial client")?;
                 if let Some(holder) = holder {
                     write!(f, " (process {}", holder.pid)?;
+                    if let Some(program) = holder.name() {
+                        write!(f, ", {program}")?;
+                    }
                     if let Some(text) = holder.running_for_text() {
                         write!(f, ", running for {text}")?;
                     }

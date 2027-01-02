@@ -281,9 +281,7 @@ impl WaylandWindow {
             && info.y + info.height <= canvas_h as f32 + MARGIN
     }
 
-    /// Where the focused box is, from the best source that will answer. One
-    /// function for both painters (`sync_text_overlay` and
-    /// `send_current_text`), which must not decide differently.
+    /// Where the focused box is, from the best source that will answer.
     pub(super) fn resolve_textbox_geometry(
         &self,
         generation: u32,

@@ -13,9 +13,10 @@ use libadwaita::gtk;
 use libadwaita::prelude::*;
 
 /// Whether an exit means something went wrong: a failing status, which includes
-/// death by signal. Closing the window, `SIGTERM`/`SIGINT` and `--run` expiring
-/// exit zero. Losing the X11 connection is the display server's doing although
-/// Xlib exits 1 for it.
+/// death by signal. Closing the window and `--run` expiring exit zero, and so do
+/// `SIGTERM` and `SIGINT` once the main loop runs; before that they end the
+/// process by signal. Losing the X11 connection is the display server's doing
+/// although Xlib exits 1 for it.
 pub fn is_crash(status: &std::process::ExitStatus, output: &str) -> bool {
     if status.success() {
         return false;
@@ -44,6 +45,12 @@ pub fn is_crash(status: &std::process::ExitStatus, output: &str) -> bool {
     !display_shutdown
 }
 
+/// Whether the client did not start because another one holds its profile:
+/// `cordial-run` exits 3 for that. Nothing crashed, so it gets no crash page.
+pub fn is_profile_refusal(status: &std::process::ExitStatus, output: &str) -> bool {
+    status.code() == Some(3) && output.contains("is already open in another Cordial client")
+}
+
 /// The exit in one sentence. Signal names come from `ExitStatus`'s own
 /// `Display`.
 pub fn describe(status: &std::process::ExitStatus) -> String {
@@ -67,6 +74,10 @@ pub fn pinned_hint(pinned: bool, ran_for: std::time::Duration) -> Option<&'stati
         .then_some(noop("This profile is pinned. If Roblox asked you to update, choose Latest."))
 }
 
+/// What the ETC layer logs when an allocation of video memory fails
+/// (`android/etc_emulation.rs`).
+const OUT_OF_VIDEO_MEMORY: &str = "vulkan-etc: video memory ran out";
+
 /// The line under the title, with an NVIDIA hint only when the client reported
 /// rendering on an NVIDIA device or the Flatpak lacks the host's driver. Each
 /// hint says "may"; wording and tests are in `cordial_shell::nvidia`.
@@ -76,12 +87,21 @@ fn description(
     command_line: &str,
     pinned_hint: Option<&str>,
 ) -> String {
+    // Cordial stopped this one itself, so neither the exit code nor any other hint
+    // says anything about it.
+    if no_settings(output) {
+        return tr("Cordial could not download Roblox's settings, so it did not start Roblox. Check your internet connection, then try again.");
+    }
     let mut text = describe(status);
     let disk_full = output
         .contains(cordial_shell::UNPACK_DISK_FULL_MARKER)
         .then(|| tr("Cordial could not unpack Roblox: the disk is full. Free some space, then press Play again."));
+    let out_of_memory = output
+        .contains(OUT_OF_VIDEO_MEMORY)
+        .then(|| tr("The graphics card ran out of memory. Try a lower graphics quality or Render scale, and close other programs that use the graphics card."));
     let extra = [
         disk_full,
+        out_of_memory,
         cordial_shell::nvidia::crash_hint(output),
         cordial_shell::nvidia::flatpak_gl_here().translated_advice(),
         cordial_shell::vr::crash_hint(command_line),
@@ -94,6 +114,11 @@ fn description(
     text
 }
 
+/// Whether the client stopped because there were no settings to start with.
+fn no_settings(output: &str) -> bool {
+    output.contains(cordial_shell::SETTINGS_UNAVAILABLE_MARKER)
+}
+
 /// Show the crash, transient for `parent`. `output` is what the client last
 /// printed, already redacted. `send_logs` offers to report it (ADR-101).
 pub fn present(
@@ -103,10 +128,13 @@ pub fn present(
     output: &str,
     pinned_hint: Option<&str>,
     send_logs: Option<&adw::SwitchRow>,
+    try_again: impl FnOnce() + 'static,
 ) {
+    let offer_retry = no_settings(output);
+    let heading = if offer_retry { tr("Roblox did not start") } else { tr("Roblox stopped unexpectedly") };
     let status_page = adw::StatusPage::builder()
         .icon_name("dialog-error-symbolic")
-        .title(tr("Roblox stopped unexpectedly"))
+        .title(heading)
         .description(description(status, output, command_line, pinned_hint))
         .build();
 
@@ -188,8 +216,13 @@ pub fn present(
 
     let close = gtk::Button::with_label(&tr("Close"));
     close.add_css_class("pill");
-    close.add_css_class("suggested-action");
     buttons.append(&close);
+    let retry = offer_retry.then(|| gtk::Button::with_label(&tr("Try again")));
+    retry.as_ref().unwrap_or(&close).add_css_class("suggested-action");
+    if let Some(retry) = &retry {
+        retry.add_css_class("pill");
+        buttons.append(retry);
+    }
     body.append(&buttons);
 
     status_page.set_child(Some(&body));
@@ -213,6 +246,16 @@ pub fn present(
 
     let to_close = window.clone();
     close.connect_clicked(move |_| to_close.close());
+    if let Some(retry) = retry {
+        let window = window.clone();
+        let try_again = std::cell::Cell::new(Some(try_again));
+        retry.connect_clicked(move |_| {
+            window.close();
+            if let Some(try_again) = try_again.take() {
+                try_again();
+            }
+        });
+    }
     crate::window::close_on_escape(&window);
     window.present();
 }
@@ -283,6 +326,34 @@ mod tests {
         let said = description(&status, &output, "cordial-run", None);
         assert!(said.contains("the disk is full. Free some space"), "{said}");
         assert!(!description(&status, "", "cordial-run", None).contains("disk"));
+    }
+
+    #[test]
+    fn missing_settings_are_said_in_place_of_a_crash() {
+        let status = ExitStatus::from_raw(1 << 8);
+        let output = format!("ERROR flags: {} (nothing: timeout)", cordial_shell::SETTINGS_UNAVAILABLE_MARKER);
+        let said = description(&status, &output, "cordial-run", Some("This profile is pinned."));
+        assert!(said.contains("could not download Roblox's settings"), "{said}");
+        assert!(!said.contains("exit code") && !said.contains("pinned"), "{said}");
+        assert!(is_crash(&status, &output), "the page has to be shown");
+    }
+
+    #[test]
+    fn running_out_of_video_memory_is_named_on_the_page() {
+        let status = ExitStatus::from_raw(libc::SIGTRAP);
+        let output = " WARN vulkan: vulkan-etc: video memory ran out. Textures stay compressed next time";
+        let said = description(&status, output, "cordial-run", None);
+        assert!(said.contains("The graphics card ran out of memory"), "{said}");
+        assert!(!description(&status, "", "cordial-run", None).contains("graphics card ran out"));
+    }
+
+    #[test]
+    fn a_profile_refusal_is_told_from_a_crash() {
+        let refusal = cordial_shell::profile::Error::Busy("default".into(), None).to_string();
+        let exit = |code: i32| ExitStatus::from_raw(code << 8);
+        assert!(is_profile_refusal(&exit(3), &refusal));
+        assert!(!is_profile_refusal(&exit(3), ""));
+        assert!(!is_profile_refusal(&exit(1), &refusal));
     }
 
     /// Only a pinned profile, and only for an exit soon after the start.

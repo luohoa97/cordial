@@ -195,6 +195,7 @@ impl Meter {
     /// caller: most of them did not, and the reason was gone with the window.
     pub fn failed(&self, why: &str) {
         tracing::warn!(target: "update", "install failed: {}", loggable(why));
+        log_cause(why);
         self.stop_pulsing();
         self.bar.set_fraction(0.0);
         self.status.set_label(why);
@@ -207,6 +208,11 @@ impl Meter {
 /// build." puts each source's reason on a line of its own.
 pub fn loggable(text: &str) -> String {
     text.split("\n\n").next().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A failed download or import for log reports, which leave `update` lines out (ADR-101).
+pub fn log_cause(why: &str) {
+    tracing::warn!(target: "launch", "a Roblox download or import failed ({})", cordial_host_core::cause::of(why));
 }
 
 /// Marks a header-button bar that has no denominator yet, so its tick callback

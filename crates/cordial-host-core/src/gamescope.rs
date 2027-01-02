@@ -11,6 +11,9 @@
 //! A pure function, so the launcher's banner, `--doctor` and the loader cannot
 //! disagree.
 
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+
 /// The variable gamescope exports to its child and nothing else does: the name
 /// of gamescope's own Wayland socket, set whether or not `--expose-wayland` was
 /// given.
@@ -23,20 +26,45 @@ pub fn inside(marker: Option<&str>) -> bool {
 
 /// Whether there is a Wayland compositor the game can embed into.
 ///
-/// An empty `WAYLAND_DISPLAY` is no compositor. A gamescope socket cannot host the
-/// subsurface and is refused too, but only with an X display to fall back on: without
-/// one, the Wayland attempt at least says why it failed.
-pub fn wayland_usable(wayland_display: Option<&str>, display: Option<&str>, marker: Option<&str>) -> bool {
+/// An empty `WAYLAND_DISPLAY` is no compositor. With an X display to fall back on,
+/// neither is one that does not answer (`connects`), nor a gamescope socket, which
+/// cannot host the subsurface. Without one, the Wayland attempt is still made, so
+/// that it says why it failed.
+pub fn wayland_usable(
+    wayland_display: Option<&str>,
+    display: Option<&str>,
+    marker: Option<&str>,
+    connects: bool,
+) -> bool {
     if !wayland_display.is_some_and(|v| !v.is_empty()) {
         return false;
     }
-    !(inside(marker) && display.is_some_and(|v| !v.is_empty()))
+    !display.is_some_and(|v| !v.is_empty()) || (connects && !inside(marker))
+}
+
+/// Whether anything answers on the socket libwayland would open for this
+/// `WAYLAND_DISPLAY`. An inherited `WAYLAND_SOCKET` is used instead of the name,
+/// and is taken on trust.
+pub fn connects(wayland_display: &str, runtime_dir: Option<&Path>) -> bool {
+    if std::env::var_os("WAYLAND_SOCKET").is_some() {
+        return true;
+    }
+    let name = Path::new(wayland_display);
+    let socket = match runtime_dir {
+        _ if name.is_absolute() => name.to_path_buf(),
+        Some(dir) => dir.join(name),
+        None => return false,
+    };
+    UnixStream::connect(socket).is_ok()
 }
 
 /// [`wayland_usable`] for this process.
 pub fn wayland_usable_here() -> bool {
     let get = |k: &str| std::env::var(k).ok();
-    wayland_usable(get("WAYLAND_DISPLAY").as_deref(), get("DISPLAY").as_deref(), get(MARKER).as_deref())
+    let name = get("WAYLAND_DISPLAY");
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+    let answers = name.as_deref().is_some_and(|n| connects(n, runtime_dir.as_deref().map(Path::new)));
+    wayland_usable(name.as_deref(), get("DISPLAY").as_deref(), get(MARKER).as_deref(), answers)
 }
 
 /// [`inside`] for this process.
@@ -51,34 +79,34 @@ mod tests {
     #[test]
     fn an_empty_wayland_display_is_no_compositor() {
         // What gamescope exports without --expose-wayland.
-        assert!(!wayland_usable(Some(""), Some(":2"), Some("gamescope-0")));
+        assert!(!wayland_usable(Some(""), Some(":2"), Some("gamescope-0"), true));
         // And the same for any parent that blanked it rather than removing it.
-        assert!(!wayland_usable(Some(""), Some(":0"), None));
+        assert!(!wayland_usable(Some(""), Some(":0"), None, true));
     }
 
     #[test]
     fn a_real_compositor_is_used() {
-        assert!(wayland_usable(Some("wayland-0"), Some(":0"), None));
-        assert!(wayland_usable(Some("wayland-1"), None, None));
+        assert!(wayland_usable(Some("wayland-0"), Some(":0"), None, true));
+        assert!(wayland_usable(Some("wayland-1"), None, None, true));
     }
 
     #[test]
     fn gamescopes_own_wayland_socket_is_not_one_the_game_can_embed_in() {
         // --expose-wayland: WAYLAND_DISPLAY=gamescope-0, no wl_subcompositor.
-        assert!(!wayland_usable(Some("gamescope-0"), Some(":2"), Some("gamescope-0")));
+        assert!(!wayland_usable(Some("gamescope-0"), Some(":2"), Some("gamescope-0"), true));
     }
 
     #[test]
     fn with_no_x_display_to_fall_back_on_wayland_is_still_tried() {
         // `gamescope --xwayland-count 0`: the Wayland attempt fails by name,
         // which is better than an X11 attempt that fails with no display at all.
-        assert!(wayland_usable(Some("gamescope-0"), None, Some("gamescope-0")));
-        assert!(wayland_usable(Some("gamescope-0"), Some(""), Some("gamescope-0")));
+        assert!(wayland_usable(Some("gamescope-0"), None, Some("gamescope-0"), true));
+        assert!(wayland_usable(Some("gamescope-0"), Some(""), Some("gamescope-0"), true));
     }
 
     #[test]
     fn nothing_set_is_x11() {
-        assert!(!wayland_usable(None, Some(":0"), None));
+        assert!(!wayland_usable(None, Some(":0"), None, true));
     }
 
     #[test]
@@ -86,5 +114,22 @@ mod tests {
         assert!(inside(Some("gamescope-0")));
         assert!(!inside(Some("")));
         assert!(!inside(None));
+    }
+
+    #[test]
+    fn a_compositor_that_does_not_answer_is_passed_over_for_x11() {
+        assert!(!wayland_usable(Some("wayland-nope"), Some(":0"), None, false));
+        // Nothing to fall back on, so Wayland is tried and says why it failed.
+        assert!(wayland_usable(Some("wayland-nope"), None, None, false));
+    }
+
+    #[test]
+    fn only_a_listening_socket_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!connects("wayland-1", Some(dir.path())));
+        let _listener = std::os::unix::net::UnixListener::bind(dir.path().join("wayland-1")).unwrap();
+        assert!(connects("wayland-1", Some(dir.path())));
+        assert!(connects(dir.path().join("wayland-1").to_str().unwrap(), None));
+        assert!(!connects("wayland-1", None));
     }
 }

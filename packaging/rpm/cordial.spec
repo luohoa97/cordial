@@ -49,7 +49,7 @@ Version:        0.6.0
 # The distance from the tag leads, so snapshots sort: 1.108.<date>git<hash>
 # then 1.112.<date>git<hash>. rpmvercmp compares 108 and 112 numerically.
 Release:        1.%{snapinfo}%{?dist}
-Summary:        Run Roblox natively on Linux -- you supply the Roblox build, none is shipped
+Summary:        Run Roblox natively on Linux -- downloads the Roblox build on first run
 
 # The workspace is GPL-3.0-or-later; the vendored subtrees that end up in the
 # binary carry their own notices, installed alongside it.

@@ -441,8 +441,29 @@ fn a_dualshock_4_over_bluetooth_is_a_playstation_pad() {
     assert_eq!(family_of(ids(0x1234), name), Some(Family::Unrecognised), "the name alone");
     assert_eq!(family_of(None, Some("DualSense Wireless Controller")), Some(Family::PlayStation));
     assert_eq!(family_of(None, None), None);
-    assert_eq!(type_for(Family::PlayStation), 1);
-    assert_eq!(type_for(Family::Xbox), 0);
+    assert_eq!(type_for(Family::PlayStation, ids(0x054c), name), 1);
+}
+
+/// #770: the numbers Roblox's Android app sends.
+#[test]
+fn each_pad_is_announced_with_the_apps_number() {
+    use super::{family_of, type_for, DeviceId, Family};
+    for (vendor, product, name, want) in [
+        (0x045e, 0x028e, "Microsoft X-Box 360 pad", 3),
+        (0x045e, 0x0b13, "Xbox Wireless Controller", 3),
+        (0x054c, 0x05c4, "Wireless Controller", 1),
+        (0x054c, 0x09cc, "Wireless Controller", 1),
+        (0x054c, 0x0ce6, "Wireless Controller", 2),
+        (0x054c, 0x0df2, "Wireless Controller", 2),
+        (0x1234, 0x0001, "PS5 Controller", 2),
+        (0x1234, 0x0001, "PS4 Controller", 1),
+        (0x057e, 0x2009, "Nintendo Switch Pro Controller", 0),
+        (0x1234, 0x0001, "Generic USB Joystick", 0),
+    ] {
+        let ids = Some(DeviceId { vendor, product, version: 0 });
+        let family = family_of(ids, Some(name)).unwrap_or(Family::Unrecognised);
+        assert_eq!(type_for(family, ids, Some(name)), want, "{vendor:04x}:{product:04x} {name}");
+    }
 }
 
 /// The names Linux's own drivers report, classified.

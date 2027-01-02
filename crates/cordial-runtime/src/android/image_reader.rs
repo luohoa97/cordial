@@ -37,8 +37,9 @@ extern "C" fn reader_new_with_usage(
     reader: *mut *mut c_void,
 ) -> i32 {
     if !REPORTED.swap(true, Ordering::Relaxed) {
+        // Under `graphics`, which log reports have (ADR-101).
         tracing::warn!(
-            target: "media",
+            target: "graphics",
             "AImageReader_newWithUsage({width}x{height}, format {format:#x}, usage {usage:#x}, \
              {max_images} images) refused with AMEDIA_ERROR_UNSUPPORTED: Cordial has no image reader"
         );
@@ -80,6 +81,8 @@ extern "C" fn codec_create_by_name(name: *const c_char) -> *mut c_void {
     if name.is_some() && !CODEC_REPORTED.swap(true, Ordering::Relaxed) {
         let name = lossy_or_null(name);
         tracing::warn!(target: "media", "AMediaCodec_createCodecByName({name}) returned null: Cordial has no media codec");
+        // Without Roblox's name for it, for log reports (ADR-101).
+        tracing::warn!(target: "graphics", "Roblox asked for a media codec, and Cordial has none");
     }
     std::ptr::null_mut()
 }

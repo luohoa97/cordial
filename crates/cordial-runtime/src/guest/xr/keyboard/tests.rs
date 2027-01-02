@@ -224,6 +224,12 @@ unsafe extern "C" fn end(_: u64, info: *const u64) -> i32 {
         }
     }
 }
+/// Every handle given to `xrDestroySwapchain`, Cordial's and the engine's.
+static DESTROYED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+unsafe extern "C" fn destroy_swapchain(s: u64) -> i32 {
+    DESTROYED.lock().unwrap().push(s);
+    0
+}
 unsafe extern "C" fn destroy(_: u64) -> i32 {
     0
 }
@@ -253,6 +259,7 @@ impl Engine {
             ("xrGetActionStateFloat", engine_float as *const c_void),
             ("xrGetActionStateBoolean", engine_bool as *const c_void),
             ("xrEndFrame", end as *const c_void),
+            ("xrDestroySwapchain", destroy_swapchain as *const c_void),
             ("xrDestroySession", destroy as *const c_void),
             ("xrDestroyInstance", destroy as *const c_void),
         ]
@@ -365,6 +372,7 @@ fn the_keyboard_from_bindings_to_typing_to_a_new_session() {
             float_state,
             locate_space,
             create_swapchain,
+            destroy_swapchain,
             swapchain_images,
             acquire,
             wait,
@@ -512,6 +520,16 @@ fn the_keyboard_from_bindings_to_typing_to_a_new_session() {
     let third = SESSION + 2;
     e.attach(third);
     e.input(third, [0.0, 0.0]);
+    assert_eq!(e.frame(third).1, [35, 36]);
+
+    // The engine destroys its own swapchain, then its device, then the instance
+    // and never the session: Cordial's has to have gone with the first.
+    let ours = with(|k| k.swapchain.as_ref().unwrap().handle);
+    DESTROYED.lock().unwrap().clear();
+    assert_eq!(e.call("xrDestroySwapchain", &[0xe9]), 0);
+    assert_eq!(*DESTROYED.lock().unwrap(), [ours, 0xe9]);
+    with(|k| assert!(k.swapchain.is_none() && k.staging.is_none()));
+    // A keyboard still up afterwards gets another.
     assert_eq!(e.frame(third).1, [35, 36]);
 
     // A new instance tries again from nothing.

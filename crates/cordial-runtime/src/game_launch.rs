@@ -230,8 +230,8 @@ pub fn tick() {
             reserved_server_access_code: None,
         };
         match crate::deeplink::publish_hybrid_game_launch(&launch) {
-            Ok(()) => tracing::debug!(target: "launch", "published a deep link to place {place}"),
-            Err(e) => tracing::warn!(target: "launch", "publishing a deep link to place {place} failed: {e}"),
+            Ok(()) => tracing::debug!(target: "launch", "published a deep link to a place"),
+            Err(e) => tracing::warn!(target: "launch", "publishing a deep link to a place failed: {e}"),
         }
     }
     if cordial_take_game_left() != 0 {
@@ -324,10 +324,10 @@ fn start(json: &str) {
             return;
         }
     };
+    // Without the place: `launch` lines go into log reports (ADR-101).
     tracing::info!(
         target: "launch",
-        "{GAME_LAUNCH} arrived: placeId {}, carrying [{}]{}",
-        fields.place_id,
+        "{GAME_LAUNCH} arrived, carrying [{}]{}",
         carried.join(", "),
         if dropped.is_empty() { String::new() } else { format!(", not carried [{}]", dropped.join(", ")) },
     );

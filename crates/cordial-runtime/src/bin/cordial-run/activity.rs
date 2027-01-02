@@ -83,8 +83,7 @@ fn drive_bridge_alone(opt: &Options, lib: linker::Library) {
     let (rw, rh) = requested_resolution();
     match cordial_runtime::android::open_window(rw, rh, &cordial_window::host_window::title()) {
         Err(e) => {
-            tracing::error!(target: "window", "no window: {e}");
-            note_no_window();
+            note_no_window(&e);
         }
         Ok(w) => {
             let (width, height, _) = w.geometry();
@@ -191,8 +190,7 @@ fn start_activity(
     let window = match opened {
         Ok(w) => w,
         Err(e) => {
-            tracing::error!(target: "window", "no window: {e}");
-            note_no_window();
+            note_no_window(&e);
             return Ok(());
         }
     };

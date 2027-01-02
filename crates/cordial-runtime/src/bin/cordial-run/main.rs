@@ -52,6 +52,9 @@ fn run() -> Result<Infallible, ExitCode> {
         opt.lib_dir,
         cordial_log::active_filter()
     );
+    if let Some(id) = cordial_host_core::version::build_id() {
+        tracing::info!(target: "cordial", "cordial-run build {id}");
+    }
     let _held = host::Held::take(&opt)?;
     host::export_device_profile();
     host::prepare(&mut opt)?;

@@ -320,13 +320,15 @@ Session* connect_session(bool first_attempt) {
 
     pw_thread_loop* loop = g_lib.thread_loop_new("cordial-pipewire", nullptr);
     if (!loop) {
-        cordial_logf(CORDIAL_LOG_ERROR, "audio",
-            "pw_thread_loop_new failed; no audio output.");
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "PipeWire cannot be used (pw_thread_loop_new failed). Another backend is used if one "
+            "answers; the `host backend:` line says which.");
         return nullptr;
     }
     if (g_lib.thread_loop_start(loop) < 0) {
-        cordial_logf(CORDIAL_LOG_ERROR, "audio",
-            "pw_thread_loop_start failed; no audio output.");
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "PipeWire cannot be used (pw_thread_loop_start failed). Another backend is used if one "
+            "answers; the `host backend:` line says which.");
         g_lib.thread_loop_destroy(loop);
         return nullptr;
     }
@@ -335,8 +337,9 @@ Session* connect_session(bool first_attempt) {
 
     pw_context* context = g_lib.context_new(g_lib.thread_loop_get_loop(loop), nullptr, 0);
     if (!context) {
-        cordial_logf(CORDIAL_LOG_ERROR, "audio",
-            "pw_context_new failed; no audio output.");
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "PipeWire cannot be used (pw_context_new failed). Another backend is used if one "
+            "answers; the `host backend:` line says which.");
         g_lib.thread_loop_unlock(loop);
         g_lib.thread_loop_stop(loop);
         g_lib.thread_loop_destroy(loop);
@@ -784,6 +787,10 @@ std::vector<DeviceInfo> enumerate_devices() {
 }
 
 // ------------------------------------------------------- output device choice
+//
+// No device's name is logged, here or below: it can hold a Bluetooth address, a
+// serial number or a person's name, and `audio` lines go into log reports
+// (ADR-101).
 
 namespace testing {
 
@@ -826,11 +833,11 @@ std::string resolve_input_target(const std::string& requested) {
     std::string target = testing::choose_input_target(requested, sources, &fell_back);
     if (fell_back) {
         cordial_logf(CORDIAL_LOG_WARN, "audio",
-            "input device '%s' is not in this PipeWire session "
+            "the chosen input device is not in this PipeWire session "
             "(%zu source(s) present); falling back to the system default microphone. The "
             "choice is kept, so replugging the device and starting voice chat again will "
             "use it.",
-            requested.c_str(), sources.size());
+            sources.size());
     }
     return target;
 }
@@ -850,11 +857,11 @@ std::string resolve_output_target(const std::string& requested) {
         // silence about the fallback would make an unplugged headset look like
         // a Cordial bug.
         cordial_logf(CORDIAL_LOG_WARN, "audio",
-            "output device '%s' is not in this PipeWire session "
+            "the chosen output device is not in this PipeWire session "
             "(%zu sink(s) present); falling back to the system default so that audio still "
             "plays somewhere. The choice is kept, so replugging the device and relaunching "
             "will use it again.",
-            requested.c_str(), sinks.size());
+            sinks.size());
     }
     return target;
 }
@@ -1091,9 +1098,8 @@ OutputSwitch retarget_streams_impl(const std::string& requested, bool capture) {
     g_lib.thread_loop_unlock(session->loop);
 
     cordial_logf(CORDIAL_LOG_INFO, "audio",
-        "%s %s -> %s: %zu %s stream(s) re-linked.",
-        capture ? "input" : "output", capture ? "source" : "sink",
-        to_default ? "the system default" : target.c_str(), result.moved, noun);
+        "moved %zu %s stream(s) to %s.", result.moved, noun,
+        to_default ? "the system default" : "the chosen device");
     return result;
 }
 
@@ -1609,9 +1615,9 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
     // After the unlock, for the lock order the registry's comment sets out.
     register_live_capture(impl_);
     cordial_logf(CORDIAL_LOG_INFO, "audio",
-        "microphone opened: %u Hz, %u channel(s), source '%s'. "
+        "microphone opened: %u Hz, %u channel(s), from %s. "
         "%u capture stream(s) now open.",
-        rate_hz, channels, target_node_name.empty() ? "(PipeWire default)" : target_node_name.c_str(),
+        rate_hz, channels, target_node_name.empty() ? "the system default" : "the chosen device",
         g_open_capture_streams.load());
     // A microphone change while this stream was connecting did not find it, so
     // ask again. Compare the *choice* read at the top, not `target_node_name`:
@@ -2011,9 +2017,8 @@ void seed_output_device_locked() {
     g_output_device = v ? v : "";
     if (!g_output_device.empty()) {
         cordial_logf(CORDIAL_LOG_INFO, "audio",
-            "output device: playback will be aimed at PipeWire "
-            "sink '%s' (CORDIAL_AUDIO_SINK). Unset it to follow the system default.",
-            g_output_device.c_str());
+            "output device: playback will be aimed at the PipeWire "
+            "sink in CORDIAL_AUDIO_SINK. Unset it to follow the system default.");
     }
 }
 
@@ -2032,7 +2037,7 @@ OutputSwitch set_output_device(const std::string& name) {
         g_output_device = name;
     }
     cordial_logf(CORDIAL_LOG_INFO, "audio", "output device set to %s.",
-                 name.empty() ? "the system default" : ("'" + name + "'").c_str());
+                 name.empty() ? "the system default" : "the chosen one");
     OutputSwitch result = retarget_live_streams(name);
 
     // A host backend that has no sink to move a stream between. Said here and
@@ -2070,9 +2075,8 @@ void seed_input_device_locked() {
         // Says what was asked for and not that a microphone was opened: nothing
         // is, until Roblox starts recording.
         cordial_logf(CORDIAL_LOG_INFO, "audio",
-            "input device: recording will be aimed at PipeWire "
-            "source '%s' (CORDIAL_AUDIO_SOURCE). Unset it to follow the system default.",
-            g_input_device.c_str());
+            "input device: recording will be aimed at the PipeWire "
+            "source in CORDIAL_AUDIO_SOURCE. Unset it to follow the system default.");
     }
 }
 
@@ -2091,7 +2095,7 @@ OutputSwitch set_input_device(const std::string& name) {
         g_input_device = name;
     }
     cordial_logf(CORDIAL_LOG_INFO, "audio", "input device set to %s.",
-                 name.empty() ? "the system default" : ("'" + name + "'").c_str());
+                 name.empty() ? "the system default" : "the chosen one");
     OutputSwitch result = retarget_live_capture(name);
 
     // Only PipeWire's `CaptureStream` exists today (the other backends are

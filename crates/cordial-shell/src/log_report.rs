@@ -11,8 +11,9 @@
 
 use crate::shell_config::ShellConfig;
 use crate::usage::{self, Machine};
+use cordial_host_core::cause;
 use cordial_shell::log_export::{Identity, Redactor};
-use cordial_shell::{network, profile, session_log};
+use cordial_shell::{network, profile, session_log, startup_watch};
 use libadwaita::glib;
 use serde_json::{json, Value};
 use std::fs::File;
@@ -29,11 +30,15 @@ const ENDPOINT: &str = "https://eu.aptabase.com/api/v0/error";
 const SUMMARY: usize = 4_900;
 const LOG: usize = 9_900;
 /// Reports one PC may send in a day: on sessions that went well or only warned,
-/// and on crashes and freezes. Aptabase allows the project 10,000 a month.
+/// and on crashes, freezes and failed starts, Cordial's own among them. Aptabase
+/// allows the project 10,000 a month.
 const A_DAY: [u32; 2] = [1, 10];
-/// Lines kept from the beginning, with the versions and graphics card, when a
-/// log is too long even compressed.
+/// Lines kept from the beginning, with the versions and graphics card, and before
+/// each crash, freeze or stop, when a log is too long even compressed.
 const LOG_START: usize = 60;
+const LOG_BEFORE: usize = 30;
+/// The most of one line in the summary. A list of threads can be far longer.
+const SUMMARY_LINE: usize = 300;
 
 /// Log targets (ADR-075) whose lines are about the machine and Cordial. Before
 /// adding one, read what it prints: not here are the ones that name a game, a
@@ -43,12 +48,41 @@ const TARGETS: &[&str] = &[
     "looper", "secrets", "startup", "vulkan", "wayland", "window", "xr",
 ];
 
+/// Lines that held a server's or a place's id, a sound device's name, a flag's value,
+/// a dialog's text or a display's name up to 0.37.8. What replaced them does not, but
+/// the first start after an update sends a session of the older version.
+const NAMED_IN_0_37_8: &[&str] = &[
+    "asking for server ",
+    "arrived: placeId ",
+    "deep link to place ",
+    "join box: place ",
+    "device '",
+    "device set to '",
+    "sink '",
+    "source '",
+    "stream(s) re-linked",
+    "could not open PCM \"",
+    "would not take float32",
+    "per period, on \"",
+    "frames per burst, on ",
+    " (overrides ",
+    " is a bare number",
+    "Roblox could not start: ",
+    "Could not close the other client: ",
+    "Cordial could not delete that profile: ",
+    "Cordial could not open that profile: ",
+    "The account was not signed in: ",
+    "Your browser could not be opened: ",
+    " Environment: GDK_BACKEND=",
+    "its check command could not be run: ",
+];
+
 /// This session as one to be reported.
 struct Session {
     /// The file beside the log that says so. Locked while this launcher runs,
     /// so that no other one sends half a session.
     mark: Option<File>,
-    /// The profiles that ran a game, one a line in `mark`.
+    /// The profiles Play was pressed on, one a line in `mark`.
     profiles: Vec<String>,
 }
 
@@ -93,7 +127,7 @@ pub fn note(on: bool) {
     }
 }
 
-/// Note that a game ran on `profile`, whose VPN the report then has to go by.
+/// Note that Play was pressed on `profile`, whose VPN the report then has to go by.
 pub fn ran(profile: &str) {
     let mut session = this_session();
     if session.profiles.iter().any(|known| known == profile) {
@@ -102,6 +136,19 @@ pub fn ran(profile: &str) {
     session.profiles.push(profile.to_string());
     if let Some(Err(why)) = session.mark.as_mut().map(|mark| writeln!(mark, "{profile}")) {
         tracing::warn!(target: "usage", "could not note a profile for the log report: {why}");
+    }
+}
+
+/// How [`could_not_start`] begins, after the level and target.
+const COULD_NOT_START: &str = "could not start: ";
+
+/// Say in the log that Play started no game, which is reported even if none runs.
+/// `step` is what failed. Of `why` only its [`cause`] is said. A VPN that is down is
+/// the profile's own rule at work, and no failure.
+pub fn could_not_start(step: &'static str, why: &str) {
+    let cause = cause::of(why);
+    if cause != cause::VPN {
+        tracing::warn!(target: "launch", "{COULD_NOT_START}{step} ({cause})");
     }
 }
 
@@ -155,7 +202,7 @@ fn send_due(selected: &str) -> Result<usize, String> {
                 return Err("a profile's VPN is not up".into());
             }
         }
-        let body = report.body(&Machine::here(), &glib::uuid_string_random());
+        let body = report.body(&Machine::here(), &report.id());
         write_copy(&logs.with_file_name("last-log-report.txt"), &body, &report.log)?;
         // Before sending, so that a count that cannot be written means no report
         // rather than one too many at every start.
@@ -251,16 +298,20 @@ struct Report {
 }
 
 impl Report {
-    /// `None` for a launcher that ran no game and did not crash. A warning alone
-    /// is not enough: one printed at every start would use up what Aptabase
-    /// allows.
+    /// `None` for a launcher that ran no game, did not fail to start one, opened its
+    /// window in time and did not crash. A warning alone is not enough: one printed at
+    /// every start would use up what Aptabase allows.
     fn read(log: &str, identity: Identity) -> Option<Report> {
         let mut redactor = Redactor::new(identity);
         redactor.learn(log);
         let mut lines = Vec::new();
         let mut problems: Vec<(String, u32)> = Vec::new();
+        // How many of `problems`, at its front, are about the crash or the stop.
+        let mut first = 0;
         let (mut crash, mut stopped, mut panicked, mut version) = (None::<Crash>, None, None, None);
-        let (mut frozen, mut froze) = (None, false);
+        let (mut frozen, mut froze, mut not_started) = (None, false, None);
+        let mut no_window = None::<(&str, String)>;
+        let mut guest = None::<String>;
         for line in log.lines() {
             let Some((time, what, level)) = line_kept(line) else { continue };
             let what = no_long_numbers(&redactor.redact_line(what));
@@ -285,6 +336,27 @@ impl Report {
             if let Some((_, status)) = ended.and_then(|l| l.split_once("client ")) {
                 stopped = Some(status.to_string());
             }
+            let failed = bare.strip_prefix("WARN launch: ").filter(|what| what.starts_with(COULD_NOT_START));
+            if let Some(what) = failed {
+                not_started = Some(what.to_string());
+            }
+            let (before, after) = startup_watch::STEP;
+            if let Some(stall) =
+                bare.strip_prefix("WARN startup: ").filter(|l| l.starts_with(startup_watch::NOT_APPEARED))
+            {
+                let step = stall.split_once(before).and_then(|(_, rest)| rest.split_once(after));
+                no_window = Some(("never appeared", step.map_or("unknown step", |(step, _)| step).to_string()));
+            } else if let Some((how, _)) = &mut no_window
+                && bare.strip_prefix("INFO startup: ").is_some_and(|l| l.starts_with(startup_watch::APPEARED))
+            {
+                *how = "appeared late";
+            }
+            // What `stop.rs` in cordial-guest logs, before an abort that is the same for
+            // every fault of the translated Roblox. The first is the one that ended it.
+            let vr = bare.strip_prefix("ERROR xr: VR guest stopped: ");
+            if guest.is_none() {
+                guest = vr.map(|what| what.split(", in ").next().unwrap_or(what).to_string());
+            }
             // What `freeze_watch.rs` prints. Behind another window it is not a
             // warning, and not a freeze.
             if level == "WARN" && bare.contains("the main loop has not run for") {
@@ -299,26 +371,52 @@ impl Report {
             if let Some((before, _)) = bare.split_once(" launcher, log filter") {
                 version = before.split_once("Cordial ").map(|(_, v)| v.to_string());
             }
-            if matches!(level, "WARN" | "ERROR") || bare.starts_with(CRASHED) || bare.contains(" panicked at ") {
+            // A stub alone is not a problem: most are survived.
+            let fatal = last_words(bare) && !bare.starts_with("[stub] ");
+            let crashed = bare.starts_with(CRASHED) || crashed_thread(bare) || bare.contains(" panicked at ");
+            if matches!(level, "WARN" | "ERROR") || fatal || crashed {
                 match problems.iter_mut().find(|(known, _)| known == bare) {
                     Some((_, times)) => *times += 1,
+                    None if fatal || crashed || ended.is_some() || failed.is_some() || vr.is_some() => {
+                        problems.insert(first, (bare.to_string(), 1));
+                        first += 1;
+                    }
                     None => problems.push((bare.to_string(), 1)),
                 }
             }
-            lines.push(format!("{time} {what}"));
+            // A freeze is followed by its threads and stack, under the same target.
+            // GTK's warnings have no level either, and say little.
+            let looper = ["WARN looper: ", "ERROR looper: ", "WARN startup: "].iter().any(|l| bare.starts_with(l));
+            let raw = level.is_empty() && !bare.contains(" **: ");
+            let stuck = bare.contains("Roblox got stuck starting");
+            let part = if looper || raw || ended.is_some() || failed.is_some() || vr.is_some() || stuck {
+                Part::Problem
+            } else if bare.starts_with("INFO health: ") {
+                Part::Health
+            } else {
+                Part::Other
+            };
+            lines.push((format!("{time} {what}"), part));
         }
-        let crashed = crash.is_some() || stopped.is_some() || panicked.is_some();
-        if !crashed && !log.contains(" [game ") {
+        let crashed = crash.is_some() || stopped.is_some() || panicked.is_some() || guest.is_some();
+        let ran = log.contains(" [game ");
+        // A launcher can be hidden on purpose, for a game started from a browser, and
+        // without a window no game is started in it.
+        let no_window = no_window.filter(|_| !ran);
+        let not_started = not_started.or(no_window.map(|(how, step)| format!("froze: launcher window {how} ({step})")));
+        if !crashed && not_started.is_none() && !ran {
             return None;
         }
         // A frozen game is usually stopped by whoever was playing it, so what
         // it froze on says more than how it ended.
-        let kind = match (crash, panicked, frozen, stopped) {
+        let kind = match (crash, panicked, frozen, stopped, not_started) {
+            _ if guest.is_some() => format!("VR stopped: {}", guest.unwrap_or_default()),
             (Some(crash), ..) => crash.name(),
             (_, Some(place), ..) => format!("panic at {place}"),
-            (_, _, Some(frozen), _) => frozen.into(),
-            (_, _, _, Some(status)) => format!("stopped: {status}"),
-            _ if lines.iter().any(|l| l.contains("Roblox got stuck starting")) => "froze while starting".into(),
+            (_, _, Some(frozen), ..) => frozen.into(),
+            (_, _, _, Some(status), _) => format!("stopped: {status}"),
+            (.., Some(what)) => what,
+            _ if lines.iter().any(|(l, _)| l.contains("Roblox got stuck starting")) => "froze while starting".into(),
             _ if froze => "froze for a while".into(),
             _ if problems.is_empty() => "no problems".into(),
             _ => "warnings".into(),
@@ -334,9 +432,17 @@ impl Report {
         })
     }
 
-    /// Whether the game or Cordial crashed or froze.
+    /// Whether the game or Cordial crashed or froze, or Play started no game.
     fn problem(&self) -> bool {
         !["no problems", "warnings"].contains(&self.kind.as_str())
+    }
+
+    /// From the text, and not by chance: a report that arrived although its answer
+    /// was lost is sent again, and is then the same one twice.
+    fn id(&self) -> String {
+        let hash = ring::digest::digest(&ring::digest::SHA256, self.log.as_bytes());
+        let hex: String = hash.as_ref()[..16].iter().map(|b| format!("{b:02x}")).collect();
+        format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
     }
 
     /// Everything that is sent. Adding to it means changing
@@ -354,13 +460,20 @@ impl Report {
             machine.gpu
         );
         for (problem, times) in &self.problems {
+            let problem = shorten(problem);
             summary.push_str(&if *times > 1 { format!("\n{times}x {problem}") } else { format!("\n{problem}") });
         }
         // The rest is packed, so what is read most goes here too: the end.
         summary.push_str("\n\nThe end of the log:\n");
-        let room = SUMMARY.saturating_sub(summary.len());
-        let end = self.log.len().saturating_sub(room);
-        summary.push_str(self.log[end..].split_once('\n').map_or("", |(_, whole)| whole));
+        let mut room = SUMMARY.saturating_sub(summary.len());
+        let mut end = Vec::new();
+        for line in self.log.lines().rev().map(shorten) {
+            let Some(left) = room.checked_sub(line.len() + 1) else { break };
+            room = left;
+            end.push(line);
+        }
+        end.reverse();
+        summary.push_str(&end.join("\n"));
         json!({
             "errorType": self.kind,
             "errorMessage": cut(&summary, SUMMARY),
@@ -381,6 +494,123 @@ impl Report {
 
 /// How a crash report begins (ADR-078).
 const CRASHED: &str = "*** Cordial crashed: ";
+
+/// What glibc prints before it aborts over damaged memory, whole lines. Of glibc
+/// 2.44, and a few that older ones have.
+const GLIBC: &[&str] = &[
+    "break adjusted to free malloc space",
+    "corrupted double-linked list",
+    "corrupted double-linked list (not small)",
+    "corrupted size vs. prev_size",
+    "corrupted size vs. prev_size in fastbins",
+    "corrupted size vs. prev_size while consolidating",
+    "double free or corruption (!prev)",
+    "double free or corruption (fasttop)",
+    "double free or corruption (out)",
+    "double free or corruption (top)",
+    "free(): chunks in smallbin corrupted",
+    "free(): corrupted unsorted chunks",
+    "free(): double free detected in tcache 2",
+    "free(): invalid next size (fast)",
+    "free(): invalid next size (normal)",
+    "free(): invalid pointer",
+    "free(): invalid size",
+    "free(): too many chunks detected in tcache",
+    "free(): unaligned chunk detected in tcache 2",
+    "invalid fastbin entry (free)",
+    "malloc(): corrupted top size",
+    "malloc(): corrupted unsorted chunks",
+    "malloc(): corrupted unsorted chunks 2",
+    "malloc(): invalid next size (unsorted)",
+    "malloc(): invalid next->prev_inuse (unsorted)",
+    "malloc(): invalid size (unsorted)",
+    "malloc(): largebin double linked list corrupted (bk)",
+    "malloc(): largebin double linked list corrupted (nextsize)",
+    "malloc(): memory corruption",
+    "malloc(): memory corruption (fast)",
+    "malloc(): mismatching next->prev_size (unsorted)",
+    "malloc(): smallbin double linked list corrupted",
+    "malloc(): unaligned fastbin chunk detected",
+    "malloc(): unaligned fastbin chunk detected 2",
+    "malloc(): unaligned fastbin chunk detected 3",
+    "malloc(): unaligned tcache chunk detected",
+    "malloc(): unsorted double linked list corrupted",
+    "malloc_consolidate(): invalid chunk size",
+    "malloc_consolidate(): unaligned fastbin chunk detected",
+    "mremap_chunk(): invalid pointer",
+    "munmap_chunk(): invalid pointer",
+    "realloc(): invalid next size",
+    "realloc(): invalid old size",
+    "realloc(): invalid pointer",
+    "tcache_thread_shutdown(): unaligned tcache chunk detected",
+    "*** buffer overflow detected ***: terminated",
+    "*** stack smashing detected ***: terminated",
+];
+
+/// Whether `line` is the thread of a crash report, `thread 1234 "RBX Worker"`.
+fn crashed_thread(line: &str) -> bool {
+    let Some((id, name)) = line.strip_prefix("thread ").and_then(|rest| rest.split_once(' ')) else { return false };
+    // A thread's name is at most 15 bytes.
+    let name = name.strip_prefix('"').and_then(|n| n.strip_suffix('"'));
+    is_number(id) && name.is_some_and(|n| n.len() <= 15)
+}
+
+/// Whether `line` is what GDK prints before it exits with status 1 because the
+/// display is gone, `Gdk-Message: 12:34:56.789: Error 71 (Protocol error)
+/// dispatching to Wayland display.` The error's name can be translated.
+fn display_lost(line: &str) -> bool {
+    let Some((clock, what)) = line.strip_prefix("Gdk-Message: ").and_then(|rest| rest.split_once(": ")) else {
+        return false;
+    };
+    let name = |text: &str| text.len() <= 80 && !text.contains([':', '/', '"']);
+    let number = |text: &str| text.split_once(" (").is_some_and(|(n, text)| is_number(n) && name(text));
+    clock.bytes().all(|b| b.is_ascii_digit() || b":.".contains(&b))
+        && (what == "Lost connection to Wayland compositor."
+            || what.strip_prefix("Error reading events from display: ").is_some_and(name)
+            || what.strip_prefix("Error flushing display: ").is_some_and(name)
+            || what
+                .strip_prefix("Error ")
+                .and_then(|w| w.strip_suffix(") dispatching to Wayland display."))
+                .is_some_and(number))
+}
+
+/// How Xlib's report on a failed request begins, after which it exits with
+/// status 1, and the lines under it. They hold request names and numbers.
+const X_ERROR: &str = "X Error of failed request:  ";
+const X_ERROR_DETAILS: &[&str] = &[
+    "Major opcode of failed request:  ",
+    "Minor opcode of failed request:  ",
+    "Value in failed request:  ",
+    "Resource id in failed request:  ",
+    "AtomID in failed request:  ",
+    "Serial number of failed request:  ",
+    "Current serial number in output stream:  ",
+];
+
+fn x_error(line: &str) -> bool {
+    let rest = [X_ERROR].iter().chain(X_ERROR_DETAILS).find_map(|start| line.strip_prefix(start));
+    rest.is_some_and(|rest| rest.len() <= 100)
+}
+
+/// Whether `line` says why the client is about to stop itself: glibc's message,
+/// GDK's or Xlib's, or the first line of one of Cordial's. Roblox wrote the lines
+/// after that one.
+fn last_words(line: &str) -> bool {
+    let exception = line.strip_prefix("*** uncaught C++ exception on thread ").and_then(|l| l.strip_suffix(" ***"));
+    let stub = line.strip_prefix("[stub] ");
+    GLIBC.contains(&line)
+        || display_lost(line)
+        || (line.starts_with(X_ERROR) && x_error(line))
+        || ["*** Roblox assertion failed ***", "*** Roblox fatal assertion ***"].contains(&line)
+        || exception.is_some_and(is_number)
+        || stub.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+}
+
+/// Also what [`no_long_numbers`] leaves of a long one: a thread's id can have
+/// seven digits, and a line is looked at before and after.
+fn is_number(text: &str) -> bool {
+    text == "<number>" || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+}
 
 struct Crash {
     signal: String,
@@ -423,15 +653,20 @@ fn line_kept(line: &str) -> Option<(&str, &str, &'static str)> {
     let trimmed = unlabelled(what).trim_start();
     for level in ["TRACE", "DEBUG", "INFO", "WARN", "ERROR"] {
         if let Some((target, _)) = trimmed.strip_prefix(level).and_then(|r| r.strip_prefix(' ')?.split_once(": ")) {
-            return TARGETS.contains(&target).then_some((time, what, level));
+            let named = NAMED_IN_0_37_8.iter().any(|old| trimmed.contains(old));
+            return (TARGETS.contains(&target) && !named).then_some((time, what, level));
         }
     }
     // Lines without a level come from anywhere, macOS Roblox's own output
     // included. Of a crash report (ADR-078) the registers stay out, as they can
-    // hold typed text, and of a panic its message, which is on the next line.
+    // hold typed text, and of a panic its message, which is on the next line, as
+    // is what an assertion or an exception says.
     let place = !trimmed.contains(' ') && trimmed.contains("+0x");
     let crash = trimmed.starts_with(CRASHED)
         || trimmed.starts_with("*** end of crash report")
+        || crashed_thread(trimmed)
+        || last_words(trimmed)
+        || x_error(trimmed)
         || trimmed.strip_prefix("at ").is_some_and(|at| at.starts_with("0x") || at.contains("+0x"));
     let panic = trimmed.starts_with("thread '") && trimmed.contains(" panicked at ");
     let toolkit = ["Gdk-", "Gsk-"].iter().any(|t| trimmed.contains(t)) && trimmed.contains(" **: ");
@@ -458,30 +693,101 @@ fn no_long_numbers(line: &str) -> String {
     out
 }
 
-/// `lines` as text, and that text compressed into [`LOG`] characters. Whatever
-/// does not fit is left out after the first [`LOG_START`] lines.
-fn pack(lines: &[String]) -> (String, String) {
-    let (start, rest) = lines.split_at(LOG_START.min(lines.len()));
-    let mut kept = rest.len();
-    loop {
-        let mut log = start.join("\n");
-        if kept < rest.len() {
-            log += &format!("\n({} lines left out)", rest.len() - kept);
-        }
-        for line in &rest[rest.len() - kept..] {
-            log.push('\n');
-            log += line;
-        }
+/// What a line is to [`pack`].
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// Frame rates and memory, every 30 seconds.
+    Health,
+    Other,
+    /// Of a crash, a freeze or a stop.
+    Problem,
+}
+
+/// The lines in the order to leave them out: every second health line, then every
+/// second of what is left, and so on; the rest from the oldest; what came before a
+/// problem; the beginning of the log, from its end; and the problems themselves.
+fn drop_order(lines: &[(String, Part)]) -> Vec<usize> {
+    let mut before = vec![false; lines.len()];
+    for (at, _) in lines.iter().enumerate().filter(|(_, (_, part))| *part == Part::Problem) {
+        before[at.saturating_sub(LOG_BEFORE)..at].fill(true);
+    }
+    let mut health = 0_usize;
+    let mut order: Vec<(u8, usize, usize)> = Vec::with_capacity(lines.len());
+    for (at, (_, part)) in lines.iter().enumerate() {
+        health += usize::from(*part == Part::Health);
+        let (step, turn) = match part {
+            Part::Problem => (4, 0),
+            _ if at < LOG_START => (3, LOG_START - at),
+            _ if before[at] => (2, 0),
+            Part::Health => (0, health.trailing_zeros() as usize),
+            Part::Other => (1, 0),
+        };
+        order.push((step, turn, at));
+    }
+    order.sort_unstable();
+    order.into_iter().map(|(_, _, at)| at).collect()
+}
+
+/// `lines` as text, and that text compressed into [`LOG`] characters. As few are
+/// left out as it takes, in [`drop_order`].
+fn pack(lines: &[(String, Part)]) -> (String, String) {
+    let order = drop_order(lines);
+    let without = |dropped: usize| {
+        let mut kept = vec![true; lines.len()];
+        order[..dropped].iter().for_each(|at| kept[*at] = false);
+        let log = joined(lines, &kept);
         let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
         let bytes = gzip.write_all(log.as_bytes()).and_then(|()| gzip.finish()).unwrap_or_default();
         let packed = glib::base64_encode(&bytes);
-        if packed.len() <= LOG {
-            return (log, packed.into());
+        (packed.len() <= LOG).then(|| (log, packed.to_string()))
+    };
+    if let Some(whole) = without(0) {
+        return whole;
+    }
+    let (mut too_few, mut enough, mut best) = (0, lines.len(), Default::default());
+    while too_few + 1 < enough {
+        let dropped = too_few.midpoint(enough);
+        match without(dropped) {
+            Some(fits) => (enough, best) = (dropped, fits),
+            None => too_few = dropped,
         }
-        if kept == 0 {
-            return (log, String::new());
+    }
+    best
+}
+
+/// The `kept` ones of `lines`, saying where others were. Of the health lines only
+/// how many, as the gaps would take the room that leaving them out makes.
+fn joined(lines: &[(String, Part)], kept: &[bool]) -> String {
+    let health = lines.iter().zip(kept).filter(|((_, part), kept)| *part == Part::Health && !**kept).count();
+    let mut out = String::new();
+    if health > 0 {
+        out += &format!("({health} health lines left out)\n");
+    }
+    let mut gap = 0;
+    for ((line, part), kept) in lines.iter().zip(kept) {
+        if !kept {
+            gap += usize::from(*part != Part::Health);
+            continue;
         }
-        kept = kept * 4 / 5;
+        if gap > 0 {
+            out += &format!("({gap} lines left out)\n");
+            gap = 0;
+        }
+        out += line;
+        out.push('\n');
+    }
+    if gap > 0 {
+        out += &format!("({gap} lines left out)\n");
+    }
+    out.pop();
+    out
+}
+
+fn shorten(line: &str) -> String {
+    if line.len() > SUMMARY_LINE {
+        cut(line, SUMMARY_LINE) + "..."
+    } else {
+        line.to_string()
     }
 }
 

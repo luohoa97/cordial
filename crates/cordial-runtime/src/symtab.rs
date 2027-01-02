@@ -317,6 +317,8 @@ pub fn build(host_libc: bool, imports: &crate::elf::Imports) -> SymbolTable {
                 table.stats.entry(name).or_default().record(Source::Cordial);
             }
         }
+        // Withheld on purpose is not missing, and `link` warns about what is.
+        None if crate::android::vulkan::withheld() => {}
         None => table.missing_host_libs.push("libvulkan.so.1"),
     }
 

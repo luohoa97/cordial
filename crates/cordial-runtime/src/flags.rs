@@ -602,7 +602,8 @@ pub fn device_profile_to_export(
 }
 
 /// Report what was resolved, naming every conflict, since a flag that lost looks
-/// like a flag with no effect.
+/// like a flag with no effect. Not the values: these lines go into log reports
+/// (ADR-101), and a value can be anything.
 pub fn report(resolved: &BTreeMap<String, Resolved>) {
     if resolved.is_empty() {
         return;
@@ -610,13 +611,8 @@ pub fn report(resolved: &BTreeMap<String, Resolved>) {
     let conflicts: Vec<_> = resolved.iter().filter(|(_, r)| !r.overridden.is_empty()).collect();
     tracing::info!(target: "flags", "{} override(s) applied", resolved.len());
     for (key, r) in conflicts {
-        let losers = r.overridden.iter().map(|(s, v)| format!("{}={v}", s.describe())).collect::<Vec<_>>().join(", ");
-        tracing::info!(
-            target: "flags",
-            "{key} = {} from {} (overrides {losers})",
-            r.value,
-            r.source.describe()
-        );
+        let losers = r.overridden.iter().map(|(s, _)| s.describe()).collect::<Vec<_>>().join(", ");
+        tracing::info!(target: "flags", "{key} is set by {}, over {losers}", r.source.describe());
     }
 }
 

@@ -12,7 +12,7 @@
 //! (`[FLog::...Chat...]`, and the same under `DFLog` and `SFLog`) and share links
 //! (`ShareLink`), replaced by a marker, as is what a profile's VPN check printed;
 //! ids and names already learned, ids in a `/users/` path, the home directory (`~`), `/home/<name>`
-//! and profile names under `instances/`, often the account's; the
+//! and profile names, often the account's, a short one or a word only in quotes or a path; the
 //! value after any key naming a secret, a user id, a username or typed text
 //! (`text=`); every URL's query, fragment and `user:pass@`, since an
 //! authentication URL is identified by its query; and any `_|WARNING:` value,
@@ -62,10 +62,48 @@ pub fn is_session_line(line: &str) -> bool {
     matches!(target.split("::").next(), Some("cookies" | "identity"))
 }
 
-/// Names that are words rather than accounts. A user called `user` would be
-/// replaced everywhere the word occurs, and these would mangle ordinary lines.
-const NOT_A_NAME: &[&str] =
-    &["roblox", "default", "guest", "user", "player", "true", "false", "null", "none", "unknown", "nil", "cordial"];
+/// Names that are words rather than accounts: log targets, and words of Cordial's
+/// own messages that an account, a PC's user or a profile is likely to be called.
+/// Replacing one wherever it occurs mangles ordinary lines, and the gaps then say
+/// what the name is.
+#[rustfmt::skip]
+const NOT_A_NAME: &[&str] = &[
+    "roblox", "default", "guest", "user", "player", "true", "false", "null", "none", "unknown", "nil", "cordial",
+    "accessibility", "account", "admin", "amd", "android", "app", "arch", "assets", "audio", "bar", "base",
+    "battery", "bazzite", "bit", "box", "bridge", "browser", "buffer", "build", "cache", "call", "card", "channel",
+    "character", "client", "clipboard", "code", "computer", "core", "data", "date", "debian", "deck", "desktop",
+    "dev", "device", "disk", "display", "draw", "driver", "engine", "error", "eye", "fedora", "field", "file",
+    "flag", "flags", "float", "fonts", "frame", "full", "game", "gamemode", "gamepad", "gamer", "games", "gate",
+    "gnome", "graphics", "half", "hand", "health", "help", "hidden", "hitch", "home", "host", "input", "intel",
+    "item", "kde", "kernel", "key", "keyboard", "keys", "laptop", "last", "launch", "launcher", "layer", "limit",
+    "line", "linker", "linux", "list", "live", "load", "local", "lock", "log", "logo", "loop", "looper", "machine",
+    "main", "manager", "match", "media", "memory", "menu", "mirror", "mode", "monitor", "mouse", "native", "new",
+    "nice", "night", "nobody", "nvidia", "object", "old", "one", "open", "order", "output", "owner", "page", "peak",
+    "phone", "picture", "pipewire", "place", "platform", "play", "plugin", "plugins", "pointer", "presence",
+    "present", "private", "probe", "process", "profile", "pulse", "pump", "quest", "record", "render", "report",
+    "right", "ring", "root", "round", "run", "same", "scale", "screen", "search", "seat", "secret", "secrets",
+    "server", "session", "settings", "shape", "signal", "silence", "six", "size", "sleigh", "socket", "sound",
+    "source", "stack", "start", "startup", "state", "stats", "steam", "stream", "super", "surface", "sweep",
+    "system", "table", "target", "task", "test", "thread", "time", "timer", "title", "touch", "trace", "trip",
+    "turn", "two", "ubuntu", "update", "usage", "version", "video", "view", "virtual", "voice", "vulkan", "wayland",
+    "web", "webview", "will", "win", "window", "windows", "with", "worker", "writer", "xml", "yes", "zero",
+];
+
+fn is_ordinary_word(name: &str) -> bool {
+    NOT_A_NAME.contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// What [`Redactor`] puts between `<` and `>`, without the number.
+const PLACEHOLDERS: &[&str] =
+    &["user-id", "username", "os-user", "user", "profile", "redacted", "withheld", "query removed", "removed"];
+
+/// Whether `text[start..end]` is part of a placeholder. A session file is
+/// redacted as it is written and again for a report, so a name can meet one.
+fn in_placeholder(text: &str, start: usize, end: usize) -> bool {
+    let (Some(open), Some(close)) = (text[..start].rfind('<'), text[end..].find('>')) else { return false };
+    let inner = text[open + 1..end + close].trim_end_matches(|c: char| c.is_ascii_digit());
+    PLACEHOLDERS.contains(&inner.trim_end_matches('-'))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -252,8 +290,10 @@ fn strip_urls(line: &str) -> String {
         out.push_str(&rest[..p + 3]);
         out.push_str(auth);
         out.push_str(path);
-        match cut.map(|k| tail.as_bytes()[k]) {
-            Some(b'?') => out.push_str("?<query removed>"),
+        match cut.map(|k| &tail[k..]) {
+            // Nothing in it, or a placeholder from an earlier pass is next.
+            Some(empty @ ("?" | "#")) => out.push_str(empty),
+            Some(query) if query.starts_with('?') => out.push_str("?<query removed>"),
             Some(_) => out.push_str("#<removed>"),
             None => {}
         }
@@ -277,8 +317,9 @@ fn strip_warning_tokens(line: &str) -> String {
     out
 }
 
-/// Replace whole-word occurrences of `needle`. `boundary` says which bytes
-/// count as part of a word and so forbid a match from touching them.
+/// Replace whole-word occurrences of `needle`, but for those in a placeholder.
+/// `boundary` says which bytes count as part of a word and so forbid a match from
+/// touching them.
 fn replace_bounded(text: &str, needle: &str, with: &str, boundary: fn(u8) -> bool) -> String {
     if needle.is_empty() || !text.contains(needle) {
         return text.to_string();
@@ -292,7 +333,7 @@ fn replace_bounded(text: &str, needle: &str, with: &str, boundary: fn(u8) -> boo
         let e = s + needle.len();
         let before_ok = s == 0 || !boundary(b[s - 1]);
         let after_ok = e >= b.len() || !boundary(b[e]);
-        if before_ok && after_ok {
+        if before_ok && after_ok && !in_placeholder(text, s, e) {
             out.push_str(&text[last..s]);
             out.push_str(with);
             last = e;
@@ -389,10 +430,7 @@ impl Redactor {
     }
 
     fn note_name(&mut self, name: &str) {
-        if name.len() >= 3
-            && !NOT_A_NAME.contains(&name.to_ascii_lowercase().as_str())
-            && !self.names.iter().any(|n| n == name)
-        {
+        if name.len() >= 3 && !is_ordinary_word(name) && !self.names.iter().any(|n| n == name) {
             self.names.push(name.to_string());
         }
     }
@@ -449,16 +487,25 @@ impl Redactor {
         }
         if let Some(user) = &self.identity.os_user
             && user.len() >= 3
-            && user != "root"
+            && !is_ordinary_word(user)
         {
             s = replace_bounded(&s, user, "<os-user>", is_word);
         }
         s = replace_after(&s, "/home/", "<user>");
         s = replace_after(&s, "instances/", "<profile>");
-        for profile in &self.identity.profiles {
-            if profile.len() >= 4 && profile != "default" {
+        // With the slash, or OpenXR's `/interaction_profiles/` would match.
+        s = replace_after(&s, "/profiles/", "<profile>");
+        for profile in self.identity.profiles.iter().filter(|p| !p.is_empty() && *p != "default") {
+            if profile.len() >= 4 && !is_ordinary_word(profile) {
                 s = replace_bounded(&s, profile, "<profile>", is_word);
+                continue;
             }
+            // Anywhere, one this short or a word such as `main` would be part of
+            // ordinary lines. These are the ways a line gives a profile's name.
+            for (before, after) in [("\"", "\""), ("“", "”")] {
+                s = s.replace(&format!("{before}{profile}{after}"), &format!("{before}<profile>{after}"));
+            }
+            s = replace_bounded(&s, &format!("--profile {profile}"), "--profile <profile>", is_word);
         }
 
         let hits = keyed_hits(&s);

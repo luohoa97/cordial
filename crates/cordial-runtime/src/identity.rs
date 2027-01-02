@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::secrets::{self, Kind, Store};
+use cordial_host_core::cause;
 
 /// What the store is called. No extension, for the same reason the cookie
 /// store has none: it is not a document anybody should open.
@@ -257,7 +258,12 @@ fn login_notification(data: &std::ffi::CStr) {
         // Named at the moment it happens rather than left to be discovered next
         // launch: "you are still signed out tomorrow" is a surprise, and this
         // is the only place that knows why.
-        Err(e) => tracing::warn!(target: "identity", "[identity] the identity was not saved: {e}"),
+        // Under `secrets` too, for reports and the saved log, which leave this module's
+        // lines out (ADR-101).
+        Err(e) => {
+            tracing::warn!(target: "identity", "[identity] the identity was not saved: {e}");
+            tracing::warn!(target: "secrets", "the identity was not saved ({})", cause::of(&e.to_string()));
+        }
     }
 }
 

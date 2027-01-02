@@ -152,6 +152,7 @@ echo /etc/apparmor.d/cordial > "$root/DEBIAN/conffiles"
 mkdir -p "$outdir"
 out="$outdir/cordial_${debversion}_${debarch}.deb"
 dpkg-deb --build --root-owner-group "$root" "$out"
+packaging/symbols.sh "$out.symbols.txt.gz" "$root"/usr/bin/cordial-{shell,run,rosemary,session}
 
 echo
 dpkg-deb --info "$out"

@@ -67,6 +67,15 @@ echo "==> rpmbuild --rebuild"
 # session bus, and a plain container build has none to talk to.
 rpmbuild --rebuild "$srpm" --define "_rpmdir $rpmdir" "${args[@]}"
 
+# The installed programs are stripped, so the names come from the debuginfo
+# package, which is not published.
+for rpm in "$rpmdir"/*/cordial-[0-9]*.rpm; do
+    mkdir "$work/debuginfo"
+    rpm2cpio "${rpm/\/cordial-//cordial-debuginfo-}" | (cd "$work/debuginfo" && cpio -idm --quiet)
+    "$here/../symbols.sh" "$rpm.symbols.txt.gz" "$work/debuginfo"/usr/lib/debug/usr/bin/cordial-*.debug
+    rm -rf "$work/debuginfo"
+done
+
 echo
 find "$rpmdir" -name '*.rpm' -exec rpm -qip {} \;
 echo "built into $rpmdir"

@@ -225,6 +225,7 @@ pub fn record_present() {
     // Input just before the gap or during it. The throttle engages some time
     // after the last mouse move, so its first gap starts later than this.
     let active = || super::input::recently_active(std::time::Duration::from_micros(u64::from(us) + 250_000));
+    super::hitch::report_long(us, frame);
     if HITCHES.note(us, active) {
         super::hitch::report(now, last, us, frame);
     }

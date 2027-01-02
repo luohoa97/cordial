@@ -43,4 +43,4 @@ Title=Cordial
 Url=https://luohoa97.github.io/cordial/repo/
 Homepage=https://luohoa97.github.io/cordial/
 Icon=https://raw.githubusercontent.com/luohoa97/cordial/main/packaging/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.svg
-Description=Run Roblox on Linux natively. Cordial loads Roblox's official Android x86-64 engine directly, with no emulator, container or virtual machine. It ships no Roblox code; you supply the Android client yourself.
+Description=Unofficial client that runs Roblox natively on Linux. Not affiliated with or endorsed by Roblox Corporation. It ships no Roblox code; on first run it can download Roblox for you.

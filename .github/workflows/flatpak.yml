@@ -211,14 +211,9 @@ jobs:
             args+=(--gpg-homedir="${{ steps.gpg.outputs.gpghome }}"
                    --gpg-sign="${{ secrets.FLATPAK_GPG_KEY_ID }}")
           fi
-          # Stripped here: flatpak-builder's default first spends a minute and a
-          # half compressing symbols into the debug extension dropped below. In
-          # a copy of the manifest, beside it for its relative paths: editing
-          # the tracked file would stamp the build `-dirty`, and a local build
-          # should keep its symbols.
-          sed 's/^build-options:$/&\n  strip: true/' "$MANIFEST" > packaging/ci-manifest.yml
-          grep -qx '  strip: true' < <(grep -A1 '^build-options:$' packaging/ci-manifest.yml)
-          flatpak-builder "${args[@]}" build packaging/ci-manifest.yml
+          # Not `strip: true`, which would lose the function names that the
+          # bundle step reads out of the debug files (ADR-110).
+          flatpak-builder "${args[@]}" build "$MANIFEST"
           # The runner's own SDKs are left in place; if the disk runs out, look
           # here.
           df -h /
@@ -258,12 +253,18 @@ jobs:
           GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
         run: .github/scripts/flatpak_bundle.sh
 
+      # The build directory's debug files are the only place the names still are.
+      - name: Write the symbol file (ADR-110)
+        run: packaging/symbols.sh "$BUNDLE.symbols.txt.gz" build/files/lib/debug/bin/cordial-*.debug
+
       # Every run, so that a pull request's packaging can be installed and tried.
       - name: Upload the bundle as a workflow artefact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cordial-flatpak-bundle-${{ env.ARCH }}
-          path: ${{ env.BUNDLE }}
+          path: |
+            ${{ env.BUNDLE }}
+            ${{ env.BUNDLE }}.symbols.txt.gz
           if-no-files-found: error
 
       # The whole repository, not the one ref in the bundle: `merge` combines
@@ -431,7 +432,7 @@ jobs:
       - name: Update the merged repository's summary and appstream branch
         run: |
           set -euo pipefail
-          args=(--prune)
+          args=()
           if [ "${{ steps.gpg.outputs.signing }}" = "true" ]; then
             args+=(--gpg-homedir="${{ steps.gpg.outputs.gpghome }}"
                    --gpg-sign="${{ secrets.FLATPAK_GPG_KEY_ID }}")
@@ -442,7 +443,24 @@ jobs:
           if grep -q '/stable$' <<<"$refs"; then
             args+=(--default-branch=stable)
           fi
+          # The catalogue must not list `master` beside `stable`. Both carry one
+          # component ID, libappstream keeps only the first, and Discover then
+          # finds nothing for the .flatpakref's `stable` and shows a bare page
+          # (ADR-104). So `master` is hidden while the catalogue is generated,
+          # without --prune, which would delete its commits, and restored for
+          # the summary.
+          hidden=()
+          for ref in $(grep '^app/.*/master$' <<<"$refs"); do
+            if grep -qx "${ref%/master}/stable" <<<"$refs"; then
+              hidden+=("$ref $(ostree --repo=merged rev-parse "$ref")")
+              ostree --repo=merged refs --delete "$ref"
+            fi
+          done
           flatpak build-update-repo "${args[@]}" merged
+          for entry in "${hidden[@]}"; do
+            ostree --repo=merged refs --create="${entry% *}" "${entry#* }"
+          done
+          flatpak build-update-repo --prune --no-update-appstream "${args[@]}" merged
           ostree --repo=merged refs
 
       # The apt, dnf and pacman trees are built by apt.yml, yum.yml and
@@ -596,5 +614,5 @@ jobs:
     with:
       # A glob: one bundle artifact per architecture.
       artifact_pattern: cordial-flatpak-bundle-*
-      file_globs: '*.flatpak'
-      expected_count: 2
+      file_globs: '*.flatpak *.symbols.txt.gz'
+      expected_count: 4

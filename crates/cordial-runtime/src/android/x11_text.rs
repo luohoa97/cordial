@@ -195,15 +195,11 @@ fn sync_text_overlay(d: &Driver) {
     update_overlay(d, generation, super::input::text_buffer_revision(), &text, caret, info, placed);
 }
 
-/// What the engine was last told, mirrored back into the overlay so the next
-/// tick does not redraw what the keystroke already did.
+/// Tell the engine what the box holds. The editor is not written here, which is
+/// inside its own change signal: [`pump`] does that once GTK is done (#771).
 fn send_current_text(which: i64) {
-    let Some(d) = driver() else { return };
     let (text, caret) = super::input::text_buffer_snapshot();
     super::input::pass_text(which, &text, caret);
-    let generation = cordial_native::game_activity::textbox_generation();
-    let (info, placed) = d.resolver.resolve(generation, canvas());
-    update_overlay(&d, generation, super::input::text_buffer_revision(), &text, caret, info, placed);
 }
 
 fn update_overlay(

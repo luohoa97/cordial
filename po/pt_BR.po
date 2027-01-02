@@ -1034,10 +1034,10 @@ msgid "Helps find and fix crashes and slowdowns."
 msgstr "Ajuda a encontrar e corrigir falhas e lentidões."
 
 msgid ""
-"At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, warnings, performance, and your system and graphics card. Your account, the games you play and what you type are left out.\n"
+"At most 11 short reports a day go to Aptabase when Cordial starts: crashes, freezes, failed starts, warnings, performance, and your system and graphics card. Your account, the games you play and what you type are left out.\n"
 "\n"
 "A copy of the last report is kept in Cordial's state folder as last-log-report.txt."
-msgstr "No máximo 11 relatórios curtos por dia vão para a Aptabase quando o Cordial inicia: falhas, travamentos, avisos, desempenho, e o seu sistema e placa de vídeo. A sua conta, os jogos que você joga e o que você digita ficam de fora.\n\nUma cópia do último relatório fica na pasta de estado do Cordial como last-log-report.txt."
+msgstr "No máximo 11 relatórios curtos por dia vão para a Aptabase quando o Cordial inicia: falhas, travamentos, inícios que não deram certo, avisos, desempenho, e o seu sistema e placa de vídeo. A sua conta, os jogos que você joga e o que você digita ficam de fora.\n\nUma cópia do último relatório fica na pasta de estado do Cordial como last-log-report.txt."
 
 msgid "General"
 msgstr "Geral"
@@ -1654,3 +1654,18 @@ msgstr "Ative para informar esta falha na próxima vez que o Cordial iniciar. As
 
 msgid "X11 support is buggy. If something goes wrong, try Wayland, or click to report a problem."
 msgstr "O suporte a X11 tem falhas. Se algo der errado, tente o Wayland ou clique para relatar um problema."
+
+msgid "Roblox did not start"
+msgstr "O Roblox não iniciou"
+
+msgid "Cordial could not download Roblox's settings, so it did not start Roblox. Check your internet connection, then try again."
+msgstr "O Cordial não conseguiu baixar as configurações do Roblox e por isso não iniciou o Roblox. Verifique sua conexão com a internet e tente novamente."
+
+msgid "Try again"
+msgstr "Tentar novamente"
+
+msgid "The profile is in use. Press Play to try once more."
+msgstr "O perfil está em uso. Pressione Jogar para tentar mais uma vez."
+
+msgid "The graphics card ran out of memory. Try a lower graphics quality or Render scale, and close other programs that use the graphics card."
+msgstr "A placa de vídeo ficou sem memória. Tente reduzir a qualidade gráfica ou a Escala de renderização e feche outros programas que usam a placa de vídeo."

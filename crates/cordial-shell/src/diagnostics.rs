@@ -27,6 +27,24 @@ pub(crate) fn in_build_tree(exe: &Path) -> bool {
     shown.contains("/target/") || shown.contains("/target-")
 }
 
+/// For a copy no package claims, which is the only clue to where it came from.
+pub fn log_unknown_install() {
+    // Every unowned answer starts with it; `/opt` and `/home` add why in brackets.
+    if !install_method().starts_with("unknown") {
+        return;
+    }
+    if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(top_folder) {
+        tracing::info!(target: "cordial", "install type unknown, running from {folder}");
+    }
+}
+
+/// `/opt` of `/opt/cordial/bin/cordial-shell`, and never anything below it,
+/// which can name the user.
+fn top_folder(exe: &Path) -> Option<String> {
+    let mut parts = exe.parent()?.components().skip(1);
+    Some(format!("/{}", parts.next()?.as_os_str().to_string_lossy()))
+}
+
 /// How this copy was installed, detected at run time because a constant baked
 /// in at build time would be wrong for a checkout.
 pub fn install_method() -> String {
@@ -253,6 +271,12 @@ pub fn with_checks(block: &str, checks: &[cordial_shell::doctor::Check]) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_top_folder_of_an_unknown_install_is_told() {
+        assert_eq!(top_folder(Path::new("/home/sam/apps/cordial-shell")).as_deref(), Some("/home"));
+        assert_eq!(top_folder(Path::new("/cordial-shell")), None);
+    }
 
     /// Every label is present with a value: a field that silently vanishes
     /// reads as a complete report.

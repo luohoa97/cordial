@@ -748,17 +748,39 @@ impl HostWindow {
         self.refresh_regions_on_resize();
     }
 
+    /// Whether a window that was presented has been closed. GTK's default answer to a
+    /// close hides and unrealises it, and the engine's window is hidden by nothing else.
+    pub fn closed(&self) -> bool {
+        !self.window.is_visible()
+    }
+
+    /// What GTK says of the window, for the log of one that did not open.
+    pub fn state(&self) -> String {
+        format!(
+            "visible={} realised={} mapped={}",
+            self.window.is_visible(),
+            self.window.is_realized(),
+            self.window.is_mapped()
+        )
+    }
+
     /// Iterate until the window is realised and laid out, or give up. A subsurface
     /// needs both: `wl_surface` is null before realise, and the content size is zero
-    /// before the first layout.
+    /// before the first layout. Gives up at once if the window is closed meanwhile.
     pub fn wait_until_mapped(&self, timeout: Duration) -> Result<(), String> {
         let deadline = Instant::now() + timeout;
         loop {
             if self.wl_surface().is_some() && self.content_rect().is_some() {
                 return Ok(());
             }
+            if self.closed() {
+                return Err("the window was closed before it was ready".into());
+            }
             if Instant::now() >= deadline {
-                return Err("GTK never mapped the window (no wl_surface, or no content allocation)".into());
+                return Err(format!(
+                    "GTK never mapped the window (no wl_surface, or no content allocation; {})",
+                    self.state()
+                ));
             }
             self.pump();
             std::thread::sleep(Duration::from_millis(1));

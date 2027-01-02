@@ -28,6 +28,8 @@ impl Heartbeat {
             + xr_frames();
         let secs = self.at.elapsed().as_secs_f64();
         let drawn = now.saturating_sub(self.presents);
+        let prefs = crate::profile::engine_data().join("files/appData/GlobalBasicSettings_13.xml");
+        let asked = crate::frame_cap::health(&prefs, cordial_native::game_activity::in_experience());
         tracing::info!(
             target: "health",
             "{}",
@@ -36,6 +38,7 @@ impl Heartbeat {
                 secs,
                 now,
                 crate::android::frame_pacing::summary().as_deref(),
+                Some(&asked),
                 crate::android::frame_pacing::take_hitches().as_deref(),
                 memory_summary().as_deref(),
             )
@@ -63,14 +66,17 @@ pub(super) fn health_line(
     secs: f64,
     total: u64,
     pacing: Option<&str>,
+    asked: Option<&str>,
     hitches: Option<&str>,
     memory: Option<&str>,
 ) -> String {
     format!(
-        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}{}{}",
+        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}{}{}{}",
         drawn as f64 / secs,
         if drawn == 0 { " -- nothing was drawn" } else { "" },
         pacing.map(|p| format!("; {p}")).unwrap_or_default(),
+        // Ahead of the hitches, whose causes can make the line long enough to be cut.
+        asked.map(|a| format!("; {a}")).unwrap_or_default(),
         hitches.map(|h| format!("; {h}")).unwrap_or_default(),
         memory.map(|m| format!("; {m}")).unwrap_or_default(),
     )

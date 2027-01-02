@@ -427,7 +427,7 @@ pub struct ShellConfig {
     /// `CORDIAL_FRAME_SPACING=0`; on leaves the client's automatic mode.
     pub frame_spacing: bool,
     /// Whether Cordial reads `/dev/input/js*` and tells Roblox about pads. Off is for
-    /// wrong button glyphs (`gamepadType` is not established, Sober #584, #1810) or a
+    /// wrong button glyphs (Sober #584, #1810) or a
     /// device `gamepad::is_a_controller` wrongly accepts.
     ///
     /// No `#[serde(default)]` on this field: a field-level one would use `false` and turn

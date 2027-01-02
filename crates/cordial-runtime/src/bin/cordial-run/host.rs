@@ -20,7 +20,7 @@ impl Held {
         let _profile = match claim_profile(opt) {
             Ok(claim) => claim,
             Err(refusal) => {
-                tracing::error!(target: "cordial", "{refusal}");
+                refuse("the profile could not be opened", &refusal);
                 return Err(ExitCode::from(3));
             }
         };
@@ -29,7 +29,7 @@ impl Held {
         let _build = match hold_build(&opt.lib_dir) {
             Ok(held) => held,
             Err(why) => {
-                tracing::error!(target: "cordial", "{why}");
+                refuse("the Roblox build could not be held", &why);
                 return Err(ExitCode::from(4));
             }
         };
@@ -57,7 +57,7 @@ pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
     // Before anything reaches a network. `cordial-shell` checks too, but
     // `cordial-run` is supported on its own.
     if let Err(refusal) = cordial_host_core::network::ensure_launchable(&cordial_runtime::profile::active()) {
-        tracing::error!(target: "cordial", "{refusal}");
+        refuse("the profile's network check did not pass", &refusal);
         return Err(ExitCode::FAILURE);
     }
 
@@ -79,6 +79,7 @@ pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
             Ok(()) => tracing::info!(target: "assets", "APK {apk}"),
             Err(e) => {
                 tracing::error!(target: "assets", "bad --apk: {e}");
+                say_cause("Roblox's APK could not be opened", &e);
                 return Err(ExitCode::FAILURE);
             }
         }
@@ -100,6 +101,7 @@ pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
                 cordial_host_core::UNPACK_DISK_FULL_MARKER,
                 assets.display()
             );
+            say_cause("Roblox's files could not be unpacked", &e);
             return Err(ExitCode::FAILURE);
         }
         let _ = asset_folder(&opt.apk);
@@ -253,6 +255,18 @@ fn hold_build(lib_dir: &str) -> Result<Option<cordial_update::store::Held>, Stri
     cordial_update::store::hold_in_use(&entry).map(Some).map_err(|e| e.to_string())
 }
 
+/// Why there is no launch. Not under `cordial`, which log reports have: it can name a
+/// path, the program that holds the profile or the VPN's (ADR-101).
+fn refuse(what: &str, why: &dyn std::fmt::Display) {
+    tracing::error!(target: "profile", "{why}");
+    say_cause(what, why);
+}
+
+/// A failure for log reports, which leave out `assets` with its paths (ADR-101).
+fn say_cause(what: &str, error: &dyn std::fmt::Display) {
+    tracing::warn!(target: "launch", "{what} ({})", cordial_host_core::cause::of(&error.to_string()));
+}
+
 /// The directory the engine treats as its asset folder.
 ///
 /// Unpacked, since curl needs a real path for `ssl/cacert.pem`, and the `content`
@@ -271,6 +285,7 @@ pub(crate) fn asset_folder(apk: &Option<String>) -> String {
         }
         Err(e) => {
             tracing::warn!(target: "assets", "asset extraction failed ({e}); using the APK path");
+            say_cause("Roblox's files could not be unpacked", &e);
             apk.clone()
         }
     }

@@ -16,6 +16,7 @@
 
 pub mod branding;
 mod build_remote;
+pub mod cause;
 // Which display backend a gamescope session gets; the launcher, `--doctor` and
 // the loader all ask it, so it is here and not in any one of them.
 pub mod gamescope;
@@ -44,6 +45,10 @@ pub const TEARDOWN_TIMEOUT_MARKER: &str = "shutdown sequence has not returned";
 /// What `cordial-run` says when it stops because Roblox's files did not fit on the disk.
 /// The crash page looks for it.
 pub const UNPACK_DISK_FULL_MARKER: &str = "could not unpack Roblox's files, the disk is full";
+
+/// What `cordial-run` says when it stops because there is no settings document to
+/// give the engine. The crash page looks for it.
+pub const SETTINGS_UNAVAILABLE_MARKER: &str = "Roblox's settings could not be downloaded";
 
 /// Whether `path` is a file that `execvp` would start.
 pub fn is_program(path: &std::path::Path) -> bool {

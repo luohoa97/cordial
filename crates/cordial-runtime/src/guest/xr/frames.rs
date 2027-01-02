@@ -2,13 +2,20 @@
 //! capturing what the engine drew.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use super::{off, result_name, say, say_once, type_size, views, XR_SUCCESS};
 
 const XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: u32 = 18;
+/// An event of no particular kind, which an application passes over.
+const XR_TYPE_EVENT_DATA_BUFFER: u32 = 16;
+const XR_SESSION_STATE_EXITING: i32 = 8;
+
+/// Set when the engine asks for its own session to exit, so that the EXITING
+/// which follows is left to it.
+pub(super) static ENGINE_ASKED_TO_EXIT: AtomicBool = AtomicBool::new(false);
 
 pub(super) const XR_TYPE_COMPOSITION_LAYER_PROJECTION: u32 = 35;
 
@@ -406,6 +413,15 @@ pub(super) unsafe fn note_event(ev: u64) {
             state_name(s),
             END_FRAMES.load(Ordering::Relaxed)
         ));
+        if s == XR_SESSION_STATE_EXITING && !ENGINE_ASKED_TO_EXIT.swap(false, Ordering::Relaxed) {
+            say("the runtime asked the app to quit; closing, as when the window is closed".into());
+            crate::android::looper::request_quit();
+            // The engine must not see it: it destroys the session and then
+            // asks for it again from another thread, which crashes it (issue
+            // 499).
+            // SAFETY: as the caller promises.
+            unsafe { *(ev as *mut u32) = XR_TYPE_EVENT_DATA_BUFFER };
+        }
     } else {
         say_once(format!("xrPollEvent: event type {ty}"));
     }
