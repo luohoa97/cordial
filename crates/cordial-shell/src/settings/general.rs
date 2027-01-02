@@ -400,6 +400,33 @@ fn touchscreen_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>)
     row
 }
 
+/// The AppImage's app menu entry. Its state is the file, not a setting.
+fn app_menu_group(menu: crate::app_menu::Menu) -> adw::PreferencesGroup {
+    use crate::app_menu::Entry;
+    let group = adw::PreferencesGroup::new();
+    let entry = menu.entry();
+    let row = adw::SwitchRow::builder()
+        .name("app_menu")
+        .title(tr("Show in the app menu"))
+        .subtitle(tr(if entry == Entry::Other {
+            noop("Something else already made an app menu entry for Cordial.")
+        } else {
+            noop("Also makes the Play button on roblox.com open Cordial, instead of any other app.")
+        }))
+        .active(entry != Entry::None)
+        .sensitive(entry != Entry::Other)
+        .build();
+    row.connect_active_notify(move |row| {
+        let done = if row.is_active() { menu.add() } else { menu.remove() };
+        if let Err(e) = done {
+            tracing::warn!(target: "settings", "app menu: {e}");
+            row.set_subtitle(&glib::markup_escape_text(&e));
+        }
+    });
+    group.add(&row);
+    group
+}
+
 /// The daily usage count (ADR-100) and log reports (ADR-101), last on the page.
 fn usage_count_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
@@ -423,6 +450,16 @@ fn usage_count_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf
     group.add(&row);
 
     group.add(&send_logs_row(config, config_path));
+    if crate::new_release::applies() {
+        let row = adw::SwitchRow::builder()
+            .name("new_release_notice")
+            .title(tr("Tell me about new versions"))
+            .subtitle(tr("Asks GitHub once a day. Nothing is downloaded."))
+            .active(config.borrow().new_release_notice)
+            .build();
+        save_switch(&row, config, config_path, |config, on| config.new_release_notice = on);
+        group.add(&row);
+    }
     group
 }
 
@@ -465,6 +502,9 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
     page.add(&appearance_group(&config, &config_path));
     page.add(&input_group(&config, &config_path));
     page.add(&session_group(&config, &config_path));
+    if let Some(menu) = crate::app_menu::Menu::here() {
+        page.add(&app_menu_group(menu));
+    }
     page.add(&advanced_group(config.clone(), config_path.clone()));
     page.add(&usage_count_group(&config, &config_path));
     page

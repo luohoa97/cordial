@@ -1859,3 +1859,39 @@ msgstr "O disco está cheio, então o Roblox vai pedir seu login novamente. Libe
 
 msgid "Cordial could not write it, so Roblox may ask you to sign in again. Report a Problem in the main menu saves a log with the details."
 msgstr "O Cordial não conseguiu gravá-lo, então o Roblox pode pedir seu login novamente. Relatar um problema, no menu principal, salva um registro com os detalhes."
+
+msgid "Add Cordial to your app menu?"
+msgstr "Adicionar o Cordial ao menu de aplicativos?"
+
+msgid "The Play button on roblox.com will then open Cordial, instead of any other app that it opens now. You can remove it under Settings, General."
+msgstr "Assim o botão Jogar no roblox.com vai abrir o Cordial, em vez de qualquer outro aplicativo que ele abra agora. Você pode removê-lo em Configurações, Geral."
+
+msgid "Add"
+msgstr "Adicionar"
+
+msgid "Cordial could not be added to the app menu"
+msgstr "Não foi possível adicionar o Cordial ao menu de aplicativos"
+
+msgid "Something else already made an app menu entry for Cordial."
+msgstr "Outra coisa já criou uma entrada do Cordial no menu de aplicativos."
+
+msgid "Show in the app menu"
+msgstr "Mostrar no menu de aplicativos"
+
+msgid "Also makes the Play button on roblox.com open Cordial, instead of any other app."
+msgstr "Também faz o botão Jogar no roblox.com abrir o Cordial, em vez de qualquer outro aplicativo."
+
+msgid "Cordial {version} is available"
+msgstr "O Cordial {version} está disponível"
+
+msgid "Download"
+msgstr "Baixar"
+
+msgid "Tell me about new versions"
+msgstr "Avisar sobre novas versões"
+
+msgid "Asks GitHub once a day. Nothing is downloaded."
+msgstr "Consulta o GitHub uma vez por dia. Nada é baixado."
+
+msgid "Skip This Version"
+msgstr "Ignorar esta versão"

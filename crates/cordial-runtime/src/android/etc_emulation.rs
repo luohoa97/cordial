@@ -27,6 +27,7 @@ pub use features::{emulate_for, patch_format_properties, strip_device_features, 
 mod copy;
 mod decode_pool;
 mod features;
+mod gpu;
 
 const VK_SUCCESS: i32 = 0;
 const VK_ERROR_OUT_OF_DEVICE_MEMORY: i32 = -2;
@@ -36,6 +37,7 @@ const VK_ERROR_FORMAT_NOT_SUPPORTED: i32 = -11;
 const ST_BUFFER_CREATE_INFO: u32 = 12;
 const ST_MEMORY_ALLOCATE_INFO: u32 = 5;
 const ST_IMAGE_FORMAT_LIST_CREATE_INFO: u32 = 1_000_147_000;
+const ST_BUFFER_USAGE_FLAGS_2_CREATE_INFO: u32 = 1_000_470_000;
 
 const FEATURE_BC: usize = 22;
 
@@ -210,6 +212,7 @@ slots!(
     H_CMD_BLIT_IMAGE2: extern "C" fn(*mut c_void, *const c_void),
     H_CMD_COPY_IMAGE_TO_BUFFER: extern "C" fn(*mut c_void, u64, i32, u64, u32, *const c_void),
     H_CMD_COPY_IMAGE_TO_BUFFER2: extern "C" fn(*mut c_void, *const c_void),
+    H_CREATE_BUFFER: extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32,
     H_BIND_BUFFER_MEMORY: extern "C" fn(*mut c_void, u64, u64, u64) -> i32,
     H_BIND_BUFFER_MEMORY2: extern "C" fn(*mut c_void, u32, *const c_void) -> i32,
     H_DESTROY_BUFFER: extern "C" fn(*mut c_void, u64, *const c_void),
@@ -220,6 +223,7 @@ slots!(
     H_FREE_MEMORY: extern "C" fn(*mut c_void, u64, *const c_void),
     H_QUEUE_SUBMIT: extern "C" fn(*mut c_void, u32, *const c_void, u64) -> i32,
     H_QUEUE_SUBMIT2: extern "C" fn(*mut c_void, u32, *const c_void, u64) -> i32,
+    H_CREATE_COMMAND_POOL: extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> i32,
     H_ALLOCATE_COMMAND_BUFFERS: extern "C" fn(*mut c_void, *const c_void, *mut usize) -> i32,
     H_BEGIN_COMMAND_BUFFER: extern "C" fn(*mut c_void, *const c_void) -> i32,
     H_RESET_COMMAND_BUFFER: extern "C" fn(*mut c_void, u32) -> i32,
@@ -293,6 +297,7 @@ pub unsafe fn hook(name: &[u8], host: *mut c_void, device: *mut c_void) -> Optio
             b"vkCmdCopyImageToBuffer2" | b"vkCmdCopyImageToBuffer2KHR" => {
                 H_CMD_COPY_IMAGE_TO_BUFFER2.hook(host, cmd_copy_image_to_buffer2 as *const ())
             }
+            b"vkCreateBuffer" => H_CREATE_BUFFER.hook(host, create_buffer as *const ()),
             b"vkBindBufferMemory" => H_BIND_BUFFER_MEMORY.hook(host, bind_buffer_memory as *const ()),
             b"vkBindBufferMemory2" | b"vkBindBufferMemory2KHR" => {
                 H_BIND_BUFFER_MEMORY2.hook(host, bind_buffer_memory2 as *const ())
@@ -305,6 +310,7 @@ pub unsafe fn hook(name: &[u8], host: *mut c_void, device: *mut c_void) -> Optio
             b"vkFreeMemory" => H_FREE_MEMORY.hook(host, free_memory as *const ()),
             b"vkQueueSubmit" => H_QUEUE_SUBMIT.hook(host, queue_submit as *const ()),
             b"vkQueueSubmit2" | b"vkQueueSubmit2KHR" => H_QUEUE_SUBMIT2.hook(host, queue_submit2 as *const ()),
+            b"vkCreateCommandPool" => H_CREATE_COMMAND_POOL.hook(host, create_command_pool as *const ()),
             b"vkAllocateCommandBuffers" => H_ALLOCATE_COMMAND_BUFFERS.hook(host, allocate_command_buffers as *const ()),
             b"vkBeginCommandBuffer" => H_BEGIN_COMMAND_BUFFER.hook(host, begin_command_buffer as *const ()),
             b"vkResetCommandBuffer" => H_RESET_COMMAND_BUFFER.hook(host, reset_command_buffer as *const ()),
@@ -341,6 +347,8 @@ struct Dev {
     card: Option<String>,
     marker: PathBuf,
     said_ran_out: std::sync::Once,
+    /// Compute-shader transcoder for GPU-side ETC2/EAC uploads.
+    gpu: Option<gpu::GpuTranscoder>,
 }
 
 static DEV: AtomicPtr<Dev> = AtomicPtr::new(std::ptr::null_mut());
@@ -388,12 +396,17 @@ pub fn device_created(pd: *mut c_void, device: *mut c_void) {
                 card: super::vulkan::card_id(pd),
                 marker: ran_out_marker(),
                 said_ran_out: std::sync::Once::new(),
+                gpu: gpu::GpuTranscoder::new(pd, device as usize, gdpa),
             })
         }
     })();
     match dev {
         Some(d) => {
-            trace(format_args!("device {device:p}: ETC2/EAC emulation active ({} memory types)", d.memory_types.len()));
+            trace(format_args!(
+                "device {device:p}: ETC2/EAC emulation active ({} memory types, gpu_compute={})",
+                d.memory_types.len(),
+                d.gpu.is_some()
+            ));
             forget_device();
             DEV.store(Box::into_raw(Box::new(d)), Release);
         }
@@ -420,11 +433,14 @@ fn forget_device() {
     let st = state();
     st.images.write().unwrap_or_else(|e| e.into_inner()).clear();
     st.buffers.write().unwrap_or_else(|e| e.into_inner()).clear();
+    st.gpu_src_buffers.write().unwrap_or_else(|e| e.into_inner()).clear();
     st.mapped.write().unwrap_or_else(|e| e.into_inner()).clear();
+    st.pool_family.write().unwrap_or_else(|e| e.into_inner()).clear();
     st.cmd_pool.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let cmds: Vec<Arc<Mutex<CmdState>>> =
         st.cmds.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, c)| c).collect();
     LIVE_CMDS.store(0, Relaxed);
+    LIVE_PENDING.store(0, Relaxed);
     LIVE_IMAGES.store(0, Relaxed);
     LIVE_BYTES.store(0, Relaxed);
     LIVE_RGBA_BYTES.store(0, Relaxed);
@@ -436,6 +452,9 @@ fn forget_device() {
     let pooled: Vec<Chunk> = std::mem::take(&mut *dev.chunk_pool.lock().unwrap_or_else(|e| e.into_inner()));
     for chunk in pooled {
         destroy_chunk(dev, chunk);
+    }
+    if let Some(gpu) = dev.gpu.as_ref() {
+        gpu.destroy(dev);
     }
     DEV.store(std::ptr::null_mut(), Release);
     trace(format_args!("device 0x{:x}: emulation state dropped, {n} command buffer(s) of staging freed", dev.device));
@@ -500,13 +519,16 @@ struct Job {
 struct CmdState {
     chunks: Vec<Chunk>,
     pending: Vec<Pending>,
+    gpu: gpu::GpuCmdState,
 }
 
 #[derive(Default)]
 struct State {
     images: RwLock<HashMap<u64, EmuImage>>,
     buffers: RwLock<HashMap<u64, (u64, u64)>>,
+    gpu_src_buffers: RwLock<HashMap<u64, u64>>,
     mapped: RwLock<HashMap<u64, (usize, u64, u64)>>,
+    pool_family: RwLock<HashMap<u64, u32>>,
     cmd_pool: Mutex<HashMap<usize, u64>>,
     cmds: Mutex<HashMap<usize, Arc<Mutex<CmdState>>>>,
 }
@@ -517,6 +539,7 @@ fn state() -> &'static State {
 }
 
 static LIVE_CMDS: AtomicUsize = AtomicUsize::new(0);
+static LIVE_PENDING: AtomicUsize = AtomicUsize::new(0);
 static DECODE_US: AtomicUsize = AtomicUsize::new(0);
 static LIVE_IMAGES: AtomicUsize = AtomicUsize::new(0);
 
@@ -557,10 +580,11 @@ fn note_live(bytes: i64, rgba_bytes: i64) {
     let mib = rgba >> 20;
     let mark = REPORTED_PEAK_MIB.load(Relaxed);
     if mib >= mark + 64 && REPORTED_PEAK_MIB.compare_exchange(mark, mib, Relaxed, Relaxed).is_ok() {
+        let gpu_mtexels = gpu::GPU_TEXELS.load(Relaxed) as f64 / 1e6;
         tracing::info!(
             target: "vulkan",
             "vulkan-etc: emulated textures live: {} MiB as stored, {mib} MiB as RGBA8, {} images; \
-             {:.1} Mtexels converted in {} ms",
+             {:.1} Mtexels converted ({gpu_mtexels:.1} M on GPU, {} ms CPU)",
             live >> 20,
             LIVE_IMAGES.load(Relaxed),
             CONVERTED_TEXELS.load(Relaxed) as f64 / 1e6,
@@ -851,19 +875,27 @@ fn destroy_cmd_chunks(dev: &Dev, cmd: CmdState) {
     for c in cmd.chunks {
         destroy_chunk(dev, c);
     }
+    if let Some(gpu) = dev.gpu.as_ref() {
+        gpu.destroy_cmd(dev, cmd.gpu);
+    }
 }
 
 fn release_cmd(dev: &Dev, cmd: CmdState) {
-    let mut pool = dev.chunk_pool.lock().unwrap_or_else(|e| e.into_inner());
-    let mut pooled_bytes: u64 = pool.iter().map(|c| c.size).sum();
-    for mut c in cmd.chunks {
-        if c.size <= MAX_POOLED_CHUNK_BYTES && pooled_bytes + c.size <= MAX_POOLED_STAGING_BYTES {
-            pooled_bytes += c.size;
-            c.used = 0;
-            pool.push(c);
-        } else {
-            destroy_chunk(dev, c);
+    if !cmd.chunks.is_empty() {
+        let mut pool = dev.chunk_pool.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pooled_bytes: u64 = pool.iter().map(|c| c.size).sum();
+        for mut c in cmd.chunks {
+            if c.size <= MAX_POOLED_CHUNK_BYTES && pooled_bytes + c.size <= MAX_POOLED_STAGING_BYTES {
+                pooled_bytes += c.size;
+                c.used = 0;
+                pool.push(c);
+            } else {
+                destroy_chunk(dev, c);
+            }
         }
+    }
+    if let Some(gpu) = dev.gpu.as_ref() {
+        gpu.release_cmd(dev, cmd.gpu);
     }
 }
 
@@ -886,6 +918,9 @@ fn release_cmds(cmds: &[usize]) {
     }
     let bytes: u64 = taken.iter().flat_map(|c| c.chunks.iter()).map(|c| c.size).sum();
     let regions: usize = taken.iter().map(|c| c.pending.len()).sum();
+    if regions > 0 {
+        LIVE_PENDING.fetch_sub(regions, Relaxed);
+    }
     trace(format_args!(
         "staging released: {} command buffer(s), {regions} region(s), {} KiB; {} still holding staging",
         taken.len(),
@@ -895,6 +930,45 @@ fn release_cmds(cmds: &[usize]) {
     for s in taken {
         release_cmd(dev, s);
     }
+}
+
+#[repr(C, align(8))]
+struct BufferCreateInfoCopy([u8; 56]);
+
+extern "C" fn create_buffer(device: *mut c_void, info: *const c_void, alloc: *const c_void, out: *mut u64) -> i32 {
+    let Some(f) = H_CREATE_BUFFER.get() else {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    };
+    if info.is_null() || !active_device(device as usize).is_some_and(|d| d.gpu.is_some()) {
+        return f(device, info, alloc, out);
+    }
+    // `VkBufferUsageFlags2CreateInfo` overrides `VkBufferCreateInfo.usage`;
+    // leave such buffers untouched so uploads from them fall back to the CPU.
+    if !chain_find(rd::<*const c_void>(info, 8), ST_BUFFER_USAGE_FLAGS_2_CREATE_INFO).is_null() {
+        return f(device, info, alloc, out);
+    }
+    let usage: u32 = rd(info, 32);
+    if usage & BUFFER_USAGE_TRANSFER_SRC == 0 {
+        return f(device, info, alloc, out);
+    }
+    let size: u64 = rd(info, 24);
+    let (rc, has_storage) = if usage & gpu::BUFFER_USAGE_STORAGE_BUFFER != 0 {
+        (f(device, info, alloc, out), true)
+    } else {
+        let mut copy = BufferCreateInfoCopy(rd(info, 0));
+        copy.0[32..36].copy_from_slice(&(usage | gpu::BUFFER_USAGE_STORAGE_BUFFER).to_ne_bytes());
+        let rc = f(device, copy.0.as_ptr() as *const c_void, alloc, out);
+        if rc == VK_SUCCESS {
+            (rc, true)
+        } else {
+            (f(device, info, alloc, out), false)
+        }
+    };
+    if rc == VK_SUCCESS && has_storage && !out.is_null() {
+        let buffer: u64 = rd(out as *const c_void, 0);
+        state().gpu_src_buffers.write().unwrap_or_else(|e| e.into_inner()).insert(buffer, size);
+    }
+    rc
 }
 
 extern "C" fn bind_buffer_memory(device: *mut c_void, buffer: u64, memory: u64, offset: u64) -> i32 {
@@ -925,7 +999,9 @@ extern "C" fn bind_buffer_memory2(device: *mut c_void, count: u32, infos: *const
 
 extern "C" fn destroy_buffer(device: *mut c_void, buffer: u64, alloc: *const c_void) {
     if active_device(device as usize).is_some() {
-        state().buffers.write().unwrap_or_else(|e| e.into_inner()).remove(&buffer);
+        let st = state();
+        st.buffers.write().unwrap_or_else(|e| e.into_inner()).remove(&buffer);
+        st.gpu_src_buffers.write().unwrap_or_else(|e| e.into_inner()).remove(&buffer);
     }
     if let Some(f) = H_DESTROY_BUFFER.get() {
         f(device, buffer, alloc);
@@ -1058,7 +1134,7 @@ extern "C" fn queue_submit(queue: *mut c_void, count: u32, submits: *const c_voi
     let Some(f) = H_QUEUE_SUBMIT.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
-    if LIVE_CMDS.load(Relaxed) != 0 && !submits.is_null() {
+    if LIVE_PENDING.load(Relaxed) != 0 && !submits.is_null() {
         let cmds = (0..count as usize).flat_map(|i| {
             let s = (submits as *const u8).wrapping_add(i * 72) as *const c_void;
             let n: u32 = rd(s, 40);
@@ -1074,7 +1150,7 @@ extern "C" fn queue_submit2(queue: *mut c_void, count: u32, submits: *const c_vo
     let Some(f) = H_QUEUE_SUBMIT2.get() else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
-    if LIVE_CMDS.load(Relaxed) != 0 && !submits.is_null() {
+    if LIVE_PENDING.load(Relaxed) != 0 && !submits.is_null() {
         let cmds = (0..count as usize).flat_map(|i| {
             let s = (submits as *const u8).wrapping_add(i * 64) as *const c_void;
             let n: u32 = rd(s, 32);
@@ -1084,6 +1160,24 @@ extern "C" fn queue_submit2(queue: *mut c_void, count: u32, submits: *const c_vo
         timed(Call::Textures, || check_pending(cmds));
     }
     f(queue, count, submits, fence)
+}
+
+extern "C" fn create_command_pool(
+    device: *mut c_void,
+    info: *const c_void,
+    alloc: *const c_void,
+    out: *mut u64,
+) -> i32 {
+    let Some(f) = H_CREATE_COMMAND_POOL.get() else {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    };
+    let rc = f(device, info, alloc, out);
+    if rc == VK_SUCCESS && !info.is_null() && !out.is_null() && active_device(device as usize).is_some() {
+        let family: u32 = rd(info, 20);
+        let pool: u64 = rd(out as *const c_void, 0);
+        state().pool_family.write().unwrap_or_else(|e| e.into_inner()).insert(pool, family);
+    }
+    rc
 }
 
 extern "C" fn allocate_command_buffers(device: *mut c_void, info: *const c_void, out: *mut usize) -> i32 {
@@ -1160,6 +1254,7 @@ extern "C" fn destroy_command_pool(device: *mut c_void, pool: u64, alloc: *const
     };
     if active_device(device as usize).is_some() {
         release_cmds(&cmds_of_pool(pool, true));
+        state().pool_family.write().unwrap_or_else(|e| e.into_inner()).remove(&pool);
     }
     f(device, pool, alloc);
 }

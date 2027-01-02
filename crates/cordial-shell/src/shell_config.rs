@@ -506,6 +506,17 @@ pub struct ShellConfig {
     /// Whether a report on each session's log is sent (ADR-101).
     #[serde(default)]
     pub send_logs: bool,
+    /// Whether the AppImage has asked to be put in the app menu.
+    #[serde(default)]
+    pub app_menu_offered: bool,
+    /// Whether the launcher says there is a newer release, where nothing else
+    /// updates this copy (`new_release`).
+    #[serde(default = "on")]
+    pub new_release_notice: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 fn default_fullscreen_accel() -> String {
@@ -552,6 +563,8 @@ impl Default for ShellConfig {
             multi_instance_warning_seen: false,
             usage_count: true,
             send_logs: false,
+            app_menu_offered: false,
+            new_release_notice: true,
         }
     }
 }
@@ -579,12 +592,13 @@ fn load_file(path: &Path) -> ShellConfig {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => {
-            return ShellConfig { usage_count: e.kind() == std::io::ErrorKind::NotFound, ..ShellConfig::default() }
+            let first = e.kind() == std::io::ErrorKind::NotFound;
+            return ShellConfig { usage_count: first, new_release_notice: first, ..ShellConfig::default() };
         }
     };
     parse(&text).unwrap_or_else(|e| {
         tracing::warn!(target: "settings", "{} is not usable ({e}); using defaults", path.display());
-        ShellConfig { usage_count: false, ..ShellConfig::default() }
+        ShellConfig { usage_count: false, new_release_notice: false, ..ShellConfig::default() }
     })
 }
 
@@ -751,6 +765,8 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         multi_instance_warning_seen: true,
         usage_count: false,
         send_logs: true,
+        app_menu_offered: true,
+        new_release_notice: false,
     }
 }
 

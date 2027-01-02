@@ -1872,3 +1872,39 @@ msgstr "Диск переполнен, поэтому Roblox снова попр
 
 msgid "Cordial could not write it, so Roblox may ask you to sign in again. Report a Problem in the main menu saves a log with the details."
 msgstr "Cordial не смог его записать, поэтому Roblox может снова попросить войти. Пункт «Сообщить о проблеме» в главном меню сохраняет журнал с подробностями."
+
+msgid "Add Cordial to your app menu?"
+msgstr "Добавить Cordial в меню приложений?"
+
+msgid "The Play button on roblox.com will then open Cordial, instead of any other app that it opens now. You can remove it under Settings, General."
+msgstr "Тогда кнопка «Играть» на roblox.com будет открывать Cordial вместо любого другого приложения, которое она открывает сейчас. Убрать его можно в настройках, вкладка «Основные»."
+
+msgid "Add"
+msgstr "Добавить"
+
+msgid "Cordial could not be added to the app menu"
+msgstr "Не удалось добавить Cordial в меню приложений"
+
+msgid "Something else already made an app menu entry for Cordial."
+msgstr "Пункт Cordial в меню приложений уже создан другой программой."
+
+msgid "Show in the app menu"
+msgstr "Показывать в меню приложений"
+
+msgid "Also makes the Play button on roblox.com open Cordial, instead of any other app."
+msgstr "Кнопка «Играть» на roblox.com тоже будет открывать Cordial вместо любого другого приложения."
+
+msgid "Cordial {version} is available"
+msgstr "Доступна новая версия: Cordial {version}"
+
+msgid "Download"
+msgstr "Скачать"
+
+msgid "Tell me about new versions"
+msgstr "Сообщать о новых версиях"
+
+msgid "Asks GitHub once a day. Nothing is downloaded."
+msgstr "Раз в день спрашивает GitHub. Ничего не скачивается."
+
+msgid "Skip This Version"
+msgstr "Пропустить эту версию"

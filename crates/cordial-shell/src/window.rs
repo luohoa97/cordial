@@ -7,6 +7,7 @@
 //! explains, with every branch ending in something the user can see.
 
 use libadwaita as adw;
+use libadwaita::gio;
 use libadwaita::glib;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
@@ -147,6 +148,8 @@ pub fn build(
     // Always present, immediately left of Settings.
     let update_button = updater::header_button(&window, config.clone());
     host.header().pack_end(&update_button);
+    // Left of it, and only when there is something to say.
+    offer_new_release(&host, &config);
     // Runtimes other than Android follow the same Roblox updates settings.
     crate::runtime_update::on_launch(
         window.upcast_ref(),
@@ -206,8 +209,118 @@ pub fn build(
             tell_unsaved(window.upcast_ref(), &profile);
         });
     }
+    offer_app_menu(&window, &config, &config_path);
 
     browser_shell
+}
+
+/// For an AppImage: keep its app menu entry pointing at it, or ask once whether
+/// to make one.
+fn offer_app_menu(window: &adw::Window, config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) {
+    let Some(menu) = crate::app_menu::Menu::here() else { return };
+    if let Err(e) = menu.follow() {
+        tracing::warn!(target: "settings", "could not update the app menu entry: {e}");
+    }
+    if config.borrow().app_menu_offered
+        || menu.entry() != crate::app_menu::Entry::None
+        || menu.packaged_too()
+        || crate::cli::playing()
+    {
+        return;
+    }
+    let (window, config, config_path) = (window.clone(), config.clone(), config_path.clone());
+    glib::idle_add_local_once(move || {
+        let dialog = adw::AlertDialog::builder()
+            .heading(tr("Add Cordial to your app menu?"))
+            .body(tr(
+                "The Play button on roblox.com will then open Cordial, instead of any other app that it opens now. \
+                 You can remove it under Settings, General.",
+            ))
+            .build();
+        dialog.add_response("later", &tr("Not Now"));
+        dialog.add_response("add", &tr("Add"));
+        dialog.set_response_appearance("add", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("add"));
+        dialog.set_close_response("later");
+        let parent = window.clone();
+        dialog.connect_response(None, move |_, response| {
+            config.borrow_mut().app_menu_offered = true;
+            if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
+                tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
+            }
+            if response == "add"
+                && let Err(e) = menu.add()
+            {
+                alert(parent.upcast_ref(), noop("Cordial could not be added to the app menu"), "{why}", &[("why", &e)]);
+            }
+        });
+        dialog.present(Some(&window));
+    });
+}
+
+/// A flat button in the header bar once GitHub, asked off this thread, has a newer
+/// release than this copy. Nothing opens by itself.
+fn offer_new_release(host: &HostWindow, config: &Rc<RefCell<ShellConfig>>) {
+    if !config.borrow().new_release_notice || crate::cli::playing() {
+        return;
+    }
+    let button = gtk::MenuButton::builder().name("new_release").visible(false).build();
+    button.add_css_class("flat");
+    host.header().pack_end(&button);
+    let profile = config.borrow().profile.clone();
+    glib::spawn_future_local(async move {
+        let newer = gio::spawn_blocking(move || crate::new_release::newer(&profile)).await;
+        if let Ok(Some(version)) = newer {
+            show_new_release(&button, version);
+        }
+    });
+}
+
+fn show_new_release(button: &gtk::MenuButton, version: String) {
+    let said = fill(&tr("Cordial {version} is available"), &[("version", &version)]);
+    let icon = gtk::Image::from_icon_name("software-update-available-symbolic");
+    icon.add_css_class("accent");
+    let face = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    face.append(&icon);
+    face.append(&gtk::Label::new(Some(&tr("Update"))));
+    button.set_child(Some(&face));
+    button.set_tooltip_text(Some(&said));
+
+    let popover = gtk::Popover::new();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    content.append(&gtk::Label::new(Some(&said)));
+    let download = gtk::Button::with_label(&tr("Download"));
+    let skip = gtk::Button::with_label(&tr("Skip This Version"));
+    skip.add_css_class("flat");
+    content.append(&download);
+    content.append(&skip);
+    popover.set_child(Some(&content));
+
+    let parent = popover.downgrade();
+    download.connect_clicked(move |button| {
+        if let Some(popover) = parent.upgrade() {
+            popover.popdown();
+        }
+        let window = button.root().and_downcast::<gtk::Window>();
+        gtk::UriLauncher::new(crate::new_release::PAGE).launch(window.as_ref(), None::<&gio::Cancellable>, |opened| {
+            if let Err(e) = opened {
+                tracing::warn!(target: "cordial", "could not open the releases page: {e}");
+            }
+        });
+    });
+    let (parent, face) = (popover.downgrade(), button.downgrade());
+    skip.connect_clicked(move |_| {
+        crate::new_release::skip(&version);
+        if let Some(popover) = parent.upgrade() {
+            popover.popdown();
+        }
+        if let Some(button) = face.upgrade() {
+            button.set_visible(false);
+        }
+    });
+
+    button.set_popover(Some(&popover));
+    button.set_visible(true);
 }
 
 /// Ask once whether to fetch the newest build; the caller says when.

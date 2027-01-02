@@ -169,6 +169,13 @@ chmod +x Cordial-*.AppImage
 ./Cordial-*.AppImage
 ```
 
+**App menu and the website's Play button.** On first start the AppImage asks
+whether to add itself to your app menu, which also makes Play on roblox.com open
+it instead of any other app, such as Sober. The switch is **Settings → General → Show in the app menu**; turn it off to
+remove the entry, for example before deleting the file or installing a package of
+Cordial. If you move or replace the AppImage, start it once by hand so the entry
+follows it.
+
 It carries GTK4, libadwaita, WebKitGTK and its TLS module, and uses your
 system's graphics drivers and the `libwayland-client` they link. Delete the file
 to remove it; profiles stay in `~/.local/share` until you delete them. It needs
@@ -192,6 +199,16 @@ one, and `--doctor` has a line about it. HTTPS also needs
 `/etc/ssl/certs/ca-certificates.crt`, which a Fedora upgraded to 44 can lack. No
 built image has been tested signing in. The Flatpak is unaffected. Background:
 [ADR-032](adr/ADR-032-appimage-build-base-moves-to-ubuntu-24-04.md).
+
+### Hearing about new versions
+
+Nothing updates an AppImage, or a `.deb` or `.rpm` installed without a
+repository, so the launcher puts a small **Update** button in its header bar when
+GitHub has a newer release. It offers the download page, or **Skip This Version**
+to hide it until the next one. It asks GitHub once a day (GitHub sees your IP
+address) and says nothing when offline. Turn it off with **Settings → General →
+Tell me about new versions**. Flatpak, Arch, Nix and repository installs never
+ask.
 
 ### Debian / Ubuntu
 
