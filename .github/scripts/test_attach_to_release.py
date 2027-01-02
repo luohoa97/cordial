@@ -59,10 +59,11 @@ with open(Path(os.environ["STUB"]) / "calls", "a") as log:
 bundle = Path(args[args.index("--bundle") + 1])
 digest = hashlib.sha256(Path(args[-1]).read_bytes()).hexdigest()
 if args[0] == "sign-blob":
-    bundle.write_text(f"{os.environ['IDENTITY']} {digest}")
+    bundle.write_text(f"{os.environ['IDENTITY']} {os.environ['GH_REPO']} {digest}")
 else:
     wanted = args[args.index("--certificate-identity") + 1]
-    sys.exit(0 if bundle.read_text() == f"{wanted} {digest}" else 1)
+    repo = args[args.index("--certificate-github-workflow-repository") + 1]
+    sys.exit(0 if bundle.read_text() == f"{wanted} {repo} {digest}" else 1)
 '''
 
 STEPS = (".github/scripts/attach_to_release.sh", ".github/scripts/sign_checksums.sh")
@@ -101,6 +102,7 @@ class Fake:
             "RUNNER_TEMP": str(work / "runner-temp"),
             "GITHUB_REF_NAME": TAG,
             "IDENTITY": IDENTITY,
+            "GH_REPO": "us/cordial",
             "FILE_GLOBS": "*.deb *.rpm *.flatpak",
             "EXPECTED_COUNT": str(expected),
             **env,
@@ -224,6 +226,13 @@ class AttachToRelease(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("was not signed by this workflow", output)
         self.assertEqual(self.fake.assets()["SHA256SUMS"], before)
+
+    def test_this_workflow_run_from_another_repository_is_not_extended(self):
+        # A reusable workflow's certificate has the same identity whoever calls it.
+        self.fake.job(FLATPAKS, 1, GH_REPO="them/fork")
+        code, output = self.fake.job(NATIVE, 2)
+        self.assertEqual(code, 1, output)
+        self.assertIn("was not signed by this workflow", output)
 
     def test_failing_to_announce_does_not_fail_the_release(self):
         code, output = self.fake.job(NATIVE, 2, DISPATCH_EXIT="1")

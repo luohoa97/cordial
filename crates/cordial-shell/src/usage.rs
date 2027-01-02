@@ -8,6 +8,7 @@
 
 use crate::shell_config::ShellConfig;
 use cordial_shell::{gpu, network, profile, session_log};
+use cordial_update::store::Held;
 use libadwaita::glib;
 use serde_json::{json, Value};
 use std::fs::{File, TryLockError};
@@ -77,13 +78,13 @@ fn state_path() -> Option<PathBuf> {
 
 /// The state file, locked until dropped, or `None` while another launcher has it.
 /// Several games started at once (ADR-058) are one user, not one each.
-pub fn claim(path: &Path) -> std::io::Result<Option<File>> {
+pub fn claim(path: &Path) -> std::io::Result<Option<Held>> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let file = File::options().create(true).append(true).open(path)?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => Ok(Some(Held(file))),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(why)) => Err(why),
     }

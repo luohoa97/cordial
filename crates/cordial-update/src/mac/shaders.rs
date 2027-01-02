@@ -104,8 +104,12 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = crate::scratch("shaders-output");
         let fake = dir.join("rosemary");
-        std::fs::write(&fake, "#!/bin/sh\n[ \"$1\" = help ] && exit 0\nyes line | head -c 300000\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let text = dir.join("text");
+        std::fs::write(&text, "#!/bin/sh\n[ \"$1\" = help ] && exit 0\nyes line | head -c 300000\n").unwrap();
+        std::fs::set_permissions(&text, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by another process: a child another test is starting can hold a copy of a
+        // descriptor of ours, and a file open for writing cannot be run.
+        assert!(Command::new("cp").arg("-p").args([&text, &fake]).status().unwrap().success());
         let (send, done) = std::sync::mpsc::channel();
         std::thread::spawn(move || send.send(pretranslate(&fake, Path::new("/b/x.app"))));
         assert_eq!(done.recv_timeout(Duration::from_secs(30)), Ok(Ok("line".into())));

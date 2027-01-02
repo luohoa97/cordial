@@ -8,20 +8,20 @@ use std::collections::HashMap;
 
 const REPO: &str = "luohoa97/rosemary";
 
-enum Reply {
+pub(crate) enum Reply {
     Body(Vec<u8>),
     Transport,
     Status(u16),
 }
 
 #[derive(Default)]
-struct FakeNet {
-    replies: HashMap<String, Reply>,
-    asked: RefCell<Vec<String>>,
+pub(crate) struct FakeNet {
+    pub(crate) replies: HashMap<String, Reply>,
+    pub(crate) asked: RefCell<Vec<String>>,
 }
 
 impl FakeNet {
-    fn put(&mut self, url: String, body: impl Into<Vec<u8>>) {
+    pub(crate) fn put(&mut self, url: String, body: impl Into<Vec<u8>>) {
         self.replies.insert(url, Reply::Body(body.into()));
     }
     fn reply(&self, url: &str) -> Result<&Vec<u8>, Unreachable> {
@@ -56,7 +56,7 @@ impl Net for FakeNet {
     }
 }
 
-fn elf(machine: u16, body: &[u8]) -> Vec<u8> {
+pub(crate) fn elf(machine: u16, body: &[u8]) -> Vec<u8> {
     let mut v = vec![0u8; 64];
     v[..4].copy_from_slice(b"\x7fELF");
     v[18..20].copy_from_slice(&machine.to_le_bytes());
@@ -64,7 +64,7 @@ fn elf(machine: u16, body: &[u8]) -> Vec<u8> {
     v
 }
 
-fn b64(bytes: &[u8]) -> String {
+pub(crate) fn b64(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for c in bytes.chunks(3) {
@@ -504,4 +504,45 @@ fn an_unpublished_host_is_neither_fetchable_nor_unknown() {
         }
         _ => assert_eq!(unpublished_host(), None),
     }
+}
+
+/// Gives `0`, then nothing, as a connection does when the network goes.
+struct Dies(Option<u8>);
+
+impl Read for Dies {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.take() {
+            Some(byte) => {
+                buf[0] = byte;
+                Ok(1)
+            }
+            None => {
+                std::thread::sleep(Duration::from_secs(5));
+                Ok(0)
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dead_connection_is_given_up_and_can_be_cancelled() {
+    let cancel = Cancel::new();
+    let began = Instant::now();
+    let chunks = read_apart(Dies(Some(7)));
+    assert_eq!(next_chunk(&chunks, STALLED, &cancel).unwrap().unwrap(), [7]);
+    let dead = next_chunk(&chunks, Duration::from_millis(300), &cancel).unwrap().unwrap_err();
+    assert_eq!(dead.kind(), std::io::ErrorKind::TimedOut);
+    cancel.stop();
+    assert_eq!(next_chunk(&chunks, STALLED, &cancel).unwrap_err(), Unreachable::Cancelled);
+    assert!(began.elapsed() < Duration::from_secs(4));
+
+    let whole = read_apart(std::io::Cursor::new(vec![1u8; 300_000]));
+    let mut got = 0;
+    loop {
+        match next_chunk(&whole, STALLED, &Cancel::new()).unwrap().unwrap().len() {
+            0 => break,
+            n => got += n,
+        }
+    }
+    assert_eq!(got, 300_000);
 }

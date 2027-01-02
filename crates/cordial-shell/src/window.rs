@@ -14,6 +14,7 @@ use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::profile_switcher;
@@ -23,6 +24,7 @@ use crate::window_state;
 use cordial_shell::host_window::HostWindow;
 use cordial_shell::i18n::{fill, noop, tr};
 use cordial_shell::profile;
+use cordial_update::self_update::Running;
 
 mod browser_join;
 pub(crate) mod browser_sign_in;
@@ -269,14 +271,28 @@ fn offer_new_release(host: &HostWindow, config: &Rc<RefCell<ShellConfig>>) {
     host.header().pack_end(&button);
     let profile = config.borrow().profile.clone();
     glib::spawn_future_local(async move {
-        let newer = gio::spawn_blocking(move || crate::new_release::newer(&profile)).await;
-        if let Ok(Some(version)) = newer {
-            show_new_release(&button, version);
+        let asked = profile.clone();
+        let answer = gio::spawn_blocking(move || {
+            // Before the request, so that a file moved while it runs is noticed.
+            let appimage = Running::find().inspect(Running::clean);
+            crate::new_release::newer(&asked).map(|version| (version, appimage))
+        });
+        if let Ok(Some((version, appimage))) = answer.await {
+            show_new_release(&button, version, profile, appimage);
         }
     });
 }
 
-fn show_new_release(button: &gtk::MenuButton, version: String) {
+fn open_releases(from: &gtk::Widget) {
+    let window = from.root().and_downcast::<gtk::Window>();
+    gtk::UriLauncher::new(crate::new_release::PAGE).launch(window.as_ref(), None::<&gio::Cancellable>, |opened| {
+        if let Err(e) = opened {
+            tracing::warn!(target: "cordial", "could not open the releases page: {e}");
+        }
+    });
+}
+
+fn show_new_release(button: &gtk::MenuButton, version: String, profile: String, appimage: Option<Running>) {
     let said = fill(&tr("Cordial {version} is available"), &[("version", &version)]);
     let icon = gtk::Image::from_icon_name("software-update-available-symbolic");
     icon.add_css_class("accent");
@@ -289,25 +305,33 @@ fn show_new_release(button: &gtk::MenuButton, version: String) {
     let popover = gtk::Popover::new();
     let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
     content.append(&gtk::Label::new(Some(&said)));
-    let download = gtk::Button::with_label(&tr("Download"));
     let skip = gtk::Button::with_label(&tr("Skip This Version"));
     skip.add_css_class("flat");
-    content.append(&download);
+    if let Some(appimage) = appimage {
+        let (path, version) = (appimage.path().to_path_buf(), version.clone());
+        let actions = crate::self_update::Actions {
+            work: Arc::new(move |cancel, progress| {
+                crate::new_release::replace(&profile, &appimage, &version, cancel, progress)
+            }),
+            open_page: Box::new(open_releases),
+            restart: Box::new(move || crate::self_update::start_after_exit(&path)),
+            playing: crate::live_settings::any_running,
+        };
+        content.append(&crate::self_update::offer(actions, &skip));
+    } else {
+        let download = gtk::Button::with_label(&tr("Download"));
+        let parent = popover.downgrade();
+        download.connect_clicked(move |button| {
+            if let Some(popover) = parent.upgrade() {
+                popover.popdown();
+            }
+            open_releases(button.upcast_ref());
+        });
+        content.append(&download);
+    }
     content.append(&skip);
     popover.set_child(Some(&content));
 
-    let parent = popover.downgrade();
-    download.connect_clicked(move |button| {
-        if let Some(popover) = parent.upgrade() {
-            popover.popdown();
-        }
-        let window = button.root().and_downcast::<gtk::Window>();
-        gtk::UriLauncher::new(crate::new_release::PAGE).launch(window.as_ref(), None::<&gio::Cancellable>, |opened| {
-            if let Err(e) = opened {
-                tracing::warn!(target: "cordial", "could not open the releases page: {e}");
-            }
-        });
-    });
     let (parent, face) = (popover.downgrade(), button.downgrade());
     skip.connect_clicked(move |_| {
         crate::new_release::skip(&version);

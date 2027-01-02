@@ -3,13 +3,18 @@
 //! pacman, Nix and source builds are updated, or rebuilt, by other means.
 //!
 //! One anonymous request to GitHub a day at most, for the latest release's tag.
-//! Nothing is downloaded or installed. Settings > General turns it off.
+//! Nothing is downloaded or installed by that. Settings > General turns it off. An AppImage is
+//! replaced when the user asks (`self_update`); the others get the page to download from.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use cordial_shell::{network, profile, session_log, version};
+use cordial_update::provider::Cancel;
+use cordial_update::rosemary::Http;
+use cordial_update::self_update::{Failure, Running};
+use cordial_update::Unreachable;
 use libadwaita::glib;
 
 const LATEST: &str = "https://api.github.com/repos/luohoa97/cordial/releases/latest";
@@ -60,14 +65,31 @@ pub fn newer(profile_name: &str) -> Option<String> {
     let state = state_path()?;
     let today = glib::DateTime::now_utc().ok()?.format("%Y-%m-%d").ok()?;
     let latest = latest(&state, &today, || {
-        // A profile that must not be seen without its VPN is not given away here (ADR-016).
-        let dir = profile::dir(profile_name).map_err(|e| e.to_string())?;
-        if !network::passes_within(&dir, Duration::from_secs(10)) {
-            return Err("this profile's VPN is not up".into());
-        }
+        may_connect(profile_name)?;
         ask()
     })?;
     offered(&state, &latest, version::VERSION)
+}
+
+/// A profile that must not be seen without its VPN is not given away here (ADR-016).
+fn may_connect(profile_name: &str) -> Result<(), String> {
+    let dir = profile::dir(profile_name).map_err(|e| e.to_string())?;
+    match network::passes_within(&dir, Duration::from_secs(10)) {
+        true => Ok(()),
+        false => Err("this profile's VPN is not up".into()),
+    }
+}
+
+/// Put `version` in the place of the AppImage this runs from. Blocking, and only for a click.
+pub fn replace(
+    profile_name: &str,
+    appimage: &Running,
+    version: &str,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), Failure> {
+    may_connect(profile_name).map_err(|why| Failure::Net(Unreachable::NoSource { why }))?;
+    appimage.update(version::VERSION, version, &Http { quick: true }, cancel, progress)
 }
 
 fn state_path() -> Option<PathBuf> {

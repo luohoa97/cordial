@@ -42,6 +42,7 @@ mod roblox_versions;
 mod root_warning;
 mod runtime_update;
 mod runtime_versions;
+mod self_update;
 mod settings;
 mod shell_config;
 mod shortcut;

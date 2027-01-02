@@ -182,7 +182,16 @@ to remove it; profiles stay in `~/.local/share` until you delete them. It needs
 FUSE; if it refuses to start, run it with `--appimage-extract-and-run` to unpack
 to a temporary directory instead.
 
-To update, run
+To update, press **Update** in the launcher's header bar when it says there is a
+new version. Cordial downloads it, checks that this project's release workflow
+signed it, and puts it in place of the file you started, under the same name. A
+game that is running is not disturbed. If anything goes wrong the old file stays and
+the release page opens. This needs the file to be somewhere you can write. What the
+check covers and what it does not:
+[ADR-111](adr/ADR-111-an-appimage-replaces-itself-on-request.md).
+
+Cordial 0.37.9 and older does not have the button. For those, or to download only
+what changed, run
 [appimageupdatetool](https://github.com/AppImage/AppImageUpdate/releases) on the
 file. It downloads only what changed and puts the new version beside the old one,
 under its own name. If it says it could not find update information, your copy is
@@ -204,8 +213,8 @@ built image has been tested signing in. The Flatpak is unaffected. Background:
 
 Nothing updates an AppImage, or a `.deb` or `.rpm` installed without a
 repository, so the launcher puts a small **Update** button in its header bar when
-GitHub has a newer release. It offers the download page, or **Skip This Version**
-to hide it until the next one. It asks GitHub once a day (GitHub sees your IP
+GitHub has a newer release. In an AppImage it installs the new one, as above.
+Elsewhere it opens the download page. **Skip This Version** hides it until the next one. It asks GitHub once a day (GitHub sees your IP
 address) and says nothing when offline. Turn it off with **Settings → General →
 Tell me about new versions**. Flatpak, Arch, Nix and repository installs never
 ask.
@@ -430,6 +439,7 @@ cosign verify-blob \
   --bundle SHA256SUMS.cosign.bundle \
   --certificate-identity-regexp '^https://github\.com/luohoa97/cordial/\.github/workflows/attach-to-release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-github-workflow-repository luohoa97/cordial \
   SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 ```
@@ -438,9 +448,10 @@ You want `Verified OK` from the first command and `OK` beside your file from the
 second. Older releases have a `.cosign.bundle` beside each file instead: give the
 first command that bundle and that file, and skip the second.
 
-**Do not drop the two `--certificate-*`
+**Do not drop the three `--certificate-*`
 flags.** Without them cosign confirms that somebody signed the file, which is not
-the question you are asking. Every signature is recorded in Sigstore's public
+the question you are asking. Without the last one, a file signed by somebody else's
+copy of this project's workflow would pass. Every signature is recorded in Sigstore's public
 transparency log.
 
 This covers the release page only. The Flatpak remote and the apt, dnf and
