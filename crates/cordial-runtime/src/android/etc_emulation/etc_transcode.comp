@@ -1,0 +1,666 @@
+#version 450
+// Compute shader that decodes ETC2/EAC blocks to RGBA8/R16/RG16 or re-encodes
+// ETC2 blocks directly to BC1/BC3 (buffer -> buffer) on GPUs without native ETC2.
+//
+// Compile with:
+//   glslc --target-env=vulkan1.0 -O etc_transcode.comp -o etc_transcode.spv
+//   spirv-val etc_transcode.spv
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer SrcBuf {
+    uint src_words[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer DstBuf {
+    uint dst_words[];
+};
+
+layout(push_constant) uniform Params {
+    uint src_offset_words;
+    uint dst_offset_words;
+    uint row_blocks;
+    uint bw;
+    uint bh;
+    uint width;
+    uint height;
+    uint src_layer_words;
+    uint dst_layer_words;
+    uint layers;
+    uint mode;
+    uint _pad;
+} pc;
+
+// Modes:
+// 0: ETC2_RGB8   -> RGBA8
+// 1: ETC2_RGB8A1 -> RGBA8
+// 2: ETC2_RGBA8  -> RGBA8
+// 3: EAC_R11     -> R16_UNORM (requires width % 2 == 0)
+// 4: EAC_R11S    -> R16_SNORM (requires width % 2 == 0)
+// 5: EAC_RG11    -> R16G16_UNORM
+// 6: EAC_RG11S   -> R16G16_SNORM
+// 7: ETC2_RGB8   -> BC1
+// 8: ETC2_RGB8A1 -> BC1 (punchthrough)
+// 9: ETC2_RGBA8  -> BC3
+
+const ivec2 INTENSITY[8] = ivec2[8](
+    ivec2(2, 8), ivec2(5, 17), ivec2(9, 29), ivec2(13, 42),
+    ivec2(18, 60), ivec2(24, 80), ivec2(33, 106), ivec2(47, 183)
+);
+
+const int DISTANCE[8] = int[8](3, 6, 11, 16, 23, 32, 41, 64);
+
+const int EAC_MODIFIERS[128] = int[128](
+    -3, -6, -9, -15, 2, 5, 8, 14,
+    -3, -7, -10, -13, 2, 6, 9, 12,
+    -2, -5, -8, -13, 1, 4, 7, 12,
+    -2, -4, -6, -13, 1, 3, 5, 12,
+    -3, -6, -8, -12, 2, 5, 7, 11,
+    -3, -7, -9, -11, 2, 6, 8, 10,
+    -4, -7, -8, -11, 3, 6, 7, 10,
+    -3, -5, -8, -11, 2, 4, 7, 10,
+    -2, -6, -8, -10, 1, 5, 7, 9,
+    -2, -5, -8, -10, 1, 4, 7, 9,
+    -2, -4, -8, -10, 1, 3, 7, 9,
+    -2, -5, -7, -10, 1, 4, 6, 9,
+    -3, -4, -7, -10, 2, 3, 6, 9,
+    -1, -2, -3, -10, 0, 1, 2, 9,
+    -4, -6, -8, -9, 3, 5, 7, 8,
+    -3, -5, -7, -9, 2, 4, 6, 8
+);
+
+// Packed optimal 2:1 mix endpoint pairs for solid BC1 blocks:
+// bits 0..5 = c0_5, 5..10 = c1_5, 10..16 = c0_6, 16..22 = c1_6.
+const uint SOLID_LUT[256] = uint[256](
+    0x000000u, 0x010000u, 0x020020u, 0x020020u, 0x030040u, 0x040040u, 0x050040u, 0x050060u,
+    0x060060u, 0x070060u, 0x080041u, 0x080080u, 0x090080u, 0x0a00a0u, 0x0b00a0u, 0x0b00c0u,
+    0x0c00c0u, 0x0d00c0u, 0x0e0062u, 0x0e00e0u, 0x0f00e0u, 0x1000c1u, 0x0f0500u, 0x110100u,
+    0x120120u, 0x130120u, 0x0e0d40u, 0x140140u, 0x150140u, 0x1600e2u, 0x0f1160u, 0x170160u,
+    0x180141u, 0x190180u, 0x0e1980u, 0x1a01a0u, 0x1b01a0u, 0x1c01c0u, 0x0f1dc0u, 0x1d01c0u,
+    0x1e0162u, 0x1f01e0u, 0x0e25e0u, 0x2001c1u, 0x210200u, 0x1e0a00u, 0x220220u, 0x230220u,
+    0x240240u, 0x1f0e40u, 0x250240u, 0x2601e2u, 0x270260u, 0x1e1660u, 0x280241u, 0x290280u,
+    0x2a0280u, 0x1f1aa0u, 0x2b02a0u, 0x2c02c0u, 0x2d02c0u, 0x1e22c0u, 0x2e0262u, 0x2f02e0u,
+    0x2e06e0u, 0x3002c1u, 0x310300u, 0x320300u, 0x2f0b20u, 0x330320u, 0x340340u, 0x350340u,
+    0x2e1340u, 0x3602e2u, 0x370360u, 0x380360u, 0x2f1741u, 0x390380u, 0x3a0380u, 0x3b03a0u,
+    0x2e1fa0u, 0x3c03c0u, 0x3d03c0u, 0x3e03c0u, 0x2f2362u, 0x3f03e0u, 0x3e07e0u, 0x3f07c1u,
+    0x2e2b04u, 0x3e0be1u, 0x3f0be1u, 0x3e0fe1u, 0x2f2fc2u, 0x3f0fc2u, 0x3e13c2u, 0x3f13e2u,
+    0x2e3764u, 0x3e17c3u, 0x3f17c3u, 0x3e1b84u, 0x2f3be3u, 0x3f1be3u, 0x3e1fe3u, 0x3f1fc4u,
+    0x2d43c4u, 0x3e23c4u, 0x3f2366u, 0x3e27e4u, 0x3043e4u, 0x3f27c5u, 0x3e2b08u, 0x3f2be5u,
+    0x3343e5u, 0x3e2fe5u, 0x3f2fc6u, 0x3e33c6u, 0x3643c6u, 0x3f33e6u, 0x3e3768u, 0x3f37c7u,
+    0x3943c7u, 0x3e3b88u, 0x3f3be7u, 0x3e3fe7u, 0x3c43e7u, 0x3f3fc8u, 0x2e63c8u, 0x3e43c8u,
+    0x3f436au, 0x3e47e8u, 0x2f67e8u, 0x3f47c9u, 0x3e4b0cu, 0x3f4be9u, 0x2e6fe9u, 0x3e4fe9u,
+    0x3f4fcau, 0x3e53cau, 0x2f73cau, 0x3f53eau, 0x3e576cu, 0x3f57cbu, 0x2e7bcbu, 0x3e5b8cu,
+    0x3f5bebu, 0x3e5febu, 0x2f7febu, 0x3f5fccu, 0x3e63ccu, 0x3f63ccu, 0x2f836eu, 0x3e67ecu,
+    0x3f67ecu, 0x3e6bcdu, 0x328310u, 0x3f6bedu, 0x3e6fedu, 0x3f6fedu, 0x3583ceu, 0x3e73ceu,
+    0x3f73ceu, 0x3e77eeu, 0x388370u, 0x3f77cfu, 0x3e7bcfu, 0x3f7b90u, 0x3b83efu, 0x3e7fefu,
+    0x3f7fefu, 0x3d83d0u, 0x3e83d0u, 0x3f83d0u, 0x2ea772u, 0x3e87f0u, 0x3f87f0u, 0x3e8bd1u,
+    0x2fab14u, 0x3f8bf1u, 0x3e8ff1u, 0x3f8ff1u, 0x2eb3d2u, 0x3e93d2u, 0x3f93d2u, 0x3e97f2u,
+    0x2fb774u, 0x3f97d3u, 0x3e9bd3u, 0x3f9b94u, 0x2ebff3u, 0x3e9ff3u, 0x3f9ff3u, 0x3ea3d4u,
+    0x2ec3d4u, 0x3fa3d4u, 0x3ea776u, 0x3fa7f4u, 0x31c3f4u, 0x3eabd5u, 0x3fab18u, 0x3eaff5u,
+    0x34c3f5u, 0x3faff5u, 0x3eb3d6u, 0x3fb3d6u, 0x37c3d6u, 0x3eb7f6u, 0x3fb778u, 0x3ebbd7u,
+    0x3ac3d7u, 0x3fbb98u, 0x3ebff7u, 0x3fbff7u, 0x3dc3f7u, 0x3ec3d8u, 0x2fe3d8u, 0x3fc3d8u,
+    0x3ec77au, 0x3fc7f8u, 0x2eebf8u, 0x3ecbd9u, 0x3fcb1cu, 0x3ecff9u, 0x2feff9u, 0x3fcff9u,
+    0x3ed3dau, 0x3fd3dau, 0x2ef7dau, 0x3ed7fau, 0x3fd77cu, 0x3edbdbu, 0x2ffbdbu, 0x3fdb9cu,
+    0x3edffbu, 0x3fdffbu, 0x3fdffbu, 0x3ee3dcu, 0x3fe3dcu, 0x3ee7dcu, 0x3ee77eu, 0x3fe7fcu,
+    0x3eebfcu, 0x3febddu, 0x3febddu, 0x3eeffdu, 0x3feffdu, 0x3ef3fdu, 0x3ef3deu, 0x3ff3deu,
+    0x3ef7deu, 0x3ff7feu, 0x3ff7feu, 0x3efbdfu, 0x3ffbdfu, 0x3effdfu, 0x3effffu, 0x3fffffu
+);
+
+uint bswap32(uint v) {
+    return ((v & 0x000000FFu) << 24) |
+           ((v & 0x0000FF00u) << 8)  |
+           ((v & 0x00FF0000u) >> 8)  |
+           ((v & 0xFF000000u) >> 24);
+}
+
+int ext4(uint v) { return int(v) * 17; }
+int ext5(int v)  { return (v << 3) | (v >> 2); }
+int ext6(uint v) { int i = int(v); return (i << 2) | (i >> 4); }
+int ext7(uint v) { int i = int(v); return (i << 1) | (i >> 6); }
+
+int signed3(uint v) {
+    int s = int(v & 7u);
+    return (s >= 4) ? (s - 8) : s;
+}
+
+uint pack_rgba(ivec3 c, uint a) {
+    uvec3 u = uvec3(clamp(c, ivec3(0), ivec3(255)));
+    return u.r | (u.g << 8) | (u.b << 16) | (a << 24);
+}
+
+void paint_texels(uint pal[8], uint lo, uint second, out uint px[16]) {
+    for (uint i = 0u; i < 16u; ++i) {
+        uint idx = ((lo >> (i + 15u)) & 2u) | ((lo >> i) & 1u);
+        uint half_bit = ((second >> i) & 1u) << 2u;
+        px[(i & 3u) * 4u + (i >> 2u)] = pal[half_bit | idx];
+    }
+}
+
+void decode_etc2_rgb(uint w0, uint w1, bool punchthrough, out uint px[16]) {
+    uint b0 = w0 & 0xFFu;
+    uint b1 = (w0 >> 8) & 0xFFu;
+    uint b2 = (w0 >> 16) & 0xFFu;
+    uint b3 = (w0 >> 24) & 0xFFu;
+    uint lo = bswap32(w1);
+    bool bit33 = ((b3 >> 1) & 1u) != 0u;
+    bool differential = punchthrough ? true : bit33;
+    bool opaque = punchthrough ? bit33 : true;
+
+    if (!differential) {
+        ivec3 c1 = ivec3(ext4(b0 >> 4), ext4(b1 >> 4), ext4(b2 >> 4));
+        ivec3 c2 = ivec3(ext4(b0 & 0xFu), ext4(b1 & 0xFu), ext4(b2 & 0xFu));
+        uint pal[8];
+        ivec2 m0 = INTENSITY[b3 >> 5];
+        pal[0] = pack_rgba(c1 + m0.x, 255u);
+        pal[1] = pack_rgba(c1 + m0.y, 255u);
+        pal[2] = pack_rgba(c1 - m0.x, 255u);
+        pal[3] = pack_rgba(c1 - m0.y, 255u);
+        ivec2 m1 = INTENSITY[(b3 >> 2) & 7u];
+        pal[4] = pack_rgba(c2 + m1.x, 255u);
+        pal[5] = pack_rgba(c2 + m1.y, 255u);
+        pal[6] = pack_rgba(c2 - m1.x, 255u);
+        pal[7] = pack_rgba(c2 - m1.y, 255u);
+        uint second = ((b3 & 1u) != 0u) ? 0xCCCCu : 0xFF00u;
+        paint_texels(pal, lo, second, px);
+        return;
+    }
+
+    int r = int(b0 >> 3);
+    int g = int(b1 >> 3);
+    int b = int(b2 >> 3);
+    int r2 = r + signed3(b0);
+    int g2 = g + signed3(b1);
+    int b2c = b + signed3(b2);
+
+    if (r2 < 0 || r2 > 31) {
+        ivec3 c1 = ivec3(ext4((((b0 >> 3) & 3u) << 2) | (b0 & 3u)), ext4(b1 >> 4), ext4(b1 & 0xFu));
+        ivec3 c2 = ivec3(ext4(b2 >> 4), ext4(b2 & 0xFu), ext4(b3 >> 4));
+        int d = DISTANCE[(((b3 >> 2) & 3u) << 1) | (b3 & 1u)];
+        uint pal[8];
+        pal[0] = pack_rgba(c1, 255u);
+        pal[1] = pack_rgba(c2 + d, 255u);
+        pal[2] = opaque ? pack_rgba(c2, 255u) : 0u;
+        pal[3] = pack_rgba(c2 - d, 255u);
+        pal[4] = 0u; pal[5] = 0u; pal[6] = 0u; pal[7] = 0u;
+        paint_texels(pal, lo, 0u, px);
+    } else if (g2 < 0 || g2 > 31) {
+        uint r1 = (b0 >> 3) & 0xFu;
+        uint g1 = ((b0 & 7u) << 1) | ((b1 >> 4) & 1u);
+        uint bl1 = (b1 & 8u) | ((b1 & 3u) << 1) | (b2 >> 7);
+        uint r2h = (b2 >> 3) & 0xFu;
+        uint g2h = ((b2 & 7u) << 1) | (b3 >> 7);
+        uint bl2 = (b3 >> 3) & 0xFu;
+        uint v1 = (r1 << 8) | (g1 << 4) | bl1;
+        uint v2 = (r2h << 8) | (g2h << 4) | bl2;
+        uint idx = (((b3 >> 2) & 1u) << 2) | ((b3 & 1u) << 1) | (v1 >= v2 ? 1u : 0u);
+        int d = DISTANCE[idx];
+        ivec3 c1 = ivec3(ext4(r1), ext4(g1), ext4(bl1));
+        ivec3 c2 = ivec3(ext4(r2h), ext4(g2h), ext4(bl2));
+        uint pal[8];
+        pal[0] = pack_rgba(c1 + d, 255u);
+        pal[1] = pack_rgba(c1 - d, 255u);
+        pal[2] = opaque ? pack_rgba(c2 + d, 255u) : 0u;
+        pal[3] = pack_rgba(c2 - d, 255u);
+        pal[4] = 0u; pal[5] = 0u; pal[6] = 0u; pal[7] = 0u;
+        paint_texels(pal, lo, 0u, px);
+    } else if (b2c < 0 || b2c > 31) {
+        ivec3 o = ivec3(
+            ext6((b0 >> 1) & 0x3Fu),
+            ext7(((b0 & 1u) << 6) | ((b1 >> 1) & 0x3Fu)),
+            ext6(((b1 & 1u) << 5) | (((b2 >> 3) & 3u) << 3) | ((b2 & 3u) << 1) | (b3 >> 7))
+        );
+        ivec3 h = ivec3(
+            ext6((((b3 >> 2) & 0x1Fu) << 1) | (b3 & 1u)),
+            ext7((lo >> 25) & 0x7Fu),
+            ext6((lo >> 19) & 0x3Fu)
+        );
+        ivec3 v = ivec3(
+            ext6((lo >> 13) & 0x3Fu),
+            ext7((lo >> 6) & 0x7Fu),
+            ext6(lo & 0x3Fu)
+        );
+        ivec3 dx = h - o;
+        ivec3 dy = v - o;
+        ivec3 row = 4 * o + ivec3(2);
+        for (uint y = 0u; y < 4u; ++y) {
+            ivec3 at = row;
+            for (uint x = 0u; x < 4u; ++x) {
+                px[y * 4u + x] = pack_rgba(at >> 2, 255u);
+                at += dx;
+            }
+            row += dy;
+        }
+    } else {
+        ivec3 c1 = ivec3(ext5(r), ext5(g), ext5(b));
+        ivec3 c2 = ivec3(ext5(r2), ext5(g2), ext5(b2c));
+        uint pal[8];
+        ivec2 m0 = INTENSITY[b3 >> 5];
+        ivec2 m1 = INTENSITY[(b3 >> 2) & 7u];
+        if (opaque) {
+            pal[0] = pack_rgba(c1 + m0.x, 255u);
+            pal[1] = pack_rgba(c1 + m0.y, 255u);
+            pal[2] = pack_rgba(c1 - m0.x, 255u);
+            pal[3] = pack_rgba(c1 - m0.y, 255u);
+            pal[4] = pack_rgba(c2 + m1.x, 255u);
+            pal[5] = pack_rgba(c2 + m1.y, 255u);
+            pal[6] = pack_rgba(c2 - m1.x, 255u);
+            pal[7] = pack_rgba(c2 - m1.y, 255u);
+        } else {
+            pal[0] = pack_rgba(c1, 255u);
+            pal[1] = pack_rgba(c1 + m0.y, 255u);
+            pal[2] = 0u;
+            pal[3] = pack_rgba(c1 - m0.y, 255u);
+            pal[4] = pack_rgba(c2, 255u);
+            pal[5] = pack_rgba(c2 + m1.y, 255u);
+            pal[6] = 0u;
+            pal[7] = pack_rgba(c2 - m1.y, 255u);
+        }
+        uint second = ((b3 & 1u) != 0u) ? 0xCCCCu : 0xFF00u;
+        paint_texels(pal, lo, second, px);
+    }
+}
+
+uint eac_index(uint hi16, uint lo32, uint x, uint y) {
+    uint s = 45u - 3u * (x * 4u + y);
+    if (s >= 32u) {
+        return (hi16 >> (s - 32u)) & 7u;
+    } else if (s <= 29u) {
+        return (lo32 >> s) & 7u;
+    } else {
+        return ((lo32 >> s) | (hi16 << (32u - s))) & 7u;
+    }
+}
+
+void decode_eac_alpha(uint w0, uint w1, out uint alpha[16]) {
+    int base = int(w0 & 0xFFu);
+    uint b1 = (w0 >> 8) & 0xFFu;
+    int mult = int(b1 >> 4);
+    uint tbl = (b1 & 0xFu) * 8u;
+    uint hi16 = (((w0 >> 16) & 0xFFu) << 8) | ((w0 >> 24) & 0xFFu);
+    uint lo32 = bswap32(w1);
+    for (uint y = 0u; y < 4u; ++y) {
+        for (uint x = 0u; x < 4u; ++x) {
+            uint idx = eac_index(hi16, lo32, x, y);
+            alpha[y * 4u + x] = uint(clamp(base + EAC_MODIFIERS[tbl + idx] * mult, 0, 255));
+        }
+    }
+}
+
+void decode_eac11(uint w0, uint w1, bool is_signed, out uint out16[16]) {
+    uint base_u = w0 & 0xFFu;
+    uint b1 = (w0 >> 8) & 0xFFu;
+    int mult = int(b1 >> 4);
+    uint tbl = (b1 & 0xFu) * 8u;
+    uint hi16 = (((w0 >> 16) & 0xFFu) << 8) | ((w0 >> 24) & 0xFFu);
+    uint lo32 = bswap32(w1);
+    int scale = (mult == 0) ? 1 : (mult * 8);
+    int base_s = (base_u >= 128u) ? (int(base_u) - 256) : int(base_u);
+    base_s = max(base_s, -127);
+
+    for (uint y = 0u; y < 4u; ++y) {
+        for (uint x = 0u; x < 4u; ++x) {
+            uint idx = eac_index(hi16, lo32, x, y);
+            int step = EAC_MODIFIERS[tbl + idx] * scale;
+            if (is_signed) {
+                int v = clamp(base_s * 8 + step, -1023, 1023);
+                int mag = abs(v);
+                int wide = (mag << 5) | (mag >> 5);
+                int res = (v < 0) ? -wide : wide;
+                out16[y * 4u + x] = uint(res) & 0xFFFFu;
+            } else {
+                int v = clamp(int(base_u) * 8 + 4 + step, 0, 2047);
+                out16[y * 4u + x] = uint((v << 5) | (v >> 6));
+            }
+        }
+    }
+}
+
+// ------------------------- BC1 / BC4 encoding -------------------------
+
+int expand5(uint v) { return int((v << 3) | (v >> 2)); }
+int expand6(uint v) { return int((v << 2) | (v >> 4)); }
+
+ivec3 unpack565(uint c) {
+    return ivec3(expand5(c >> 11), expand6((c >> 5) & 63u), expand5(c & 31u));
+}
+
+uint pack565(vec3 c) {
+    vec3 clamped = clamp(c, vec3(0.0), vec3(255.0));
+    uint r = uint(clamped.r * (31.0 / 255.0) + 0.5);
+    uint g = uint(clamped.g * (63.0 / 255.0) + 0.5);
+    uint b = uint(clamped.b * (31.0 / 255.0) + 0.5);
+    return (r << 11) | (g << 5) | b;
+}
+
+vec3 px_rgb(uint p) {
+    return vec3(float(p & 0xFFu), float((p >> 8) & 0xFFu), float((p >> 16) & 0xFFu));
+}
+
+ivec3 px_rgbi(uint p) {
+    return ivec3(int(p & 0xFFu), int((p >> 8) & 0xFFu), int((p >> 16) & 0xFFu));
+}
+
+uvec2 pack_bc1(uint c0, uint c1, uint bits) {
+    return uvec2((c0 & 0xFFFFu) | ((c1 & 0xFFFFu) << 16), bits);
+}
+
+uvec2 four_colour_bc1(uint c0, uint c1, uint bits) {
+    if (c0 > c1) {
+        return pack_bc1(c0, c1, bits);
+    } else if (c0 < c1) {
+        return pack_bc1(c1, c0, bits ^ 0x55555555u);
+    } else {
+        return pack_bc1(c0, c1, 0u);
+    }
+}
+
+uvec2 encode_solid_bc1(uint first) {
+    uint lr = SOLID_LUT[first & 0xFFu];
+    uint lg = SOLID_LUT[(first >> 8) & 0xFFu];
+    uint lb = SOLID_LUT[(first >> 16) & 0xFFu];
+    uint c0 = ((lr & 31u) << 11) | (((lg >> 10) & 63u) << 5) | (lb & 31u);
+    uint c1 = (((lr >> 5) & 31u) << 11) | (((lg >> 16) & 63u) << 5) | ((lb >> 5) & 31u);
+    return four_colour_bc1(c0, c1, 0xAAAAAAAAu);
+}
+
+void pick_bc1(uint px[16], uint mask, uint c0, uint c1, bool four, out uint bits, out float total_err) {
+    ivec3 a = unpack565(c0);
+    ivec3 b = unpack565(c1);
+    ivec3 pal[4];
+    pal[0] = a;
+    pal[1] = b;
+    if (four) {
+        pal[2] = (2 * a + b) / 3;
+        pal[3] = (a + 2 * b) / 3;
+    } else {
+        pal[2] = (a + b) / 2;
+        pal[3] = ivec3(0);
+    }
+    int choices = four ? 4 : 3;
+    bits = 0u;
+    total_err = 0.0;
+    for (uint i = 0u; i < 16u; ++i) {
+        if ((mask & (1u << i)) == 0u) {
+            continue;
+        }
+        ivec3 p = px_rgbi(px[i]);
+        int best_d = 0x7FFFFFFF;
+        uint best_k = 0u;
+        for (int k = 0; k < choices; ++k) {
+            ivec3 diff = p - pal[k];
+            int d = diff.r * diff.r + diff.g * diff.g + diff.b * diff.b;
+            if (d < best_d) {
+                best_d = d;
+                best_k = uint(k);
+            }
+        }
+        bits |= (best_k << (2u * i));
+        total_err += float(best_d);
+    }
+}
+
+void principal_endpoints(uint px[16], uint mask, out vec3 hi_c, out vec3 lo_c, out vec3 sum_out) {
+    float n = 0.0;
+    vec3 s = vec3(0.0);
+    float srr = 0.0, srg = 0.0, srb = 0.0, sgg = 0.0, sgb = 0.0, sbb = 0.0;
+    for (uint i = 0u; i < 16u; ++i) {
+        if ((mask & (1u << i)) == 0u) continue;
+        vec3 c = px_rgb(px[i]);
+        n += 1.0;
+        s += c;
+        srr += c.r * c.r;
+        srg += c.r * c.g;
+        srb += c.r * c.b;
+        sgg += c.g * c.g;
+        sgb += c.g * c.b;
+        sbb += c.b * c.b;
+    }
+    sum_out = s;
+    float inv = 1.0 / n;
+    float c00 = srr - s.r * s.r * inv;
+    float c01 = srg - s.r * s.g * inv;
+    float c02 = srb - s.r * s.b * inv;
+    float c11 = sgg - s.g * s.g * inv;
+    float c12 = sgb - s.g * s.b * inv;
+    float c22 = sbb - s.b * s.b * inv;
+
+    vec3 axis = vec3(0.9, 1.0, 0.7);
+    for (int it = 0; it < 4; ++it) {
+        vec3 v = vec3(
+            c00 * axis.x + c01 * axis.y + c02 * axis.z,
+            c01 * axis.x + c11 * axis.y + c12 * axis.z,
+            c02 * axis.x + c12 * axis.y + c22 * axis.z
+        );
+        float m = max(abs(v.x), max(abs(v.y), abs(v.z)));
+        if (m < 1e-6) break;
+        axis = v / m;
+    }
+
+    float lo_t = 1e30;
+    float hi_t = -1e30;
+    uint lo_i = 0u;
+    uint hi_i = 0u;
+    for (uint i = 0u; i < 16u; ++i) {
+        if ((mask & (1u << i)) == 0u) continue;
+        float t = dot(px_rgb(px[i]), axis);
+        if (t < lo_t) { lo_t = t; lo_i = i; }
+        if (t > hi_t) { hi_t = t; hi_i = i; }
+    }
+    hi_c = px_rgb(px[hi_i]);
+    lo_c = px_rgb(px[lo_i]);
+}
+
+uvec2 encode_bc1(uint px[16], bool punchthrough) {
+    uint transparent = 0u;
+    if (punchthrough) {
+        for (uint i = 0u; i < 16u; ++i) {
+            if ((px[i] >> 24) == 0u) {
+                transparent |= (1u << i);
+            }
+        }
+    }
+    uint opaque = (~transparent) & 0xFFFFu;
+    if (opaque == 0u) {
+        return pack_bc1(0u, 0u, 0xFFFFFFFFu);
+    }
+    uint first_idx = uint(findLSB(opaque));
+    uint first = px[first_idx];
+    uint first_rgb = first & 0x00FFFFFFu;
+    bool solid = true;
+    for (uint i = 0u; i < 16u; ++i) {
+        if ((opaque & (1u << i)) != 0u && (px[i] & 0x00FFFFFFu) != first_rgb) {
+            solid = false;
+            break;
+        }
+    }
+
+    if (transparent != 0u) {
+        vec3 hi_c, lo_c, sum_unused;
+        if (solid) {
+            hi_c = px_rgb(first);
+            lo_c = hi_c;
+        } else {
+            principal_endpoints(px, opaque, hi_c, lo_c, sum_unused);
+        }
+        uint c0 = pack565(lo_c);
+        uint c1 = pack565(hi_c);
+        if (c0 > c1) {
+            uint tmp = c0; c0 = c1; c1 = tmp;
+        }
+        uint bits;
+        float err_unused;
+        pick_bc1(px, opaque, c0, c1, false, bits, err_unused);
+        for (uint i = 0u; i < 16u; ++i) {
+            if ((transparent & (1u << i)) != 0u) {
+                bits |= (3u << (2u * i));
+            }
+        }
+        return pack_bc1(c0, c1, bits);
+    }
+
+    if (solid) {
+        return encode_solid_bc1(first);
+    }
+
+    vec3 hi_c, lo_c, sum_rgb;
+    principal_endpoints(px, 0xFFFFu, hi_c, lo_c, sum_rgb);
+    uint c0 = pack565(hi_c);
+    uint c1 = pack565(lo_c);
+    uint bits;
+    float err;
+    pick_bc1(px, 0xFFFFu, c0, c1, true, bits, err);
+
+    if (err > 0.0) {
+        const float W[4] = float[4](1.0, 0.0, 2.0 / 3.0, 1.0 / 3.0);
+        float aa = 0.0, bb = 0.0, ab = 0.0;
+        vec3 ax = vec3(0.0);
+        for (uint i = 0u; i < 16u; ++i) {
+            float a = W[(bits >> (2u * i)) & 3u];
+            float b = 1.0 - a;
+            aa += a * a;
+            bb += b * b;
+            ab += a * b;
+            ax += a * px_rgb(px[i]);
+        }
+        float det = aa * bb - ab * ab;
+        if (abs(det) >= 1e-3) {
+            vec3 bx = sum_rgb - ax;
+            float f = 1.0 / det;
+            uint n0 = pack565((ax * bb - bx * ab) * f);
+            uint n1 = pack565((bx * aa - ax * ab) * f);
+            if (n0 != c0 || n1 != c1) {
+                uint nbits;
+                float nerr;
+                pick_bc1(px, 0xFFFFu, n0, n1, true, nbits, nerr);
+                if (nerr < err) {
+                    c0 = n0;
+                    c1 = n1;
+                    bits = nbits;
+                }
+            }
+        }
+    }
+    return four_colour_bc1(c0, c1, bits);
+}
+
+uvec2 encode_bc4(uint values[16]) {
+    uint lo = 255u;
+    uint hi = 0u;
+    for (uint i = 0u; i < 16u; ++i) {
+        lo = min(lo, values[i]);
+        hi = max(hi, values[i]);
+    }
+    if (hi == lo) {
+        return uvec2(hi | (lo << 8), 0u);
+    }
+    uint range = hi - lo;
+    uint half_r = range >> 1;
+    const uint MAP[8] = uint[8](0u, 2u, 3u, 4u, 5u, 6u, 7u, 1u);
+    // 48 bits packed across bits_lo (low 16 bits -> upper 16 bits of word 0)
+    // and bits_hi (upper 32 bits -> word 1).
+    uint bits_lo = 0u; // bits 0..15 of 48-bit field
+    uint bits_hi = 0u; // bits 16..47 of 48-bit field
+    for (uint i = 0u; i < 16u; ++i) {
+        uint k = ((hi - values[i]) * 7u + half_r) / range;
+        uint idx = MAP[k];
+        uint bit = 3u * i;
+        if (bit < 16u) {
+            bits_lo |= (idx << bit);
+            if (bit + 3u > 16u) {
+                bits_hi |= (idx >> (16u - bit));
+            }
+        } else {
+            bits_hi |= (idx << (bit - 16u));
+        }
+    }
+    return uvec2(hi | (lo << 8) | ((bits_lo & 0xFFFFu) << 16), bits_hi);
+}
+
+void main() {
+    uint bx = gl_GlobalInvocationID.x;
+    uint by = gl_GlobalInvocationID.y;
+    uint layer = gl_GlobalInvocationID.z;
+    if (bx >= pc.bw || by >= pc.bh || layer >= pc.layers) {
+        return;
+    }
+
+    bool is_16b_src = (pc.mode == 2u || pc.mode == 5u || pc.mode == 6u || pc.mode == 9u);
+    uint block_words = is_16b_src ? 4u : 2u;
+    uint s_idx = pc.src_offset_words + layer * pc.src_layer_words + (by * pc.row_blocks + bx) * block_words;
+    uint dst_layer_base = pc.dst_offset_words + layer * pc.dst_layer_words;
+
+    if (pc.mode == 7u || pc.mode == 8u) {
+        uint px[16];
+        bool punch = (pc.mode == 8u);
+        decode_etc2_rgb(src_words[s_idx], src_words[s_idx + 1u], punch, px);
+        uvec2 bc = encode_bc1(px, punch);
+        uint d_idx = dst_layer_base + (by * pc.bw + bx) * 2u;
+        dst_words[d_idx] = bc.x;
+        dst_words[d_idx + 1u] = bc.y;
+    } else if (pc.mode == 9u) {
+        uint px[16];
+        uint alpha[16];
+        decode_eac_alpha(src_words[s_idx], src_words[s_idx + 1u], alpha);
+        decode_etc2_rgb(src_words[s_idx + 2u], src_words[s_idx + 3u], false, px);
+        uvec2 a_bc = encode_bc4(alpha);
+        uvec2 c_bc = encode_bc1(px, false);
+        uint d_idx = dst_layer_base + (by * pc.bw + bx) * 4u;
+        dst_words[d_idx] = a_bc.x;
+        dst_words[d_idx + 1u] = a_bc.y;
+        dst_words[d_idx + 2u] = c_bc.x;
+        dst_words[d_idx + 3u] = c_bc.y;
+    } else if (pc.mode <= 2u) {
+        uint px[16];
+        if (pc.mode == 2u) {
+            uint alpha[16];
+            decode_eac_alpha(src_words[s_idx], src_words[s_idx + 1u], alpha);
+            decode_etc2_rgb(src_words[s_idx + 2u], src_words[s_idx + 3u], false, px);
+            for (uint i = 0u; i < 16u; ++i) {
+                px[i] = (px[i] & 0x00FFFFFFu) | (alpha[i] << 24);
+            }
+        } else {
+            decode_etc2_rgb(src_words[s_idx], src_words[s_idx + 1u], pc.mode == 1u, px);
+        }
+        uint base_x = bx * 4u;
+        uint base_y = by * 4u;
+        uint rows = min(4u, pc.height - base_y);
+        uint cols = min(4u, pc.width - base_x);
+        for (uint y = 0u; y < rows; ++y) {
+            uint row_base = dst_layer_base + (base_y + y) * pc.width + base_x;
+            for (uint x = 0u; x < cols; ++x) {
+                dst_words[row_base + x] = px[y * 4u + x];
+            }
+        }
+    } else if (pc.mode == 3u || pc.mode == 4u) {
+        uint r16[16];
+        decode_eac11(src_words[s_idx], src_words[s_idx + 1u], pc.mode == 4u, r16);
+        uint base_x = bx * 4u;
+        uint base_y = by * 4u;
+        uint rows = min(4u, pc.height - base_y);
+        uint cols = min(4u, pc.width - base_x);
+        uint row_words = pc.width >> 1;
+        for (uint y = 0u; y < rows; ++y) {
+            uint row_base = dst_layer_base + (base_y + y) * row_words + (base_x >> 1);
+            for (uint x = 0u; x + 1u < cols; x += 2u) {
+                dst_words[row_base + (x >> 1)] = r16[y * 4u + x] | (r16[y * 4u + x + 1u] << 16);
+            }
+        }
+    } else {
+        uint r16[16];
+        uint g16[16];
+        bool is_signed = (pc.mode == 6u);
+        decode_eac11(src_words[s_idx], src_words[s_idx + 1u], is_signed, r16);
+        decode_eac11(src_words[s_idx + 2u], src_words[s_idx + 3u], is_signed, g16);
+        uint base_x = bx * 4u;
+        uint base_y = by * 4u;
+        uint rows = min(4u, pc.height - base_y);
+        uint cols = min(4u, pc.width - base_x);
+        for (uint y = 0u; y < rows; ++y) {
+            uint row_base = dst_layer_base + (base_y + y) * pc.width + base_x;
+            for (uint x = 0u; x < cols; ++x) {
+                uint i = y * 4u + x;
+                dst_words[row_base + x] = r16[i] | (g16[i] << 16);
+            }
+        }
+    }
+}

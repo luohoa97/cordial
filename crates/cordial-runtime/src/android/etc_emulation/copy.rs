@@ -5,7 +5,7 @@ use super::{
     active, bc_format, is_emulated, rd, slice, slice_mut, staging, state, trace, unhandled, CmdState, Dev, EmuImage,
     Job, Pending, CONVERTED_TEXELS, DECODE_US, H_CMD_BLIT_IMAGE, H_CMD_BLIT_IMAGE2, H_CMD_COPY_BUFFER_TO_IMAGE,
     H_CMD_COPY_BUFFER_TO_IMAGE2, H_CMD_COPY_IMAGE, H_CMD_COPY_IMAGE2, H_CMD_COPY_IMAGE_TO_BUFFER,
-    H_CMD_COPY_IMAGE_TO_BUFFER2, LIVE_CMDS, WHOLE_SIZE,
+    H_CMD_COPY_IMAGE_TO_BUFFER2, LIVE_CMDS, LIVE_PENDING, WHOLE_SIZE,
 };
 use crate::android::glcount;
 use crate::android::hitch::{timed, Call};
@@ -96,16 +96,16 @@ unsafe fn streaming_copy(src: *const u8, dst: *mut u8, len: usize) {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct BufferImageCopy {
-    buffer_offset: u64,
-    buffer_row_length: u32,
-    buffer_image_height: u32,
-    aspect_mask: u32,
-    mip_level: u32,
-    base_array_layer: u32,
-    layer_count: u32,
-    image_offset: [i32; 3],
-    image_extent: [u32; 3],
+pub(super) struct BufferImageCopy {
+    pub(super) buffer_offset: u64,
+    pub(super) buffer_row_length: u32,
+    pub(super) buffer_image_height: u32,
+    pub(super) aspect_mask: u32,
+    pub(super) mip_level: u32,
+    pub(super) base_array_layer: u32,
+    pub(super) layer_count: u32,
+    pub(super) image_offset: [i32; 3],
+    pub(super) image_extent: [u32; 3],
 }
 
 fn emulate_copy(
@@ -206,6 +206,7 @@ fn emulate_copy(
         decoded,
         job,
     });
+    LIVE_PENDING.fetch_add(1, Relaxed);
     let out = BufferImageCopy { buffer_offset: offset, buffer_row_length: 0, buffer_image_height: 0, ..*region };
     (dev.copy_buffer_to_image)(cmd, buffer, image, layout, 1, &out as *const BufferImageCopy as *const c_void);
     glcount::ETC_REGION_DECODED.fetch_add(1, Relaxed);
@@ -254,7 +255,11 @@ fn copy_regions(
     regions: &[BufferImageCopy],
     via: &str,
 ) {
-    for r in regions {
+    let handled = super::gpu::try_dispatch_regions(dev, cmd, src, image, emu, layout, regions, via);
+    for (r, done) in regions.iter().zip(handled) {
+        if done {
+            continue;
+        }
         match emulate_copy(dev, cmd, src, image, emu, layout, r) {
             Ok(Some(how)) => trace(format_args!(
                 "{via}(image=0x{image:x} {}x{} fmt={}->{} mip={} layers={}+{} offset={:?} extent={:?} bufferOffset={}): {how}",

@@ -83,7 +83,9 @@ the passthroughs are traced.
 ## Controls
 
 - `CORDIAL_NO_GPU_ETC2=1` leaves `vk_require_etc2` unset; use this to compare
-  RADV's driver emulation with Cordial's CPU fallback.
+  RADV's driver emulation with Cordial's fallback.
+- `CORDIAL_NO_GPU_ETC_COMPUTE=1` disables Cordial's Vulkan compute-shader
+  transcoder and forces the CPU path.
 - `CORDIAL_FORCE_ETC_BC=1` leaves it unset too, because only Cordial makes BC.
   `CORDIAL_NO_ETC_BC=1` wins over it.
 - `CORDIAL_NO_ETC_EMULATION=1` turns it off; the engine then sees `ETC1 0
@@ -263,6 +265,43 @@ slow GPU, or what happens when memory really runs out, since nothing enforces th
 A default chosen by size would also need more than the 7 GiB line. RADV reports
 two thirds of video plus shared memory as video memory on an integrated GPU, so
 one with 32 GB of RAM lands above that line (`INFERRED` from Mesa's source).
+
+## GPU compute transcoding on emulated devices (2027-01-02)
+
+Where Cordial emulates ETC2/EAC, `gpu.rs` compiles a Vulkan 1.0 compute shader
+(`etc_transcode.comp` -> `etc_transcode.spv`) that decodes all seven ETC2/EAC
+formats to RGBA8/R16/RG16 and re-encodes the three ETC2 formats directly to
+BC1/BC3 buffer-to-buffer on the GPU inside the engine's
+`vkCmdCopyBufferToImage(2)` command buffer.
+
+- `vkCreateBuffer` adds `VK_BUFFER_USAGE_STORAGE_BUFFER_BIT` to `TRANSFER_SRC`
+  buffers (retrying unmodified if the driver rejects the extra flag) and
+  `vkCreateCommandPool` records each pool's queue family.
+- Eligible uploads run in one batched compute pass (one pre-barrier on the
+  source buffer, cached `(src, scratch)` descriptor sets from pooled
+  `VkDescriptorPool`s, push constants, one post-barrier on pooled
+  `DEVICE_LOCAL` scratch chunks capped at 32 MiB) followed by
+  `vkCmdCopyBufferToImage` into the substitute image.
+- Because the compute shader runs on the GPU after `vkQueueSubmit`, late host
+  writes between recording and submit are seen automatically without CPU
+  readback or `check_pending` re-hashing (`LIVE_PENDING` skips `check_pending`
+  when all uploads ran on the GPU).
+- Any transfer-only command pool, buffer over Vulkan 1.0's guaranteed 128 MiB
+  `maxStorageBufferRange`, odd-width `EAC_R11`/`EAC_R11Signed` mip, unaligned
+  offset, or `CORDIAL_NO_GPU_ETC_COMPUTE=1` falls back to the CPU path.
+
+Measured on an NVIDIA GeForce RTX 3060 Laptop GPU (driver 620.85.02) and Ryzen
+7 6800H (8 threads AVX2+FMA):
+
+- Standalone 1024x1024 transcode (20 iterations, host-visible buffers with
+  `vkQueueWaitIdle` each iteration):
+  - `RGB8 -> BC1`: 249.1 us (0.238 ns/texel) GPU vs 1631.5 us (1.556 ns/texel)
+    CPU MT (6.5x).
+  - `RGBA8 -> BC3`: 412.6 us (0.393 ns/texel) GPU vs 1629.8 us (1.554 ns/texel)
+    CPU MT (4.0x).
+- Live Roblox `2.751.0.1608` (The Strongest Battlegrounds, 6 GiB BC path):
+  106.8 Mtexels converted (106.8 M on GPU, 0 ms CPU), against 516 ms CPU at
+  129.3 Mtexels on the AVX2 CPU path in an earlier session of the same game.
 
 ## Failure behaviour
 
