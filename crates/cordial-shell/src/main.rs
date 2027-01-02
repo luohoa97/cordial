@@ -13,6 +13,7 @@
 // ([ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md)).
 #![allow(unsafe_code)]
 
+mod app_menu;
 mod avatar_3d;
 mod browser_account;
 mod cli;

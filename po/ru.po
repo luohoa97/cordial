@@ -1728,3 +1728,27 @@ msgstr "Установите GameMode из пакетов вашего дист�
 
 msgid "No builds kept yet"
 msgstr "Сохранённых сборок пока нет"
+
+msgid "Add Cordial to your app menu?"
+msgstr "Добавить Cordial в меню приложений?"
+
+msgid "The Play button on roblox.com can then open Cordial. You can remove it under Settings, General."
+msgstr "Тогда кнопка «Играть» на roblox.com сможет открывать Cordial. Убрать его можно в настройках, вкладка «Основные»."
+
+msgid "Not Now"
+msgstr "Не сейчас"
+
+msgid "Add"
+msgstr "Добавить"
+
+msgid "Cordial could not be added to the app menu"
+msgstr "Не удалось добавить Cordial в меню приложений"
+
+msgid "Something else already made an app menu entry for Cordial."
+msgstr "Пункт Cordial в меню приложений уже создан другой программой."
+
+msgid "Show in the app menu"
+msgstr "Показывать в меню приложений"
+
+msgid "Also lets the Play button on roblox.com open Cordial."
+msgstr "Также позволяет кнопке «Играть» на roblox.com открывать Cordial."

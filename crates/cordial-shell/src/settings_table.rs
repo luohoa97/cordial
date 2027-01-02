@@ -304,6 +304,13 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
         rosemary_cannot: None,
     },
+    Setting {
+        key: "app_menu_offered",
+        applies: Applies::Shell,
+        why: "shell state, not a setting",
+        env: None,
+        rosemary_cannot: None,
+    },
 ];
 
 #[cfg(test)]
