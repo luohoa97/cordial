@@ -184,7 +184,8 @@ fn threads() -> BTreeMap<u32, Thread> {
 }
 
 /// Threads doing something, one each, then the sleeping ones counted. A client
-/// has around a hundred, and all but a few are asleep in a pool.
+/// has around a hundred, and all but a few are asleep in a pool. They are told
+/// apart by a number from 1 within the line, as log reports remove thread ids.
 fn describe_threads(
     before: &BTreeMap<u32, Thread>,
     after: &BTreeMap<u32, Thread>,
@@ -197,7 +198,7 @@ fn describe_threads(
         let percent = used * 100 / ticks_per_sample.max(1);
         let place = if t.wchan.is_empty() { t.state.to_string() } else { format!("{} in {}", t.state, t.wchan) };
         if percent >= 1 || t.state != 'S' {
-            busy.push(format!("{} (tid {tid}) {percent}% {place}", t.name));
+            busy.push(format!("{} (thread {}) {percent}% {place}", t.name, busy.len() + 1));
         } else {
             *asleep.entry(format!("{} {place}", t.name)).or_default() += 1;
         }
@@ -589,18 +590,21 @@ mod tests {
     fn busy_threads_are_named_and_sleeping_ones_counted() {
         let t = |name: &str, state, wchan: &str, ticks| Thread { name: name.into(), state, wchan: wchan.into(), ticks };
         let before = BTreeMap::from([
-            (1, t("Main", 'R', "", 100)),
+            (1_000_001, t("Main", 'R', "", 100)),
             (2, t("Worker", 'S', "futex_do_wait", 5)),
             (3, t("Worker", 'S', "futex_do_wait", 5)),
         ]);
         let after = BTreeMap::from([
-            (1, t("Main", 'R', "", 197)),
+            (1_000_001, t("Main", 'R', "", 197)),
             (2, t("Worker", 'S', "futex_do_wait", 5)),
             (3, t("Worker", 'S', "futex_do_wait", 5)),
-            (4, t("Gpu", 'D', "dma_fence_wait", 9)),
+            (1_000_004, t("Gpu", 'D', "dma_fence_wait", 9)),
         ]);
         let [busy, asleep] = describe_threads(&before, &after, 100);
-        assert_eq!(busy, "threads using CPU or not asleep: Main (tid 1) 97% R, Gpu (tid 4) 0% D in dma_fence_wait");
+        assert_eq!(
+            busy,
+            "threads using CPU or not asleep: Main (thread 1) 97% R, Gpu (thread 2) 0% D in dma_fence_wait"
+        );
         assert_eq!(asleep, "threads asleep: 2x Worker S in futex_do_wait");
     }
 
