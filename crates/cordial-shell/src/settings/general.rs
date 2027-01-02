@@ -461,6 +461,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         .name("general")
         .icon_name("preferences-other-symbolic")
         .build();
+    page.add(&super::restart_card());
     page.add(&appearance_group(&config, &config_path));
     page.add(&input_group(&config, &config_path));
     page.add(&session_group(&config, &config_path));

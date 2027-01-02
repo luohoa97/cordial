@@ -119,35 +119,35 @@ fn a_key_the_runtime_declares_unsupported_is_not_sent_to_it() {
 }
 
 #[test]
-fn a_next_launch_key_is_reported_from_the_runtimes_declaration_and_not_sent() {
+fn changes_waiting_for_a_restart_are_counted_against_the_launch() {
     let mut s = State::default();
-    s.register(3, session("d"), Vec::new(), None, false);
-    s.targets[0].declared.insert("present_mode".into(), Declared::NextLaunch);
     let mut config = ShellConfig::default();
-    let first = s.note_changes(&serde_json::to_value(&config).unwrap());
-    assert_eq!(first, None, "the first config is a baseline and reports nothing");
+    let save = |s: &mut State, c: &ShellConfig| s.wanted_json = Some(serde_json::to_value(c).unwrap());
+    save(&mut s, &config);
+    s.register(3, session("d"), Vec::new(), None, false);
+    assert_eq!(s.pending(), None, "nothing has changed since the launch");
 
     config.present_mode = shell_config::PresentMode::Fifo;
-    assert_eq!(s.note_changes(&serde_json::to_value(&config).unwrap()), Some(Declared::NextLaunch));
-
-    // Control: a live key moving reports nothing, because it was sent and
-    // took effect; a next-launch notice for it would be a lie the other way.
-    config.throttle = shell_config::ThrottleWhen::Off;
-    assert_eq!(s.note_changes(&serde_json::to_value(&config).unwrap()), None);
-
-    s.targets[0].declared.insert("present_mode".into(), Declared::Unsupported);
-    config.present_mode = shell_config::PresentMode::default();
-    assert_eq!(s.note_changes(&serde_json::to_value(&config).unwrap()), Some(Declared::Unsupported));
-}
-
-#[test]
-fn without_a_declaration_the_shells_own_table_decides() {
-    let mut s = State::default();
-    s.register(4, session("e"), Vec::new(), None, false);
-    let mut config = ShellConfig::default();
-    s.note_changes(&serde_json::to_value(&config).unwrap());
     config.mangohud = !config.mangohud;
-    assert_eq!(s.note_changes(&serde_json::to_value(&config).unwrap()), Some(Declared::NextLaunch));
+    // Live, and the profile a restart keeps: neither waits for one.
+    config.throttle = shell_config::ThrottleWhen::Off;
+    config.profile = "other".into();
+    save(&mut s, &config);
+    assert_eq!(s.pending(), Some(Pending { pid: 3, count: 2, restartable: true }));
+
+    // The runtime's word beats the shell's table.
+    s.targets[0].declared.insert("present_mode".into(), Declared::Unsupported);
+    assert_eq!(s.pending().map(|p| p.count), Some(1));
+
+    config.mangohud = !config.mangohud;
+    save(&mut s, &config);
+    assert_eq!(s.pending(), None, "put back to what it was launched with");
+
+    // A client adopted from an earlier launcher is not this one's to restart.
+    s.targets[0].adopted = true;
+    config.mangohud = !config.mangohud;
+    save(&mut s, &config);
+    assert_eq!(s.pending().map(|p| p.restartable), Some(false));
 }
 
 #[test]

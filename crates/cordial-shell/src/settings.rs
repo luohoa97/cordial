@@ -13,7 +13,7 @@ use libadwaita::gtk;
 use libadwaita::prelude::*;
 
 use crate::shell_config::{self, ShellConfig};
-use cordial_shell::i18n::{noop, tr};
+use cordial_shell::i18n::{fill, noop, tr, trn};
 use cordial_shell::settings_table::{setting, Applies};
 
 mod fastflags;
@@ -92,6 +92,43 @@ pub fn persist(config: &Rc<RefCell<ShellConfig>>, path: &Rc<PathBuf>) {
     if let Err(e) = shell_config::save(path, &config.borrow()) {
         tracing::warn!(target: "settings", "could not save {}: {e}", path.display());
     }
+}
+
+/// The card's tint, in the user's accent colour.
+pub(crate) const CARD_CSS: &str = "row.restart-card { background-color: alpha(@accent_bg_color, 0.2); }";
+
+/// "Game running", at the top of a page while a saved change waits for the
+/// running game to restart (ADR-044). Hidden otherwise.
+pub(crate) fn restart_card() -> adw::PreferencesGroup {
+    let row = adw::ActionRow::builder().title(tr("Game running")).css_classes(["restart-card"]).build();
+    let icon = gtk::Image::builder().icon_name("media-playback-start-symbolic").css_classes(["accent"]).build();
+    row.add_prefix(&icon);
+    let button = gtk::Button::builder()
+        .label(tr("Restart"))
+        .valign(gtk::Align::Center)
+        .css_classes(["suggested-action"])
+        .action_name("win.restart-game")
+        .build();
+    row.add_suffix(&button);
+    let group = adw::PreferencesGroup::builder().visible(false).build();
+    group.add(&row);
+    let weak = group.downgrade();
+    let refresh = move || {
+        let Some(group) = weak.upgrade() else { return glib::ControlFlow::Break };
+        let pending = crate::live_settings::pending();
+        group.set_visible(pending.is_some());
+        if let Some(p) = pending {
+            let n = p.count as u64;
+            let text = trn("{n} change waiting for a restart", "{n} changes waiting for a restart", n);
+            row.set_subtitle(&fill(&text, &[("n", &n)]));
+            button.set_visible(p.restartable);
+            button.set_action_target_value(Some(&p.pid.to_variant()));
+        }
+        glib::ControlFlow::Continue
+    };
+    refresh();
+    glib::timeout_add_local(std::time::Duration::from_millis(500), refresh);
+    group
 }
 
 /// Save `row`'s state into the config each time it is flipped.
@@ -255,19 +292,6 @@ pub fn build_preferences_window(
         .content_width(CONTENT_WIDTH)
         .content_height(CONTENT_HEIGHT)
         .build();
-
-    // The same two toasts each time, so a run of changes does not queue a run of them.
-    let later = adw::Toast::new(&tr("Applies the next time you start the game"));
-    let unused = adw::Toast::new(&tr("The running game does not use this setting"));
-    let dialog = window.downgrade();
-    crate::live_settings::on_missed(move |how| {
-        let Some(dialog) = dialog.upgrade() else { return };
-        dialog.add_toast(if how == cordial_protocol::settings::Applies::Unsupported {
-            unused.clone()
-        } else {
-            later.clone()
-        });
-    });
 
     // General first, holding what people come to change. Groups share pages
     // rather than having a tab each.

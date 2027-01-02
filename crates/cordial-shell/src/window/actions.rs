@@ -85,6 +85,7 @@ pub(super) fn install_actions(
     actions.add_action(&refresh_action);
     actions.add_action(&profile_action);
     actions.add_action(&fullscreen_action);
+    actions.add_action(&super::restart::action(window, lifecycle));
     window.insert_action_group("win", Some(&actions));
 }
 

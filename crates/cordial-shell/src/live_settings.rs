@@ -70,6 +70,11 @@ pub fn read_strict(path: &Path) -> Option<ShellConfig> {
 // ---- what is running, and what it has been told ----------------------------
 
 struct Target {
+    /// The config this client was launched with, which is what its next-launch
+    /// settings still are.
+    launched: Option<Value>,
+    /// The game it is in, from `game.joined`, so a restart can go back.
+    place: Option<u64>,
     pid: u32,
     /// Where the client's `ctl.sock` is. The shell made it for a client it
     /// spawned and found it for one it adopted.
@@ -134,6 +139,8 @@ impl State {
         self.targets.retain(|t| t.pid != pid);
         let ever_linked = link.is_some();
         self.targets.push(Target {
+            launched: self.wanted_json.clone(),
+            place: None,
             pid,
             session,
             link,
@@ -274,27 +281,33 @@ impl State {
         })
     }
 
-    /// Whether a running client will not take one of the keys that moved until
-    /// its next launch, or at all. Next launch wins over not at all.
-    fn note_changes(&mut self, now: &Value) -> Option<Declared> {
-        let before = self.wanted_json.replace(now.clone());
-        let (Some(Value::Object(before)), Value::Object(after)) = (before, now) else { return None };
-        let moved: Vec<&String> = after.iter().filter(|(k, v)| before.get(*k) != Some(*v)).map(|(k, _)| k).collect();
-        let mut missed = None;
-        for t in &self.targets {
-            for key in &moved {
-                let how = match Self::applies_to(t, key) {
-                    Some(how @ (Declared::NextLaunch | Declared::Unsupported)) => how,
-                    _ => continue,
-                };
-                tracing::info!(target: "live", "pid {}: {key} is {how:?} for the running game", t.pid);
-                if missed != Some(Declared::NextLaunch) {
-                    missed = Some(how);
-                }
-            }
-        }
-        missed
+    /// How many settings differ from what `t` was launched with and only take
+    /// at its next launch. Not the profile, which a restart keeps.
+    fn pending_count(&self, t: &Target) -> usize {
+        let (Some(Value::Object(then)), Some(Value::Object(now))) = (&t.launched, &self.wanted_json) else {
+            return 0;
+        };
+        now.iter()
+            .filter(|(k, v)| *k != "profile" && then.get(*k) != Some(*v))
+            .filter(|(k, _)| Self::applies_to(t, k) == Some(Declared::NextLaunch))
+            .count()
     }
+
+    fn pending(&self) -> Option<Pending> {
+        self.targets.iter().find_map(|t| {
+            let count = self.pending_count(t);
+            (count > 0).then_some(Pending { pid: t.pid, count, restartable: !t.adopted })
+        })
+    }
+}
+
+/// A running client with saved changes it has not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pending {
+    pub pid: u32,
+    pub count: usize,
+    /// Whether this launcher started it, and so sees it exit.
+    pub restartable: bool,
 }
 
 static STATE: Mutex<State> = Mutex::new(State { targets: Vec::new(), wanted: Vec::new(), wanted_json: None });
@@ -369,7 +382,17 @@ fn options(pid: u32, session_id: &str, reattach: bool, expect_id: Option<String>
         o.expect_id = expect_id;
     }
     o.reattach = reattach;
-    o.on_event = Arc::new(move |ev| narrate_event(pid, ev));
+    o.on_event = Arc::new(move |ev| {
+        narrate_event(pid, ev);
+        let place = match ev.ev.as_str() {
+            msg::names::GAME_JOINED => ev.payload::<msg::GameJoined>().ok().map(|j| j.place_id),
+            msg::names::GAME_LEFT => None,
+            _ => return,
+        };
+        if let Some(t) = state().targets.iter_mut().find(|t| t.pid == pid) {
+            t.place = place;
+        }
+    });
     // The reader thread ends when the connection does. Waking the worker is
     // what turns that into a reconnect within the second, instead of whenever
     // the next settings change happens to come.
@@ -537,32 +560,32 @@ pub fn any_running() -> bool {
 pub fn want(config: &ShellConfig) {
     ensure_worker();
     let json = serde_json::to_value(config).unwrap_or(Value::Null);
-    let (missed, outstanding) = {
+    let outstanding = {
         let mut s = state();
-        (s.note_changes(&json), s.want(live_updates(config)))
+        s.wanted_json = Some(json);
+        s.want(live_updates(config))
     };
     if outstanding {
         wake();
     }
-    if let Some(how) = missed {
-        ON_MISSED.with_borrow(|show| {
-            if let Some(show) = show {
-                show(how)
-            }
-        });
-    }
 }
 
-type Show = Box<dyn Fn(Declared)>;
-
-thread_local! {
-    static ON_MISSED: RefCell<Option<Show>> = RefCell::new(None);
+pub fn pending() -> Option<Pending> {
+    state().pending()
 }
 
-/// Have `show` called, on this thread, when a saved change will not reach the
-/// running game (ADR-044). The last caller is the one told.
-pub fn on_missed(show: impl Fn(Declared) + 'static) {
-    ON_MISSED.set(Some(Box::new(show)));
+pub fn is_running(pid: u32) -> bool {
+    state().targets.iter().any(|t| t.pid == pid)
+}
+
+/// The game `pid` is in, if it has said.
+pub fn place(pid: u32) -> Option<u64> {
+    state().targets.iter().find(|t| t.pid == pid).and_then(|t| t.place)
+}
+
+/// The connection to `pid`, once there is one.
+pub fn link(pid: u32) -> Option<Arc<Link>> {
+    state().targets.iter().find(|t| t.pid == pid).and_then(|t| t.link.clone()).filter(|l| l.alive())
 }
 
 /// Take over runtimes already running in this user's profiles, for a restarted
