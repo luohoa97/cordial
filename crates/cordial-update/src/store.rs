@@ -654,7 +654,7 @@ pub fn assets_dir(entry: &Path) -> PathBuf {
 /// holds a copy of the descriptor until it execs, so a lock only closed stays held for that
 /// moment and the next non-blocking claim is refused.
 #[derive(Debug)]
-pub struct Held(pub(crate) std::fs::File);
+pub struct Held(pub std::fs::File);
 
 impl Drop for Held {
     fn drop(&mut self) {
