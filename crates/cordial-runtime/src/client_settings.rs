@@ -313,6 +313,7 @@ fn roblox_overrides(
         .filter(|(k, _)| is_roblox_flag(k))
         .map(|(k, r)| (k.clone(), serde_json::Value::String(r.value.clone())))
         .collect();
+    crate::frame_cap::note_asked(resolved);
     crate::frame_cap::lift(&mut flags);
     flags
 }

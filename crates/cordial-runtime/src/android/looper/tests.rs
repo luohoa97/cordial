@@ -11,15 +11,16 @@ fn health_line_carries_the_frame_interval_distribution() {
     let pacing = "frames n=1024 p50=13.3ms p95=14.1ms p99=29.8ms max=51.2ms median_fps=75";
     let hitches = "hitches over50ms=3 over100ms=1 worst=212.0ms idle_gaps=0";
     let mem = "mem rss=2140MiB avail=9120MiB";
-    let line = health_line(1061, 31.0, 1061, Some(pacing), Some(hitches), Some(mem));
+    let asked = "target=180(display) roblox_cap=30 in_game=yes";
+    let line = health_line(1061, 31.0, 1061, Some(pacing), Some(asked), Some(hitches), Some(mem));
     assert_eq!(
         line,
-        format!("[cordial] health: 1061 presents in 31s (34.2/s), 1061 total; {pacing}; {hitches}; {mem}")
+        format!("[cordial] health: 1061 presents in 31s (34.2/s), 1061 total; {pacing}; {asked}; {hitches}; {mem}")
     );
     // Before 32 frames there is nothing to add, and the line stays as existing
     // readers know it.
     assert_eq!(
-        health_line(0, 30.0, 0, None, None, None),
+        health_line(0, 30.0, 0, None, None, None, None),
         "[cordial] health: 0 presents in 30s (0.0/s), 0 total -- nothing was drawn"
     );
 }
