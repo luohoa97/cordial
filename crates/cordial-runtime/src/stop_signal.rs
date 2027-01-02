@@ -3,6 +3,9 @@
 //! that nothing would look at a flag, so the signal ends the process as it does any
 //! other program, and the launcher shows the crash page with that line in it.
 //!
+//! The names of the sender and its parent go on a line of their own, whose target
+//! log reports leave out: they stay in the session's log and are never sent.
+//!
 //! The handler can run on any thread, holding any lock: no `tracing`, no allocation.
 
 use std::ffi::{c_int, c_void};
@@ -64,9 +67,11 @@ extern "C" fn on_stop(signal: c_int, info: *mut libc::siginfo_t, _context: *mut 
     }
 }
 
-/// Written as a log line, which the launcher stamps and log reports let through.
+/// Written as log lines, which the launcher stamps. Log reports let through the
+/// `startup` or `looper` one, with process ids, and not the `sender` one, with names.
 fn report(signal: c_int, info: &libc::siginfo_t, pumped: bool) {
     let mut out = Text::<512>::new();
+    let mut names = Text::<512>::new();
     let name = if signal == libc::SIGINT { "SIGINT" } else { "SIGTERM" };
     let _ = match pumped {
         true => write!(out, " INFO looper: {name} from "),
@@ -81,22 +86,28 @@ fn report(signal: c_int, info: &libc::siginfo_t, pumped: bool) {
                 let _ = write!(out, "a process outside this container");
             }
             pid => {
+                let _ = write!(names, " {} sender: ", if pumped { "INFO" } else { "WARN" });
                 // The parent too, because `kill` and `pkill` say little by themselves.
-                let parent = describe(pid, &mut out);
+                let parent = describe(pid, &mut out, &mut names);
                 if parent > 0 {
                     let _ = write!(out, ", child of ");
-                    describe(parent, &mut out);
+                    let _ = write!(names, ", child of ");
+                    describe(parent, &mut out, &mut names);
                 }
+                let _ = writeln!(names);
             }
         }
     }
     let _ = writeln!(out);
     out.flush();
+    names.flush();
 }
 
-/// Write `process 12 "bash"`, and return its parent, or 0 if that is not known.
-fn describe(pid: c_int, out: &mut Text<512>) -> c_int {
+/// Write `process 12` to `out` and `process 12 "bash"` to `names`, and return its
+/// parent, or 0 if that is not known.
+fn describe(pid: c_int, out: &mut Text<512>, names: &mut Text<512>) -> c_int {
     let _ = write!(out, "process {pid}");
+    let _ = write!(names, "process {pid}");
     let mut path = Text::<32>::new();
     let _ = write!(path, "/proc/{pid}/stat\0");
     let mut stat = [0u8; 512];
@@ -110,12 +121,12 @@ fn describe(pid: c_int, out: &mut Text<512>) -> c_int {
     };
     let Some((name, parent)) = name_and_parent(&stat[..got.max(0) as usize]) else {
         // It can have ended by now, as `kill` does at once.
-        let _ = write!(out, ", whose name could not be read");
+        let _ = write!(names, ", whose name could not be read");
         return 0;
     };
-    let _ = write!(out, " \"");
-    out.printable(name);
-    let _ = write!(out, "\"");
+    let _ = write!(names, " \"");
+    names.printable(name);
+    let _ = write!(names, "\"");
     parent
 }
 

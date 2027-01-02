@@ -44,9 +44,15 @@ fn terminate(child: &Child) {
     assert_eq!(unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) }, 0);
 }
 
-/// This process, as the line names it. The kernel cuts a name at 15 characters.
+/// This process, as the line for log reports has it: no name.
 fn from_here() -> String {
-    format!("from process {} \"stop_signal-", std::process::id())
+    format!("from process {}, child of process ", std::process::id())
+}
+
+/// This process, as the line that stays here names it. The kernel cuts a name at 15
+/// characters.
+fn named_here() -> String {
+    format!(" sender: process {} \"stop_signal-", std::process::id())
 }
 
 #[test]
@@ -55,7 +61,9 @@ fn before_the_pump_it_names_the_sender_and_still_ends_the_process() {
     terminate(&child);
     let said = lines.next().unwrap().unwrap();
     assert!(said.starts_with(" WARN startup: SIGTERM before Roblox was running, "), "{said}");
-    assert!(said.contains(&from_here()) && said.contains(", child of process "), "{said}");
+    assert!(said.contains(&from_here()) && !said.contains('"'), "{said}");
+    let names = lines.next().unwrap().unwrap();
+    assert!(names.starts_with(" WARN sender: ") && names.contains(&named_here()), "{names}");
     assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
 }
 
@@ -63,9 +71,14 @@ fn before_the_pump_it_names_the_sender_and_still_ends_the_process() {
 fn with_the_pump_the_first_one_asks_and_the_second_one_ends() {
     let (mut child, mut lines) = start("running");
     terminate(&child);
-    let said = lines.next().unwrap().unwrap();
-    assert!(said.starts_with(" INFO looper: SIGTERM ") && said.contains(&from_here()), "{said}");
-    assert_eq!(lines.next().unwrap().unwrap(), "asked to stop");
+    // Sorted, as the main thread can speak while the handler is still writing.
+    let mut said: Vec<String> = lines.by_ref().take(3).map(Result::unwrap).collect();
+    said.sort();
+    let [line, names, asked] = &said[..] else { panic!("{said:?}") };
+    assert!(line.starts_with(" INFO looper: SIGTERM ") && line.contains(&from_here()), "{line}");
+    assert!(!line.contains('"'), "{line}");
+    assert!(names.starts_with(" INFO sender: ") && names.contains(&named_here()), "{names}");
+    assert_eq!(asked, "asked to stop");
     terminate(&child);
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }

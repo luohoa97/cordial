@@ -75,7 +75,10 @@ included; that was judged a fair price for knowing which pointer was bad.
 
 Not crashes, but a launch ended by one looked the same whoever sent it (#761). From the
 start of the process `stop_signal.rs` logs the sender's process id and name, and its
-parent's. Once the pump runs, the signal then ends the client as closing its window does,
+parent's. The names go on a line of their own, with a target that
+[log reports](ADR-101-log-reports-are-opt-in-and-filtered.md) leave out, as another
+program's name says something about the user's PC. A report has the signal and the
+process ids, and the session's log has both lines. Once the pump runs, the signal then ends the client as closing its window does,
 with status 0.
 
 Before that it still kills the process, so the launcher shows the crash page. Exiting with
