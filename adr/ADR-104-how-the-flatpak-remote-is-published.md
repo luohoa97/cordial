@@ -109,6 +109,16 @@ published one returned 404 for one of its own objects. Both architectures instal
 it normally again and the pin is gone. If Flathub breaks again, the install
 fails.
 
+## The catalogue lists `stable` only
+
+`build-update-repo` puts every app ref in the AppStream catalogue, so it held
+`master` and `stable` under one component ID. libappstream 1.2.4 loads only the
+first, `master`. Discover 6.8.4, opening `cordial.flatpakref`, looks for
+`stable`, finds nothing and builds the page from the ref file's keys: no
+developer, licence or full description. Browsing the added remote offered
+`master` (INFERRED). The merge job now generates the catalogue with `master`
+hidden. `master` stays installable and in the summary.
+
 ## What this gives up
 
 - A tagged main run still queued when two more pushes arrive is dropped, and the
