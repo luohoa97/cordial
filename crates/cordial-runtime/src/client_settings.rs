@@ -29,6 +29,27 @@ const ENGINE_URL: &str = "https://clientsettingscdn.roblox.com/v2/settings-compr
 /// How long a cached copy is used before refetching.
 const MAX_AGE: Duration = Duration::from_secs(6 * 60 * 60);
 
+/// With no saved copy, how often the document is asked for before the launch gives
+/// up (ADR-109), and the time after which no new attempt starts.
+const ATTEMPTS: u32 = 3;
+const RETRY_WINDOW: Duration = Duration::from_secs(15);
+
+/// `attempt` again after a pause that doubles from `pause`, up to [`ATTEMPTS`].
+fn retrying(pause: Duration, mut attempt: impl FnMut() -> Result<String, String>) -> Result<String, String> {
+    let start = std::time::Instant::now();
+    let mut result = attempt();
+    for n in 1..ATTEMPTS {
+        let Err(why) = &result else { break };
+        if start.elapsed() >= RETRY_WINDOW {
+            break;
+        }
+        tracing::warn!(target: "flags", "client settings: {why}; trying again");
+        std::thread::sleep(pause * (1 << (n - 1)));
+        result = attempt();
+    }
+    result
+}
+
 fn cache_path() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -52,6 +73,17 @@ fn fetch_and_decompress(url: &str) -> Result<String, String> {
     let raw = cordial_update::http::get_bytes(url).map_err(|e| e.to_string())?;
     let decompressed = zstd::stream::decode_all(std::io::Cursor::new(raw)).map_err(|e| format!("zstd decode: {e}"))?;
     String::from_utf8(decompressed).map_err(|e| format!("not utf-8: {e}"))
+}
+
+/// [`ENGINE_URL`]'s document. As in [`fetch`], an error body is a failure, so that
+/// it is never cached.
+fn fetch_engine() -> Result<String, String> {
+    let body = fetch_and_decompress(ENGINE_URL)?;
+    if plausible(&body) {
+        Ok(body)
+    } else {
+        Err(format!("{ENGINE_URL} answered with something that is not a settings document"))
+    }
 }
 
 fn fresh(path: &Path) -> Option<String> {
@@ -99,8 +131,8 @@ pub enum Source {
     /// `CORDIAL_ENGINE_SETTINGS=0`: the fetch failed and a stale cache answered in
     /// its place.
     StaleCache,
-    /// Nothing did. The engine gets an empty document and resolves almost
-    /// every flag to its own compiled default -- this is why.
+    /// Nothing did, and this is why. A launch stops here, as the engine crashes
+    /// on an empty document (ADR-109).
     Nothing(String),
     /// The default: [`ENGINE_URL`]'s document, fresh from its own cache
     /// ([`engine_cache_path`]).
@@ -127,7 +159,7 @@ impl std::fmt::Display for Source {
 }
 
 /// The client settings document, from cache when fresh and from Roblox otherwise.
-/// `None` rather than failing the launch.
+/// `None` if there is none, which `bootstrap::install` stops the launch for.
 pub fn load(explicit: Option<&str>) -> Option<String> {
     load_reporting(explicit).0
 }
@@ -167,20 +199,17 @@ fn load_base(explicit: Option<&str>) -> (Option<String>, Source) {
         }
         // No fallback to the `AndroidApp` cache on failure: it holds the
         // *other* document.
-        return match fetch_and_decompress(ENGINE_URL) {
-            // As in `fetch()`, never cache an error body.
-            Ok(body) if plausible(&body) => {
+        let stale = cached(&cache);
+        let fetched = match stale {
+            Some(_) => fetch_engine(),
+            None => retrying(Duration::from_secs(1), fetch_engine),
+        };
+        return match fetched {
+            Ok(body) => {
                 save(&cache, &body);
                 (Some(body), Source::EngineDocumentFetched)
             }
-            Ok(_) => {
-                let why = format!("{ENGINE_URL} answered with something that is not a settings document");
-                match cached(&cache) {
-                    Some(body) => (Some(body), Source::EngineDocumentStale),
-                    None => (None, Source::Nothing(why)),
-                }
-            }
-            Err(why) => match cached(&cache) {
+            Err(why) => match stale {
                 Some(body) => (Some(body), Source::EngineDocumentStale),
                 None => (None, Source::Nothing(why)),
             },
@@ -193,7 +222,11 @@ fn load_base(explicit: Option<&str>) -> (Option<String>, Source) {
     if let Some(body) = fresh(&cache) {
         return (Some(body), Source::FreshCache);
     }
-    match fetch() {
+    let fetched = match cached(&cache) {
+        Some(_) => fetch(),
+        None => retrying(Duration::from_secs(1), fetch),
+    };
+    match fetched {
         Ok(body) => {
             save(&cache, &body);
             (Some(body), Source::Fetched)
@@ -570,6 +603,27 @@ mod tests {
         save(&cache, new);
         assert_eq!(fresh(&cache).as_deref(), Some(new));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_download_is_retried_a_few_times() {
+        let mut calls = 0;
+        let got = retrying(Duration::ZERO, || {
+            calls += 1;
+            if calls == 2 {
+                Ok("doc".into())
+            } else {
+                Err("timeout".into())
+            }
+        });
+        assert_eq!(got.as_deref(), Ok("doc"));
+
+        let mut calls = 0;
+        let got = retrying(Duration::ZERO, || {
+            calls += 1;
+            Err(format!("timeout {calls}"))
+        });
+        assert_eq!(got, Err(format!("timeout {ATTEMPTS}")));
     }
 
     #[test]

@@ -45,6 +45,10 @@ pub const TEARDOWN_TIMEOUT_MARKER: &str = "shutdown sequence has not returned";
 /// The crash page looks for it.
 pub const UNPACK_DISK_FULL_MARKER: &str = "could not unpack Roblox's files, the disk is full";
 
+/// What `cordial-run` says when it stops because there is no settings document to
+/// give the engine. The crash page looks for it.
+pub const SETTINGS_UNAVAILABLE_MARKER: &str = "Roblox's settings could not be downloaded";
+
 /// Whether `path` is a file that `execvp` would start.
 pub fn is_program(path: &std::path::Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
