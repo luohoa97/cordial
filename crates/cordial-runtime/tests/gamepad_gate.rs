@@ -102,9 +102,8 @@ fn the_host_poll_runs_unless_switched_off() {
     }
 }
 
-/// `CORDIAL_GAMEPAD_TYPE` must reach the announce. Only PlayStation's
-/// `gamepadType` is established, and sweeping this is how to find the others; if
-/// it stops being read the sweep measures one value N times.
+/// `CORDIAL_GAMEPAD_TYPE` must reach the announce. Sweeping this is how
+/// to check which `gamepadType` draws which glyphs; if it stops being read the sweep measures one value N times.
 #[test]
 fn the_type_argument_reaches_the_announce() {
     let out = poll_in_child(&[("CORDIAL_GAMEPAD", "1"), ("CORDIAL_GAMEPAD_PROBE", "1"), ("CORDIAL_GAMEPAD_TYPE", "7")]);

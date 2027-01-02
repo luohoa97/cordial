@@ -1,8 +1,7 @@
 //! Gamepads, from the host's joystick devices into `NativeInputInterface`.
 //!
-//! The engine wants a `gamepadType` with every pad and only PlayStation's value,
-//! 1, is established (#276): do not assume 2 is Xbox. ADR-064 has why the others
-//! are unknown. There is no rumble: `android/os/Vibrator` is declared in the dex
+//! The engine wants a `gamepadType` with every pad, and Cordial sends the Android
+//! app's numbers (ADR-064): 2 is a DualSense, not Xbox. There is no rumble: `android/os/Vibrator` is declared in the dex
 //! and left unimplemented, because a silent no-op would be a stub that lies.
 //!
 //! The host half reads Linux's legacy joydev nodes (`/dev/input/js*`) with plain
