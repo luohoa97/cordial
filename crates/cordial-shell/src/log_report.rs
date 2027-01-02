@@ -477,8 +477,10 @@ fn last_words(line: &str) -> bool {
         || stub.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
 }
 
+/// Also what [`no_long_numbers`] leaves of a long one: a thread's id can have
+/// seven digits, and a line is looked at before and after.
 fn is_number(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+    text == "<number>" || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
 }
 
 struct Crash {

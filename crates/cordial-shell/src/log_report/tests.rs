@@ -203,6 +203,19 @@ fn a_crash_says_its_thread_and_the_last_words_before_it() {
 }
 
 #[test]
+fn a_thread_with_a_long_id_is_still_in_the_summary() {
+    let log = session(&[
+        "[game 1] *** uncaught C++ exception on thread 1234567 ***",
+        "[game 1] *** Cordial crashed: SIGABRT (signal 6, code -6), sent by process 123456 ***",
+        "[game 1]     thread 123456 \"RBX Worker\"",
+    ]);
+    let problems = Report::read(&log, Identity::default()).unwrap().problems;
+    for line in ["*** uncaught C++ exception on thread <number> ***", "thread <number> \"RBX Worker\""] {
+        assert!(problems.iter().any(|(known, _)| known == line), "{line} not in {problems:?}");
+    }
+}
+
+#[test]
 fn a_long_log_fits_and_keeps_both_ends() {
     let mut log = HEADER.to_string();
     for n in 0..20_000_u64 {
