@@ -33,7 +33,7 @@ flowchart TB
       symtab["<b>Symbol table</b><br/>13 virtual libraries, ~650 symbols<br/>≈99 cordial · ≈502 host glibc · 49 honest stubs"]
       jnivm["<b>libjnivm</b><br/>stands in for Android's ART"]
       fw["<b>Framework layer</b><br/>GameActivity · ANativeWindow · AAssetManager<br/>input · clipboard · accessibility · OpenSL ES"]
-      engine["<b>libroblox.so</b><br/>Roblox's official Android x86-64 engine<br/><i>you supply it — Cordial ships none</i>"]
+      engine["<b>libroblox.so</b><br/>Roblox's official Android engine<br/><i>downloaded on first run — Cordial ships none</i>"]
     end
 
     linker -- "dlopen" --> engine
@@ -69,7 +69,7 @@ flowchart TB
 | **Symbol table** | 13 virtual libraries, about 650 symbols, answering every name the engine imports |
 | **libjnivm** | Stands in for Android's ART |
 | **Framework layer** | GameActivity, ANativeWindow, AAssetManager, input, clipboard, accessibility, OpenSL ES |
-| **`libroblox.so`** | Roblox's official Android x86-64 engine. You supply it; Cordial ships none |
+| **`libroblox.so`** | Roblox's official Android engine, x86-64 or ARM64. Downloaded on first run; Cordial ships none |
 
 The shell spawns `cordial-run` as a sibling binary with `--lib-dir --apk
 --profile --host-libc --game-activity`, and hands over the profile's `flock`.
