@@ -11,6 +11,8 @@
 //! `waiting` is what is left over: the thread slept, and nothing here says for what.
 //! In VR that includes the wait for the headset.
 //!
+//! One of [`LONG_US`] or more is also said under `looper`, which log reports keep.
+//!
 //! A frame late enough to have been sampled while it was awaited
 //! ([`super::freeze_watch`]) has a second line, naming what every thread was doing.
 
@@ -31,6 +33,8 @@ const LINES: u32 = 5;
 const IDLE_US: u32 = 900_000;
 /// Hitches this soon after a start, join or leave are counted as `loading`.
 const LOADING_NS: u64 = 10_000_000_000;
+/// A frame this late is a freeze, and far past what the idle throttle leaves.
+const LONG_US: u32 = 5_000_000;
 /// What a page fault is taken to cost, in microseconds: from memory, and from
 /// disk or swap. ponytail: guesses, since the kernel reports counts and not
 /// times; the line has the counts, so correct these if it names faults wrongly.
@@ -339,6 +343,28 @@ fn next_line((at, n): &mut (u64, u32), minute: u64) -> Option<u32> {
     (*n <= LINES).then_some(*n)
 }
 
+/// What `looper` is told about a frame of `us`, if it was a freeze.
+fn long_line(us: u32, frame: Option<&Frame>) -> Option<String> {
+    (us >= LONG_US).then(|| {
+        let cause = frame.map_or(Cause::Unknown, |frame| frame.cause(us.into()));
+        format!(
+            "that frame took {:.1} s, mostly {}: {}",
+            f64::from(us) / 1_000_000.0,
+            NAMES[cause.index()],
+            frame.map(|frame| frame.describe()).unwrap_or_default(),
+        )
+    })
+}
+
+/// Log a freeze that ended. Apart from [`report`], as one with no input is not counted
+/// as a hitch, and neither the allowance of a minute nor loading may drop it. The
+/// return of a window that was hidden that long says this too.
+pub fn report_long(us: u32, frame: Option<Frame>) {
+    if let Some(line) = long_line(us, frame.as_ref()) {
+        tracing::info!(target: "looper", "{line}");
+    }
+}
+
 /// Count and log a hitch of `us`, from the present at `last` to `now`.
 pub fn report(now: u64, last: u64, us: u32, frame: Option<Frame>) {
     static WRITTEN: Mutex<[(u64, u32); 3]> = Mutex::new([(0, 0); 3]);
@@ -395,6 +421,15 @@ mod tests {
         assert_eq!(frame(5_000, 0, None).cause(80_000), Cause::Waiting);
         // A pipeline that took long because it had no processor to run on.
         assert_eq!(frame(20_000, 55_000, Some((Call::Pipelines, 75_000))).cause(80_000), Cause::NoFreeCore);
+    }
+
+    #[test]
+    fn only_a_freeze_is_told_to_looper() {
+        let frame = frame(5_000, 0, None);
+        assert_eq!(long_line(LONG_US - 1, Some(&frame)), None);
+        let line = long_line(29_100_000, Some(&frame)).unwrap();
+        assert!(line.starts_with("that frame took 29.1 s, mostly waiting: cpu=5.0 no_free_core=0.0 "), "{line}");
+        assert_eq!(long_line(LONG_US, None).unwrap(), "that frame took 5.0 s, mostly unknown: ");
     }
 
     #[test]
