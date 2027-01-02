@@ -1680,3 +1680,27 @@ msgstr "Профиль занят. Нажмите «Играть», чтобы �
 
 msgid "The graphics card ran out of memory. Try a lower graphics quality or Render scale, and close other programs that use the graphics card."
 msgstr "У видеокарты закончилась память. Попробуйте снизить качество графики или «Масштаб рендеринга» и закройте другие программы, использующие видеокарту."
+
+#, rust-format
+msgid "Install it with: {command}"
+msgstr "Установите командой: {command}"
+
+#, rust-format
+msgid "Install it with: {command} (then reboot)"
+msgstr "Установите командой: {command} (затем перезагрузите компьютер)"
+
+#, rust-format
+msgid "Add {package} to your configuration"
+msgstr "Добавьте {package} в свою конфигурацию"
+
+msgid "Install MangoHud from your distribution's packages."
+msgstr "Установите MangoHud из пакетов вашего дистрибутива."
+
+msgid "Install vkBasalt from your distribution's packages."
+msgstr "Установите vkBasalt из пакетов вашего дистрибутива."
+
+msgid "Install GameMode from your distribution's packages."
+msgstr "Установите GameMode из пакетов вашего дистрибутива."
+
+msgid "No builds kept yet"
+msgstr "Сохранённых сборок пока нет"

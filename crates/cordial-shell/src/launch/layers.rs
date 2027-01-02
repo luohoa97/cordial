@@ -2,6 +2,7 @@
 //! the host keeps them and how to install them.
 
 use crate::shell_config;
+use cordial_shell::i18n::{fill, tr};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -145,24 +146,25 @@ pub(super) fn host_install_hint(d: &Distro, layer: Layer) -> String {
         Layer::GameMode => ("gamemode", "gamemode", "gamemode", "gamemode", "gamemode"),
     };
     let generic = match layer {
-        Layer::MangoHud => "Install MangoHud from your distribution's packages.",
-        Layer::VkBasalt => "Install vkBasalt from your distribution's packages.",
-        Layer::GameMode => "Install GameMode from your distribution's packages.",
+        Layer::MangoHud => tr("Install MangoHud from your distribution's packages."),
+        Layer::VkBasalt => tr("Install vkBasalt from your distribution's packages."),
+        Layer::GameMode => tr("Install GameMode from your distribution's packages."),
     };
+    let with = |command: String| fill(&tr("Install it with: {command}"), &[("command", &command)]);
     if d.is("fedora") && d.is_atomic_fedora() {
-        format!("Install it with: rpm-ostree install {fedora} (then reboot)")
+        fill(&tr("Install it with: {command} (then reboot)"), &[("command", &format!("rpm-ostree install {fedora}"))])
     } else if d.is("fedora") {
-        format!("Install it with: sudo dnf install {fedora}")
+        with(format!("sudo dnf install {fedora}"))
     } else if d.is("arch") {
-        format!("Install it with: sudo pacman -S {arch}")
+        with(format!("sudo pacman -S {arch}"))
     } else if d.is("debian") || d.is("ubuntu") {
-        format!("Install it with: sudo apt install {debian}")
+        with(format!("sudo apt install {debian}"))
     } else if d.is("suse") || d.is("opensuse") || d.id.starts_with("opensuse") {
-        format!("Install it with: sudo zypper install {suse}")
+        with(format!("sudo zypper install {suse}"))
     } else if d.is("nixos") {
-        format!("Add pkgs.{nix} to your configuration")
+        fill(&tr("Add {package} to your configuration"), &[("package", &format!("pkgs.{nix}"))])
     } else {
-        generic.to_owned()
+        generic
     }
 }
 
