@@ -13,7 +13,7 @@ use crate::shell_config::ShellConfig;
 use crate::usage::{self, Machine};
 use cordial_host_core::cause;
 use cordial_shell::log_export::{Identity, Redactor};
-use cordial_shell::{network, profile, session_log};
+use cordial_shell::{network, profile, session_log, startup_watch};
 use libadwaita::glib;
 use serde_json::{json, Value};
 use std::fs::File;
@@ -30,8 +30,8 @@ const ENDPOINT: &str = "https://eu.aptabase.com/api/v0/error";
 const SUMMARY: usize = 4_900;
 const LOG: usize = 9_900;
 /// Reports one PC may send in a day: on sessions that went well or only warned,
-/// and on crashes, freezes and failed starts. Aptabase allows the project 10,000 a
-/// month.
+/// and on crashes, freezes and failed starts, Cordial's own among them. Aptabase
+/// allows the project 10,000 a month.
 const A_DAY: [u32; 2] = [1, 10];
 /// Lines kept from the beginning, with the versions and graphics card, and before
 /// each crash, freeze or stop, when a log is too long even compressed.
@@ -48,9 +48,9 @@ const TARGETS: &[&str] = &[
     "looper", "secrets", "startup", "vulkan", "wayland", "window", "xr",
 ];
 
-/// Lines that held a server's or a place's id, a sound device's name, a flag's value
-/// or a dialog's text up to 0.37.8. What replaced them does not, but the first start
-/// after an update sends a session of the older version.
+/// Lines that held a server's or a place's id, a sound device's name, a flag's value,
+/// a dialog's text or a display's name up to 0.37.8. What replaced them does not, but
+/// the first start after an update sends a session of the older version.
 const NAMED_IN_0_37_8: &[&str] = &[
     "asking for server ",
     "arrived: placeId ",
@@ -73,6 +73,7 @@ const NAMED_IN_0_37_8: &[&str] = &[
     "Cordial could not open that profile: ",
     "The account was not signed in: ",
     "Your browser could not be opened: ",
+    " Environment: GDK_BACKEND=",
 ];
 
 /// This session as one to be reported.
@@ -296,9 +297,9 @@ struct Report {
 }
 
 impl Report {
-    /// `None` for a launcher that ran no game, did not fail to start one and did not
-    /// crash. A warning alone is not enough: one printed at every start would use up
-    /// what Aptabase allows.
+    /// `None` for a launcher that ran no game, did not fail to start one, opened its
+    /// window in time and did not crash. A warning alone is not enough: one printed at
+    /// every start would use up what Aptabase allows.
     fn read(log: &str, identity: Identity) -> Option<Report> {
         let mut redactor = Redactor::new(identity);
         redactor.learn(log);
@@ -308,6 +309,7 @@ impl Report {
         let mut first = 0;
         let (mut crash, mut stopped, mut panicked, mut version) = (None::<Crash>, None, None, None);
         let (mut frozen, mut froze, mut not_started) = (None, false, None);
+        let mut no_window = None::<(&str, String)>;
         for line in log.lines() {
             let Some((time, what, level)) = line_kept(line) else { continue };
             let what = no_long_numbers(&redactor.redact_line(what));
@@ -336,6 +338,17 @@ impl Report {
             if let Some(what) = failed {
                 not_started = Some(what.to_string());
             }
+            let (before, after) = startup_watch::STEP;
+            if let Some(stall) =
+                bare.strip_prefix("WARN startup: ").filter(|l| l.starts_with(startup_watch::NOT_APPEARED))
+            {
+                let step = stall.split_once(before).and_then(|(_, rest)| rest.split_once(after));
+                no_window = Some(("never appeared", step.map_or("unknown step", |(step, _)| step).to_string()));
+            } else if let Some((how, _)) = &mut no_window
+                && bare.strip_prefix("INFO startup: ").is_some_and(|l| l.starts_with(startup_watch::APPEARED))
+            {
+                *how = "appeared late";
+            }
             // What `freeze_watch.rs` prints. Behind another window it is not a
             // warning, and not a freeze.
             if level == "WARN" && bare.contains("the main loop has not run for") {
@@ -363,9 +376,9 @@ impl Report {
                     None => problems.push((bare.to_string(), 1)),
                 }
             }
-            // A freeze is followed by its threads and stack, under `looper` too.
+            // A freeze is followed by its threads and stack, under the same target.
             // GTK's warnings have no level either, and say little.
-            let looper = ["WARN looper: ", "ERROR looper: "].iter().any(|l| bare.starts_with(l));
+            let looper = ["WARN looper: ", "ERROR looper: ", "WARN startup: "].iter().any(|l| bare.starts_with(l));
             let raw = level.is_empty() && !bare.contains(" **: ");
             let stuck = bare.contains("Roblox got stuck starting");
             let part = if looper || raw || ended.is_some() || failed.is_some() || stuck {
@@ -378,7 +391,12 @@ impl Report {
             lines.push((format!("{time} {what}"), part));
         }
         let crashed = crash.is_some() || stopped.is_some() || panicked.is_some();
-        if !crashed && not_started.is_none() && !log.contains(" [game ") {
+        let ran = log.contains(" [game ");
+        // A launcher can be hidden on purpose, for a game started from a browser, and
+        // without a window no game is started in it.
+        let no_window = no_window.filter(|_| !ran);
+        let not_started = not_started.or(no_window.map(|(how, step)| format!("froze: launcher window {how} ({step})")));
+        if !crashed && not_started.is_none() && !ran {
             return None;
         }
         // A frozen game is usually stopped by whoever was playing it, so what
