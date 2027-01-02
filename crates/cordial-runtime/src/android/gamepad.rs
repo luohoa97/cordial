@@ -238,8 +238,9 @@ fn decode(buf: &[u8; JS_EVENT_LEN]) -> (u8, u8, i16) {
 /// come first, because every declaration names the pad by the id it
 /// established.
 fn announce(id: i32, node: i32, n_buttons: u8, n_axes: u8, layout: &Layout) {
-    let family = family_of(read_device_id(node), device_name(node).as_deref());
-    let ty = type_for(family.unwrap_or(Family::Unrecognised));
+    let (ids, name) = (read_device_id(node), device_name(node));
+    let family = family_of(ids, name.as_deref()).unwrap_or(Family::Unrecognised);
+    let ty = type_for(family, ids, name.as_deref());
     announce_as(id, node, n_buttons, n_axes, layout, ty);
 }
 
@@ -255,13 +256,13 @@ fn announce_as(id: i32, node: i32, n_buttons: u8, n_axes: u8, layout: &Layout, t
         name.as_deref().unwrap_or("(no name in /sys)"),
     );
     // Once per process, so whoever meets wrong glyphs is told the override.
-    if family != Family::PlayStation {
+    if matches!(family, Family::Nintendo | Family::Unrecognised) {
         static SAID: OnceLock<()> = OnceLock::new();
         SAID.get_or_init(|| {
             tracing::info!(
                 target: "input::gamepad",
                 "the button glyphs Roblox draws may show the wrong \
-                 controller brand. Only PlayStation's value is known; see \
+                 controller brand. Only Xbox and PlayStation pads have values of their own; see \
                  docs/controllers.md. The buttons themselves work. \
                  Override with CORDIAL_GAMEPAD_TYPE=<n>, or set CORDIAL_GAMEPAD=0 to \
                  turn gamepad support off. If you find the value that draws your pad's \
@@ -419,17 +420,23 @@ fn device_name(id: i32) -> Option<String> {
     std::fs::read_to_string(path).ok().map(|s| s.trim().to_owned())
 }
 
-/// The `gamepadType` to announce for a pad of this family.
-///
-/// PlayStation is 1: reported from a DualShock 4, where 0 drew Xbox glyphs and 1
-/// drew PlayStation ones (#276). The rest send 0, which nothing establishes
-/// beyond that report; a number goes in here when a pad has shown what it draws,
-/// and not before.
-fn type_for(family: Family) -> i32 {
-    type_override().unwrap_or(match family {
+/// The `gamepadType` to announce for this pad, as Roblox's Android app numbers
+/// them: 3 Xbox, 2 DualSense, 1 DualShock and other PlayStation pads, 0 anything
+/// else (ADR-064). The product id tells the Sony pads apart, because over
+/// Bluetooth the name can be only "Wireless Controller".
+fn type_for(family: Family, ids: Option<DeviceId>, name: Option<&str>) -> i32 {
+    type_override().unwrap_or_else(|| match family {
+        Family::Xbox => 3,
+        Family::PlayStation if is_dualsense(ids, name) => 2,
         Family::PlayStation => 1,
-        Family::Xbox | Family::Nintendo | Family::Unrecognised => 0,
+        Family::Nintendo | Family::Unrecognised => 0,
     })
+}
+
+/// DualSense and DualSense Edge, by id or by name.
+fn is_dualsense(ids: Option<DeviceId>, name: Option<&str>) -> bool {
+    let by_name = name.map(str::to_ascii_lowercase).is_some_and(|n| n.contains("dualsense") || n.contains("ps5"));
+    by_name || ids.is_some_and(|i| i.vendor == 0x054c && matches!(i.product, 0x0ce6 | 0x0df2))
 }
 
 /// The first `BTN_JOYSTICK` and the last `BTN_THUMBR`, from
@@ -776,11 +783,11 @@ fn poll_probe() {
     if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    let ty = type_for(Family::Unrecognised);
+    let ty = type_for(Family::Unrecognised, None, None);
     tracing::info!(
         target: "input::gamepad",
         "CORDIAL_GAMEPAD_PROBE announcing a synthetic pad, \
-         gamepadType={ty}. Only 1, PlayStation, is established -- compare the button \
+         gamepadType={ty}. Compare the button \
          glyphs the engine draws against rbxasset textures/ui/Controls/\
          {{DefaultController,PlayStationController,XboxController}} and sweep \
          CORDIAL_GAMEPAD_TYPE to find which N is which."
@@ -795,7 +802,7 @@ pub fn synthetic_connect(id: i32, requested_type: Option<i32>) {
         tracing::warn!(target: "input::gamepad", "padconnect refused, the gamepad natives did not resolve");
         return;
     }
-    let ty = requested_type.unwrap_or_else(|| type_for(Family::Unrecognised));
+    let ty = requested_type.unwrap_or_else(|| type_for(Family::Unrecognised, None, None));
     tracing::info!(target: "input::gamepad", "padconnect {id}, gamepadType={ty} (development control surface)");
     announce_as(id, 0, 15, 8, &Layout::standard(), ty);
 }

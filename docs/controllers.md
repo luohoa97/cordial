@@ -6,7 +6,7 @@
 Controller support is on by default. Cordial reads your pad from `/dev/input/js*` and passes its buttons and sticks to Roblox, and that part is tested. Switch it off with **Settings → General → Controllers**, which applies to a running game, or start a direct `cordial-run` with `CORDIAL_GAMEPAD=0`.
 
 > [!WARNING]
-> **The button prompts may name the wrong brand.** A PlayStation pad gets PlayStation prompts. Every other pad gets Xbox ones, because PlayStation's is the only value of Roblox's we know. A Switch pad's prompts therefore go by position: the prompt for **X** means the left button, which is labelled **Y** on the pad.
+> **The button prompts may name the wrong brand.** Xbox and PlayStation pads get their own. Every other pad is announced as unknown, as Roblox's Android app does, and gets Xbox ones. A Switch pad's prompts therefore go by position: the prompt for **X** means the left button, which is labelled **Y** on the pad.
 
 Up to 0.36.1, PlayStation pads got Xbox prompts too, and Square and Triangle were swapped, as were X and Y on a Switch pad ([#276](https://github.com/luohoa97/cordial/issues/276)). The fix follows the Linux drivers and Android's key layouts; it has not been tried on a pad since.
 
@@ -26,10 +26,10 @@ Checked: `flatpak run --device=input` makes `/dev/input` appear in the sandbox. 
 
 ## If the glyphs look wrong
 
-Set the value yourself, then press a button on the pad. `1` is PlayStation and `0` draws Xbox prompts; both are from a user report. Roblox is also reported to change its glyph set when an input is used, not when the pad connects.
+Set the value yourself, then press a button on the pad. Cordial sends what Roblox's Android app sends: `3` for Xbox, `2` for DualSense, `1` for DualShock 4 and other PlayStation pads, `0` for anything else. **INFERRED:** what `2` and `3` draw; only `0` (Xbox prompts) and `1` (PlayStation) have been seen on a pad, both from a user report. Roblox is also reported to change its glyph set when an input is used, not when the pad connects.
 
 ```bash
-CORDIAL_GAMEPAD_TYPE=1 cordial      # PlayStation; try 2, 3, ... for others
+CORDIAL_GAMEPAD_TYPE=1 cordial      # PlayStation; try 4, 5, ... for others
 ```
 
 Cordial prints the value it used at launch, once, the first time it sees a pad.
