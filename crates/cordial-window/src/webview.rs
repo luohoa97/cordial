@@ -360,7 +360,8 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
 /// GTK must be up on X11 already ([`crate::x11_editor::init`]).
 pub fn open_over(game: std::ffi::c_ulong, request: &WindowRequest) -> Option<adw::Dialog> {
     if let Err(e) = adw::init() {
-        tracing::warn!(target: "webview", "libadwaita would not initialise, so no web window can open: {e}");
+        // Under `window`, which log reports have (ADR-101).
+        tracing::warn!(target: "window", "libadwaita would not initialise, so no web window can open: {e}");
         return None;
     }
     crate::host_window::claim_webkit_application_id();
@@ -588,7 +589,8 @@ fn explain_a_missing_check(view: &webkit6::WebView, toolbar: &adw::ToolbarView, 
         if event != webkit6::LoadEvent::Committed || status() != Some(404) {
             return;
         }
-        tracing::warn!(target: "webview", "the security check led to a page that does not exist; saying so in its window");
+        // Under `window`, which log reports have (ADR-101).
+        tracing::warn!(target: "window", "the security check led to a page that does not exist; saying so in its window");
         let mut text = "Roblox's security check led to a page that does not exist (error 404), \
                         so it cannot be finished here."
             .to_string();

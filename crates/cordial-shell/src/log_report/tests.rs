@@ -175,6 +175,20 @@ fn a_launcher_without_a_window_is_reported_by_its_last_step() {
     assert_eq!(kind(&[&stall, stack, "[game 1]  INFO audio: host backend: pipewire"]), "warnings");
 }
 
+/// The two targets a web window logs under.
+#[test]
+fn a_web_window_that_failed_is_reported_without_its_page() {
+    let sent = Report::read(
+        &session(&[
+            "[game 1]  WARN window: the web process ended: Crashed",
+            "[game 1]  WARN webview: refused to open /secret (scheme https, host secret.example)",
+        ]),
+        Identity::default(),
+    );
+    let log = sent.unwrap().log;
+    assert!(log.contains("the web process ended: Crashed") && !log.contains("secret"), "{log}");
+}
+
 #[test]
 fn a_crash_under_play_is_a_crash() {
     assert_eq!(kind(&[" WARN launch: the client signal: 9 (SIGKILL); quitting"]), "stopped: signal: 9 (SIGKILL)");

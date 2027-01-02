@@ -42,6 +42,11 @@ target says "a chosen server" or "the chosen output device", and a flag's name w
 values. Up to 0.37.8 some of them held the value. Those lines are dropped by their wording, for
 the session of an older version that is sent after an update.
 
+**A fact is logged under a listed target without its details.** Where a target is left out
+for what some of its lines hold, the few lines that matter move to a listed one, or are said
+there a second time in fixed words. What keeps a web window from opening, and a web process
+that crashed or hangs, are under `window`, and `webview`, with hosts and paths, stays out.
+
 **An error is sent as one of a fixed set of phrases.** Why a download, an install or a
 start failed can hold a path, an address or a file's name, so `cause` in
 `crates/cordial-host-core/src/cause.rs` turns it into "disk full", "timeout" and the like,
