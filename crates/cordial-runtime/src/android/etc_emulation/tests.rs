@@ -1157,11 +1157,14 @@ fn gpu_compute_transcode_matches_cpu_across_all_modes() {
     bi[2] = 1;
     assert_eq!(begin_cmd(cmd, bi.as_ptr() as *const c_void), VK_SUCCESS);
 
-    // Transition image UNDEFINED -> TRANSFER_DST_OPTIMAL (6).
+    const IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL: u64 = 6;
+    const IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL: u64 = 7;
+
+    // Transition image UNDEFINED -> TRANSFER_DST_OPTIMAL (7).
     let mut to_dst = [0u64; 9]; // VkImageMemoryBarrier (72 bytes)
     to_dst[0] = 45;
     to_dst[2] = 0x1000u64 << 32; // dstAccess = TRANSFER_WRITE
-    to_dst[3] = 6u64 << 32; // oldLayout=0 -> newLayout=TRANSFER_DST_OPTIMAL
+    to_dst[3] = IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL << 32; // oldLayout=0 -> newLayout=TRANSFER_DST_OPTIMAL
     to_dst[4] = u64::MAX; // IGNORED, IGNORED
     to_dst[5] = vk_image;
     to_dst[6] = 1; // COLOR_BIT, baseMip=0
@@ -1203,13 +1206,22 @@ fn gpu_compute_transcode_matches_cpu_across_all_modes() {
             image_extent: [w1 as u32, h1 as u32, 1],
         },
     ];
-    let handled = gpu::try_dispatch_regions(&dev_real, cmd, src_buf, vk_image, emu_img, 6, &regions, "test");
+    let handled = gpu::try_dispatch_regions(
+        &dev_real,
+        cmd,
+        src_buf,
+        vk_image,
+        emu_img,
+        IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL as i32,
+        &regions,
+        "test",
+    );
     assert_eq!(handled, vec![true, true], "both batched mips must be dispatched on the GPU");
 
-    // Transition image TRANSFER_DST_OPTIMAL (6) -> TRANSFER_SRC_OPTIMAL (7) and read back both mips.
+    // Transition image TRANSFER_DST_OPTIMAL (7) -> TRANSFER_SRC_OPTIMAL (6) and read back both mips.
     let mut to_src = to_dst;
     to_src[2] = 0x1000 | (0x0800u64 << 32); // TRANSFER_WRITE -> TRANSFER_READ
-    to_src[3] = 6 | (7u64 << 32);
+    to_src[3] = IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL | (IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL << 32);
     cmd_barrier(cmd, 0x1000, 0x1000, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, to_src.as_ptr() as *const c_void);
 
     let mip0_dst_len = w0 * h0 * 4;
@@ -1218,7 +1230,14 @@ fn gpu_compute_transcode_matches_cpu_across_all_modes() {
         copy::BufferImageCopy { buffer_offset: 0, ..regions[0] },
         copy::BufferImageCopy { buffer_offset: mip0_dst_len as u64, ..regions[1] },
     ];
-    copy_img_to_buf(cmd, vk_image, 7, dst_buf, 2, readback.as_ptr() as *const c_void);
+    copy_img_to_buf(
+        cmd,
+        vk_image,
+        IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL as i32,
+        dst_buf,
+        2,
+        readback.as_ptr() as *const c_void,
+    );
 
     let mut host_vis = [0u64; 7]; // VkBufferMemoryBarrier (56 bytes)
     host_vis[0] = 44;

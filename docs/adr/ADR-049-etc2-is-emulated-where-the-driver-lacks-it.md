@@ -291,9 +291,12 @@ command buffer.
   buffer's compute pipeline binding, compute descriptor set 0, and 48 bytes of
   push constants. Because Vulkan shares push-constant storage across graphics
   and compute bind points unless pipeline layouts are compatible, any push
-  constants the engine wrote before an upload may be undefined afterwards. This
-  has not broken `2.751.0.1608` in live testing, and has not yet been checked
-  under `VK_LAYER_KHRONOS_validation`.
+  constants the engine wrote before an upload may be undefined afterwards.
+  Checked under `VK_LAYER_KHRONOS_validation` with `VK_LAYER_VALIDATE_SYNC=1`
+  on RTX 3060 (driver 620.85.02): zero validation errors or sync hazards in the
+  `gpu_` unit tests (including batched 2-mip `try_dispatch_regions` into a
+  `VkImage`), and zero new validation or sync messages on live Roblox
+  `2.751.0.1608` compared to a `CORDIAL_NO_GPU_ETC_COMPUTE=1` control run.
 - **Scratch in video memory:** each active command buffer with GPU uploads
   holds at least a 2 MiB `DEVICE_LOCAL` chunk until the command buffer or its
   pool is reset (pooled chunks capped at 16 MiB), whereas the CPU path stages
