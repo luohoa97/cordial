@@ -24,7 +24,8 @@ pub trait HostEnv: Send + Sync + 'static {
     /// The flags in force, resolved across every layer.
     fn resolved_flags(&self) -> Vec<FlagEntry>;
     /// A plugin's contribution to its own `flags.json` (`flags.set`).
-    fn write_plugin_flags(&self, id: &str, values: &BTreeMap<String, String>) -> Result<(), String>;
+    /// `false` if the plugin's layer already held exactly these values.
+    fn write_plugin_flags(&self, id: &str, values: &BTreeMap<String, String>) -> Result<bool, String>;
     /// What `state.get` answers.
     fn session_state(&self) -> cordial_plugins::state::SessionState;
     /// An asset overlay root for a plugin. A runtime that cannot serve it says

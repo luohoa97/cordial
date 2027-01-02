@@ -200,7 +200,7 @@ const MAX_PLUGIN_FLAGS_BYTES: usize = 256 * 1024;
 /// written aside and renamed so a killed process leaves a valid file. It takes
 /// effect at the **next launch only**, hence the separate `flags.write.dynamic`
 /// (ADR-005).
-pub fn write_plugin_layer(id: &str, values: &BTreeMap<String, String>) -> Result<(), String> {
+pub fn write_plugin_layer(id: &str, values: &BTreeMap<String, String>) -> Result<bool, String> {
     if !cordial_plugins::manifest::is_valid_id(id) {
         return Err(format!("{id:?} is not a usable plugin id"));
     }
@@ -211,9 +211,13 @@ pub fn write_plugin_layer(id: &str, values: &BTreeMap<String, String>) -> Result
     let dir = plugin_dir().join(id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = dir.join("flags.json");
+    if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+        return Ok(false);
+    }
     let tmp = path.with_extension("json.new");
     std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(true)
 }
 
 fn config_dir() -> PathBuf {

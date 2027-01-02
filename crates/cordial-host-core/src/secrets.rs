@@ -171,15 +171,15 @@ pub fn configured(fallback_file: &Path) -> Store {
 }
 
 /// The launcher resolves the store on each use, which crowds a log report. A line
-/// is said when it changes, and otherwise at the 2nd, 4th, 8th... time with the
-/// count.
+/// is said when it changes, and otherwise at the 4th, 8th, 16th... time with the
+/// count. Not at the 2nd: the launcher resolves it twice as it starts.
 fn unless_repeated(said: &mut (String, u32), line: String) -> Option<String> {
     if said.0 != line {
         *said = (line.clone(), 1);
         return Some(line);
     }
     said.1 = said.1.saturating_add(1);
-    said.1.is_power_of_two().then(|| format!("{line} ({} times now)", said.1))
+    (said.1 >= 4 && said.1.is_power_of_two()).then(|| format!("{line} ({} times now)", said.1))
 }
 
 /// Plaintext nobody asked for, or nothing kept at all. `file` by request is

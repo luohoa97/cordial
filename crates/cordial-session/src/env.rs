@@ -44,7 +44,7 @@ impl HostEnv for SessionEnv {
             .collect()
     }
 
-    fn write_plugin_flags(&self, id: &str, values: &BTreeMap<String, String>) -> Result<(), String> {
+    fn write_plugin_flags(&self, id: &str, values: &BTreeMap<String, String>) -> Result<bool, String> {
         if !manifest::is_valid_id(id) {
             return Err(format!("{id:?} is not a usable plugin id"));
         }
@@ -55,9 +55,13 @@ impl HostEnv for SessionEnv {
         let dir = self.plugin_root.join(id);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let path = dir.join("flags.json");
+        if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+            return Ok(false);
+        }
         let tmp = path.with_extension("json.new");
         std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+        std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(true)
     }
 
     fn session_state(&self) -> cordial_plugins::state::SessionState {
