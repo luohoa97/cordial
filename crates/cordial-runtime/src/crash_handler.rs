@@ -13,13 +13,15 @@ use std::fmt::Write;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::OnceLock;
 
-const SIGNALS: [(c_int, &str); 6] = [
+const SIGNALS: [(c_int, &str); 7] = [
     (libc::SIGSEGV, "SIGSEGV"),
     (libc::SIGBUS, "SIGBUS"),
     (libc::SIGILL, "SIGILL"),
     (libc::SIGFPE, "SIGFPE"),
     (libc::SIGTRAP, "SIGTRAP"),
     (libc::SIGABRT, "SIGABRT"),
+    // Out of processor time: see `TimeLimits`.
+    (libc::SIGXCPU, "SIGXCPU"),
 ];
 
 /// `si_code` for a fault the kernel gives no address for, `int3` and a
@@ -64,6 +66,64 @@ pub fn install() {
         if rc != 0 {
             tracing::warn!(target: "startup", "a {name} will not be reported: {}", std::io::Error::last_os_error());
         }
+    }
+    // One that is here already came from outside: the libraries set theirs later.
+    let limits = TimeLimits::now();
+    if limits.any() {
+        tracing::info!(target: "startup", "started with a limit on processor time: {limits}");
+    }
+}
+
+/// The limits that end in a `SIGXCPU`: on the processor time of the whole process, and
+/// on how long a realtime thread may run without sleeping.
+struct TimeLimits {
+    process: libc::rlimit,
+    realtime: libc::rlimit,
+}
+
+impl TimeLimits {
+    fn now() -> Self {
+        let none = libc::rlimit { rlim_cur: libc::RLIM_INFINITY, rlim_max: libc::RLIM_INFINITY };
+        let mut limits = TimeLimits { process: none, realtime: none };
+        // SAFETY: two plain syscalls, each writing to a live rlimit.
+        unsafe {
+            libc::getrlimit(libc::RLIMIT_CPU, &mut limits.process);
+            libc::getrlimit(libc::RLIMIT_RTTIME, &mut limits.realtime);
+        }
+        limits
+    }
+
+    fn any(&self) -> bool {
+        [self.process, self.realtime]
+            .iter()
+            .any(|l| (l.rlim_cur, l.rlim_max) != (libc::RLIM_INFINITY, libc::RLIM_INFINITY))
+    }
+}
+
+impl std::fmt::Display for TimeLimits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Milliseconds, because log reports leave out numbers of six digits.
+        let all = [("process", self.process, 1, "s"), ("realtime thread", self.realtime, 1000, "ms")];
+        for (n, (whose, limit, per_unit, unit)) in all.into_iter().enumerate() {
+            write!(f, "{}{whose}", if n == 0 { "" } else { ", " })?;
+            for (kind, value) in [("soft", limit.rlim_cur), ("hard", limit.rlim_max)] {
+                match value {
+                    libc::RLIM_INFINITY => write!(f, " {kind} none")?,
+                    value => write!(f, " {kind} {} {unit}", value / per_unit)?,
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How the kernel schedules this thread.
+fn scheduling() -> &'static str {
+    // SAFETY: plain syscall; 0 is the calling thread.
+    match unsafe { libc::sched_getscheduler(0) } & !libc::SCHED_RESET_ON_FORK {
+        libc::SCHED_FIFO | libc::SCHED_RR => "realtime",
+        libc::SCHED_DEADLINE => "deadline",
+        _ => "not realtime",
     }
 }
 
@@ -127,6 +187,10 @@ unsafe fn report(signal: c_int, info: &libc::siginfo_t, context: &libc::ucontext
         // SAFETY: any other code is a sent signal, which fills in the sender.
         _ => write!(out, "sent by process {}", unsafe { info.si_pid() }),
     };
+    if signal == libc::SIGXCPU {
+        // On this line, which log reports keep.
+        let _ = write!(out, "; thread {}; processor time limits {}", scheduling(), TimeLimits::now());
+    }
     let mut thread = [0u8; 16];
     // SAFETY: PR_GET_NAME writes at most sixteen bytes, NUL included.
     unsafe { libc::prctl(libc::PR_GET_NAME, thread.as_mut_ptr()) };
