@@ -95,4 +95,7 @@ fi
 # Debian host's own modules (dconf) loading.
 export GIO_EXTRA_MODULES="${APPDIR}/usr/lib/gio/modules${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
 
+# A link opens through this where the desktop has no OpenURI portal.
+export GIO_LAUNCH_DESKTOP="${APPDIR}/usr/libexec/gio-launch-desktop"
+
 exec "${APPDIR}/usr/bin/cordial-shell" "$@"

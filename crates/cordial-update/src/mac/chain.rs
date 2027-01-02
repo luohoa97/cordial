@@ -124,7 +124,7 @@ fn oid_of(seq_content: &[u8]) -> Result<&[u8], Bad> {
     Ok(Reader::new(seq_content).expect(der::OID)?.content)
 }
 
-fn bit_string_body(t: Tlv<'_>) -> Result<&[u8], Bad> {
+pub(crate) fn bit_string_body(t: Tlv<'_>) -> Result<&[u8], Bad> {
     match t.content.split_first() {
         Some((0, rest)) => Ok(rest),
         _ => Err(Bad("bit string with unused bits")),
@@ -132,17 +132,17 @@ fn bit_string_body(t: Tlv<'_>) -> Result<&[u8], Bad> {
 }
 
 /// The fields every certificate has, read in order from the start of its `TBSCertificate`.
-struct Head<'a> {
+pub(crate) struct Head<'a> {
     serial: &'a [u8],
     issuer: &'a [u8],
-    validity: &'a [u8],
+    pub(crate) validity: &'a [u8],
     subject: &'a [u8],
     /// The whole SubjectPublicKeyInfo element, header included.
-    spki: Tlv<'a>,
+    pub(crate) spki: Tlv<'a>,
 }
 
 /// Leaves `t` at the optional fields that follow the key.
-fn head<'a>(t: &mut Reader<'a>) -> Result<Head<'a>, Bad> {
+pub(crate) fn head<'a>(t: &mut Reader<'a>) -> Result<Head<'a>, Bad> {
     t.optional(der::CONTEXT_0)?;
     let serial = t.expect(der::INTEGER)?.content;
     t.expect(der::SEQUENCE)?;

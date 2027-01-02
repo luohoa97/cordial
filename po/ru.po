@@ -1870,8 +1870,41 @@ msgstr "Скачать"
 msgid "Tell me about new versions"
 msgstr "Сообщать о новых версиях"
 
-msgid "Asks GitHub once a day. Nothing is downloaded."
-msgstr "Раз в день спрашивает GitHub. Ничего не скачивается."
+msgid "Asks GitHub once a day. Nothing is downloaded until you choose to."
+msgstr "Раз в день спрашивает GitHub. Ничего не скачивается, пока вы сами не попросите."
 
 msgid "Skip This Version"
 msgstr "Пропустить эту версию"
+
+msgid "Restart Cordial"
+msgstr "Перезапустить Cordial"
+
+msgid "Updated. The new version starts the next time you open Cordial."
+msgstr "Обновлено. Новая версия запустится при следующем открытии Cordial."
+
+msgid "Updated. Restart Cordial to use the new version."
+msgstr "Обновлено. Перезапустите Cordial, чтобы перейти на новую версию."
+
+msgid "The new version could not be verified as Cordial's own, so it was not installed. Be careful with a copy from the release page too."
+msgstr "Не удалось подтвердить, что новая версия действительно от Cordial, поэтому она не установлена. Будьте осторожны и с файлом со страницы релизов."
+
+msgid "Cordial cannot replace the AppImage where it is."
+msgstr "Cordial не может заменить AppImage там, где он находится."
+
+msgid "There is not enough free space beside the AppImage."
+msgstr "В папке с AppImage недостаточно свободного места."
+
+msgid "The AppImage was moved or replaced after Cordial started."
+msgstr "AppImage был перемещён или заменён после запуска Cordial."
+
+msgid "Another Cordial is already updating this AppImage."
+msgstr "Другой экземпляр Cordial уже обновляет этот AppImage."
+
+msgid "The download did not finish."
+msgstr "Загрузка не завершилась."
+
+msgid "Nothing was changed."
+msgstr "Ничего не изменилось."
+
+msgid "This version has no AppImage for your computer yet. Try again later."
+msgstr "Для этой версии пока нет AppImage для вашего компьютера. Попробуйте позже."

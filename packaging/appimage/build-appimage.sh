@@ -322,6 +322,9 @@ if [ ! -f "$tls_module" ]; then
 fi
 install -Dm755 "$tls_module" "$appdir/usr/lib/gio/modules/libgiognutls.so"
 patchelf --set-rpath '$ORIGIN/../..' "$appdir/usr/lib/gio/modules/libgiognutls.so"
+# What GIO starts a browser with where there is no portal to ask, by a path only the build base has.
+install -Dm755 "$(pkg-config --variable=libdir gio-2.0)/glib-2.0/gio-launch-desktop" \
+    "$appdir/usr/libexec/gio-launch-desktop"
 
 echo "==> completing the dependency closure linuxdeploy's excludelist dropped"
 # linuxdeploy skips libraries on its `excludelist`, assuming every host has them, and a minimal

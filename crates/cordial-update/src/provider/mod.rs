@@ -172,7 +172,7 @@ fn order_by_version(
 
 /// Free bytes on the filesystem holding `path`, or `None` if it cannot be asked. `None` must not
 /// refuse a download: a check that wrongly refuses is worse than the write error it replaces.
-fn free_bytes(path: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(path: &Path) -> Option<u64> {
     // The nearest existing ancestor: the build directory may not exist yet on
     // a first run, and statvfs on a missing path answers nothing useful.
     let mut probe = path.to_path_buf();

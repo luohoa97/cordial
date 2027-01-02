@@ -23,7 +23,8 @@ use crate::Unreachable;
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 /// The fork Cordial fetches from. Pinned in code; [`REPO_ENV`] overrides it.
 pub const DEFAULT_REPO: &str = "luohoa97/rosemary";
@@ -39,7 +40,7 @@ const MARKER: &str = "verified.json";
 
 /// Far above any AppImage the CI makes and far below a full disk.
 const MAX_APPIMAGE: u64 = 2 * 1024 * 1024 * 1024;
-const MAX_SMALL: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_SMALL: u64 = 2 * 1024 * 1024;
 /// Hosts the release API and its assets may be served from. A redirect to any
 /// other host is refused by [`url_policy::walk`].
 const HOSTS: [&str; 3] = ["api.github.com", "github.com", "githubusercontent.com"];
@@ -242,24 +243,62 @@ impl Net for Http {
         }
         let declared = response.body().content_length();
         let io = |e: std::io::Error| Unreachable::Transport { url: final_url.clone(), why: e.to_string() };
-        let mut body = response.body_mut().with_config().limit(max + 1).reader();
+        let chunks = read_apart(response.into_body().into_with_config().limit(max + 1).reader());
         let mut file = std::fs::File::create(into).map_err(io)?;
-        let mut buf = vec![0u8; 256 * 1024];
         let mut total = 0u64;
         loop {
-            cancel.check()?;
-            let n = body.read(&mut buf).map_err(io)?;
-            if n == 0 {
+            let chunk = next_chunk(&chunks, STALLED, cancel)?.map_err(io)?;
+            if chunk.is_empty() {
                 break;
             }
-            total += n as u64;
+            total += chunk.len() as u64;
             if total > max {
                 return Err(Unreachable::Refused { what: final_url.clone(), why: format!("more than {max} bytes") });
             }
-            file.write_all(&buf[..n]).map_err(io)?;
+            file.write_all(&chunk).map_err(io)?;
             progress(total, declared);
         }
         file.flush().map_err(io)
+    }
+}
+
+/// How long a download may bring nothing. A connection that died without saying so, as one does
+/// when the Wi-Fi goes, otherwise waits for the agent's half hour.
+const STALLED: Duration = Duration::from_secs(60);
+
+/// `body` in pieces, the last one empty, read on a thread of its own: a read cannot be given up, so
+/// it is the wait for it that is. The thread ends with its read.
+fn read_apart(mut body: impl Read + Send + 'static) -> Receiver<std::io::Result<Vec<u8>>> {
+    let (send, chunks) = std::sync::mpsc::sync_channel(4);
+    std::thread::spawn(move || loop {
+        let mut chunk = vec![0u8; 256 * 1024];
+        let read = body.read(&mut chunk).map(|n| {
+            chunk.truncate(n);
+            chunk
+        });
+        let more = read.as_ref().is_ok_and(|chunk| !chunk.is_empty());
+        if send.send(read).is_err() || !more {
+            return;
+        }
+    });
+    chunks
+}
+
+fn next_chunk(
+    chunks: &Receiver<std::io::Result<Vec<u8>>>,
+    stalled: Duration,
+    cancel: &Cancel,
+) -> Result<std::io::Result<Vec<u8>>, Unreachable> {
+    let asked = Instant::now();
+    loop {
+        cancel.check()?;
+        match chunks.recv_timeout(Duration::from_millis(100)) {
+            Ok(chunk) => return Ok(chunk),
+            Err(RecvTimeoutError::Timeout) if asked.elapsed() < stalled => {}
+            Err(_) => {
+                return Ok(Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the download stopped arriving")))
+            }
+        }
     }
 }
 
@@ -267,13 +306,13 @@ impl Net for Http {
 
 /// `X.Y.Z` or `X.Y.Z-pre`. Anything else never reaches a path or a URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Version {
+pub(crate) struct Version {
     nums: [u64; 3],
     pre: Option<String>,
 }
 
 impl Version {
-    fn parse(s: &str) -> Option<Version> {
+    pub(crate) fn parse(s: &str) -> Option<Version> {
         if s.is_empty() || s.len() > 32 {
             return None;
         }
@@ -455,7 +494,7 @@ fn api_url(repo: &str) -> String {
     format!("https://api.github.com/repos/{repo}/releases?per_page=30")
 }
 
-fn asset_url(repo: &str, tag: &str, name: &str) -> String {
+pub(crate) fn asset_url(repo: &str, tag: &str, name: &str) -> String {
     format!("https://github.com/{repo}/releases/download/{tag}/{name}")
 }
 
@@ -483,7 +522,7 @@ pub fn parse_sums(text: &str) -> Result<Vec<(Sha256Hash, String)>, String> {
     Ok(out)
 }
 
-fn hash_file(path: &Path) -> std::io::Result<Sha256Hash> {
+pub(crate) fn hash_file(path: &Path) -> std::io::Result<Sha256Hash> {
     let mut f = std::fs::File::open(path)?;
     let mut h = Hasher::new();
     let mut buf = vec![0u8; 256 * 1024];
@@ -496,7 +535,7 @@ fn hash_file(path: &Path) -> std::io::Result<Sha256Hash> {
     }
 }
 
-fn check_elf(path: &Path, arch: Arch) -> Result<(), String> {
+pub(crate) fn check_elf(path: &Path, arch: Arch) -> Result<(), String> {
     let mut head = [0u8; 20];
     std::fs::File::open(path)
         .and_then(|mut f| f.read_exact(&mut head))
@@ -522,7 +561,7 @@ pub struct Provenance {
     pub signature_chain_verified: bool,
 }
 
-fn b64_decode(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn b64_decode(s: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0u32);
     for b in s.trim_end_matches('=').bytes() {
@@ -873,4 +912,4 @@ pub fn install_update_live(cancel: &Cancel, progress: &mut dyn FnMut(Progress)) 
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

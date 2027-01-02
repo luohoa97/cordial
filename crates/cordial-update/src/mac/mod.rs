@@ -7,7 +7,7 @@
 
 pub mod chain;
 pub mod codesign;
-mod der;
+pub(crate) mod der;
 mod extract;
 pub mod fetch;
 pub mod install;
