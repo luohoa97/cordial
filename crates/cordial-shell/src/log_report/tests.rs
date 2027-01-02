@@ -216,6 +216,47 @@ fn a_thread_with_a_long_id_is_still_in_the_summary() {
 }
 
 #[test]
+fn an_exit_with_status_1_says_why() {
+    let kept = [
+        "[game 1] Gdk-Message: 15:29:39.526: Error 71 (Protocol error) dispatching to Wayland display.",
+        "[game 1] Gdk-Message: 15:29:39.526: Lost connection to Wayland compositor.",
+        "[game 1] Gdk-Message: 15:29:39.526: Error reading events from display: Broken pipe",
+        "[game 1] X Error of failed request:  BadMatch (invalid parameter attributes)",
+        "[game 1]   Major opcode of failed request:  149 ()",
+        "[game 1]   Serial number of failed request:  8",
+        "[game 1]   Current serial number in output stream:  10",
+        "[game 1]  WARN launch: Rosemary ended after 3s with exit status: 1: it printed nothing",
+    ];
+    let left_out = [
+        "[game 1] Gdk-Message: 15:29:39.526: Secret",
+        "[game 1] Gdk-Message: Secret: Lost connection to Wayland compositor.",
+        "[game 1] Gdk-Message: 15:29:39.526: Error 71 (Protocol error) Secret",
+        "[game 1] Gdk-Message: 15:29:39.526: Error reading events from display: /home/Secret",
+        "[game 1] Secret X Error of failed request:  BadMatch",
+        "[game 1] X connection to Secret:0 broken (explicit kill or server shutdown).",
+    ];
+    let ended = [" WARN launch: the client exit status: 1; showing the crash page"];
+    let lines = [&kept[..], &left_out[..], &ended[..]].concat();
+    let report = Report::read(&session(&lines), Identity::default()).unwrap();
+    assert_eq!(report.kind, "stopped: exit status: 1");
+    assert!(!report.log.contains("Secret"), "{}", report.log);
+    for line in kept {
+        assert!(report.log.contains(line), "{line} not in {}", report.log);
+    }
+    assert!(report.problems.iter().any(|(known, _)| known.contains("Error 71 (Protocol error)")));
+}
+
+/// Sent twice when Aptabase's answer to the first was lost.
+#[test]
+fn a_report_sent_again_has_the_same_id() {
+    let id = |line: &str| Report::read(&session(&[line]), Identity::default()).unwrap().id();
+    let crash = "thread 'main' panicked at crates/x/src/y.rs:1:2:";
+    assert_eq!(id(crash), id(crash));
+    assert_ne!(id(crash), id("thread 'main' panicked at crates/x/src/y.rs:1:3:"));
+    assert_eq!(id(crash).split('-').map(str::len).collect::<Vec<_>>(), [8, 4, 4, 4, 12]);
+}
+
+#[test]
 fn a_long_log_fits_and_keeps_both_ends() {
     let mut log = HEADER.to_string();
     for n in 0..20_000_u64 {

@@ -11,12 +11,29 @@ use cordial_rosemary::{
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 fn fail(code: i32, why: &str) -> ! {
-    eprintln!("cordial-rosemary: {why}");
+    // Under a target, as a log report leaves out a line without one (ADR-101).
+    tracing::error!(target: "launch", "cordial-rosemary: {why}");
     std::process::exit(code);
+}
+
+/// How far the client got, for [`how_far`]: the lines it printed, and whether it
+/// joined a game.
+static PRINTED: AtomicUsize = AtomicUsize::new(0);
+static JOINED: AtomicBool = AtomicBool::new(false);
+
+/// What a log report can say about how far the client got. Not one of its own
+/// lines is sent (ADR-101).
+fn how_far(printed: usize, joined: bool) -> String {
+    match (printed, joined) {
+        (0, _) => "it printed nothing".into(),
+        (n, false) => format!("it printed {n} line(s) and joined no game"),
+        (n, true) => format!("it printed {n} line(s) and joined a game"),
+    }
 }
 
 fn main() {
@@ -139,9 +156,14 @@ fn main() {
     }
 
     let mut asked_at = None;
+    let began = std::time::Instant::now();
+    let mut ended = None;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status.code().unwrap_or(1),
+            Ok(Some(status)) => {
+                ended = Some((status, began.elapsed().as_secs()));
+                break status.code().unwrap_or(1);
+            }
             Ok(None) => {}
             // Ended like any other run, or the server would keep the profile lock.
             Err(e) => {
@@ -185,6 +207,11 @@ fn main() {
     }
     // Asked to stop is not a crash, however the client went.
     let asked = backend.stop_requested() || signalled.load(std::sync::atomic::Ordering::SeqCst);
+    // With the signal, which the exit status below cannot give.
+    if let Some((status, secs)) = ended.filter(|(status, _)| !asked && !status.success()) {
+        let how_far = how_far(PRINTED.load(Ordering::Relaxed), JOINED.load(Ordering::Relaxed));
+        tracing::warn!(target: "launch", "Rosemary ended after {secs}s with {status}: {how_far}");
+    }
     std::process::exit(if asked { 0 } else { status });
 }
 
@@ -209,6 +236,7 @@ fn tee(
         let mut reader = BufReader::new(source);
         let mut raw = Vec::new();
         while matches!(reader.read_until(b'\n', &mut raw), Ok(n) if n > 0) {
+            PRINTED.fetch_add(1, Ordering::Relaxed);
             let line = String::from_utf8_lossy(&raw).into_owned();
             if to_stderr {
                 let _ = std::io::stderr().write_all(line.as_bytes());
@@ -220,6 +248,7 @@ fn tee(
             let seen = parser.lock().ok().and_then(|mut p| p.feed(line.trim_end(), now));
             match seen {
                 Some(Observed::Joined(joined, session)) => {
+                    JOINED.store(true, Ordering::Relaxed);
                     if let Some(universe) = joined.universe_id {
                         with(&history, |history| history.joined(universe, joined.place_id));
                     }
