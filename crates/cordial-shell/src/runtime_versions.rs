@@ -13,7 +13,7 @@ use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
 
-use cordial_shell::i18n::tr;
+use cordial_shell::i18n::{fill as filled, noop, tr, trn};
 use cordial_update::provider::{Cancel, Progress};
 
 use crate::download_progress::{download_button, Meter, MeterRow};
@@ -227,8 +227,7 @@ fn fill(state: &Rc<Section>) {
     let builds = state.runtime.builds();
     let kept = match builds.len() {
         0 => tr("No builds kept yet"),
-        1 => "1 build kept".to_string(),
-        n => format!("{n} builds kept"),
+        n => filled(&trn("{n} build kept", "{n} builds kept", n as u64), &[("n", &n)]),
     };
     state.row.set_subtitle(&match state.runtime.version() {
         Some(version) => format!("{version} · {kept}"),
@@ -236,9 +235,9 @@ fn fill(state: &Rc<Section>) {
     });
 
     if let Some(latest) = state.runtime.latest() {
-        let follow = adw::ActionRow::builder().title("Latest").subtitle(latest).activatable(!builds.is_empty()).build();
+        let follow = adw::ActionRow::builder().title(tr("Latest")).subtitle(latest).activatable(!builds.is_empty()).build();
         follow.add_prefix(&tick(builds.iter().any(|b| b.active)));
-        let play = icon_button("media-playback-start-symbolic", "Use Latest and launch");
+        let play = icon_button("media-playback-start-symbolic", &tr("Use Latest and launch"));
         play.set_sensitive(!builds.is_empty());
         follow.add_suffix(&play);
         connect_use(&follow, &play, None, &weak);
@@ -258,10 +257,10 @@ fn fill(state: &Rc<Section>) {
     for build in &builds {
         let row = adw::ActionRow::builder().title(build.title.as_str()).subtitle(build.subtitle.as_str()).build();
         row.add_prefix(&tick(build.active));
-        let play = icon_button("media-playback-start-symbolic", "Use this build and launch");
+        let play = icon_button("media-playback-start-symbolic", &tr("Use this build and launch"));
         play.set_sensitive(build.playable);
         row.add_suffix(&play);
-        let remove = icon_button("user-trash-symbolic", "Remove this build");
+        let remove = icon_button("user-trash-symbolic", &tr("Remove this build"));
         if let Err(why) = &build.removable {
             remove.set_sensitive(false);
             remove.set_tooltip_text(Some(why));
@@ -273,7 +272,7 @@ fn fill(state: &Rc<Section>) {
                 Ok(()) => glib_idle(&state),
                 Err(e) => {
                     tracing::warn!(target: "update", "build {id} was not removed: {e}");
-                    show_status(&state, "The build was not removed", &e)
+                    show_status(&state, &tr("The build was not removed"), &e)
                 }
             }
         });
@@ -288,7 +287,7 @@ fn fill(state: &Rc<Section>) {
     if let Some(title) = state.runtime.download_title() {
         let download = adw::ActionRow::builder().title(title).activatable(true).build();
         let running = state.busy.borrow().clone();
-        let button = download_button("Download this build", running.clone(), false);
+        let button = download_button(&tr("Download this build"), running.clone(), false);
         if running.is_none() {
             let weak_download = weak.clone();
             button.connect_clicked(move |_| {
@@ -312,7 +311,7 @@ fn fill(state: &Rc<Section>) {
     if let Some(title) = state.runtime.acquire_title() {
         let row = adw::ActionRow::builder().title(title).activatable(true).build();
         let button =
-            gtk::Button::builder().label("Start").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+            gtk::Button::builder().label(tr("Start")).valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
         row.add_suffix(&button);
         row.set_activatable_widget(Some(&button));
         let weak_acquire = weak.clone();
@@ -321,7 +320,7 @@ fn fill(state: &Rc<Section>) {
             let Some(dialog) =
                 button.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>()
             else {
-                show_status(&state, "Could not start the import", "This row is not inside the Settings window.");
+                show_status(&state, &tr("Could not start the import"), &tr("This row is not inside the Settings window."));
                 return;
             };
             let again = Rc::downgrade(&state);
@@ -344,15 +343,15 @@ fn fill(state: &Rc<Section>) {
 fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -> adw::ActionRow {
     let title = state.runtime.title();
     let pending = crate::runtime_update::pending(&title);
-    let row = adw::ActionRow::builder().title("Runtime").build();
+    let row = adw::ActionRow::builder().title(tr("Runtime")).build();
     row.set_subtitle(&match &pending {
-        Some(v) => format!("{line}\nUpdate available: {v}"),
+        Some(v) => format!("{line}\n{}", filled(&tr("Update available: {version}"), &[("version", v)])),
         None => line.to_string(),
     });
     let busy = state.busy.borrow().is_some();
     if let Some(check) = state.runtime.check_update() {
         let button = gtk::Button::builder()
-            .label("Check")
+            .label(tr("Check"))
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .sensitive(!busy)
@@ -363,7 +362,7 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
             // One question at a time; the row is rebuilt when the answer lands.
             let Some(check) = check.borrow_mut().take() else { return };
             button.set_sensitive(false);
-            button.set_label("Checking…");
+            button.set_label(&tr("Checking…"));
             let title = state.runtime.title();
             let weak = Rc::downgrade(&state);
             crate::worker::on_worker(check, move |found| {
@@ -373,7 +372,8 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
                         // Said out loud: a check that finds nothing changed no
                         // row, and a button that gives no answer looks broken.
                         if version.is_none() {
-                            show_status(&state, "You're up to date", &format!("No newer {title} was found."));
+                            let none = filled(&tr("No newer {name} was found."), &[("name", &title)]);
+                            show_status(&state, &tr("You're up to date"), &none);
                         } else {
                             state.status.set_visible(false);
                         }
@@ -381,7 +381,7 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
                     }
                     Err(why) => {
                         tracing::warn!(target: "update", "{title}: the update check failed: {why}");
-                        show_status(&state, "The update check failed", &why)
+                        show_status(&state, &tr("The update check failed"), &why)
                     }
                 }
                 glib_idle(&state);
@@ -394,7 +394,7 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
         && let Some(job) = state.runtime.update_job()
     {
         let button =
-            gtk::Button::builder().label("Update").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+            gtk::Button::builder().label(tr("Update")).valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
         let (weak, job) = (weak.clone(), RefCell::new(Some(job)));
         button.connect_clicked(move |_| {
             if let (Some(state), Some(job)) = (weak.upgrade(), job.borrow_mut().take()) {
@@ -430,7 +430,7 @@ fn connect_use(row: &adw::ActionRow, play: &gtk::Button, build: Option<String>, 
                 }
                 Err(e) => {
                     tracing::warn!(target: "settings", "could not save the runtime version choice: {e}");
-                    show_status(&state, "The choice was not saved", &e);
+                    show_status(&state, &tr("The choice was not saved"), &e);
                     false
                 }
             }
@@ -526,7 +526,7 @@ impl Runtime for Rosemary {
     /// Rosemary's own: Roblox's macOS builds are known by an upload's hash.
     fn version(&self) -> Option<String> {
         let version = || cordial_update::rosemary::current_version(&cordial_update::rosemary::root());
-        managed_rosemary().then(version).flatten().map(|v| format!("Version {v}"))
+        managed_rosemary().then(version).flatten().map(|v| filled(&tr("Version {version}"), &[("version", &v)]))
     }
 
     fn detected(&self) -> bool {
@@ -548,15 +548,15 @@ impl Runtime for Rosemary {
                 let is_used = used.as_ref() == Some(upload);
                 let subtitle =
                     match (is_used, pinned.as_deref() == Some(upload.as_str()), newest.as_ref() == Some(upload)) {
-                        (true, true, _) => "Pinned · used when you press Play with Rosemary",
-                        (true, false, _) => "Latest · used when you press Play with Rosemary",
-                        (false, _, true) => "Newest kept. Not used while another build is pinned.",
-                        _ => "Kept. Use it to pin Play to this build.",
+                        (true, true, _) => noop("Pinned · used when you press Play with Rosemary"),
+                        (true, false, _) => noop("Latest · used when you press Play with Rosemary"),
+                        (false, _, true) => noop("Newest kept. Not used while another build is pinned."),
+                        _ => noop("Kept. Use it to pin Play to this build."),
                     };
                 Build {
                     id: upload.clone(),
                     title: format!("Roblox macOS {upload}"),
-                    subtitle: subtitle.into(),
+                    subtitle: tr(subtitle),
                     active: is_used && playing,
                     playable: true,
                     removable: Ok(()),
@@ -569,15 +569,18 @@ impl Runtime for Rosemary {
         let root = cordial_update::store::macos_root();
         Some(match cordial_update::mac::install::kept(&root).last() {
             Some(upload) if crate::runtime_update::pending(MACOS_ROBLOX).is_some() => {
-                format!("Roblox macOS {upload}. A newer build is available: use Download a build below.")
+                let text = tr("Roblox macOS {version}. A newer build is available: use Download a build below.");
+                filled(&text, &[("version", upload)])
             }
-            Some(upload) => format!("Roblox macOS {upload}, and newer builds as they are downloaded"),
-            None => "The newest build Cordial has, and newer builds as they are downloaded".into(),
+            Some(upload) => {
+                filled(&tr("Roblox macOS {version}, and newer builds as they are downloaded"), &[("version", upload)])
+            }
+            None => tr("The newest build Cordial has, and newer builds as they are downloaded"),
         })
     }
 
     fn empty_hint(&self) -> String {
-        "Cordial keeps a build here once you download one with the row below. Roblox only serves its current macOS build.".into()
+        tr("Cordial keeps a build here once you download one with the row below. Roblox only serves its current macOS build.")
     }
 
     fn choose(&self, build: Option<&str>) -> Result<(), String> {
@@ -605,7 +608,7 @@ impl Runtime for Rosemary {
     }
 
     fn download_title(&self) -> Option<String> {
-        Some("Download a build…".into())
+        Some(tr("Download a build…"))
     }
 
     fn download_job(&self) -> DownloadJob {
@@ -616,7 +619,7 @@ impl Runtime for Rosemary {
         let root = cordial_update::rosemary::root();
         Some(match (cordial_update::rosemary::current_version(&root), cordial_update::rosemary::present_now()) {
             (Some(v), _) => format!("Rosemary {v}"),
-            (None, Some(_)) => "A Rosemary from CORDIAL_ROSEMARY or PATH. Cordial does not update it.".into(),
+            (None, Some(_)) => tr("A Rosemary from CORDIAL_ROSEMARY or PATH. Cordial does not update it."),
             (None, None) => return None,
         })
     }
@@ -726,11 +729,11 @@ impl Runtime for AndroidVr {
                     id: entry.version.clone(),
                     title: format!("Roblox Quest {}", entry.version),
                     subtitle: if !entry.complete {
-                        "Incomplete: the APK is missing, so Play cannot run it.".into()
+                        tr("Incomplete: the APK is missing, so Play cannot run it.")
                     } else if is_newest {
-                        "Newest · used when you press Play with Android VR".into()
+                        tr("Newest · used when you press Play with Android VR")
                     } else {
-                        "Kept. Play runs the newest build, so this one is not used.".into()
+                        tr("Kept. Play runs the newest build, so this one is not used.")
                     },
                     active: is_newest && playing,
                     playable: false,
@@ -742,13 +745,13 @@ impl Runtime for AndroidVr {
 
     fn latest(&self) -> Option<String> {
         Some(match cordial_update::quest::current() {
-            Some(e) => format!("Roblox Quest {}, and the build you import next", e.version),
-            None => "The newest Quest build you have imported".into(),
+            Some(e) => filled(&tr("Roblox Quest {version}, and the build you import next"), &[("version", &e.version)]),
+            None => tr("The newest Quest build you have imported"),
         })
     }
 
     fn empty_hint(&self) -> String {
-        "Roblox does not serve the Quest build to a computer. Copy it off your own headset with the row below.".into()
+        tr("Roblox does not serve the Quest build to a computer. Copy it off your own headset with the row below.")
     }
 
     fn choose(&self, build: Option<&str>) -> Result<(), String> {
@@ -771,7 +774,7 @@ impl Runtime for AndroidVr {
     }
 
     fn acquire_title(&self) -> Option<String> {
-        Some("Get the Quest build from your headset".into())
+        Some(tr("Get the Quest build from your headset"))
     }
 
     fn acquire(&self, dialog: &adw::PreferencesDialog, done: Rc<dyn Fn()>) {
