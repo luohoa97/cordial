@@ -14,19 +14,28 @@ pub(crate) fn free_bytes(path: &std::path::Path) -> Option<u64> {
 }
 
 /// Say so when the disk is nearly full: Roblox reports no disk error, it crashes or
-/// wedges somewhere unrelated.
+/// wedges somewhere unrelated. Under `launch` as well, without the figure and the path,
+/// for log reports (ADR-101).
 pub(crate) fn report_disk(where_: &std::path::Path, when: DiskMoment) {
     let Some(free) = free_bytes(where_) else { return };
     if let Some(line) = disk_warning(free, when, where_) {
         tracing::warn!(target: "disk", "{line}");
+        tracing::warn!(target: "launch", "{}", disk_band(free, when));
     }
 }
+
+fn disk_band(free: u64, when: DiskMoment) -> String {
+    let under = if free < CRITICAL { "512 MB" } else { "2 GB" };
+    let when = if when == DiskMoment::BeforeLaunch { "before the launch" } else { "after Roblox ended" };
+    format!("disk: under {under} free {when}")
+}
+
+const LOW: u64 = 2 * 1024 * 1024 * 1024;
+const CRITICAL: u64 = 512 * 1024 * 1024;
 
 /// What to say about `free` bytes, or nothing. Apart from [`report_disk`] because a
 /// test cannot fill a disk.
 fn disk_warning(free: u64, when: DiskMoment, where_: &std::path::Path) -> Option<String> {
-    const LOW: u64 = 2 * 1024 * 1024 * 1024;
-    const CRITICAL: u64 = 512 * 1024 * 1024;
     let mb = free / 1_048_576;
     let at = where_.display();
     match when {
@@ -81,6 +90,12 @@ mod tests {
         let low = 1024 * 1024 * 1024;
         assert!(disk_warning(low, DiskMoment::BeforeLaunch, p).is_some());
         assert!(disk_warning(low, DiskMoment::AfterExit, p).is_none());
+    }
+
+    #[test]
+    fn a_log_report_has_the_band_only() {
+        assert_eq!(disk_band(CRITICAL - 1, DiskMoment::AfterExit), "disk: under 512 MB free after Roblox ended");
+        assert_eq!(disk_band(CRITICAL, DiskMoment::BeforeLaunch), "disk: under 2 GB free before the launch");
     }
 
     /// The engine does not report a failed write, so a client that stopped on a
