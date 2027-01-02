@@ -75,6 +75,15 @@ fn crash_child() {
             // Another thread may be the one that gets it.
             libc::sleep(10);
         },
+        "out-of-time" => {
+            let limit = libc::rlimit { rlim_cur: 1, rlim_max: libc::RLIM_INFINITY };
+            // SAFETY: a plain syscall with a live rlimit.
+            assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_CPU, &limit) }, 0);
+            let began = std::time::Instant::now();
+            while began.elapsed().as_secs() < 60 {
+                std::hint::spin_loop();
+            }
+        }
         "overflow" => {
             std::hint::black_box(deep(0));
         }
@@ -169,6 +178,14 @@ fn an_illegal_instruction_is_reported() {
 #[test]
 fn a_signal_somebody_sent_is_named_and_not_survived() {
     assert!(crash("sent", libc::SIGSEGV).contains("sent by process "));
+}
+
+/// The kernel puts the limit up by a second as it sends the signal.
+#[test]
+fn running_out_of_processor_time_is_reported_with_the_limits() {
+    let err = crash("out-of-time", libc::SIGXCPU);
+    assert!(err.contains("SIGXCPU (signal 24, code 128), no address given; thread not realtime; "), "{err}");
+    assert!(err.contains("limits process soft 2 s hard none, realtime thread soft "), "{err}");
 }
 
 #[test]
