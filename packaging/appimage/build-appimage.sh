@@ -454,7 +454,7 @@ if [ "${#update_args[@]}" -gt 0 ]; then
     mv "${outfile##*/}.zsync" "$outdir/"
 fi
 
-packaging/symbols.sh"$outfile.symbols.txt.gz" "$appdir"/usr/bin/cordial-{shell,run,rosemary,session}
+packaging/symbols.sh "$outfile.symbols.txt.gz" "$appdir"/usr/bin/cordial-{shell,run,rosemary,session}
 
 chmod +x "$outfile"
 ls -lh "$outfile"
