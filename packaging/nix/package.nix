@@ -142,7 +142,7 @@ rustPlatform.buildRustPackage.override { stdenv = clangStdenv; } (finalAttrs: {
   '';
 
   meta = {
-    description = "Run Roblox natively on Linux; you supply the Roblox build, none is shipped";
+    description = "Run Roblox natively on Linux; downloads the Roblox build on first run";
     homepage = "https://github.com/luohoa97/cordial";
     changelog = "https://github.com/luohoa97/cordial/blob/v${finalAttrs.version}/CHANGELOG.md";
     # Cordial itself is GPL-3.0-or-later; statically linked vendored code is MIT

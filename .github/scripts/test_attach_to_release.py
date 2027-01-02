@@ -144,6 +144,9 @@ class AttachToRelease(unittest.TestCase):
         self.assertEqual(code, 0, output)
         notes = (self.fake.root / "release/notes.md").read_text()
         self.assertIn("One sentence wrapped in two.", notes)
+        self.assertIn("## Which file do I want?", notes)
+        self.assertIn(f"blob/{TAG}/docs/install.md", notes)
+        self.assertIn("| `.flatpak` |", notes)
         self.assertEqual(
             sorted(self.fake.assets()), ["SHA256SUMS", "SHA256SUMS.cosign.bundle", "a.flatpak"]
         )

@@ -9,7 +9,9 @@ broken**, about a third of the way down.
 Wrap the notes like any other file here. GitHub shows every newline in a release
 body as a line break, so `attach-to-release.yml` joins the lines with
 `.github/scripts/unwrap_notes.py` when it creates the page. If you create or edit
-a release page by hand, run the notes through that script first.
+a release page by hand, run the notes through that script first. The workflow also adds the
+"Which file do I want?" block from `attach_to_release.sh` under the notes, so do
+not write one.
 
 This page is the other half — the mechanical part, which until v0.15.1 was
 written down nowhere.
