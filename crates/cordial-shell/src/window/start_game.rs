@@ -667,7 +667,8 @@ pub(super) fn start_attempt(
         // GLib hands back the raw `waitpid` status, which is what `ExitStatusExt::from_raw`
         // takes, so signal deaths keep their signal for `crash::is_crash`.
         let status = std::process::ExitStatus::from_raw(wait_status);
-        let exit = Exit { client: "client", clean_note: "; no crash page", pinned, started_at };
+        let keep_open = !crate::cli::playing() && super::tell_unsaved(&window, &profile_again);
+        let exit = Exit { client: "client", clean_note: "; no crash page", pinned, started_at, keep_open };
         // The same launch again, with the link it carried.
         let try_again = {
             let (window, join, lifecycle) = (window.clone(), join.clone(), lifecycle.clone());
@@ -713,6 +714,8 @@ struct Exit {
     clean_note: &'static str,
     pinned: bool,
     started_at: std::time::Instant,
+    /// Something was just said in the window, so it must not close.
+    keep_open: bool,
 }
 
 /// Decide what an exited client's status means and put that on screen.
@@ -725,7 +728,7 @@ fn report_exit(
     exit: Exit,
     try_again: impl FnOnce() + 'static,
 ) {
-    let Exit { client, clean_note, pinned, started_at } = exit;
+    let Exit { client, clean_note, pinned, started_at, keep_open } = exit;
     // The reaped status can arrive before the reader thread records Xlib's last
     // line, which `is_crash` needs; a short grace, at worst leading to a crash
     // page.
@@ -777,6 +780,10 @@ fn report_exit(
                 send_logs.as_ref(),
                 try_again,
             );
+        }
+        // Quitting would take the dialog just put up with it.
+        ExitPresentation::Close if keep_open => {
+            tracing::info!(target: "launch", "the {client} exited cleanly ({status}){clean_note}");
         }
         ExitPresentation::Close => {
             tracing::info!(target: "launch", "the {client} exited cleanly ({status}){clean_note}");
@@ -896,7 +903,7 @@ fn start_rosemary(
             tracing::info!(target: "launch", "the macOS client {status}, closed for the next launch; no crash page");
             return;
         }
-        let exit = Exit { client: "macOS client", clean_note: "", pinned: false, started_at };
+        let exit = Exit { client: "macOS client", clean_note: "", pinned: false, started_at, keep_open: false };
         // Rosemary fetches no settings, so its page offers no retry.
         report_exit(&window, &lifecycle, remaining_clients, status, &instance, exit, || {});
     });

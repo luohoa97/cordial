@@ -202,6 +202,13 @@ pub fn build(
         window.fullscreen();
     }
     open_on_start(&window, &update_button, &page);
+    // A game that was closed with the launcher, or a launcher that quit with it.
+    if !crate::cli::playing() {
+        let (window, profile) = (window.clone(), config.borrow().profile.clone());
+        glib::idle_add_local_once(move || {
+            tell_unsaved(window.upcast_ref(), &profile);
+        });
+    }
     offer_app_menu(&window, &config, &config_path);
 
     browser_shell
@@ -540,6 +547,29 @@ pub(crate) fn close_on_escape(window: &impl IsA<gtk::Window>) {
         Some(gtk::NamedAction::new("window.close")),
     ));
     window.as_ref().add_controller(keys);
+}
+
+/// Say once that `profile`'s sign-in could not be saved, if it could not, rather
+/// than let the next launch ask for it again with no reason. True if it was said.
+fn tell_unsaved(window: &gtk::Window, profile: &str) -> bool {
+    use cordial_shell::secrets::Unsaved;
+    let Some(why) = profile::dir(profile).ok().and_then(|dir| cordial_shell::secrets::take_unsaved(&dir)) else {
+        return false;
+    };
+    let body = match why {
+        Unsaved::Keyring => noop(
+            "The desktop keyring could not be used, so Roblox will ask you to sign in again. Unlock or set up your \
+             keyring, or change where the sign-in is kept under Settings, Roblox.",
+        ),
+        Unsaved::DiskFull => noop("The disk is full, so Roblox will ask you to sign in again. Free some space first."),
+        Unsaved::Other => noop(
+            "Cordial could not write it, so Roblox may ask you to sign in again. Report a Problem in the main menu \
+             saves a log with the details.",
+        ),
+    };
+    window.present();
+    alert(window, noop("Your sign-in was not saved"), body, &[]);
+    true
 }
 
 /// Say something went wrong in a dialog to be acknowledged, as each of these
