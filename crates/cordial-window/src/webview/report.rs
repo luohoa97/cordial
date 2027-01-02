@@ -200,15 +200,16 @@ pub(super) fn install_window_report(view: &webkit6::WebView, signed_in: bool) {
         }
     });
 
+    // Under `window`, which log reports have (ADR-101), so no page is named.
     view.connect_web_process_terminated(|_, reason| {
-        tracing::warn!(target: "webview", "the web process ended: {reason:?}");
+        tracing::warn!(target: "window", "the web process ended: {reason:?}");
         report(|r| r.ended = Some(format!("{reason:?}")));
     });
     view.connect_is_web_process_responsive_notify(|v| {
         if v.is_web_process_responsive() {
-            tracing::info!(target: "webview", "the web process is responding again");
+            tracing::info!(target: "window", "the web process is responding again");
         } else {
-            tracing::warn!(target: "webview", "the web process stopped responding");
+            tracing::warn!(target: "window", "the web process stopped responding");
             report(|r| r.unresponsive += 1);
         }
     });

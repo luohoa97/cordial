@@ -1,4 +1,8 @@
 //! Where the engine's `openWindow` goes: an in-app web view, or the browser.
+//!
+//! What keeps a web window from opening is logged under `window`, which log reports
+//! have (ADR-101), and not under `webview`, whose lines name hosts and paths. So such
+//! a line names none.
 
 /// Said under the login screen after a check refused someone who held its button.
 /// It must not promise that the other way works: it can ask for a check too.
@@ -22,11 +26,11 @@ pub(crate) fn install_webview_presenter() {
         // inside its own call.
         gtk4::glib::idle_add_once(move || {
             let Some(host) = Host::current() else {
-                tracing::warn!(target: "webview", "there is no game window to open the web window over");
+                tracing::warn!(target: "window", "there is no game window to open the web window over");
                 return;
             };
             if cordial_host_core::web_sandbox::refused() {
-                tracing::warn!(target: "webview", "no web window opened: bubblewrap, which WebKitGTK needs, does not work here");
+                tracing::warn!(target: "window", "no web window opened: bubblewrap, which WebKitGTK needs, does not work here");
                 cordial_runtime::webview::report_window_closed();
                 host.notice(NO_SANDBOX);
                 return;
@@ -59,7 +63,7 @@ pub(crate) fn install_webview_presenter() {
                     });
                 }
                 None => tracing::warn!(
-                    target: "webview",
+                    target: "window",
                     "openWindow request was refused by policy before it could be presented"
                 ),
             }
@@ -87,7 +91,7 @@ pub(crate) fn install_webview_presenter() {
     // Said at startup, because by the first `openWindow` this reads as a broken button.
     if Host::current().is_none() {
         tracing::warn!(
-            target: "webview",
+            target: "window",
             "GTK is not running on X11 (see the text editor's line above), so no web window can \
              open: a sign-in check, Robux and other Roblox pages will do nothing"
         );
@@ -167,7 +171,10 @@ pub(crate) fn install_webview_presenter() {
     );
     cordial_runtime::webview::set_presenter(|request| match cordial_plugins::urlopen::open(&request.url) {
         Ok(()) => tracing::info!(target: "webview", "openWindow handed to the browser"),
-        Err(e) => tracing::warn!(target: "webview", "openWindow could not be opened: {e}"),
+        Err(e) => {
+            tracing::warn!(target: "window", "openWindow could not be opened in the browser");
+            tracing::warn!(target: "webview", "openWindow could not be opened: {e}");
+        }
     });
     // There is no dialog to close: `openWindow` went to a browser this process has no
     // handle to.
