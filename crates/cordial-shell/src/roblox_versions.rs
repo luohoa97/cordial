@@ -169,6 +169,7 @@ pub fn build_version_page(
         )
         .visible(false)
         .build();
+    page.add(&crate::settings::restart_card());
     if let Some(first) = first {
         page.add(first);
     }

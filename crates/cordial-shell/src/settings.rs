@@ -106,8 +106,11 @@ pub(crate) fn restart_card() -> adw::PreferencesGroup {
         .label(tr("Restart"))
         .valign(gtk::Align::Center)
         .css_classes(["suggested-action"])
-        .action_name("win.restart-game")
         .build();
+    // A target before the name: the action takes a pid, and GTK warns about a
+    // button that names it with none while nothing is pending.
+    button.set_action_target_value(Some(&0u32.to_variant()));
+    button.set_action_name(Some("win.restart-game"));
     let card = gtk::Box::builder().spacing(12).css_classes(["card", "restart-card"]).build();
     card.append(&label);
     card.append(&button);

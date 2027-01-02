@@ -534,6 +534,7 @@ pub(super) fn build_plugins_page(
         .name("plugins")
         .icon_name("application-x-addon-symbolic")
         .build();
+    page.add(&super::restart_card());
 
     let root = manifest::plugin_root();
     let system_root = manifest::system_plugin_root();
