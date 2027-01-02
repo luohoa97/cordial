@@ -13,6 +13,7 @@ use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
 
+use cordial_shell::i18n::tr;
 use cordial_update::provider::{Cancel, Progress};
 
 use crate::download_progress::{download_button, Meter, MeterRow};
@@ -225,7 +226,7 @@ fn fill(state: &Rc<Section>) {
     let weak = Rc::downgrade(state);
     let builds = state.runtime.builds();
     let kept = match builds.len() {
-        0 => "No builds kept yet".to_string(),
+        0 => tr("No builds kept yet"),
         1 => "1 build kept".to_string(),
         n => format!("{n} builds kept"),
     };
@@ -249,7 +250,8 @@ fn fill(state: &Rc<Section>) {
     }
 
     if builds.is_empty() {
-        let row = adw::ActionRow::builder().title("No builds kept yet").subtitle(state.runtime.empty_hint()).build();
+        let row =
+            adw::ActionRow::builder().title(tr("No builds kept yet")).subtitle(state.runtime.empty_hint()).build();
         add(state, &row);
     }
 

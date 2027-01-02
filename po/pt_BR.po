@@ -1669,3 +1669,27 @@ msgstr "O perfil está em uso. Pressione Jogar para tentar mais uma vez."
 
 msgid "The graphics card ran out of memory. Try a lower graphics quality or Render scale, and close other programs that use the graphics card."
 msgstr "A placa de vídeo ficou sem memória. Tente reduzir a qualidade gráfica ou a Escala de renderização e feche outros programas que usam a placa de vídeo."
+
+#, rust-format
+msgid "Install it with: {command}"
+msgstr "Instale com: {command}"
+
+#, rust-format
+msgid "Install it with: {command} (then reboot)"
+msgstr "Instale com: {command} (depois reinicie)"
+
+#, rust-format
+msgid "Add {package} to your configuration"
+msgstr "Adicione {package} à sua configuração"
+
+msgid "Install MangoHud from your distribution's packages."
+msgstr "Instale o MangoHud pelos pacotes da sua distribuição."
+
+msgid "Install vkBasalt from your distribution's packages."
+msgstr "Instale o vkBasalt pelos pacotes da sua distribuição."
+
+msgid "Install GameMode from your distribution's packages."
+msgstr "Instale o GameMode pelos pacotes da sua distribuição."
+
+msgid "No builds kept yet"
+msgstr "Nenhuma versão guardada ainda"
