@@ -116,10 +116,10 @@ Flags come from several sources and each owns its own file. From lowest preceden
 | Display refresh | Built in | Sets `DFIntTaskSchedulerTargetFps` to your monitor's rate when it is above 60 Hz, and to 60 after you leave such a monitor. A plugin or your flags beat it. |
 | Your flags | `<profile>/flags.json` | Always wins. |
 
-A plugin never writes to your file. Removing a plugin removes its flags, and when two layers set the same flag the log names both:
+A plugin never writes to your file. Removing a plugin removes its flags, and when two layers set the same flag the log names both, without the values:
 
 ```text
-INFO flags: FIntTaskSchedulerAutoThreadLimit = 8 from user (overrides plugin:fps-tweaks=4, plugin:net-tuner=16)
+INFO flags: FIntTaskSchedulerAutoThreadLimit is set by user, over plugin:fps-tweaks, plugin:net-tuner
 ```
 
 Two plugins that disagree are both named. The later one wins so the outcome is deterministic.

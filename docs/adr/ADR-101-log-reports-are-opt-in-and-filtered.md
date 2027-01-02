@@ -25,6 +25,12 @@ ten hitches a minute and the thread lists of long ones, and the health line has 
 the shape of a crash report's, without its registers and addresses, of a panic's location,
 or of a GDK or GSK warning. An address can hold six characters of whatever was in memory.
 
+**A detail is left out where the line is written.** The filter cannot know a server's id, a
+short place id, a sound device's name or a flag's value by its shape. So a line under a listed
+target says "a chosen server" or "the chosen output device", and a flag's name without its
+values. Up to 0.37.8 some of them held the value. Those lines are dropped by their wording, for
+the session of an older version that is sent after an update.
+
 **At the next start.** The launcher quits with the last game, so an upload then would be
 cut off, and a launcher that crashed could not send one. A session to send has a `.log.due`
 file beside its log, made when it starts or when the switch is turned on, so one that ran

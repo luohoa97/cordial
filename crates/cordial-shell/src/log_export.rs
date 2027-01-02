@@ -12,7 +12,7 @@
 //! (`[FLog::...Chat...]`, and the same under `DFLog` and `SFLog`) and share links
 //! (`ShareLink`), replaced by a marker, as is what a profile's VPN check printed;
 //! ids and names already learned, ids in a `/users/` path, the home directory (`~`), `/home/<name>`
-//! and profile names under `instances/`, often the account's; the
+//! and profile names, often the account's, a short one only in quotes or a path; the
 //! value after any key naming a secret, a user id, a username or typed text
 //! (`text=`); every URL's query, fragment and `user:pass@`, since an
 //! authentication URL is identified by its query; and any `_|WARNING:` value,
@@ -455,10 +455,17 @@ impl Redactor {
         }
         s = replace_after(&s, "/home/", "<user>");
         s = replace_after(&s, "instances/", "<profile>");
-        for profile in &self.identity.profiles {
-            if profile.len() >= 4 && profile != "default" {
+        for profile in self.identity.profiles.iter().filter(|p| !p.is_empty() && *p != "default") {
+            if profile.len() >= 4 {
                 s = replace_bounded(&s, profile, "<profile>", is_word);
+                continue;
             }
+            // Anywhere, one this short would be part of ordinary lines. These are
+            // the ways a line gives a profile's name.
+            for (before, after) in [("\"", "\""), ("“", "”")] {
+                s = s.replace(&format!("{before}{profile}{after}"), &format!("{before}<profile>{after}"));
+            }
+            s = replace_bounded(&s, &format!("--profile {profile}"), "--profile <profile>", is_word);
         }
 
         let hits = keyed_hits(&s);

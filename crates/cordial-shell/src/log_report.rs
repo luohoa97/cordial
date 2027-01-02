@@ -43,6 +43,27 @@ const TARGETS: &[&str] = &[
     "looper", "secrets", "startup", "vulkan", "wayland", "window", "xr",
 ];
 
+/// Lines that held a server's or a place's id, a sound device's name or a flag's
+/// value up to 0.37.8. What replaced them does not, but the first start after an
+/// update sends a session of the older version.
+const NAMED_IN_0_37_8: &[&str] = &[
+    "asking for server ",
+    "arrived: placeId ",
+    "deep link to place ",
+    "join box: place ",
+    "device '",
+    "device set to '",
+    "sink '",
+    "source '",
+    "stream(s) re-linked",
+    "could not open PCM \"",
+    "would not take float32",
+    "per period, on \"",
+    "frames per burst, on ",
+    " (overrides ",
+    " is a bare number",
+];
+
 /// This session as one to be reported.
 struct Session {
     /// The file beside the log that says so. Locked while this launcher runs,
@@ -423,7 +444,8 @@ fn line_kept(line: &str) -> Option<(&str, &str, &'static str)> {
     let trimmed = unlabelled(what).trim_start();
     for level in ["TRACE", "DEBUG", "INFO", "WARN", "ERROR"] {
         if let Some((target, _)) = trimmed.strip_prefix(level).and_then(|r| r.strip_prefix(' ')?.split_once(": ")) {
-            return TARGETS.contains(&target).then_some((time, what, level));
+            let named = NAMED_IN_0_37_8.iter().any(|old| trimmed.contains(old));
+            return (TARGETS.contains(&target) && !named).then_some((time, what, level));
         }
     }
     // Lines without a level come from anywhere, macOS Roblox's own output

@@ -53,7 +53,7 @@ pub fn warnings(base: &Map<String, Value>, overrides: &Map<String, Value>) -> Ve
         let settings_names_a_severity = base.get(key).and_then(Value::as_str).map(is_severity).unwrap_or(false);
         if settings_names_a_severity || measured_to_need_a_name(key) {
             out.push(format!(
-                "{key}={given:?} is a bare number, and a channel like this one logs nothing for a number; \
+                "{key} is set to a number, and a channel like this one logs nothing for a number; \
                  give it a severity name such as \"Verbose\" (docs/fastflags.md)"
             ));
         }
@@ -87,7 +87,7 @@ mod tests {
         // FLogNativeDM: 30 lines with "Verbose", none with "100".
         let w = warnings(&map(json!({})), &map(json!({"FLogNativeDM": "100"})));
         assert_eq!(w.len(), 1, "{w:?}");
-        assert!(w[0].starts_with("FLogNativeDM=\"100\""), "{w:?}");
+        assert!(w[0].starts_with("FLogNativeDM is set"), "{w:?}");
     }
 
     #[test]
@@ -105,7 +105,7 @@ mod tests {
         let base = map(json!({"FLogMadeUp": "Warning,6", "DFLogPlain": "6"}));
         let w = warnings(&base, &map(json!({"FLogMadeUp": 7, "DFLogPlain": "7"})));
         assert_eq!(w.len(), 1, "a number for a channel that takes numbers is fine: {w:?}");
-        assert!(w[0].starts_with("FLogMadeUp="), "{w:?}");
+        assert!(w[0].starts_with("FLogMadeUp is set"), "{w:?}");
     }
 
     #[test]

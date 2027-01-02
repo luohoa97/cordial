@@ -445,9 +445,9 @@ bool PulseStream::open(uint32_t, bool, const char* node_description,
     pa->mainloop_unlock(loop_);
 
     cordial_logf(CORDIAL_LOG_INFO, "audio",
-        "opened %u Hz, %u channel(s), PCM_FLOAT, %u frames per burst, "
-        "on %s.", rate_, channels_, burst_.load(std::memory_order_relaxed),
-        sink_.empty() ? "the server's default sink" : sink_.c_str());
+        "opened %u Hz, %u channel(s), PCM_FLOAT, %u frames per burst. "
+        "Sink: %s.", rate_, channels_, burst_.load(std::memory_order_relaxed),
+        sink_.empty() ? "the server's default" : "the chosen one");
     return true;
 }
 

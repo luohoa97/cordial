@@ -192,8 +192,8 @@ impl PendingJoin {
                 return;
             }
             match &found {
-                // To compare with the server that the game's log says it joined.
-                Some(server) => tracing::info!(target: "launch", "asking for server {server}"),
+                // Not which: `launch` lines go into log reports (ADR-101).
+                Some(_) => tracing::info!(target: "launch", "asking for a chosen server"),
                 None => join.say_any_server(),
             }
             match found {
