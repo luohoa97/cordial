@@ -493,6 +493,8 @@ impl Redactor {
         }
         s = replace_after(&s, "/home/", "<user>");
         s = replace_after(&s, "instances/", "<profile>");
+        // With the slash, or OpenXR's `/interaction_profiles/` would match.
+        s = replace_after(&s, "/profiles/", "<profile>");
         for profile in self.identity.profiles.iter().filter(|p| !p.is_empty() && *p != "default") {
             if profile.len() >= 4 && !is_ordinary_word(profile) {
                 s = replace_bounded(&s, profile, "<profile>", is_word);

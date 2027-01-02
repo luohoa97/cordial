@@ -302,6 +302,19 @@ fn a_name_that_is_a_word_does_not_mangle_ordinary_lines() {
 }
 
 #[test]
+fn a_profile_folder_loses_its_name_even_if_that_is_a_word() {
+    let r = Redactor::new(Identity { profiles: vec!["main".into(), "al".into()], ..Identity::default() });
+    for name in ["main", "al", "deleted-since"] {
+        let out = r.redact_line(&format!("could not enter /x/cordial/profiles/{name}/files: gone"));
+        assert_eq!(out, "could not enter /x/cordial/profiles/<profile>/files: gone");
+        assert_eq!(r.redact_line(&out), out);
+    }
+    for kept in ["/x/cordial/profiles/default/files", "/interaction_profiles/oculus/touch_controller"] {
+        assert_eq!(r.redact_line(kept), kept);
+    }
+}
+
+#[test]
 fn a_second_pass_changes_nothing() {
     for user in ["query", "username", "redacted", "alice"] {
         let mut r = Redactor::new(Identity { os_user: Some(user.into()), ..Identity::default() });
