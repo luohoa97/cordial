@@ -45,6 +45,7 @@ def release(**kw):
             asset("cordial-1.2.0.AppImage.zsync"),
             asset("SHA256SUMS"),
             asset("SHA256SUMS.cosign.bundle"),
+            asset("cordial-1.2.0.deb.symbols.txt.gz"),
         ],
     }
     base.update(kw)
@@ -335,7 +336,7 @@ class Wait(unittest.TestCase):
         self.assertEqual((code, self.reads), (0, 91))
         self.assertIn("announcing with 0 package assets", lines[-1])
 
-    def test_checksums_signatures_and_zsync_are_not_packages(self):
+    def test_checksums_signatures_zsync_and_symbols_are_not_packages(self):
         names = [a["name"] for a in dr.package_assets(release()["assets"])]
         self.assertEqual(names, ["cordial-1.2.0.deb", "cordial-1.2.0.rpm"])
 

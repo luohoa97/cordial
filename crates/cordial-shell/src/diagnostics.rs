@@ -29,7 +29,8 @@ pub(crate) fn in_build_tree(exe: &Path) -> bool {
 
 /// For a copy no package claims, which is the only clue to where it came from.
 pub fn log_unknown_install() {
-    if install_method() != "unknown" {
+    // Every unowned answer starts with it; `/opt` and `/home` add why in brackets.
+    if !install_method().starts_with("unknown") {
         return;
     }
     if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(top_folder) {
