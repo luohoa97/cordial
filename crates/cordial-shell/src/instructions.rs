@@ -162,6 +162,7 @@ fn wire_fetch(
                             failed_meter.stopped();
                         } else {
                             failed_meter.failed(&why);
+                            crate::log_report::could_not_start("no build, and its download failed", &why);
                         }
                         checked.set_visible(true);
                     }
@@ -228,6 +229,7 @@ fn wire_copy(
                     }
                     Err(why) => {
                         meter_done.failed(&why);
+                        crate::log_report::could_not_start("no build, and copying Sober's failed", &why);
                         line.set_visible(true);
                     }
                 }

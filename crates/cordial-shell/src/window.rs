@@ -435,9 +435,12 @@ pub(crate) fn close_on_escape(window: &impl IsA<gtk::Window>) {
 /// somebody who closed the dialog has nothing about it.
 ///
 /// `heading` and `body` are in English, marked with `noop`, and `values` is for
-/// [`fill`]: the log is for maintainers, so only the dialog is translated.
+/// [`fill`]: the log is for maintainers, so only the dialog is translated. The body can
+/// name a file, a profile or a program, so it is not under `launch`, which log reports
+/// have (ADR-101).
 pub fn alert(parent: &gtk::Window, heading: &str, body: &str, values: &[(&str, &dyn std::fmt::Display)]) {
-    tracing::warn!(target: "launch", "{}", alert_line(heading, &fill(body, values)));
+    tracing::warn!(target: "launch", "said in a dialog: {heading}");
+    tracing::warn!(target: "dialog", "{}", alert_line(heading, &fill(body, values)));
     // In-window, for the reason `profile_busy` gives: a toplevel dialog gives
     // focus away when it closes.
     let dialog = adw::AlertDialog::builder().heading(tr(heading)).body(fill(&tr(body), values)).build();

@@ -66,7 +66,7 @@ These targets replace no variable. Their lines were untargeted prints:
 | `health` | the `[cordial] health:` line every 30 seconds |
 | `hitch` | why a frame came 50 ms or more after the one before, at most ten a minute, and for one of about 450 ms or more a second line with what every thread was doing |
 | `webview`, `deeplink`, `linking`, `permissions`, `cookies`, `secrets`, `battery`, `plugins`, `profile`, `disk`, `gamemode` | the subsystem each names |
-| `settings`, `update`, `live` | the launcher's own: saving settings, installing Roblox, settings sent to a running game |
+| `settings`, `update`, `live`, `dialog` | the launcher's own: saving settings, installing Roblox, settings sent to a running game, what an error dialog said |
 | `session` | `cordial-session`, the per-game wrapper |
 | `ctl` | the launcher's control socket to a runtime (ADR-055) |
 | `instr`, `stats`, `devctl` | what `CORDIAL_INSTR`, `CORDIAL_COUNT_GL` and the control socket print |

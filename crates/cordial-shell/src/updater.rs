@@ -212,6 +212,7 @@ pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellCon
                                             target: "update",
                                             "a background update did not install: {why}"
                                         );
+                                        crate::download_progress::log_cause(&why);
                                         // The bar has to give the icon back
                                         // on this path too, or it sits there
                                         // pulsing for a download that ended.
