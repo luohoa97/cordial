@@ -144,7 +144,8 @@ fn run_install(title: &str, install: crate::runtime_versions::DownloadJob, repor
                     tracing::info!(target: "update", "{done}");
                 }
                 Err(why) => {
-                    tracing::warn!(target: "update", "{title} did not update, keeping the installed copy: {why}")
+                    tracing::warn!(target: "update", "{title} did not update, keeping the installed copy: {why}");
+                    crate::download_progress::log_cause(why);
                 }
             }
             if let Some(window) = report_to {

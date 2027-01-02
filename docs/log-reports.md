@@ -3,8 +3,8 @@
 <!-- description: Optional reports that show Cordial's developers crashes and slowdowns, and what is in them. -->
 <!-- icon: file-waveform -->
 
-Cordial can send its developers short reports on your sessions, so that they see crashes
-and slowdowns nobody has told them about. It is off unless you turn it on.
+Cordial can send its developers short reports on your sessions, so that they see crashes,
+slowdowns and failed starts nobody has told them about. It is off unless you turn it on.
 
 **To turn it on**, use **Send crash and performance reports** at the bottom of **Settings →
 General**, or on the page Cordial shows after a crash. The session you turn it on in is the
@@ -21,6 +21,8 @@ reply to a report.
 
 - Whether the game crashed or froze, where in the code and on which thread, and the system's
   own message about damaged memory or a lost display if there was one
+- If Roblox could not be downloaded, installed or started, at which step and the kind of
+  cause, such as a full disk or no connection. Never the error message itself
 - Cordial's and Roblox's versions, and how Cordial was installed
 - Your distribution, desktop, graphics card, driver and monitors' refresh rates
 - Warnings, and what Cordial logged about graphics, sound, input and windows, with the
@@ -48,11 +50,13 @@ To [Aptabase](https://aptabase.com/legal/privacy), the service the
 
 ## When nothing is sent
 
-- You opened Cordial, played nothing and it did not crash
-- This PC has already sent one report today on a session that went well, or ten on crashes
-  and freezes
+- You opened Cordial, did not press Play and it did not crash
+- You pressed Play and no game started because the profile was in use or its VPN check did
+  not pass, or there was no Roblox build yet and you did not download one
+- This PC has already sent one report today on a session that went well, or ten on crashes,
+  freezes and failed starts
 - You run Cordial from a build checkout, or with `DO_NOT_TRACK=1`
 - The check of a `vpn-required` profile does not pass, for the profile in use or one you
-  played on in that session. The report waits until it does
+  pressed Play on in that session. The report waits until it does
 
 Why it works this way: [ADR-101](adr/ADR-101-log-reports-are-opt-in-and-filtered.md).

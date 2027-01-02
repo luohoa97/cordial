@@ -72,9 +72,13 @@ fn no_server_place_device_profile_or_flag_value_is_sent() {
         "[game 1]  INFO audio: opened 48000 Hz, 2 channel(s), PCM_FLOAT, 480 frames per burst, on Sam's speaker.",
         "[game 1]  INFO flags: FStringX = Sam from user (overrides plugin:x=1818)",
         " WARN launch: could not record the build \"sam\" last ran: gone",
+        " WARN launch: Roblox could not start: Could not start /opt/Sam/cordial-run: gone",
+        " WARN dialog: Roblox could not start: The launch wrapper \"Sam\" was not found on PATH",
+        " WARN profile: profile \"Sam\" is held by process 12 (Sam)",
     ];
     let public = [
         " INFO launch: asking for a chosen server",
+        " WARN launch: said in a dialog: Roblox could not start",
         "DEBUG launch: join box: a place with a private server code",
         "[game 1]  INFO launch: Game.launch arrived, carrying [placeId]",
         "[game 1]  INFO audio: moved 1 playback stream(s) to the chosen device.",
@@ -127,6 +131,21 @@ fn a_launcher_that_ran_no_game_is_reported_only_if_it_crashed() {
     let warned = session(&[" WARN secrets: no secret service"]);
     assert!(Report::read(&warned, Identity::default()).is_none(), "every start would send this one");
     assert_eq!(kind(&["thread 'main' panicked at crates/x/src/y.rs:1:2:"]), "panic at crates/x/src/y.rs:1:2");
+}
+
+#[test]
+fn a_play_that_started_no_game_is_reported_without_one() {
+    let failed = format!(" WARN launch: {COULD_NOT_START}build refused (signature)");
+    assert_eq!(kind(&[&failed]), "could not start: build refused (signature)");
+    let report = Report::read(&session(&[" WARN secrets: no secret service", &failed]), Identity::default()).unwrap();
+    assert!(report.problem() && !report.crashed);
+    assert!(report.problems[0].0.contains("build refused"), "{:?}", report.problems);
+    // A later press worked, and how that game ended says more.
+    let killed = " WARN launch: the client signal: 9 (SIGKILL); showing the crash page";
+    assert_eq!(kind(&[&failed, killed]), "stopped: signal: 9 (SIGKILL)");
+    // A download that failed while there is a build to play.
+    let update = session(&[" WARN launch: a Roblox download or import failed (timeout)"]);
+    assert!(Report::read(&update, Identity::default()).is_none());
 }
 
 #[test]

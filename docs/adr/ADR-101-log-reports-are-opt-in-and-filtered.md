@@ -36,21 +36,31 @@ target says "a chosen server" or "the chosen output device", and a flag's name w
 values. Up to 0.37.8 some of them held the value. Those lines are dropped by their wording, for
 the session of an older version that is sent after an update.
 
+**An error is sent as one of a fixed set of phrases.** Why a download, an install or a
+start failed can hold a path, an address or a file's name, so `cause` in
+`crates/cordial-host-core/src/cause.rs` turns it into "disk full", "timeout" and the like,
+and the log has the error itself under a target that is left out (`update`, `dialog`). Up to
+0.37.8 the first line of an error dialog was sent with a game's session. It goes by the error's
+wording, so some come out as "another cause".
+
 **At the next start.** The launcher quits with the last game, so an upload then would be
 cut off, and a launcher that crashed could not send one. A session to send has a `.log.due`
 file beside its log, made when it starts or when the switch is turned on, so one that ran
 with the switch off is never sent. Turning the switch off deletes them all. The launcher
 holds a lock on its own, so another one started meanwhile (ADR-058) does not send half a
 session. The file goes once the report is accepted; until then each start tries again, as
-long as the log is kept. It lists the profiles that ran a game, because each one's VPN check
-has to pass, and not only that of the profile in use at the next start.
+long as the log is kept. It lists the profiles Play was pressed on, because each one's VPN
+check has to pass, and not only that of the profile in use at the next start.
 
-**Only a session with a game or a crash.** A warning printed at every start would otherwise
-send a report each time the launcher is opened. What it costs: a launcher that only warns,
-about a missing secret service for example, is not heard of until a game runs.
+**Only a session with a game, a crash or a failed Play.** A warning printed at every start
+would otherwise send a report each time the launcher is opened. What it costs: a launcher
+that only warns, about a missing secret service for example, is not heard of until a game
+runs. A Play that starts no game counts since 0.37.9, as nothing else tells of a Cordial
+that does not work at all. These do not count: a profile in use, a VPN check that did not
+pass, VR that is not set up, and having no build, unless downloading or copying one failed.
 
-**At most one a day on sessions that went well or only warned, and ten on crashes and
-freezes,** for each PC. The rest are dropped. Aptabase refuses whatever comes after 10,000 in
+**At most one a day on sessions that went well or only warned, and ten on crashes, freezes
+and failed starts,** for each PC. The rest are dropped. Aptabase refuses whatever comes after 10,000 in
 a month, crashes too, and the usage count saw 347 PCs on its first day (2026-12-29). What it
 costs: the frame rates of a day's other sessions.
 
@@ -69,6 +79,7 @@ the crash or freeze they were about. Of 18 real logs, 5 to
 - They are under Errors in Aptabase's dashboard, which groups by type:
   `crash: SIGSEGV at libroblox.so+0x1234`, `panic at crates/...`,
   `froze: the main loop stopped`, `froze: no new picture`, `stopped: signal: 9 (SIGKILL)`,
+  `could not start: build refused (signature)`,
   `froze while starting`, `froze for a while`, `warnings`, `no problems`. The first that fits
   is used. The offset is for one Roblox build only.
 - A crash inside a system library is named by the nearest Roblox address on the stack,

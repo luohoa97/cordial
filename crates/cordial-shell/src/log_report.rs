@@ -11,6 +11,7 @@
 
 use crate::shell_config::ShellConfig;
 use crate::usage::{self, Machine};
+use cordial_host_core::cause;
 use cordial_shell::log_export::{Identity, Redactor};
 use cordial_shell::{network, profile, session_log};
 use libadwaita::glib;
@@ -29,7 +30,8 @@ const ENDPOINT: &str = "https://eu.aptabase.com/api/v0/error";
 const SUMMARY: usize = 4_900;
 const LOG: usize = 9_900;
 /// Reports one PC may send in a day: on sessions that went well or only warned,
-/// and on crashes and freezes. Aptabase allows the project 10,000 a month.
+/// and on crashes, freezes and failed starts. Aptabase allows the project 10,000 a
+/// month.
 const A_DAY: [u32; 2] = [1, 10];
 /// Lines kept from the beginning, with the versions and graphics card, and before
 /// each crash, freeze or stop, when a log is too long even compressed.
@@ -46,9 +48,9 @@ const TARGETS: &[&str] = &[
     "looper", "secrets", "startup", "vulkan", "wayland", "window", "xr",
 ];
 
-/// Lines that held a server's or a place's id, a sound device's name or a flag's
-/// value up to 0.37.8. What replaced them does not, but the first start after an
-/// update sends a session of the older version.
+/// Lines that held a server's or a place's id, a sound device's name, a flag's value
+/// or a dialog's text up to 0.37.8. What replaced them does not, but the first start
+/// after an update sends a session of the older version.
 const NAMED_IN_0_37_8: &[&str] = &[
     "asking for server ",
     "arrived: placeId ",
@@ -65,6 +67,12 @@ const NAMED_IN_0_37_8: &[&str] = &[
     "frames per burst, on ",
     " (overrides ",
     " is a bare number",
+    "Roblox could not start: ",
+    "Could not close the other client: ",
+    "Cordial could not delete that profile: ",
+    "Cordial could not open that profile: ",
+    "The account was not signed in: ",
+    "Your browser could not be opened: ",
 ];
 
 /// This session as one to be reported.
@@ -72,7 +80,7 @@ struct Session {
     /// The file beside the log that says so. Locked while this launcher runs,
     /// so that no other one sends half a session.
     mark: Option<File>,
-    /// The profiles that ran a game, one a line in `mark`.
+    /// The profiles Play was pressed on, one a line in `mark`.
     profiles: Vec<String>,
 }
 
@@ -117,7 +125,7 @@ pub fn note(on: bool) {
     }
 }
 
-/// Note that a game ran on `profile`, whose VPN the report then has to go by.
+/// Note that Play was pressed on `profile`, whose VPN the report then has to go by.
 pub fn ran(profile: &str) {
     let mut session = this_session();
     if session.profiles.iter().any(|known| known == profile) {
@@ -126,6 +134,19 @@ pub fn ran(profile: &str) {
     session.profiles.push(profile.to_string());
     if let Some(Err(why)) = session.mark.as_mut().map(|mark| writeln!(mark, "{profile}")) {
         tracing::warn!(target: "usage", "could not note a profile for the log report: {why}");
+    }
+}
+
+/// How [`could_not_start`] begins, after the level and target.
+const COULD_NOT_START: &str = "could not start: ";
+
+/// Say in the log that Play started no game, which is reported even if none runs.
+/// `step` is what failed. Of `why` only its [`cause`] is said. A VPN that is down is
+/// the profile's own rule at work, and no failure.
+pub fn could_not_start(step: &'static str, why: &str) {
+    let cause = cause::of(why);
+    if cause != cause::VPN {
+        tracing::warn!(target: "launch", "{COULD_NOT_START}{step} ({cause})");
     }
 }
 
@@ -275,9 +296,9 @@ struct Report {
 }
 
 impl Report {
-    /// `None` for a launcher that ran no game and did not crash. A warning alone
-    /// is not enough: one printed at every start would use up what Aptabase
-    /// allows.
+    /// `None` for a launcher that ran no game, did not fail to start one and did not
+    /// crash. A warning alone is not enough: one printed at every start would use up
+    /// what Aptabase allows.
     fn read(log: &str, identity: Identity) -> Option<Report> {
         let mut redactor = Redactor::new(identity);
         redactor.learn(log);
@@ -286,7 +307,7 @@ impl Report {
         // How many of `problems`, at its front, are about the crash or the stop.
         let mut first = 0;
         let (mut crash, mut stopped, mut panicked, mut version) = (None::<Crash>, None, None, None);
-        let (mut frozen, mut froze) = (None, false);
+        let (mut frozen, mut froze, mut not_started) = (None, false, None);
         for line in log.lines() {
             let Some((time, what, level)) = line_kept(line) else { continue };
             let what = no_long_numbers(&redactor.redact_line(what));
@@ -311,6 +332,10 @@ impl Report {
             if let Some((_, status)) = ended.and_then(|l| l.split_once("client ")) {
                 stopped = Some(status.to_string());
             }
+            let failed = bare.strip_prefix("WARN launch: ").filter(|what| what.starts_with(COULD_NOT_START));
+            if let Some(what) = failed {
+                not_started = Some(what.to_string());
+            }
             // What `freeze_watch.rs` prints. Behind another window it is not a
             // warning, and not a freeze.
             if level == "WARN" && bare.contains("the main loop has not run for") {
@@ -331,7 +356,7 @@ impl Report {
             if matches!(level, "WARN" | "ERROR") || fatal || crashed {
                 match problems.iter_mut().find(|(known, _)| known == bare) {
                     Some((_, times)) => *times += 1,
-                    None if fatal || crashed || ended.is_some() => {
+                    None if fatal || crashed || ended.is_some() || failed.is_some() => {
                         problems.insert(first, (bare.to_string(), 1));
                         first += 1;
                     }
@@ -342,7 +367,8 @@ impl Report {
             // GTK's warnings have no level either, and say little.
             let looper = ["WARN looper: ", "ERROR looper: "].iter().any(|l| bare.starts_with(l));
             let raw = level.is_empty() && !bare.contains(" **: ");
-            let part = if looper || raw || ended.is_some() || bare.contains("Roblox got stuck starting") {
+            let stuck = bare.contains("Roblox got stuck starting");
+            let part = if looper || raw || ended.is_some() || failed.is_some() || stuck {
                 Part::Problem
             } else if bare.starts_with("INFO health: ") {
                 Part::Health
@@ -352,16 +378,17 @@ impl Report {
             lines.push((format!("{time} {what}"), part));
         }
         let crashed = crash.is_some() || stopped.is_some() || panicked.is_some();
-        if !crashed && !log.contains(" [game ") {
+        if !crashed && not_started.is_none() && !log.contains(" [game ") {
             return None;
         }
         // A frozen game is usually stopped by whoever was playing it, so what
         // it froze on says more than how it ended.
-        let kind = match (crash, panicked, frozen, stopped) {
+        let kind = match (crash, panicked, frozen, stopped, not_started) {
             (Some(crash), ..) => crash.name(),
             (_, Some(place), ..) => format!("panic at {place}"),
-            (_, _, Some(frozen), _) => frozen.into(),
-            (_, _, _, Some(status)) => format!("stopped: {status}"),
+            (_, _, Some(frozen), ..) => frozen.into(),
+            (_, _, _, Some(status), _) => format!("stopped: {status}"),
+            (.., Some(what)) => what,
             _ if lines.iter().any(|(l, _)| l.contains("Roblox got stuck starting")) => "froze while starting".into(),
             _ if froze => "froze for a while".into(),
             _ if problems.is_empty() => "no problems".into(),
@@ -378,7 +405,7 @@ impl Report {
         })
     }
 
-    /// Whether the game or Cordial crashed or froze.
+    /// Whether the game or Cordial crashed or froze, or Play started no game.
     fn problem(&self) -> bool {
         !["no problems", "warnings"].contains(&self.kind.as_str())
     }

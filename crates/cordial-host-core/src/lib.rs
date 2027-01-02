@@ -16,6 +16,7 @@
 
 pub mod branding;
 mod build_remote;
+pub mod cause;
 // Which display backend a gamescope session gets; the launcher, `--doctor` and
 // the loader all ask it, so it is here and not in any one of them.
 pub mod gamescope;

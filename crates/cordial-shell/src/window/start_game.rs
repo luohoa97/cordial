@@ -339,6 +339,8 @@ fn launch_now_tracked(
                 );
             }
             window.present();
+            // For the setup window, which says in the log if its download fails.
+            crate::log_report::ran(&config.borrow().profile);
             let rosemary =
                 crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary");
             let window = window.clone();
@@ -379,6 +381,16 @@ pub(super) enum Outcome {
     Failed(String),
 }
 
+impl Outcome {
+    /// [`Outcome::Failed`], and in the log which `step` of starting `profile` it was. The
+    /// message can name files, so the log has only what it comes to (ADR-101).
+    fn failed(step: &'static str, profile: &str, message: String) -> Outcome {
+        crate::log_report::ran(profile);
+        crate::log_report::could_not_start(step, &message);
+        Outcome::Failed(message)
+    }
+}
+
 fn try_launch_tracked(
     window: &gtk::Window,
     config: &Rc<RefCell<ShellConfig>>,
@@ -412,7 +424,8 @@ fn try_launch_tracked(
         }
         let entry = readiness.quest_build.clone().expect("ready means a Quest build is present");
         let Some(apk) = entry.base_apk() else {
-            return Outcome::Failed(format!("The Quest build in {} has no APK beside it.", entry.dir.display()));
+            let message = format!("The Quest build in {} has no APK beside it.", entry.dir.display());
+            return Outcome::failed("Quest build without its APK", &profile_name, message);
         };
         let build = install::Build { apk, lib_dir: entry.dir.clone() };
         let vr = Some(launch::VrLaunch { openxr_runtime: readiness.manifest_for_launch() });
@@ -443,7 +456,7 @@ fn try_launch_tracked(
     let build = match profile::dir(&profile_name).map_err(NotFound::Unusable).and_then(|d| install::resolve(&d)) {
         Ok(build) => build,
         Err(NotFound::NoBuild) => return Outcome::NoBuild,
-        Err(NotFound::Unusable(message)) => return Outcome::Failed(message),
+        Err(NotFound::Unusable(message)) => return Outcome::failed("build refused", &profile_name, message),
     };
     start(window, join, lifecycle, &profile_name, build, None)
 }
@@ -501,7 +514,7 @@ fn claim_for(
     let claim = match profile::acquire(profile_name) {
         Ok(claim) => claim,
         Err(profile::Error::Busy(name, holder)) => return Err(Outcome::ProfileBusy(name, holder)),
-        Err(e) => return Err(Outcome::Failed(e.to_string())),
+        Err(e) => return Err(Outcome::failed("profile not usable", profile_name, e.to_string())),
     };
 
     // Account routing authenticated exact identity and cookie bytes before the
@@ -554,7 +567,7 @@ pub(super) fn start_attempt(
         launch::LaunchRequest { run_seconds: run_seconds_override(), join_url: url.as_deref(), secret_store, vr },
     ) {
         Ok(instance) => instance,
-        Err(message) => return Outcome::Failed(message),
+        Err(message) => return Outcome::failed("game not launched", profile_name, message),
     };
     crate::log_report::ran(profile_name);
     let started_at = std::time::Instant::now();
@@ -792,7 +805,7 @@ fn start_rosemary(
     let claim = match profile::acquire(profile_name) {
         Ok(claim) => claim,
         Err(profile::Error::Busy(name, holder)) => return Outcome::ProfileBusy(name, holder),
-        Err(e) => return Outcome::Failed(e.to_string()),
+        Err(e) => return Outcome::failed("profile not usable", profile_name, e.to_string()),
     };
     // Read, not taken, so a refusal does not cost the link. The routed account
     // is not carried: `spawn_rosemary` hands over the profile's own sign-in
@@ -800,7 +813,7 @@ fn start_rosemary(
     let url = join.peek();
     let instance = match launch::spawn_rosemary(app, claim, url.as_deref()) {
         Ok(instance) => instance,
-        Err(message) => return Outcome::Failed(message),
+        Err(message) => return Outcome::failed("game not launched", profile_name, message),
     };
     crate::log_report::ran(profile_name);
     let started_at = std::time::Instant::now();
