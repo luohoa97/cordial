@@ -27,6 +27,8 @@ reply to a report.
   variables such as `GDK_BACKEND` have one of the usual values
 - Cordial's and Roblox's versions, and how Cordial was installed
 - Your distribution, desktop, graphics card, driver and monitors' refresh rates
+- In VR, what stopped Roblox and where in its code, and which OpenXR calls failed, but not
+  which headset you have
 - Whether one of Roblox's web pages could not open, crashed or stopped responding, but not
   which page
 - Warnings, and what Cordial logged about graphics, sound, input and windows, with the

@@ -159,6 +159,7 @@ extern "C" fn cg_host_entry_dispatch(index: u64, regs: *mut EntryRegs) {
             // them handed back, a null from dlsym or a JNI lookup.
             eprintln!("cordial-guest: last stub calls on this thread, oldest first:");
             crate::jit::dump_svc_ring(&rt);
+            crate::stop::stopped(&rt, &name, &f);
             std::process::abort();
         }
     }
