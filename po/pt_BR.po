@@ -1003,11 +1003,8 @@ msgid ""
 "None of these has been measured to change the frame rate."
 msgstr "Tablet Android informa uma tela de dispositivo móvel, e há relatos de que quebra alguns recursos.\n\nNenhuma destas opções mostrou, em medições, mudar a taxa de quadros."
 
-msgid "Running now"
-msgstr "Em execução"
-
-msgid "Your game is running"
-msgstr "Seu jogo está em execução"
+msgid "Game running"
+msgstr "Jogo em execução"
 
 msgid "Version {version}"
 msgstr "Versão {version}"

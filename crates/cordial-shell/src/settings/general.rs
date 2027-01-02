@@ -381,19 +381,19 @@ fn device_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> a
     device
 }
 
-/// "Running now": what the open game declared in `settings.get` (ADR-044,
+/// What the open game declared in `settings.get` (ADR-044,
 /// ADR-055), not the shell's table. Hidden when nothing runs and refreshed
 /// while open.
 fn add_running_group(page: &adw::PreferencesPage) {
-    let group = adw::PreferencesGroup::builder().title(tr("Running now")).visible(false).build();
-    let game = adw::ActionRow::builder().title(tr("Your game is running")).build();
-    group.add(&game);
+    let game = adw::ExpanderRow::builder().title(tr("Game running")).build();
     // `.property` is libadwaita's small heading over a value.
     let lists = [noop("Applies now"), noop("Applies at next launch"), noop("Not used by this runtime")].map(|title| {
         let row = adw::ActionRow::builder().title(tr(title)).css_classes(["property"]).build();
-        group.add(&row);
+        game.add_row(&row);
         row
     });
+    let group = adw::PreferencesGroup::builder().visible(false).build();
+    group.add(&game);
     page.add(&group);
     let refresh = {
         let group = group.downgrade();
@@ -402,12 +402,11 @@ fn add_running_group(page: &adw::PreferencesPage) {
             let running = crate::live_settings::running_summary();
             group.set_visible(running.is_some());
             if let Some(r) = running {
-                game.set_subtitle(&glib::markup_escape_text(&r.version));
+                game.set_subtitle(&glib::markup_escape_text(&r.notice.unwrap_or(r.version)));
                 for (row, names) in lists.iter().zip([r.now, r.later, r.unused]) {
                     row.set_visible(names.is_some());
                     row.set_subtitle(&glib::markup_escape_text(&names.unwrap_or_default()));
                 }
-                group.set_description(r.notice.map(|n| glib::markup_escape_text(&n)).as_deref());
             }
             glib::ControlFlow::Continue
         }

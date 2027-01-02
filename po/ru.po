@@ -1010,10 +1010,7 @@ msgid ""
 "None of these has been measured to change the frame rate."
 msgstr "«Планшет Android» сообщает о мобильном экране; есть сведения, что при этом ломаются некоторые функции.\n\nНи для одного варианта не измерено влияние на частоту кадров."
 
-msgid "Running now"
-msgstr "Сейчас запущено"
-
-msgid "Your game is running"
+msgid "Game running"
 msgstr "Игра запущена"
 
 msgid "Version {version}"
