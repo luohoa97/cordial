@@ -20,10 +20,11 @@
   <summary>Run Roblox on Linux natively</summary>
   <description>
     <p>
-      Cordial loads Roblox's official Android x86-64 engine directly on Linux
-      through a purpose-built runtime: the AOSP bionic linker, a bionic/glibc
-      shim, a JNI VM in place of Android's, and a framework layer that answers
-      the client's calls. No emulator, no container, no virtual machine.
+      Cordial loads Roblox's official Android engine directly on Linux, on
+      x86-64 and ARM64, through a purpose-built runtime: the AOSP bionic linker,
+      a bionic/glibc shim, a JNI VM in place of Android's, and a framework layer
+      that answers the client's calls. No emulator, no container, no virtual
+      machine.
     </p>
     <p>
       Cordial is unofficial. It is not affiliated with or endorsed by Roblox
@@ -36,8 +37,9 @@
       disabled, so there is no primitive to re-enable in a fork.
     </p>
     <p>
-      Cordial ships no Roblox code, APK or assets. You supply the Android client
-      yourself.
+      Cordial ships no Roblox code, APK or assets. On first run, press Download
+      Roblox: Cordial fetches the Android build, checks that Roblox signed it and
+      keeps its own copy.
     </p>
     <p>
       It is experimental. Signing in, loading an experience and playing it with keyboard

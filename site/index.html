@@ -118,6 +118,9 @@
 
   <p class="under"><a href="compare.html">How Cordial compares to Sober, mocktail and Waydroid</a> &mdash; including where they are better.</p>
 
+  <p><img src="screenshots/launcher.jpg" alt="The Cordial launcher, with recently played games" width="1760" height="1280" style="max-width:100%;height:auto"></p>
+  <p><img src="screenshots/doors.png" alt="Playing DOORS in Cordial" width="800" height="500" style="max-width:100%;height:auto"></p>
+
 <h2>What you get</h2>
 
   <div class="card">
@@ -177,6 +180,14 @@
 
   <h2 id="install">Install</h2>
 
+  <p class="n">
+    Cordial is unofficial and not supported by Roblox. As with any third-party
+    client, there is some risk of a ban.
+  </p>
+
+  <p><strong>Flatpak</strong> is recommended. It brings the libraries Cordial is
+    tested with, and updates with <code>flatpak update</code>.</p>
+
   <pre><code>flatpak install https://luohoa97.github.io/cordial/cordial.flatpakref</code></pre>
 
   <p class="n">
@@ -190,11 +201,45 @@
     never re-serves it.
   </p>
 
+  <h3>Other ways</h3>
+
+  <div class="card">
+    <h3>Arch (x86-64)</h3>
+    <p><code>yay -S cordial-bin</code> from the AUR
+      (<a href="https://aur.archlinux.org/packages/cordial">cordial</a> builds from source,
+      <a href="https://aur.archlinux.org/packages/cordial-git">cordial-git</a> builds the latest code),
+      or add <a href="https://github.com/luohoa97/cordial/blob/main/docs/install.md#arch">Cordial's pacman repository</a>.</p>
+  </div>
+  <div class="card">
+    <h3>Debian and Ubuntu</h3>
+    <p>A <code>.deb</code> from the <a href="https://github.com/luohoa97/cordial/releases/latest">latest release</a>, or
+      <a href="https://github.com/luohoa97/cordial/blob/main/docs/install.md#debian--ubuntu">Cordial's apt repository</a>.</p>
+  </div>
+  <div class="card">
+    <h3>Fedora 44 and 45</h3>
+    <p>An <code>.rpm</code> from the <a href="https://github.com/luohoa97/cordial/releases/latest">latest release</a>, or
+      <a href="https://github.com/luohoa97/cordial/blob/main/docs/install.md#fedora--rhel">Cordial's dnf repository</a>.</p>
+  </div>
+  <div class="card">
+    <h3>Any distribution</h3>
+    <p>The <a href="https://github.com/luohoa97/cordial/blob/main/docs/install.md#appimage">AppImage</a> from the
+      <a href="https://github.com/luohoa97/cordial/releases/latest">latest release</a>.
+      Its web pages, some sign-in checks among them, probably do not open on Ubuntu 24.04 and newer.</p>
+  </div>
+
   <p class="n">
-    One thing to know first: if your account uses a <strong>passkey</strong> for
-    two-factor, you cannot sign in yet. That is a missing piece in WebKitGTK
-    rather than something Cordial can work around.
-    <a href="https://github.com/luohoa97/cordial#status">Full status on GitHub</a>.
+    A file downloaded from the releases page does not update itself, except the
+    <code>.flatpak</code>, which <code>flatpak update</code> keeps current.
+    The <a href="https://github.com/luohoa97/cordial/blob/main/docs/install.md">install guide</a>
+    covers each way, NixOS and building from source.
+  </p>
+
+  <p class="n">
+    If your account uses a <strong>passkey</strong>: Cordial's own sign-in window
+    cannot use it. <strong>Sign In with Browser…</strong>, in the profile menu,
+    takes over the sign-in from your own browser instead, so a passkey used there
+    should work. This has not been tried with a passkey account.
+    <a href="https://github.com/luohoa97/cordial/blob/main/docs/settings.md#sign-in-with-your-browser">How it works</a>.
   </p>
 
   <footer>

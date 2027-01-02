@@ -19,4 +19,4 @@ Icon=https://raw.githubusercontent.com/luohoa97/cordial/main/packaging/icons/hic
 Comment=Run Roblox on Linux natively
 # What a software centre shows when it cannot read the remote's catalogue. No
 # commas: Discover reads this with QSettings, which turns them into a list.
-Description=Unofficial client that runs Roblox natively on Linux. Not affiliated with or endorsed by Roblox Corporation. It ships no Roblox code; you supply the Android client yourself.
+Description=Unofficial client that runs Roblox natively on Linux. Not affiliated with or endorsed by Roblox Corporation. It ships no Roblox code; on first run it can download Roblox for you.
