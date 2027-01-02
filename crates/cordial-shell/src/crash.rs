@@ -13,9 +13,10 @@ use libadwaita::gtk;
 use libadwaita::prelude::*;
 
 /// Whether an exit means something went wrong: a failing status, which includes
-/// death by signal. Closing the window, `SIGTERM`/`SIGINT` and `--run` expiring
-/// exit zero. Losing the X11 connection is the display server's doing although
-/// Xlib exits 1 for it.
+/// death by signal. Closing the window and `--run` expiring exit zero, and so do
+/// `SIGTERM` and `SIGINT` once the main loop runs; before that they end the
+/// process by signal. Losing the X11 connection is the display server's doing
+/// although Xlib exits 1 for it.
 pub fn is_crash(status: &std::process::ExitStatus, output: &str) -> bool {
     if status.success() {
         return false;
