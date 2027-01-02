@@ -94,6 +94,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.37.10" date="2027-01-02">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.10</url>
+      <description>
+        <p>
+          The launcher says when there is a new release, and the AppImage can install it with one click. The AppImage can also add itself to the app menu and take Roblox links. Cordial says when a sign-in could not be saved, and Settings offers a restart when a change needs one. Textures convert faster on NVIDIA cards.
+        </p>
+      </description>
+    </release>
     <release version="0.37.9" date="2027-01-01">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.9</url>
       <description>
