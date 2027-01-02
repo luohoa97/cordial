@@ -33,6 +33,26 @@ pub const EDITOR_SHEET: &str = ".cordial-editor { \
          border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px; \
          padding: 6px 10px; }";
 
+/// Log that Cordial is about to write over text already in the box, by length
+/// only. At the 1st, 2nd, 4th, 8th... time, so that rewriting without end shows in
+/// a log without filling it.
+pub(crate) fn note_replaced(shown: &str, with: &str) {
+    static TIMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // Filling an empty box is what every focus does.
+    if shown.is_empty() {
+        return;
+    }
+    let times = TIMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if times.is_power_of_two() {
+        tracing::info!(
+            target: "input",
+            "replaced the text in the box over Roblox's, {} characters with {}; {times} times so far",
+            shown.chars().count(),
+            with.chars().count()
+        );
+    }
+}
+
 /// The editor widgets and everything about how a Roblox box styles them.
 pub struct EditorCore {
     /// What the host window holds. Both widgets sit at its origin: the host
@@ -322,7 +342,9 @@ impl EditorCore {
             gtk::InputPurpose::FreeForm
         });
 
-        if self.text.text() != overlay.text {
+        let shown = self.text.text();
+        if shown != overlay.text {
+            note_replaced(&shown, overlay.text);
             self.seeding.set(true);
             self.text.set_text(overlay.text);
             self.text.set_position(overlay.caret_chars);
@@ -367,7 +389,9 @@ impl EditorCore {
 
         let buffer = self.view.buffer();
         let (start, end) = buffer.bounds();
-        if buffer.text(&start, &end, true).as_str() != overlay.text {
+        let shown = buffer.text(&start, &end, true);
+        if shown != overlay.text {
+            note_replaced(&shown, overlay.text);
             self.view_seeding.set(true);
             buffer.set_text(overlay.text);
             let at = buffer.iter_at_offset(overlay.caret_chars.max(0));

@@ -487,8 +487,7 @@ pub fn text_buffer_revision() -> u64 {
 }
 
 /// The focused field's contents and caret, reseeding first as
-/// [`edit_text_buffer`] does but without an edit. The IME bridge uses it to
-/// splice preedit in at the caret for display.
+/// [`edit_text_buffer`] does but without an edit.
 pub fn text_buffer_snapshot() -> (String, i32) {
     let mut buf = TEXT_BUFFER.lock().unwrap_or_else(|e| e.into_inner());
     reseed_if_needed(&mut buf);
@@ -503,8 +502,8 @@ pub fn text_buffer_peek() -> (String, i32) {
 }
 
 /// Take the editor widget's text as the truth. With a real `gtk::Text` owning the
-/// field this buffer is only a mirror, kept for the overlay, preedit display,
-/// reseeding, and X11 with `CORDIAL_X11_EDITOR=off` (ADR-062).
+/// field this buffer is only a mirror, kept for the overlay, reseeding,
+/// and X11 with `CORDIAL_X11_EDITOR=off` (ADR-062).
 ///
 /// The generation is stamped current so [`reseed_if_needed`] does not overwrite
 /// what was just typed.

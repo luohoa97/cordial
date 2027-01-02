@@ -275,7 +275,7 @@ fn delete_surrounding_clamps_to_a_char_boundary_rather_than_panicking() {
 
 #[test]
 fn a_reported_snapshot_does_not_require_a_change_to_reflect_state() {
-    // The preedit splice needs the state even when nothing has been typed.
+    // The overlay needs the state even when nothing has been typed.
     let mut f = TextField::new();
     f.seed("draft".into());
     assert_eq!((f.text.clone(), f.caret as i32), ("draft".to_string(), 5));

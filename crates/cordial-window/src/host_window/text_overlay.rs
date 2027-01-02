@@ -2,7 +2,8 @@
 
 use super::{ActivatedSink, ChangedSink, HostWindow, Rect};
 use crate::editor::{
-    cursor, editor_colour_sheet, gtk_justification, gtk_xalign, multiline_placement, pango_weight, vertical_placement,
+    cursor, editor_colour_sheet, gtk_justification, gtk_xalign, multiline_placement, note_replaced, pango_weight,
+    vertical_placement,
 };
 use libadwaita::gtk;
 use libadwaita::prelude::*;
@@ -313,7 +314,9 @@ impl HostWindow {
         // No clipboard guard on purpose: GTK copies the invisible char, not the
         // password, so disabling `clipboard.copy` would protect nothing.
 
-        if self.editor.text() != overlay.text {
+        let shown = self.editor.text();
+        if shown != overlay.text {
+            note_replaced(&shown, overlay.text);
             self.editor_seeding.set(true);
             self.editor.set_text(overlay.text);
             self.editor.set_position(overlay.caret_chars);
@@ -377,7 +380,9 @@ impl HostWindow {
 
         let buffer = self.editor_multiline.buffer();
         let (start, end) = buffer.bounds();
-        if buffer.text(&start, &end, true).as_str() != overlay.text {
+        let shown = buffer.text(&start, &end, true);
+        if shown != overlay.text {
+            note_replaced(&shown, overlay.text);
             self.editor_multiline_seeding.set(true);
             buffer.set_text(overlay.text);
             // Inside the guard: a cursor move after `set_text` fires the cursor

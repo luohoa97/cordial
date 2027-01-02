@@ -16,7 +16,7 @@ use super::protocol::{
     WL_SEAT_CAPABILITY_TOUCH, WL_SEAT_GET_TOUCH, WL_SUBCOMPOSITOR_GET_SUBSURFACE, WL_SUBSURFACE_SET_DESYNC,
     WL_SUBSURFACE_SET_POSITION, WL_SURFACE_COMMIT,
 };
-use super::text_input::{ImeState, PendingImeGroup, TEXT_INPUT_LISTENER};
+use super::text_input::{ImeState, TEXT_INPUT_LISTENER};
 use super::touch::TOUCH_LISTENER;
 use super::{current, Geometry, HostWindowCell, WaylandWindow, WINDOW};
 use crate::android::input::pack_mouse_position;
@@ -735,13 +735,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         pointer_buttons: AtomicI32::new(0),
         down_time_ms: AtomicI64::new(0),
         clock: std::time::Instant::now(),
-        ime: Mutex::new(ImeState {
-            preedit: None,
-            pending: PendingImeGroup::default(),
-            enabled: false,
-            synced_generation: None,
-            ime_producing: false,
-        }),
+        ime: Mutex::new(ImeState { enabled: false, synced_generation: None, ime_producing: false }),
         active_handle: AtomicI64::new(0),
         open_web_view_dialogs: AtomicI32::new(0),
         text_overlay_visible: AtomicBool::new(false),

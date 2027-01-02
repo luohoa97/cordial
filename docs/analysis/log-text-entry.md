@@ -400,6 +400,12 @@ predicted all three:
   the caret rectangle and the surrounding context, which is all an input method
   is given. Cordial's is no longer enabled, and deliberately not destroyed, so
   whether two on one seat is tolerated stays answerable by running.
+  It is not ignored: mutter's source (49.0, `meta-wayland-text-input.c`) sends
+  preedit, commit and `done` to every object of the focused client, enabled or
+  not. So since #771 Cordial drops the text those carry.
+  It used to add a leftover composing string to the box from the box's own
+  cursor signal. GObject restarts a `notify` that is raised inside its own
+  handler, so that never ended: in CI, one typed letter did not return in 60 s.
 - **The input region.** The punch that lets clicks reach the engine subtracts
   the canvas, and the editor is inside the canvas, so it was subtracting the
   editor too. Its rectangle is unioned back in.
